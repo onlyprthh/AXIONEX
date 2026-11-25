@@ -2403,6 +2403,7 @@ export function ChartPanel({
     // active; the type-switch effect below applies their options and the
     // data sync keeps them fed from the CandlestickSeries.
     const lineSeries = chart.addLineSeries({
+      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
       color: "#000000",
       lineWidth: 1,
       lastValueVisible: false,
@@ -2413,6 +2414,7 @@ export function ChartPanel({
     });
     lineSeriesRef.current = lineSeries;
     const areaSeries = chart.addAreaSeries({
+      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
       lineColor: "#000000",
       topColor: "rgba(0, 0, 0, 0.25)",
       bottomColor: "rgba(0, 0, 0, 0)",
@@ -2424,6 +2426,7 @@ export function ChartPanel({
     });
     areaSeriesRef.current = areaSeries;
     const barSeries = chart.addBarSeries({
+      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
       upColor: colors.candles.upColor,
       downColor: colors.candles.downColor,
       lastValueVisible: false,
@@ -2432,6 +2435,7 @@ export function ChartPanel({
     });
     barSeriesRef.current = barSeries;
     const baselineSeries = chart.addBaselineSeries({
+      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
       baseValue: { type: "price", price: 0 },
       topLineColor: "#089981",
       topFillColor1: "rgba(8, 153, 129, 0.25)",
@@ -2447,6 +2451,7 @@ export function ChartPanel({
     });
     baselineSeriesRef.current = baselineSeries;
     const haSeries = chart.addCandlestickSeries({
+      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
       ...colors.candles,
       lastValueVisible: false,
       priceLineVisible: false,
@@ -2952,16 +2957,28 @@ export function ChartPanel({
   ]);
 
   useEffect(() => {
-    candleSeriesRef.current?.applyOptions({
-      priceFormat: {
-        type: "custom",
-        minMove: getMinMove(pipDigits),
-        formatter: (price: number) => price.toLocaleString("en-US", {
-          minimumFractionDigits: displayDigits,
-          maximumFractionDigits: displayDigits,
-        }).replace("-", "−"),
-      },
-    });
+    // Every series on the "right" price scale must share the symbol's
+    // priceFormat: lightweight-charts derives the axis tick span from the
+    // scale's series, and the alternate series used to keep the library
+    // default (precision 2, minMove 0.01). On forex/gold (minMove 0.00001 /
+    // 0.001) that coarsened the tick span 0.0005 -> 0.001 and halved the
+    // axis labels on every chart — the original clone has no alternate
+    // series, which is why its axis stays dense. Keep the alternates in
+    // sync here too (precision can change without re-creating the chart).
+    const format = {
+      type: "custom",
+      minMove: getMinMove(pipDigits),
+      formatter: (price: number) => price.toLocaleString("en-US", {
+        minimumFractionDigits: displayDigits,
+        maximumFractionDigits: displayDigits,
+      }).replace("-", "−"),
+    } as const;
+    candleSeriesRef.current?.applyOptions({ priceFormat: format });
+    lineSeriesRef.current?.applyOptions({ priceFormat: format });
+    areaSeriesRef.current?.applyOptions({ priceFormat: format });
+    barSeriesRef.current?.applyOptions({ priceFormat: format });
+    baselineSeriesRef.current?.applyOptions({ priceFormat: format });
+    haSeriesRef.current?.applyOptions({ priceFormat: format });
   }, [displayDigits, pipDigits, chartEpoch]);
 
   useEffect(() => {
