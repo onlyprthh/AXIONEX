@@ -151,3 +151,20 @@ export function usePinnedIntervals() {
   };
   return { intervals, toggle };
 }
+
+export function useFavorites(key: string) {
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const stored: unknown = JSON.parse(safeStorage.getItem(key) ?? "[]");
+      return Array.isArray(stored) ? [...new Set(stored.filter((value): value is string => typeof value === "string"))] : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggle = (item: string) => {
+    const next = favorites.includes(item) ? favorites.filter((favorite) => favorite !== item) : [...favorites, item];
+    setFavorites(next);
+    safeStorage.setItem(key, JSON.stringify(next));
+  };
+  return { favorites, toggle };
+}

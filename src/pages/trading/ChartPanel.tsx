@@ -18,6 +18,7 @@ import {
 } from "lightweight-charts";
 import { Scissors } from "lucide-react";
 import {
+  Children,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
@@ -1145,7 +1146,7 @@ function QuoteBox({
 
 // Symbol / interval / exchange and OHLC header in the chart's top-left corner,
 // laid out like TradingView's legend.
-function ChartLegendHeader({
+export function ChartLegendHeader({
   selectedSymbol,
   description,
   timeframe,
@@ -1189,6 +1190,9 @@ function ChartLegendHeader({
   // In replay the quote boxes trade the close of the bar under the cursor.
   const bid = isReplaying ? replayPrice : tick?.bid;
   const ask = isReplaying ? replayPrice : tick?.ask;
+  const hasValues = legend !== null && (prefs.showOhlcLegend || prefs.showBarChange);
+  const hasQuotes = prefs.showQuoteButtons && bid != null && ask != null;
+  const hasIndicatorRows = Children.toArray(children).length > 0;
   // The legend's width modes (LegendRenderer.updateMode).
   const stacked = availableWidth < 542;
   const hideUnimportant = availableWidth <= 272;
@@ -1248,7 +1252,7 @@ function ChartLegendHeader({
             </span>
           )}
         </div>
-        {legend && (prefs.showOhlcLegend || prefs.showBarChange) && !collapsed && (
+        {hasValues && !collapsed && (
           // A values row too long for the legend is cut off with an ellipsis.
           <span className={cn("block max-w-full overflow-hidden text-ellipsis whitespace-nowrap tabular-nums [&>span]:mr-2", !stacked && "ml-1")}>
             {prefs.showOhlcLegend && (
@@ -1268,7 +1272,7 @@ function ChartLegendHeader({
         )}
       </div>
 
-      {!collapsed && prefs.showQuoteButtons && bid != null && ask != null && (
+      {!collapsed && hasQuotes && (
         // TradingView's strip: 4px 5px padding on half-transparent white, the
         // spread in 10px between the two boxes.
         <div className="-ml-[4px] mt-[2px] flex w-fit items-center bg-card/50 px-[5px] py-1">
@@ -1280,22 +1284,24 @@ function ChartLegendHeader({
         </div>
       )}
 
-      {!collapsed && (
+      {!collapsed && hasIndicatorRows && (
         <div className="pointer-events-auto flex max-h-[min(40vh,260px)] w-fit flex-col items-start gap-0.5 overflow-auto empty:hidden" style={{ maxWidth: availableWidth }}>
           {children}
         </div>
       )}
 
-      <button
+      {(hasValues || hasQuotes || hasIndicatorRows) && <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
         title={collapsed ? "Show legend" : "Hide legend"}
+        aria-label={collapsed ? "Show legend" : "Hide legend"}
+        aria-expanded={!collapsed}
         className="pointer-events-auto mt-1 flex h-[22px] w-[26px] items-center justify-center rounded border border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground"
       >
         <svg viewBox="0 0 12 12" className={cn("h-3 w-3 transition-transform", collapsed && "rotate-180")} fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
           <path d="M3 7.5l3-3 3 3" />
         </svg>
-      </button>
+      </button>}
     </div>
   );
 }

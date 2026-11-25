@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useDismiss } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
+import { Star } from "lucide-react";
 
 /**
  * Small building blocks shared by the TradingView-style chart page: toolbar
@@ -15,6 +16,26 @@ export function ToolbarSeparator({ vertical = true }: { vertical?: boolean }) {
     <span aria-hidden="true" className="mx-1 h-[22px] w-px shrink-0 bg-border" />
   ) : (
     <span aria-hidden="true" className="my-1 h-px w-[34px] shrink-0 self-center bg-border" />
+  );
+}
+
+export function FavoriteButton({ label, favorite, onToggle }: {
+  label: string;
+  favorite: boolean;
+  onToggle: () => void;
+}) {
+  const actionLabel = `${favorite ? "Unstar" : "Star"} ${label}`;
+  return (
+    <button
+      type="button"
+      title={actionLabel}
+      aria-label={actionLabel}
+      aria-pressed={favorite}
+      onClick={onToggle}
+      className={cn("grid h-8 w-8 shrink-0 place-items-center rounded hover:bg-secondary", favorite ? "text-foreground" : "text-muted-foreground")}
+    >
+      <Star aria-hidden="true" className={cn("h-3.5 w-3.5", favorite && "fill-current")} />
+    </button>
   );
 }
 
@@ -121,8 +142,8 @@ export function Popover({
         top = side === "top" ? anchor.top - 4 - Math.min(h, anchor.top - margin) : anchor.bottom + 2;
       }
       left = Math.max(margin, Math.min(left, vw - w - margin));
-      const maxHeight = side === "top" ? anchor.top - 4 - margin : vh - top - margin;
       if (side === "right") top = Math.max(margin, Math.min(top, vh - Math.min(h, vh - 2 * margin) - margin));
+      const maxHeight = side === "top" ? anchor.top - 4 - margin : vh - top - margin;
       setPos({ left, top: Math.max(margin, top), maxHeight: Math.max(120, maxHeight) });
     };
     place();

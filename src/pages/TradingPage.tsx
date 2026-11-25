@@ -12,9 +12,9 @@ import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
 import { notAvailable } from "./chart/notAvailable.ts";
 import { useTerminal } from "../terminal/use-terminal.ts";
-import { ChartControlsBar, ReplayToolbarRow } from "./chart/ChartControlsBar.tsx";
+import { ChartControlsBar, ReplayToolbarRow, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
 import { IndicatorsDialog } from "./chart/IndicatorsDialog.tsx";
-import { LeftToolbar } from "./chart/LeftToolbar.tsx";
+import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
 import { ReplayTradingPanel } from "./chart/ReplayTradingPanel.tsx";
 import { ObjectTreePage } from "./chart/ObjectTreePage.tsx";
@@ -27,8 +27,7 @@ import {
   snapshotFileName,
   type LegendLine,
 } from "../lib/chart-snapshot.ts";
-import { type DateRange, intervalShort, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
-import { ChartWorkspaceBar, type ChartNavigationAction } from "./chart/ChartWorkspaceBar.tsx";
+import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
 import { SymbolSearchDialog } from "./chart/SymbolSearchDialog.tsx";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
@@ -36,6 +35,7 @@ import { OrderTicketPanel } from "./chart/OrderTicketPanel.tsx";
 import { PaperTradingPanel } from "./chart/PaperTradingPanel.tsx";
 import { ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
+import type { CursorMode } from "./trading/constants.ts";
 
 /**
  * The chart page, laid out like tradingview.com/chart: a 38px header row,
@@ -88,6 +88,11 @@ export function TradingPage() {
   const [bottomHeight, setBottomHeight] = useState(() => Number(safeStorage.getItem(BOTTOM_H_KEY)) || 260);
   const watchlist = useWatchlist();
   const pinnedIntervals = usePinnedIntervals();
+  const drawingFavorites = useFavorites("opencharts_favorite_drawing_tools");
+  const selectCursor = (mode: CursorMode) => {
+    updateChartPreferences({ cursorMode: mode });
+    t.setDrawingTool("none");
+  };
   const [crosshairBar, setCrosshairBar] = useState<CrosshairBar | null>(null);
 
   // The bottom panel shows Replay Trading while a replay is on.
@@ -465,11 +470,10 @@ export function TradingPage() {
           <LeftToolbar
             drawingTool={t.drawingTool}
             onDrawingTool={t.setDrawingTool}
+            favorites={drawingFavorites.favorites}
+            onToggleFavorite={drawingFavorites.toggle}
             cursorMode={t.chartPrefs.cursorMode}
-            onCursorMode={(m) => {
-              updateChartPreferences({ cursorMode: m });
-              t.setDrawingTool("none");
-            }}
+            onCursorMode={selectCursor}
             magnetMode={t.chartPrefs.magnetMode}
             onMagnetMode={(m) => updateChartPreferences({ magnetMode: m })}
             stayInDrawingMode={t.chartPrefs.stayInDrawingMode}
@@ -487,13 +491,6 @@ export function TradingPage() {
 
         <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
           <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
-            <ChartWorkspaceBar
-              timeframe={t.timeframe}
-              pinned={pinnedIntervals.intervals}
-              canNavigate={chartApi !== null}
-              onTimeframe={t.setTimeframe}
-              onNavigate={navigateChart}
-            />
             <div className={`relative min-h-0 flex-1 ${replayPicking ? "cursor-crosshair" : ""}`}>
               <ChartPanel
                 showAttributionLogo={false}
@@ -546,6 +543,13 @@ export function TradingPage() {
                 onOpenObjectTree={() => setSidePage("objtree")}
                 tradingConnected={tradeOpen || replay.mode === "running"}
               />
+              <FavoriteDrawingToolbar
+                favorites={drawingFavorites.favorites}
+                drawingTool={t.drawingTool}
+                onDrawingTool={t.setDrawingTool}
+                cursorMode={t.chartPrefs.cursorMode}
+                onCursorMode={selectCursor}
+              />
             </div>
             {replayOn && (
               <ReplayToolbarRow
@@ -560,7 +564,7 @@ export function TradingPage() {
                 }}
               />
             )}
-            <ChartControlsBar onGoTo={goTo} />
+            <ChartControlsBar onGoTo={goTo} canNavigate={chartApi !== null} onNavigate={navigateChart} />
           </div>
 
           {replayOn && !replayPanelOpen && (

@@ -1,7 +1,8 @@
-import { Equal, Minus, MoveUpRight, MoveVertical, Plus, Spline } from "lucide-react";
+import { Equal, GripVertical, Minus, MoveUpRight, MoveVertical, Plus, Spline } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useState } from "react";
 import { cn } from "../../lib/utils.ts";
+import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import type { CursorMode, DrawingLine, DrawingTool, MagnetMode } from "../trading/constants.ts";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -100,8 +101,7 @@ import {
   ImageIcon,
 } from "./icons.tsx";
 import { IconsPicker } from "./IconsPicker.tsx";
-import { useDismiss } from "./shared.ts";
-import { MenuDivider, MenuItem, MenuTitle } from "./ui.tsx";
+import { FavoriteButton, MenuDivider, MenuItem, MenuTitle, Popover } from "./ui.tsx";
 
 type Icon = ComponentType<{ className?: string; strokeWidth?: number }>;
 
@@ -344,6 +344,8 @@ export interface LeftToolbarProps {
   onDrawingTool: (t: DrawingTool) => void;
   cursorMode: CursorMode;
   onCursorMode: (mode: CursorMode) => void;
+  favorites: string[];
+  onToggleFavorite: (id: string) => void;
   magnetMode: MagnetMode;
   onMagnetMode: (m: MagnetMode) => void;
   stayInDrawingMode: boolean;
@@ -366,13 +368,87 @@ const CURSOR_TOOLS: { mode: CursorMode; icon: ToolMeta["icon"]; label: string }[
   { mode: "demonstration", icon: DemonstrationIcon, label: "Demonstration" },
 ];
 
+const PICKER_TOOLS: ToolMeta[] = [
+  { tool: "emoji", label: "Emoji", icon: SmileIcon },
+  { tool: "icon", label: "Icon", icon: SmileIcon },
+];
+const MEASURE_TOOL: ToolMeta = { tool: "measure", label: "Measure", icon: RulerIcon };
+const FAVORITE_TOOLS = new Map<string, ToolMeta & { mode?: CursorMode }>([
+  ...GROUPS.flatMap(allTools).map((tool) => [tool.tool, tool] as const),
+  ...CURSOR_TOOLS.map((cursor) => [`cursor:${cursor.mode}`, { ...cursor, tool: "none" as const }] as const),
+  ...[...PICKER_TOOLS, MEASURE_TOOL].map((tool) => [tool.tool, tool] as const),
+]);
+
+function FavoriteToolRow({ id, label, icon: IconComponent, hint, selected, onPick, favorites, onToggleFavorite }: {
+  id: string;
+  label: string;
+  icon: Icon;
+  hint?: string;
+  selected: boolean;
+  onPick: () => void;
+} & Pick<LeftToolbarProps, "favorites" | "onToggleFavorite">) {
+  return (
+    <div className="flex items-center pr-1">
+      <div className="min-w-0 flex-1">
+        <MenuItem icon={<IconComponent className="h-[26px] w-[26px]" />} hint={hint} selected={selected} onClick={onPick}>
+          {label}
+        </MenuItem>
+      </div>
+      <FavoriteButton label={label} favorite={favorites.includes(id)} onToggle={() => onToggleFavorite(id)} />
+    </div>
+  );
+}
+
+export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, cursorMode, onCursorMode }: Pick<
+  LeftToolbarProps, "favorites" | "drawingTool" | "onDrawingTool" | "cursorMode" | "onCursorMode"
+>) {
+  const drag = useDragOffset();
+  const tools = favorites.flatMap((id) => {
+    const tool = FAVORITE_TOOLS.get(id);
+    return tool ? [{ ...tool, id }] : [];
+  });
+  if (!tools.length) return null;
+
+  return (
+    <div className="pointer-events-none absolute inset-x-3 top-24 z-20 flex justify-center">
+      <div
+        role="toolbar"
+        aria-label="Starred drawing tools"
+        style={drag.style}
+        className="pointer-events-auto flex max-w-full items-center gap-1 rounded-lg border border-border bg-popover p-1 text-foreground shadow-lg"
+      >
+        <span title="Drag starred drawing tools" onPointerDown={drag.onPointerDown} className="grid h-7 w-5 shrink-0 cursor-grab touch-none place-items-center rounded text-muted-foreground active:cursor-grabbing">
+          <GripVertical aria-hidden="true" className="h-4 w-4" />
+        </span>
+        <div className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
+          {tools.map(({ id, tool, mode, label, icon: ToolIcon }) => {
+            const active = mode ? drawingTool === "none" && cursorMode === mode : drawingTool === tool;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-label={label}
+                title={label}
+                aria-pressed={active}
+                onClick={() => mode ? onCursorMode(mode) : onDrawingTool(tool === "measure" && active ? "none" : tool)}
+                className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-md", active ? "bg-tv-active text-tv-active-foreground" : "hover:bg-secondary")}
+              >
+                <ToolIcon className="h-[22px] w-[22px]" />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** TradingView's left drawing toolbar: 52px wide, 52x38 cells, flyouts on the chevrons. */
 export function LeftToolbar(p: LeftToolbarProps) {
   const [open, setOpen] = useState<string | null>(null);
   // The main button of a group re-arms the last tool used from it.
   const [lastUsed, setLastUsed] = useState<Record<string, DrawingTool>>({});
-  const [, setLastIconKind] = useState<"emoji" | "icon">("emoji");
-  const ref = useDismiss<HTMLDivElement>(open !== null, () => setOpen(null));
+  const favoriteProps = { favorites: p.favorites, onToggleFavorite: p.onToggleFavorite };
 
   const pick = (group: string, tool: DrawingTool) => {
     setLastUsed((m) => ({ ...m, [group]: tool }));
@@ -389,7 +465,7 @@ export function LeftToolbar(p: LeftToolbarProps) {
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
   return (
-    <div ref={ref} className="flex h-full w-[52px] flex-col items-center overflow-visible py-1.5">
+    <div className="flex h-full w-[52px] flex-col items-center overflow-visible py-1.5">
       {GROUPS.flatMap((g) => {
         if (g.id === "cursors") {
           const cursor = CURSOR_TOOLS.find((c) => c.mode === p.cursorMode) ?? CURSOR_TOOLS[0]!;
@@ -406,26 +482,28 @@ export function LeftToolbar(p: LeftToolbarProps) {
               menuOpen={open === g.id}
             >
               {CURSOR_TOOLS.map((c) => (
-                <MenuItem
+                <FavoriteToolRow
                   key={c.mode}
-                  icon={<c.icon className="h-[28px] w-[28px]" />}
+                  id={`cursor:${c.mode}`}
+                  label={c.label}
+                  icon={c.icon}
                   selected={!erasing && p.cursorMode === c.mode}
-                  onClick={() => {
+                  onPick={() => {
                     p.onCursorMode(c.mode);
                     setOpen(null);
                   }}
-                >
-                  {c.label}
-                </MenuItem>
+                  {...favoriteProps}
+                />
               ))}
               <MenuDivider />
-              <MenuItem
-                icon={<EraserIcon className="h-[28px] w-[28px]" />}
+              <FavoriteToolRow
+                id="eraser"
+                label="Eraser"
+                icon={EraserIcon}
                 selected={erasing}
-                onClick={() => pick(g.id, "eraser")}
-              >
-                Eraser
-              </MenuItem>
+                onPick={() => pick(g.id, "eraser")}
+                {...favoriteProps}
+              />
             </ToolCell>,
           ];
         }
@@ -449,15 +527,16 @@ export function LeftToolbar(p: LeftToolbarProps) {
                 {i > 0 && <MenuDivider />}
                 {s.title && <MenuTitle>{s.title}</MenuTitle>}
                 {s.tools.map((t) => (
-                  <MenuItem
+                  <FavoriteToolRow
                     key={t.tool}
-                    icon={<t.icon className="h-[28px] w-[28px]" />}
+                    id={t.tool}
+                    label={t.label}
+                    icon={t.icon}
                     hint={t.shortcut}
                     selected={p.drawingTool === t.tool && t.tool !== "none"}
-                    onClick={() => pick(g.id, t.tool)}
-                  >
-                    {t.label}
-                  </MenuItem>
+                    onPick={() => pick(g.id, t.tool)}
+                    {...favoriteProps}
+                  />
                 ))}
               </div>
             ))}
@@ -478,9 +557,20 @@ export function LeftToolbar(p: LeftToolbarProps) {
             chevronLabel="Icons"
             menuOpen={open === "icons"}
           >
+            {PICKER_TOOLS.map((tool) => (
+              <FavoriteToolRow
+                key={tool.tool}
+                id={tool.tool}
+                label={tool.label}
+                icon={tool.icon}
+                selected={p.drawingTool === tool.tool}
+                onPick={() => pick("icons", tool.tool)}
+                {...favoriteProps}
+              />
+            ))}
+            <MenuDivider />
             <IconsPicker
               onPick={(kind) => {
-                setLastIconKind(kind);
                 p.onDrawingTool(kind);
                 setOpen(null);
               }}
@@ -497,7 +587,19 @@ export function LeftToolbar(p: LeftToolbarProps) {
         icon={RulerIcon}
         active={p.drawingTool === "measure"}
         onClick={() => p.onDrawingTool(p.drawingTool === "measure" ? "none" : "measure")}
-      />
+        onChevron={() => setOpen(open === "measure" ? null : "measure")}
+        chevronLabel="Measure options"
+        menuOpen={open === "measure"}
+      >
+        <FavoriteToolRow
+          id="measure"
+          label="Measure"
+          icon={RulerIcon}
+          selected={p.drawingTool === "measure"}
+          onPick={() => pick("measure", p.drawingTool === "measure" ? "none" : "measure")}
+          {...favoriteProps}
+        />
+      </ToolCell>
       <ToolCell title="Zoom in" icon={ZoomInIcon} onClick={p.onZoomIn} />
 
       <Divider />
@@ -603,7 +705,7 @@ function ToolCell({
   menuOpen?: boolean;
   children?: ReactNode;
 }) {
-  return (
+  const cell = (
     <div className="group relative flex h-[38px] w-[52px] shrink-0 items-center justify-center">
       <button
         type="button"
@@ -641,11 +743,12 @@ function ToolCell({
           </svg>
         </button>
       )}
-      {menuOpen && children && (
-        <div className="absolute left-full top-0 z-50 ml-1 min-w-[240px] rounded-md border border-border bg-popover py-1.5 text-[14px] shadow-[0_2px_12px_rgba(0,0,0,0.2)]">
-          {children}
-        </div>
-      )}
     </div>
+  );
+  if (!onChevron || !children) return cell;
+  return (
+    <Popover open={!!menuOpen} onClose={onChevron} side="right" trigger={cell} className="min-w-[248px] border border-border">
+      {children}
+    </Popover>
   );
 }

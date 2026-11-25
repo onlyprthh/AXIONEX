@@ -1,4 +1,6 @@
 import {
+  ArrowLeft,
+  ArrowRight,
   CalendarArrowUp,
   CalendarClock,
   ChevronDown,
@@ -6,7 +8,10 @@ import {
   Flag,
   Pause,
   Play,
+  RotateCcw,
   StepForward,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/utils.ts";
@@ -34,10 +39,24 @@ function speedLabel(s: number): string {
   return s >= 1 ? `${s} upd per 1 sec` : `1 upd per ${Math.round(1 / s)} sec`;
 }
 
+const NAVIGATION = [
+  { action: "panLeft", label: "Pan chart left", Icon: ArrowLeft },
+  { action: "panRight", label: "Pan chart right", Icon: ArrowRight },
+  { action: "zoomOut", label: "Zoom chart out", Icon: ZoomOut },
+  { action: "zoomIn", label: "Zoom chart in", Icon: ZoomIn },
+  { action: "reset", label: "Reset chart view", Icon: RotateCcw },
+] as const;
+
+export type ChartNavigationAction = (typeof NAVIGATION)[number]["action"];
+
 export function ChartControlsBar({
   onGoTo,
+  canNavigate,
+  onNavigate,
 }: {
   onGoTo: (timeSec: number) => void;
+  canNavigate: boolean;
+  onNavigate: (action: ChartNavigationAction) => void;
 }) {
   const clock = useLocalClock();
   const [goToOpen, setGoToOpen] = useState(false);
@@ -45,7 +64,7 @@ export function ChartControlsBar({
 
   return (
     <div className="relative flex min-h-[39px] shrink-0 flex-wrap items-center gap-x-2 border-t border-background bg-card px-2 text-[14px]">
-      <div className="flex items-center">
+      <div className="flex items-center gap-2">
         <Popover
           open={goToOpen}
           onClose={() => setGoToOpen(false)}
@@ -82,6 +101,21 @@ export function ChartControlsBar({
             </button>
           </form>
         </Popover>
+        <div role="group" aria-label="Chart navigation" className="flex shrink-0 items-center gap-0.5">
+          {NAVIGATION.map(({ action, label, Icon }) => (
+            <button
+              key={action}
+              type="button"
+              aria-label={label}
+              title={label}
+              disabled={!canNavigate}
+              onClick={() => onNavigate(action)}
+              className="grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-40"
+            >
+              <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          ))}
+        </div>
       </div>
 
 

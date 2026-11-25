@@ -1,12 +1,42 @@
 import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CandlestickData, IChartApi, ISeriesApi, Time } from "lightweight-charts";
 import { describe, expect, it, vi } from "vitest";
 import { INDICATOR_REGISTRY } from "../lib/indicators.ts";
 import { MEASURE_TOOLS } from "../lib/chart-plugins/drawing-tools/measuretools.ts";
 import { ChartIndicatorRow, ChartIndicatorSettings } from "../pages/trading/ChartIndicatorControls.tsx";
+import { ChartLegendHeader } from "../pages/trading/ChartPanel.tsx";
+import { DEFAULT_CHART_PREFS } from "../hooks/useChartPreferences.ts";
 import { useIndicators } from "../pages/trading/useIndicators.ts";
 
 describe("chart indicator controls", () => {
+  it("hides the chevron for an empty legend and keeps it for collapsed indicator rows", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    const legend = (withIndicator: boolean) => (
+      <QueryClientProvider client={client}>
+        <ChartLegendHeader
+          selectedSymbol="BTCUSD"
+          timeframe="5m"
+          legend={null}
+          pipDigits={2}
+          prefs={DEFAULT_CHART_PREFS}
+          isReplaying={false}
+          availableWidth={680}
+        >
+          {withIndicator && <span>Simple Moving Average</span>}
+        </ChartLegendHeader>
+      </QueryClientProvider>
+    );
+    const view = render(legend(false));
+    expect(screen.queryByRole("button", { name: /legend/ })).toBeNull();
+    view.rerender(legend(true));
+    fireEvent.click(screen.getByRole("button", { name: "Hide legend" }));
+    expect(screen.queryByText("Simple Moving Average")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show legend" })).toBeVisible();
+    view.rerender(legend(false));
+    expect(screen.queryByRole("button", { name: /legend/ })).toBeNull();
+  });
+
   it.each([
     ...INDICATOR_REGISTRY.map(({ label, defaultParams }) => ({ label, defaults: defaultParams })),
     { label: "Vol", defaults: { height: 25 } },
