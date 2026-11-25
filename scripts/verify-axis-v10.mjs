@@ -195,7 +195,13 @@ async function toolbarMeasures(page) {
 }
 
 async function loadChart(page, symbol, interval) {
-  await page.goto(`${BASE}?symbol=${symbol}&interval=${interval}`, { waitUntil: "networkidle", timeout: 60000 });
+  // BASE may carry an embedded query (the v7/v9/v11 convention) — strip it
+  // before appending ours. Otherwise the URL gets a second `?` and
+  // readChartUrl reads the first (malformed) `interval` value, which parses
+  // to null and the app falls back to its default 15m, so the "1h" loads
+  // silently measured a 15m chart (found via v12 check 4b).
+  const base = BASE.split("?")[0];
+  await page.goto(`${base}?symbol=${symbol}&interval=${interval}`, { waitUntil: "networkidle", timeout: 60000 });
   await page.waitForTimeout(9000);
   const title = await page.title();
   const zone = await axisZone(page);

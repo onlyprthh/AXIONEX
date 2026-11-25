@@ -6,7 +6,7 @@ import {
   LAST_PRICE_PILL_HEIGHT,
   LAST_PRICE_PILL_WIDTH,
 } from "../lib/chart-plugins/countdown-label.ts";
-import { defaultPriceRange, visibleBarsRange } from "../pages/trading/utils.ts";
+import { carriedVisibleRange, defaultPriceRange, visibleBarsRange } from "../pages/trading/utils.ts";
 
 describe("price-axis label alignment (TradingView's _fixLabelOverlap)", () => {
   it("leaves labels that do not touch alone", () => {
@@ -146,5 +146,29 @@ describe("countdownText", () => {
     expect(countdownText(299)).toBe("04:59");
     expect(countdownText(61)).toBe("01:01");
     expect(countdownText(0)).toBe("00:00");
+  });
+});
+
+describe("carriedVisibleRange (TradingView carries the scale across timeframe changes)", () => {
+  it("leaves the range untouched when the new history covers the old view", () => {
+    // 1h view showing bars 160–399 of 400 with a 10-bar right margin.
+    expect(carriedVisibleRange({ from: 160, to: 409 }, 400, 10)).toBeNull();
+    // Fewer bars in view than loaded is fine too — the view still fits.
+    expect(carriedVisibleRange({ from: 100, to: 209 }, 400, 10)).toBeNull();
+  });
+
+  it("returns null with no current range or no bars", () => {
+    expect(carriedVisibleRange(null, 400, 10)).toBeNull();
+    expect(carriedVisibleRange({ from: 160, to: 409 }, 0, 10)).toBeNull();
+  });
+
+  it("lands on the latest bars keeping the same span when the new history is shorter", () => {
+    // Switching to a timeframe with only 250 bars while the old view ran
+    // to 409: same 249-bar span, now ending at the latest bar + margin.
+    expect(carriedVisibleRange({ from: 160, to: 409 }, 250, 10)).toEqual({ from: 10, to: 259 });
+  });
+
+  it("tolerates a one-bar rounding overshoot at the boundary", () => {
+    expect(carriedVisibleRange({ from: 160, to: 410 }, 400, 10)).toBeNull();
   });
 });

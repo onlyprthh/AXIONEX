@@ -138,6 +138,7 @@ import { FIELDS } from "../../lib/indicator-fields.ts";
 import { useNewsOverlay } from "./useNewsOverlay.ts";
 import { useSlTpDrag } from "./useSlTpDrag.ts";
 import {
+  carriedVisibleRange,
   defaultPriceRange,
   getMinMove,
   hitsCandlestick,
@@ -2522,10 +2523,12 @@ export function ChartPanel({
     const applyOverride = () => candleSeries.applyOptions({ autoscaleInfoProvider: candleSeries.options().autoscaleInfoProvider });
     // TradingView's default price-scale zoom: fit the bars actually in
     // view (21 labels, step 20x minMove as the floor), centred on the
-    // visible bars' midpoint. Called once when data first loads, on
-    // symbol/interval change and on explicit Reset view — never on ticks,
-    // and never over a range the user panned or wheeled to (those set the
-    // override themselves and this is not re-run for them). The window is
+    // visible bars' midpoint. Called once when data first loads, on a
+    // new symbol and on explicit Reset view — never on ticks, never on
+    // an interval change (TradingView carries the price scale across
+    // timeframe changes), and never over a range the user panned or
+    // wheeled to (those set the override themselves and this is not
+    // re-run for them). The window is
     // the *visible* bars' range, not the loaded bars': the first paint
     // loads 400 bars, so a 1h chart's loaded range spans ~17 days while
     // the view shows ~10 days — fitting the loaded range squashed the
@@ -2985,8 +2988,11 @@ export function ChartPanel({
   // the drawing manager's interval/createdTf at the new TF in place.
   useEffect(() => {
     timeframeRef.current = timeframe;
-    // Another interval re-fits the price scale, as TradingView does.
-    resetPriceOverrideRef.current?.();
+    // A timeframe switch keeps the price scale exactly as it is, as
+    // TradingView does — the axis carries across intervals and only
+    // re-fits on a fresh load or a symbol change. (The old comment here
+    // claimed the opposite; live check #6 on real TradingView proved
+    // the scale does not re-fit: EURUSD 5m/4h/1D share the 1h axis.)
     chartRef.current?.applyOptions({
       timeScale: {
         rightOffset: rightMarginRef.current,
@@ -3005,6 +3011,11 @@ export function ChartPanel({
   // Where the history's intraday bars start each day, for live bucketing.
   const sessionOffsetRef = useRef(0);
   const lastLoadKeyRef = useRef<string>("");
+  // Symbol of the last data load that got the default range fit. The fit
+  // runs only for a new symbol (or the first load) — TradingView carries
+  // the price scale across timeframe changes, so an interval switch for
+  // the same symbol must leave the axis untouched.
+  const lastSymbolRef = useRef<string>("");
   const latestLiveCandleRef = useRef<typeof liveCandle | undefined>(undefined);
   // Authoritative server candle timestamp, normalised to unix MILLISECONDS —
   // used to ignore ticks that pre-date the latest server CandleUpdate (those can
@@ -3072,7 +3083,11 @@ export function ChartPanel({
     if (!series || chartData.length === 0) return;
     const ctx = makeRtCtx(series);
     const loadKey = `${selectedSymbol}:${timeframe}`;
-    const isNewChart = lastLoadKeyRef.current !== loadKey;
+    // The default range fit runs only for a new symbol (or the first load):
+    // TradingView carries the price scale across timeframe changes, so an
+    // interval switch for the same symbol leaves the axis untouched.
+    const isNewSymbol = lastSymbolRef.current !== selectedSymbol;
+    const isNewTimeframe = lastLoadKeyRef.current !== loadKey;
     const followRight = showsLatest(chartRef.current, series.data().length);
 
     series.setData(ctx.colorByPreviousClose
@@ -3093,15 +3108,32 @@ export function ChartPanel({
     setLegend(legendFromSeries(chartData, volumeData));
 
     const buffered = latestLiveCandleRef.current;
-    if (!isNewChart && isReplaying) {
+    if (!isNewSymbol && isReplaying) {
       // Replay reveals bars by replacing the data; keep the newest bar in view
       // when the user was following it, as a live chart does.
       if (followRight) scrollToLatest(chartRef.current, chartData.length, rightMarginRef.current);
       return;
     }
-    if (!isNewChart) {
+    if (!isNewSymbol) {
       // Periodic refetch — preserve viewport, re-apply latest live data.
       reapplyLive(buffered, ctx);
+      if (isNewTimeframe) {
+        // Timeframe switch for the same symbol: TradingView carries the
+        // price scale across timeframe changes, so there is deliberately
+        // no re-fit here — the axis (and the time-scale zoom) stays
+        // exactly as it was. Only merge the buffered live candle, land
+        // on the latest bars if the new history is shorter than the old
+        // view, and schedule a stale refetch as a fresh load would.
+        replayBufferedLive(buffered, chartData, ctx);
+        const carried = carriedVisibleRange(
+          chartRef.current?.timeScale().getVisibleLogicalRange() ?? null,
+          chartData.length,
+          rightMarginRef.current,
+        );
+        if (carried) chartRef.current?.timeScale().setVisibleLogicalRange(carried);
+        lastLoadKeyRef.current = loadKey;
+        return scheduleStaleRefetch(chartData, ctx);
+      }
       return;
     }
 
@@ -3109,6 +3141,7 @@ export function ChartPanel({
     // TradingView's default price-scale zoom: fit the visible bars (21-label floor) for the new chart.
     applyDefaultRangeRef.current?.();
     lastLoadKeyRef.current = loadKey;
+    lastSymbolRef.current = selectedSymbol;
     // eslint-disable-next-line react-hooks/immutability
     liveCandleTsRef.current = 0;
     replayBufferedLive(buffered, chartData, ctx);

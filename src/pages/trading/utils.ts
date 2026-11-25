@@ -111,9 +111,10 @@ export function visibleBarsRange(
  * space above and below it, so the margins are backed out here. Centred
  * on `centre` — the visible bars' midpoint, so a trending window does not
  * push the top (or bottom) bars out of view. Applied once when data first
- * loads, on symbol/interval change and on explicit Reset view — never on
- * ticks, never over a manual zoom (a user pan/wheel replaces it with
- * their own range).
+ * loads, on a new symbol and on explicit Reset view — never on ticks, and
+ * never on an interval change: TradingView carries the price scale across
+ * timeframe changes, so a switch leaves the axis untouched. Never over a
+ * manual zoom (a user pan/wheel replaces it with their own range).
  *
  * `dataRange` (optional) is the high−low range of the *visible* bars.
  * When a symbol moves far more than 20x minMove per bar — BTCUSD 5m bars
@@ -140,6 +141,25 @@ export function defaultPriceRange(
   const visibleSpan = 21 * step;
   const span = visibleSpan * marginSpan;
   return { min: centre - span / 2, max: centre + span / 2 };
+}
+
+/**
+ * TradingView carries the time-scale view across timeframe changes: the bar
+ * spacing and scroll position stay exactly as they were. The visible range
+ * only moves when the new history is shorter than the old view — then it
+ * lands on the latest bars keeping the same span (zoom). Returns the range
+ * to set, or null to leave the current range completely untouched.
+ */
+export function carriedVisibleRange(
+  current: { from: number; to: number } | null,
+  barCount: number,
+  margin: number,
+): { from: number; to: number } | null {
+  if (!current || barCount === 0) return null;
+  const last = barCount - 1;
+  if (current.to <= last + margin + 1) return null;
+  const span = current.to - current.from;
+  return { from: last + margin - span, to: last + margin };
 }
 
 /** Parse timestamp to unix seconds */
