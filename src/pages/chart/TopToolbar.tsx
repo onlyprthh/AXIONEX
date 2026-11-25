@@ -208,7 +208,7 @@ export function TopToolbar(p: TopToolbarProps) {
   const ticker = p.symbol.includes(":") ? p.symbol.slice(p.symbol.indexOf(":") + 1) : p.symbol;
 
   return (
-    <div role="toolbar" aria-label="Chart toolbar" className="flex h-[38px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
+    <div role="toolbar" aria-label="Chart toolbar" className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
       <button
         id="header-toolbar-symbol-search"
         type="button"
@@ -229,7 +229,7 @@ export function TopToolbar(p: TopToolbarProps) {
       <ToolbarSeparator />
 
       {p.pinnedIntervals.length > 0 && (
-        <div role="group" aria-label="Starred intervals" className="flex shrink-0 items-center gap-0.5">
+        <div role="group" aria-label="Starred intervals" className="flex shrink-0 items-center gap-1">
           {[...p.pinnedIntervals].sort((a, b) => timeframeMs(a) - timeframeMs(b)).map((interval) => (
             <button
               key={interval}
@@ -241,7 +241,10 @@ export function TopToolbar(p: TopToolbarProps) {
                 close();
               }}
               className={cn(
-                "h-[30px] min-w-[35px] shrink-0 rounded-md px-1.5 text-[14px] font-normal leading-[18px] tabular-nums",
+                // Real TradingView (live check 25 Nov 2026): row 36px, active
+                // pill 32px high, 5px padding each side, radius ~5px, 13–14px
+                // between neighbouring interval texts.
+                "h-[32px] shrink-0 rounded-[5px] px-[5px] text-[14px] font-normal leading-[18px] tabular-nums",
                 p.timeframe === interval ? "bg-[#303030] text-[#B8B8B8]" : "text-[#B8B8B8] hover:bg-secondary hover:text-foreground",
               )}
             >
@@ -258,6 +261,13 @@ export function TopToolbar(p: TopToolbarProps) {
             id="header-toolbar-intervals"
             title="Chart interval"
             active={menu === "interval"}
+            // Narrower than the 38px icon cells: the chevron alone needs
+            // only its 14px glyph + padding, so the W-to-chevron gap lands
+            // at real TradingView's 14px (live check 25 Nov 2026). The
+            // inner pill's 32px floor must shrink too, or the button stays
+            // 38px wide on its content.
+            className="min-w-[26px]"
+            innerClassName="min-w-0"
             onClick={() => setMenu(menu === "interval" ? null : "interval")}
           >
             {!p.pinnedIntervals.includes(p.timeframe) && (

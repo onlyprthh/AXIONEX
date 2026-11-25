@@ -76,34 +76,70 @@ export function getMinMove(pipDigits: number): number {
 }
 
 /**
+ * High−low of the bars in the visible logical window [from, to]
+ * (inclusive, clamped to the loaded bars). Returns null when the window
+ * has no bars with a finite high/low — the caller falls back to all
+ * loaded bars. Used to fit the price scale to the bars actually in view:
+ * the first paint loads 400 bars, so a 1h chart's *loaded* range spans
+ * ~17 days while the view shows ~10 days — fitting the loaded range
+ * squashed the candles into the middle third of the pane with wide empty
+ * bands above and below and sparse axis labels.
+ */
+export function visibleBarsRange(
+  bars: CandlestickData<Time>[],
+  from: number,
+  to: number,
+): { low: number; high: number } | null {
+  const lo = Math.max(0, Math.ceil(from));
+  const hi = Math.min(bars.length - 1, Math.floor(to));
+  let low = Infinity;
+  let high = -Infinity;
+  for (let i = lo; i <= hi; i++) {
+    const bar = bars[i]!;
+    if (Number.isFinite(bar.low) && bar.low < low) low = bar.low;
+    if (Number.isFinite(bar.high) && bar.high > high) high = bar.high;
+  }
+  return high > low ? { low, high } : null;
+}
+
+/**
  * TradingView's default price-scale zoom: the visible range spans 21 tick
  * steps (21 labels), each step 20x minMove — 0.00020 for 5-digit forex, so
  * the axis reads every 0.00020 with a bold label every 0.00100. The
- * returned range is the *data* range: lightweight-charts adds the scale
- * margins around it, so the margins are backed out here. Centred on the
- * last price; applied once when data first loads, on symbol/interval
- * change and on explicit Reset view — never on ticks, never over a manual
- * zoom (a user pan/wheel replaces it with their own range).
+ * returned range is the *data* range: lightweight-charts maps it onto the
+ * middle of the pane and reserves the scale margins (top/bottom) as empty
+ * space above and below it, so the margins are backed out here. Centred
+ * on `centre` — the visible bars' midpoint, so a trending window does not
+ * push the top (or bottom) bars out of view. Applied once when data first
+ * loads, on symbol/interval change and on explicit Reset view — never on
+ * ticks, never over a manual zoom (a user pan/wheel replaces it with
+ * their own range).
  *
- * `dataRange` (optional) is the high−low range of the loaded bars. When a
- * symbol moves far more than 20x minMove per bar — BTCUSD 5m bars span
- * dollars, not cents — the fixed 20x-minMove step makes the window so
- * narrow the live price (and the previous-day close) fall outside it and
- * the chart looks empty on fresh load. So the step widens to fit the
- * data: step = max(20x minMove, dataRange / 21), keeping the 21-label
- * structure. For forex the day range stays under 21 steps, so the step
- * (and the axis) is unchanged.
+ * `dataRange` (optional) is the high−low range of the *visible* bars.
+ * When a symbol moves far more than 20x minMove per bar — BTCUSD 5m bars
+ * span dollars, not cents — the fixed 20x-minMove step makes the window
+ * so narrow the live price (and the previous-day close) fall outside it
+ * and the chart looks empty on fresh load. So the step widens to fit the
+ * visible data: the *data* range equals the visible bars' range, i.e.
+ * step = max(20x minMove, dataRange / (21 × (1 − top − bottom))), so the
+ * candles fill the pane with the margins empty above and below — 21
+ * labels across the full pane height — as on real TradingView. For forex
+ * the visible range stays under 21 steps, so the step (and the axis) is
+ * unchanged. The native tick calculator then picks the label step from
+ * this range, so the labels stay ~40–55px apart on every symbol and
+ * timeframe, as on real TradingView.
  */
 export function defaultPriceRange(
-  lastPrice: number,
+  centre: number,
   minMove: number,
   margins: { top: number; bottom: number },
   dataRange?: number,
 ): { min: number; max: number } {
-  const step = Math.max(20 * minMove, (dataRange ?? 0) / 21);
+  const marginSpan = Math.max(0.01, 1 - margins.top - margins.bottom);
+  const step = Math.max(20 * minMove, (dataRange ?? 0) / (21 * marginSpan));
   const visibleSpan = 21 * step;
-  const span = visibleSpan * (1 - margins.top - margins.bottom);
-  return { min: lastPrice - span / 2, max: lastPrice + span / 2 };
+  const span = visibleSpan * marginSpan;
+  return { min: centre - span / 2, max: centre + span / 2 };
 }
 
 /** Parse timestamp to unix seconds */

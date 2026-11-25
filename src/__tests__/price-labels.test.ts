@@ -6,7 +6,7 @@ import {
   LAST_PRICE_PILL_HEIGHT,
   LAST_PRICE_PILL_WIDTH,
 } from "../lib/chart-plugins/countdown-label.ts";
-import { defaultPriceRange } from "../pages/trading/utils.ts";
+import { defaultPriceRange, visibleBarsRange } from "../pages/trading/utils.ts";
 
 describe("price-axis label alignment (TradingView's _fixLabelOverlap)", () => {
   it("leaves labels that do not touch alone", () => {
@@ -54,13 +54,16 @@ describe("default price range (TradingView's 21-label zoom)", () => {
     expect(r.max - r.min).toBeCloseTo(4.2, 10);
   });
 
-  it("widens the step to fit a volatile symbol's loaded range (BTCUSD)", () => {
-    // BTCUSD 5m: a day's high−low is ~$421, far wider than 21 steps of
+  it("widens the step to fit a volatile symbol's visible range (BTCUSD)", () => {
+    // BTCUSD 5m: the visible bars' high−low is ~$421, far wider than 21 steps of
     // 20x minMove ($4.20). The step widens so the live price and the
     // previous-day close stay in view on fresh load.
     const r = defaultPriceRange(63730, 0.01, { top: 0.1, bottom: 0.1 }, 421);
-    // step = max(0.20, 421/21) ≈ 20.05; visible span 21 steps ≈ 421.
-    expect((r.max - r.min) / 0.8).toBeCloseTo(421, 0);
+    // step = max(0.20, 421 / (21 x 0.8)) ≈ 25.06; the *data* range (the
+    // middle of the pane, after the 10%/10% margins) equals the visible
+    // bars' range, 421; the full-pane visible span is 21 steps ≈ 526.
+    expect(r.max - r.min).toBeCloseTo(421, 0);
+    expect((r.max - r.min) / 0.8).toBeCloseTo(526, 0);
     expect((r.max + r.min) / 2).toBeCloseTo(63730, 10);
     // The window now contains the previous-day close ($63,580) and the
     // live price (~$63,738) instead of a $4.20 sliver.
@@ -68,12 +71,62 @@ describe("default price range (TradingView's 21-label zoom)", () => {
     expect(r.max).toBeGreaterThan(63738);
   });
 
-  it("keeps the forex step when the loaded range fits in 21 steps", () => {
-    // EURUSD 5m day range ~0.0015 < 21 steps of 0.00020 (0.0042): the
+  it("keeps the forex step when the visible range fits in 21 steps", () => {
+    // EURUSD 5m visible range ~0.0015 < 21 steps of 0.00020 (0.0042): the
     // axis stays exactly as before.
     const r = defaultPriceRange(1.09491, 0.00001, { top: 0.1, bottom: 0.1 }, 0.0015);
     expect((r.max - r.min) / 0.8).toBeCloseTo(0.0042, 10);
     expect((r.max + r.min) / 2).toBeCloseTo(1.09491, 10);
+  });
+});
+
+describe("visibleBarsRange (fit the bars in view, not all loaded bars)", () => {
+  const bar = (time: number, low: number, high: number) =>
+    ({ time, open: low, high, low, close: (low + high) / 2 }) as never;
+
+  it("reads only the bars inside the visible window", () => {
+    // First 10 bars span 100–110 (old history), last 10 span 50–60.
+    const bars = [
+      ...Array.from({ length: 10 }, (_, i) => bar(i, 100, 110)),
+      ...Array.from({ length: 10 }, (_, i) => bar(10 + i, 50, 60)),
+    ];
+    expect(visibleBarsRange(bars, 10, 19)).toEqual({ low: 50, high: 60 });
+    expect(visibleBarsRange(bars, 0, 19)).toEqual({ low: 50, high: 110 });
+  });
+
+  it("clamps fractional and out-of-range window edges", () => {
+    const bars = [bar(0, 10, 20), bar(1, 30, 40), bar(2, 50, 60)];
+    expect(visibleBarsRange(bars, 0.4, 1.6)).toEqual({ low: 30, high: 40 });
+    expect(visibleBarsRange(bars, -5, 99)).toEqual({ low: 10, high: 60 });
+  });
+
+  it("returns null when the window has no bars with a high/low", () => {
+    const bars = [bar(0, 10, 20)];
+    expect(visibleBarsRange(bars, 5, 9)).toBeNull();
+    expect(visibleBarsRange(bars, 0, 0)).toEqual({ low: 10, high: 20 });
+  });
+
+  it("regression: the 1h window fits the visible bars, not 17 days of history", () => {
+    // 400 loaded 1h bars: the first 162 span $16,000, the visible 238
+    // span $8,300. Fitting the visible bars gives a window the candles
+    // fill (~80% of the pane with the 10%/10% margins) instead of the
+    // middle third with wide empty bands above and below.
+    const bars = [
+      ...Array.from({ length: 162 }, (_, i) => bar(i, 55000 + i, 71000 - i)),
+      ...Array.from({ length: 238 }, (_, i) => bar(162 + i, 60000, 68300)),
+    ];
+    const win = visibleBarsRange(bars, 162, 399)!;
+    expect(win).toEqual({ low: 60000, high: 68300 });
+    const r = defaultPriceRange((win.low + win.high) / 2, 0.01, { top: 0.1, bottom: 0.1 }, win.high - win.low);
+    // The *data* range equals the visible bars' range exactly, so the
+    // candles fill the middle of the pane with the 10%/10% margins empty
+    // above and below — the full-pane visible span is 8300 / 0.8.
+    expect(r.min).toBeCloseTo(60000, 0);
+    expect(r.max).toBeCloseTo(68300, 0);
+    expect(r.max - r.min).toBeCloseTo(8300, 0);
+    expect((r.max - r.min) / 0.8).toBeCloseTo(10375, 0);
+    // And it is far narrower than the all-400-bars window ($16,000).
+    expect(r.max - r.min).toBeLessThan(16000);
   });
 });
 

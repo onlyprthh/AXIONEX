@@ -143,6 +143,7 @@ import {
   hitsCandlestick,
   toUnixMs,
   toUnixSeconds,
+  visibleBarsRange,
 } from "./utils.ts";
 import { uid } from "../../lib/uid.ts";
 
@@ -2519,31 +2520,45 @@ export function ChartPanel({
     const paneEl = containerRef.current;
     let pan: { x: number; y: number; min: number; max: number; perPx: number } | null = null;
     const applyOverride = () => candleSeries.applyOptions({ autoscaleInfoProvider: candleSeries.options().autoscaleInfoProvider });
-    // TradingView's default price-scale zoom (21 labels, step 20x minMove),
-    // centred on the last price. Called once when data first loads, on
+    // TradingView's default price-scale zoom: fit the bars actually in
+    // view (21 labels, step 20x minMove as the floor), centred on the
+    // visible bars' midpoint. Called once when data first loads, on
     // symbol/interval change and on explicit Reset view — never on ticks,
     // and never over a range the user panned or wheeled to (those set the
-    // override themselves and this is not re-run for them).
+    // override themselves and this is not re-run for them). The window is
+    // the *visible* bars' range, not the loaded bars': the first paint
+    // loads 400 bars, so a 1h chart's loaded range spans ~17 days while
+    // the view shows ~10 days — fitting the loaded range squashed the
+    // candles into the middle third of the pane with wide empty bands
+    // above and below, and the native tick calculator then picked a coarse
+    // step, so the axis showed only a few labels far apart.
     const applyDefaultRange = () => {
       const last = lastCandleRef.current;
-      const data = candleSeries.data();
-      const close = last?.close ?? (data[data.length - 1] as CandlestickData<Time> | undefined)?.close;
-      if (close == null) return;
+      const data = candleSeries.data() as CandlestickData<Time>[];
+      const close = last?.close ?? data[data.length - 1]?.close;
+      if (close == null || data.length === 0) return;
       const margins = chart.priceScale("right").options().scaleMargins;
-      // Widen the step to the loaded bars' range when a volatile symbol
+      // Widen the step to the visible bars' range when a volatile symbol
       // (BTCUSD, gold) moves further than 20x minMove — otherwise the
       // window is so narrow the live price falls outside it on fresh load.
-      // Forex day ranges stay under 21 steps, so the axis is unchanged.
-      // The window must span the day's action, not just one bar: use the
-      // full high−low range of the loaded bars.
-      let dayHigh = -Infinity;
-      let dayLow = Infinity;
-      for (const bar of data as CandlestickData<Time>[]) {
-        if (bar.high > dayHigh) dayHigh = bar.high;
-        if (bar.low < dayLow) dayLow = bar.low;
+      // Forex visible ranges stay under 21 steps, so the axis is unchanged.
+      const vis = chart.timeScale().getVisibleLogicalRange();
+      let win = vis ? visibleBarsRange(data, vis.from, vis.to) : null;
+      if (!win) {
+        // No bars in the view (empty chart) — fall back to all loaded bars.
+        let high = -Infinity;
+        let low = Infinity;
+        for (const bar of data) {
+          if (Number.isFinite(bar.high) && bar.high > high) high = bar.high;
+          if (Number.isFinite(bar.low) && bar.low < low) low = bar.low;
+        }
+        win = high > low ? { low, high } : null;
       }
-      const dataRange = dayHigh > dayLow ? dayHigh - dayLow : 0;
-      priceOverrideRef.current = defaultPriceRange(close, minMove, margins, dataRange);
+      if (!win) return;
+      // The last price is inside the visible bars by definition (the view
+      // is scrolled to latest), so centring on the visible midpoint keeps
+      // it and the previous-day close in the window.
+      priceOverrideRef.current = defaultPriceRange((win.low + win.high) / 2, minMove, margins, win.high - win.low);
       applyOverride();
     };
     applyDefaultRangeRef.current = applyDefaultRange;
@@ -3091,7 +3106,7 @@ export function ChartPanel({
     }
 
     initialView(chartRef.current, chartData.length, rightMarginRef.current);
-    // TradingView's default price-scale zoom (21 labels) for the new chart.
+    // TradingView's default price-scale zoom: fit the visible bars (21-label floor) for the new chart.
     applyDefaultRangeRef.current?.();
     lastLoadKeyRef.current = loadKey;
     // eslint-disable-next-line react-hooks/immutability

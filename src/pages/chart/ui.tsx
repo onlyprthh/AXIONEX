@@ -47,6 +47,7 @@ export function HeaderButton({
   disabled,
   children,
   className,
+  innerClassName,
   id,
 }: {
   title: string;
@@ -58,6 +59,8 @@ export function HeaderButton({
   disabled?: boolean;
   children: ReactNode;
   className?: string;
+  /** Extra classes for the inner 32px pill (e.g. to shrink a chevron-only trigger). */
+  innerClassName?: string;
   id?: string;
 }) {
   return (
@@ -84,6 +87,7 @@ export function HeaderButton({
             : active
               ? "bg-secondary"
               : "hover:bg-secondary",
+          innerClassName,
         )}
       >
         {children}
