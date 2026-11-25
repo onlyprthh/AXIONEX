@@ -95,7 +95,7 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("combobox", { name: "Previous day close" })).toHaveTextContent("Hidden");
     expect(screen.getByRole("combobox", { name: "Indicators and financials" })).toHaveTextContent("Value");
     expect(screen.getByRole("combobox", { name: "High and low" })).toHaveTextContent("Hidden");
-    expect(screen.getByRole("combobox", { name: "Bid and ask" })).toHaveTextContent("Line");
+    expect(screen.getByRole("combobox", { name: "Bid and ask" })).toHaveTextContent("Hidden");
     expect(screen.getByRole("checkbox", { name: "Day of week on labels" })).not.toBeChecked();
     expect(screen.getByRole("combobox", { name: "Date format" })).toHaveTextContent("29 Sep '97");
     expect(screen.getByRole("combobox", { name: "Time hours format" })).toHaveTextContent("12-hours");
@@ -230,19 +230,22 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("checkbox", { name: "Ideas" })).not.toBeChecked();
     expect(screen.getByRole("combobox", { name: "Ideas" })).toHaveTextContent("All ideas");
     expect(screen.getByRole("combobox", { name: "Ideas" })).toBeDisabled();
+    // The news/economic-events overlay is on by default (its own config
+    // defaults to enabled), so the Events defaults are checked — the
+    // Settings checkboxes mirror the overlay, they do not start it off.
     expect(screen.getByRole("checkbox", { name: "Session breaks" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Economic events" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Economic events" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Only future events" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Only future events" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Events breaks" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Events breaks" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Events breaks color" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Latest news" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "News notification" })).not.toBeChecked();
-    // Enabling Economic events enables its sub-rows.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Economic events" }));
     expect(screen.getByRole("checkbox", { name: "Only future events" })).not.toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Events breaks" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Events breaks" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Events breaks color" })).not.toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Latest news" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "News notification" })).not.toBeChecked();
+    // Disabling Economic events disables its sub-rows.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Economic events" }));
+    expect(screen.getByRole("checkbox", { name: "Only future events" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Events breaks" })).toBeDisabled();
   });
 
   it("opens dropdown lists with the selected item as a white pill", () => {

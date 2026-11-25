@@ -53,6 +53,28 @@ describe("default price range (TradingView's 21-label zoom)", () => {
     const r = defaultPriceRange(100, 0.01, { top: 0, bottom: 0 });
     expect(r.max - r.min).toBeCloseTo(4.2, 10);
   });
+
+  it("widens the step to fit a volatile symbol's loaded range (BTCUSD)", () => {
+    // BTCUSD 5m: a day's high−low is ~$421, far wider than 21 steps of
+    // 20x minMove ($4.20). The step widens so the live price and the
+    // previous-day close stay in view on fresh load.
+    const r = defaultPriceRange(63730, 0.01, { top: 0.1, bottom: 0.1 }, 421);
+    // step = max(0.20, 421/21) ≈ 20.05; visible span 21 steps ≈ 421.
+    expect((r.max - r.min) / 0.8).toBeCloseTo(421, 0);
+    expect((r.max + r.min) / 2).toBeCloseTo(63730, 10);
+    // The window now contains the previous-day close ($63,580) and the
+    // live price (~$63,738) instead of a $4.20 sliver.
+    expect(r.min).toBeLessThan(63580);
+    expect(r.max).toBeGreaterThan(63738);
+  });
+
+  it("keeps the forex step when the loaded range fits in 21 steps", () => {
+    // EURUSD 5m day range ~0.0015 < 21 steps of 0.00020 (0.0042): the
+    // axis stays exactly as before.
+    const r = defaultPriceRange(1.09491, 0.00001, { top: 0.1, bottom: 0.1 }, 0.0015);
+    expect((r.max - r.min) / 0.8).toBeCloseTo(0.0042, 10);
+    expect((r.max + r.min) / 2).toBeCloseTo(1.09491, 10);
+  });
 });
 
 describe("last-price pill geometry", () => {

@@ -33,12 +33,25 @@ export interface UseNewsOverlayReturn {
 
 // ── Hook ─────────────────────────────────────────────────────
 
+export interface NewsOverlayBreaks {
+  /** Settings → Events → "Events breaks": draw the vertical lines. */
+  enabled: boolean;
+  /** Override colour for every event line ("" = per-impact colour). */
+  color: string;
+  width: number;
+  /** "solid" | "dashed" | "dotted". */
+  style: string;
+}
+
+// ── Hook ────────────────────────────────────────────────────
+
 export function useNewsOverlay(
   containerRef: RefObject<HTMLDivElement | null>,
   chartRef: RefObject<IChartApi | null>,
   selectedSymbol: string,
   isDark: boolean,
   chartData: CandlestickData<Time>[],
+  breaks?: NewsOverlayBreaks,
 ): UseNewsOverlayReturn {
   const [newsConfig, setNewsConfig] = useState<NewsOverlayConfig>(() => {
     const saved = safeStorage.getItem("newsOverlayConfig");
@@ -137,19 +150,31 @@ export function useNewsOverlay(
         );
         if (x === null || x < 0 || x > containerRect.width) continue;
 
-        const color = impactColor(ev.impact);
+        const color = breaks?.color || impactColor(ev.impact);
 
-        const line = document.createElement("div");
-        line.style.position = "absolute";
-        line.style.left = `${x}px`;
-        line.style.top = "0";
-        line.style.bottom = "28px";
-        line.style.width = "1px";
-        line.style.backgroundImage = `repeating-linear-gradient(to bottom, ${hexToRgba(color, 0.5)} 0px, ${hexToRgba(color, 0.5)} 4px, transparent 4px, transparent 8px)`;
-        line.style.pointerEvents = "none";
-        line.style.zIndex = "5";
-        container.appendChild(line);
-        newsMarkersRef.current.push(line);
+        // Settings → Events → "Events breaks": the vertical line. When the
+        // breaks are off the flag still shows, only the line is hidden.
+        if (breaks === undefined || breaks.enabled) {
+          const line = document.createElement("div");
+          line.style.position = "absolute";
+          line.style.left = `${x}px`;
+          line.style.top = "0";
+          line.style.bottom = "28px";
+          const lineWidth = breaks ? Math.max(1, Math.min(4, breaks.width || 1)) : 1;
+          line.style.width = `${lineWidth}px`;
+          const lineStyle = breaks?.style ?? "dashed";
+          if (lineStyle === "solid") {
+            line.style.backgroundColor = hexToRgba(color, 0.5);
+          } else if (lineStyle === "dotted") {
+            line.style.backgroundImage = `repeating-linear-gradient(to bottom, ${hexToRgba(color, 0.5)} 0px, ${hexToRgba(color, 0.5)} 1px, transparent 1px, transparent 5px)`;
+          } else {
+            line.style.backgroundImage = `repeating-linear-gradient(to bottom, ${hexToRgba(color, 0.5)} 0px, ${hexToRgba(color, 0.5)} 4px, transparent 4px, transparent 8px)`;
+          }
+          line.style.pointerEvents = "none";
+          line.style.zIndex = "5";
+          container.appendChild(line);
+          newsMarkersRef.current.push(line);
+        }
 
         const flag = document.createElement("div");
         flag.style.position = "absolute";
@@ -214,7 +239,7 @@ export function useNewsOverlay(
     };
     // chartRef/containerRef are stable refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [calendarEvents, newsConfig, isDark, chartData]);
+  }, [calendarEvents, newsConfig, isDark, chartData, breaks?.enabled, breaks?.color, breaks?.width, breaks?.style]);
 
   // Close news popup when clicking elsewhere
   useEffect(() => {

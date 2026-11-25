@@ -31,6 +31,16 @@ export interface ChartPreferences {
   candleWickDownColor: string;
   showCandleBody: boolean;
   colorByPreviousClose: boolean;
+  // ── Chart type ──────────────────────────────────────────────────────────
+  // The active series type (Candles, Line, Bars, Area, Baseline, Hollow
+  // candles, Heikin Ashi). The TopToolbar writes it; ChartPanel reads it to
+  // swap the visible series; the Symbol tab shows the LINE section for Line.
+  chartType: string;
+  // Line-chart options (Settings > Symbol, LINE section, live on real TV).
+  linePriceSource: string; // Open | High | Low | Close
+  lineStyle: string; // Solid | Gradient
+  lineColor: string; // "" = black (the real TradingView default)
+  lineWidth: string; // "1".."4"
   pricePrecision: string;
   /** IANA timezone for the chart ("", i.e. the viewer's zone, is TradingView's default). */
   chartTimezone: string;
@@ -125,7 +135,7 @@ export interface ChartPreferences {
   colorHighLowUp: string;
   /** Low line colour (empty = #f23645). */
   colorHighLowDown: string;
-  /** Bid and ask: "Hidden" | "Line". */
+  /** Bid and ask: "Hidden" | "Line". "Hidden" is TradingView's default. */
   bidAskMode: string;
   // ── Canvas (TradingView Settings → Canvas) ──
   /** Chart background style: "Solid" | "Gradient". */
@@ -246,6 +256,11 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   candleWickDownColor: "",
   showCandleBody: true,
   colorByPreviousClose: false,
+  chartType: "Candles",
+  linePriceSource: "Close",
+  lineStyle: "Solid",
+  lineColor: "",
+  lineWidth: "1",
   pricePrecision: "",
   // TradingView's Settings screenshot for Prtha: Kolkata is the selected zone.
   chartTimezone: "Asia/Kolkata",
@@ -313,7 +328,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   highLowMode: "Hidden",
   colorHighLowUp: "",
   colorHighLowDown: "",
-  bidAskMode: "Line",
+  bidAskMode: "Hidden",
   backgroundStyle: "Solid",
   colorWatermark: "",
   watermarkMode: "Ticker, Interval",
@@ -355,24 +370,27 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   sessionBreaksColor: "",
   sessionBreaksLineWidth: "1",
   sessionBreaksLineStyle: "dashed",
-  showEconomicEvents: false,
+  showEconomicEvents: true,
   onlyFutureEvents: false,
-  eventsBreaks: false,
+  eventsBreaks: true,
   eventsBreaksColor: "",
   eventsBreaksLineWidth: "1",
   eventsBreaksLineStyle: "dashed",
-  showLatestNews: false,
+  showLatestNews: true,
   newsNotification: false,
   saveLeftEdgePosition: false,
   allowExtendedZoomOut: false,
   symbolLabelLineWidth: "1",
-  symbolLabelLineStyle: "solid",
+  // The last-price line is TradingView's dotted line by default.
+  symbolLabelLineStyle: "dotted",
   prevDayCloseLineWidth: "1",
-  prevDayCloseLineStyle: "solid",
+  // The previous-day-close and high/low lines are dashed by default.
+  prevDayCloseLineStyle: "dashed",
   highLowLineWidth: "1",
-  highLowLineStyle: "solid",
-  bidAskLineWidth: "1",
-  bidAskLineStyle: "solid",
+  highLowLineStyle: "dashed",
+  // Bid/ask lines are 2px dashed by default.
+  bidAskLineWidth: "2",
+  bidAskLineStyle: "dashed",
   gridLineWidth: "1",
   gridLineStyle: "solid",
   crosshairLineWidth: "1",
@@ -453,6 +471,11 @@ const BOOL_PREF_KEYS = [
 
 /** String preference keys stored raw (empty string allowed). */
 const STRING_PREF_KEYS = [
+  "chartType",
+  "linePriceSource",
+  "lineStyle",
+  "lineColor",
+  "lineWidth",
   "candleUpColor",
   "candleDownColor",
   "candleBorderUpColor",

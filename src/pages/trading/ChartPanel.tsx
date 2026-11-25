@@ -1,5 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  type AreaData,
+  type BarData,
+  type BaselineData,
   type CandlestickData,
   ColorType,
   CrosshairMode,
@@ -10,6 +13,8 @@ import {
   type AutoscaleInfo,
   type ISeriesApi,
   type ISeriesPrimitive,
+  type LineData,
+  type LineWidth,
   LineStyle,
   type LogicalRange,
   type MouseEventParams,
@@ -62,6 +67,7 @@ import { ChartSettingsDialog } from "./ChartSettingsDialog.tsx";
 import { createRafCoalescedSetter } from "../../lib/raf-coalesce.ts";
 import { useSupabasePrefsSync } from "../../hooks/useSupabasePrefsSync.ts";
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
+import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
 import { formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
@@ -92,6 +98,30 @@ function toGridLineStyle(style: string): LineStyle {
   if (style === "dashed") return LineStyle.Dashed;
   if (style === "dotted") return LineStyle.Dotted;
   return LineStyle.Solid;
+}
+
+/** Chart types that render through an alternate series (the CandlestickSeries stays as the data backbone, rendered transparent). */
+const ALT_SERIES_TYPES = ["Line", "Bars", "Area", "Baseline", "Heikin Ashi"] as const;
+
+/** The LINE section's "Price source" — which OHLC field the line follows. */
+function linePriceSourceValue(bar: CandlestickData<Time>, source: string): number {
+  if (source === "Open") return bar.open;
+  if (source === "High") return bar.high;
+  if (source === "Low") return bar.low;
+  return bar.close;
+}
+
+/** Heikin Ashi candles computed from the real candles (as TradingView does). */
+function toHeikinAshi(bars: CandlestickData<Time>[]): CandlestickData<Time>[] {
+  let prev: { open: number; close: number } | null = null;
+  return bars.map((bar) => {
+    const haClose = (bar.open + bar.high + bar.low + bar.close) / 4;
+    const haOpen = prev ? (prev.open + prev.close) / 2 : (bar.open + bar.close) / 2;
+    const haHigh = Math.max(bar.high, haOpen, haClose);
+    const haLow = Math.min(bar.low, haOpen, haClose);
+    prev = { open: haOpen, close: haClose };
+    return { time: bar.time, open: haOpen, high: haHigh, low: haLow, close: haClose };
+  });
 }
 
 /** How far the time scale runs past the newest bar. */
@@ -395,6 +425,11 @@ interface PluginBuildCtx {
   isDark: boolean;
   timeframe: Timeframe;
   symbolCategory?: string;
+  // Settings → Events → Session breaks: the colour/width/style picker.
+  // Empty colour = the theme default.
+  sessionBreaksColor?: string;
+  sessionBreaksLineWidth?: string;
+  sessionBreaksLineStyle?: string;
 }
 
 const EQUITY_CATEGORY = /stock|equit|share|etf|index|indices/i;
@@ -405,8 +440,15 @@ const EQUITY_CATEGORY = /stock|equit|share|etf|index|indices/i;
 function buildSessionBreaks(ctx: PluginBuildCtx): ISeriesPrimitive<Time> | null {
   const intervalMs = timeframeMs(ctx.timeframe) || 60_000;
   if (intervalMs >= 86_400_000) return null;
+  // Settings → Events → Session breaks: colour/width/style used to be
+  // ignored (the plugin always drew 1px dashed in the theme colour).
+  const style = ctx.sessionBreaksLineStyle ?? "dashed";
   return new SessionBreaks({
-    color: ctx.isDark ? "rgba(130, 150, 190, 0.5)" : "rgba(90, 110, 150, 0.45)",
+    color:
+      ctx.sessionBreaksColor ||
+      (ctx.isDark ? "rgba(130, 150, 190, 0.5)" : "rgba(90, 110, 150, 0.45)"),
+    width: Math.max(1, Math.min(4, Number(ctx.sessionBreaksLineWidth) || 1)),
+    dash: style === "solid" ? [] : style === "dotted" ? [1, 4] : [5, 5],
     sessionStart: EQUITY_CATEGORY.test(ctx.symbolCategory ?? "") ? "ny-0930" : "utc-midnight",
   });
 }
@@ -657,7 +699,7 @@ function upsertPriceLine(
 
 function applyBidAskLines(
   tick: TickData | undefined,
-  prefs: { showBidLine: boolean; showAskLine: boolean },
+  prefs: { showBidLine: boolean; showAskLine: boolean; lineWidth: number; lineStyle: LineStyle },
   ctx: RtCtx,
 ): void {
   const series = ctx.series;
@@ -670,8 +712,10 @@ function applyBidAskLines(
   upsertPriceLine(ctx.bidLine, series, prefs.showBidLine, {
     price: tick.bid,
     color: ctx.colors.bidLine,
-    lineWidth: 2,
-    lineStyle: LineStyle.Dashed,
+    // Settings → Scales and lines → Bid and ask: the line picker (width/
+    // style) used to be ignored — the lines were always 2px dashed.
+    lineWidth: Math.max(1, Math.min(4, prefs.lineWidth || 2)) as LineWidth,
+    lineStyle: prefs.lineStyle,
     axisLabelVisible: true,
     title: "Bid",
     axisLabelColor: ctx.colors.bidLabelBg,
@@ -680,8 +724,8 @@ function applyBidAskLines(
   upsertPriceLine(ctx.askLine, series, prefs.showAskLine, {
     price: tick.ask,
     color: ctx.colors.askLine,
-    lineWidth: 2,
-    lineStyle: LineStyle.Dashed,
+    lineWidth: Math.max(1, Math.min(4, prefs.lineWidth || 2)) as LineWidth,
+    lineStyle: prefs.lineStyle,
     axisLabelVisible: true,
     title: "Ask",
     axisLabelColor: ctx.colors.askLabelBg,
@@ -1060,7 +1104,7 @@ const TF_LABEL: Record<string, string> = {
 };
 
 type LegendPreferences = Pick<ChartPreferences,
-  "showOhlcLegend" | "showSymbolTitle" | "showSymbolLogo" | "showMarketStatus" | "showQuoteButtons" | "showBarChange" | "showLegendVolume" | "showLastDayChange" | "titleMode"
+  "showOhlcLegend" | "showSymbolTitle" | "showSymbolLogo" | "showMarketStatus" | "showQuoteButtons" | "tradingBuySellButtons" | "showBarChange" | "showLegendVolume" | "showLastDayChange" | "titleMode"
 >;
 
 /** UTC/local day key for a bar timestamp (seconds), in the chart's timezone. */
@@ -1278,7 +1322,11 @@ export function ChartLegendHeader({
   const bid = isReplaying ? replayPrice : tick?.bid;
   const ask = isReplaying ? replayPrice : tick?.ask;
   const hasValues = legend !== null && (prefs.showOhlcLegend || prefs.showBarChange || prefs.showLastDayChange);
-  const hasQuotes = prefs.showQuoteButtons && bid != null && ask != null;
+  // Buy/sell quote buttons: Settings → Status line → "Buy/sell buttons"
+  // (showQuoteButtons) and Settings → Trading → General → "Buy/sell
+  // buttons" (tradingBuySellButtons) are the same buttons surfaced in two
+  // tabs — either one turns them on. The Trading one used to be ignored.
+  const hasQuotes = (prefs.showQuoteButtons || prefs.tradingBuySellButtons) && bid != null && ask != null;
   const hasIndicatorRows = Children.toArray(children).length > 0;
   // The legend's width modes (LegendRenderer.updateMode).
   const stacked = availableWidth < 542;
@@ -1511,6 +1559,21 @@ export function ChartPanel({
   });
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const futureSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  // Alternate series for the non-candle chart types (Step 1): one series per
+  // type, created once and toggled with `visible`. The CandlestickSeries
+  // stays the data backbone (primitives, drawings, price lines, legend all
+  // attach to it); its candles are rendered transparent while an alternate
+  // series is active, so the countdown pill, dotted price line and drawings
+  // keep working in every chart type.
+  const lineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const areaSeriesRef = useRef<ISeriesApi<"Area"> | null>(null);
+  const barSeriesRef = useRef<ISeriesApi<"Bar"> | null>(null);
+  const baselineSeriesRef = useRef<ISeriesApi<"Baseline"> | null>(null);
+  const haSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  // Latest alternate-series data sync (assigned each render; the chart's
+  // data-changed subscription calls it so live ticks land on the visible
+  // alternate series without touching the tick call sites).
+  const altSyncRef = useRef<(() => void) | null>(null);
   const priceLineRef = useRef<IPriceLine[]>([]);
   const drawingManagerRef = useRef<DrawingToolsManager | null>(null);
   // Current timeframe mirrored in a ref so the persistent chart's history
@@ -1652,7 +1715,11 @@ export function ChartPanel({
   // Without bid/ask lines (TradingView's default, and always in replay) the
   // series shows its last-price line and labels. The labels are ours
   // (CountdownLabel): lightweight-charts' own follows the last visible bar.
-  const showSeriesLast = isReplaying || (!chartPrefs.showBidLine && !chartPrefs.showAskLine);
+  // The series' own last-price label/pill shows unless the bid/ask lines
+  // are up — on TradingView the bid/ask labels replace it. The bid/ask
+  // mode (Settings → Scales and lines) is the control; showBidLine /
+  // showAskLine have no UI and no longer gate it.
+  const showSeriesLast = isReplaying || chartPrefs.bidAskMode === "Hidden";
   const countdownRef = useRef<CountdownLabel | null>(null);
   // Settings → Scales and lines → Symbol: which of the candle series' own
   // last-value label and price line to show ("Value, line" is TradingView's
@@ -1669,12 +1736,15 @@ export function ChartPanel({
     candleSeriesRef.current?.applyOptions({
       lastValueVisible: false,
       priceLineVisible: symbolLabelMode === "Value, line" || symbolLabelMode === "Line",
-      priceLineStyle: LineStyle.Dotted,
+      // Settings → Scales and lines → Symbol: the line picker (width/style)
+      // used to be ignored — the line was always 1px dotted. Wire it.
+      priceLineWidth: Math.max(1, Math.min(4, Number(chartPrefs.symbolLabelLineWidth) || 1)) as LineWidth,
+      priceLineStyle: toGridLineStyle(chartPrefs.symbolLabelLineStyle),
       priceLineColor: symbolLabelColor,
     });
     countdownRef.current?.setColors({ labelColor: symbolLabelColor });
     countdownRef.current?.setVisible(showSeriesLast);
-  }, [symbolLabelMode, symbolLabelColor, showSeriesLast, chartEpoch]);
+  }, [symbolLabelMode, symbolLabelColor, showSeriesLast, chartEpoch, chartPrefs.symbolLabelLineWidth, chartPrefs.symbolLabelLineStyle]);
   // The style toolbar / settings dialog only apply to a single selection.
   const selectedDrawing = useMemo(
     () =>
@@ -1886,7 +1956,31 @@ export function ChartPanel({
     setShowNewsConfigDialog,
     newsPopup,
     setNewsPopup,
-  } = useNewsOverlay(containerRef, chartRef, selectedSymbol, isDark, chartData);
+  } = useNewsOverlay(containerRef, chartRef, selectedSymbol, isDark, chartData, {
+    enabled: chartPrefs.eventsBreaks,
+    color: chartPrefs.eventsBreaksColor,
+    width: Number(chartPrefs.eventsBreaksLineWidth) || 1,
+    style: chartPrefs.eventsBreaksLineStyle,
+  });
+
+  // Settings → Events mirrors into the news/economic-events overlay, which
+  // has its own local config: "Latest news" and "Economic events" together
+  // are the overlay's master switch, "Only future events" hides past ones.
+  // (The overlay's own dialog can still change these afterwards.) On load
+  // only the "off" direction is applied, so a saved overlay-off is not
+  // overridden; later Settings changes apply in both directions.
+  const newsSyncFirstRef = useRef(true);
+  useEffect(() => {
+    const first = newsSyncFirstRef.current;
+    newsSyncFirstRef.current = false;
+    const enabled = chartPrefs.showLatestNews && chartPrefs.showEconomicEvents;
+    const showPast = !chartPrefs.onlyFutureEvents;
+    setNewsConfig((c) => ({
+      ...c,
+      enabled: first ? c.enabled && enabled : enabled,
+      showPast: first ? c.showPast && showPast : showPast,
+    }));
+  }, [chartPrefs.showLatestNews, chartPrefs.showEconomicEvents, chartPrefs.onlyFutureEvents, setNewsConfig]);
 
   const dragPrice = useSlTpDrag(
     containerRef,
@@ -2126,14 +2220,17 @@ export function ChartPanel({
         vertLine: {
           color: colors.crosshair,
           width: 1,
-          style: LineStyle.LargeDashed,
+          // Real TradingView's default crosshair is a thin solid line; the
+          // width/style come from Settings > Canvas and are applied live by
+          // the theme effect below (they used to be hardcoded LargeDashed).
+          style: LineStyle.Solid,
           labelBackgroundColor: isDark ? "#4a4a4a" : "#131722",
           labelVisible: true,
         },
         horzLine: {
           color: colors.crosshair,
           width: 1,
-          style: LineStyle.LargeDashed,
+          style: LineStyle.Solid,
           labelBackgroundColor: isDark ? "#4a4a4a" : "#131722",
           labelVisible: true,
         },
@@ -2259,6 +2356,67 @@ export function ChartPanel({
     });
     futureSeriesRef.current = futureSeries;
 
+    // Alternate series for the non-candle chart types (Line, Area, Bars,
+    // Baseline, Heikin Ashi). Created once, hidden until their type is
+    // active; the type-switch effect below applies their options and the
+    // data sync keeps them fed from the CandlestickSeries.
+    const lineSeries = chart.addLineSeries({
+      color: "#000000",
+      lineWidth: 1,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 4,
+      visible: false,
+    });
+    lineSeriesRef.current = lineSeries;
+    const areaSeries = chart.addAreaSeries({
+      lineColor: "#000000",
+      topColor: "rgba(0, 0, 0, 0.25)",
+      bottomColor: "rgba(0, 0, 0, 0)",
+      lineWidth: 1,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerVisible: false,
+      visible: false,
+    });
+    areaSeriesRef.current = areaSeries;
+    const barSeries = chart.addBarSeries({
+      upColor: colors.candles.upColor,
+      downColor: colors.candles.downColor,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      visible: false,
+    });
+    barSeriesRef.current = barSeries;
+    const baselineSeries = chart.addBaselineSeries({
+      baseValue: { type: "price", price: 0 },
+      topLineColor: "#089981",
+      topFillColor1: "rgba(8, 153, 129, 0.25)",
+      topFillColor2: "rgba(8, 153, 129, 0)",
+      bottomLineColor: "#f23645",
+      bottomFillColor1: "rgba(242, 54, 69, 0)",
+      bottomFillColor2: "rgba(242, 54, 69, 0.25)",
+      lineWidth: 1,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      crosshairMarkerVisible: false,
+      visible: false,
+    });
+    baselineSeriesRef.current = baselineSeries;
+    const haSeries = chart.addCandlestickSeries({
+      ...colors.candles,
+      lastValueVisible: false,
+      priceLineVisible: false,
+      visible: false,
+    });
+    haSeriesRef.current = haSeries;
+    // Live-tick sync: whenever the candle series' data changes (history
+    // load or a live tick update), re-feed the visible alternate series.
+    candleSeries.subscribeDataChanged(() => {
+      altSyncRef.current?.();
+    });
+
     // Follow new bars while the newest one is on screen, as TradingView does
     // (lightweight-charts would not: the bar lands on an existing future time).
     let barCount = 0;
@@ -2370,7 +2528,20 @@ export function ChartPanel({
       const close = last?.close ?? (data[data.length - 1] as CandlestickData<Time> | undefined)?.close;
       if (close == null) return;
       const margins = chart.priceScale("right").options().scaleMargins;
-      priceOverrideRef.current = defaultPriceRange(close, minMove, margins);
+      // Widen the step to the loaded bars' range when a volatile symbol
+      // (BTCUSD, gold) moves further than 20x minMove — otherwise the
+      // window is so narrow the live price falls outside it on fresh load.
+      // Forex day ranges stay under 21 steps, so the axis is unchanged.
+      // The window must span the day's action, not just one bar: use the
+      // full high−low range of the loaded bars.
+      let dayHigh = -Infinity;
+      let dayLow = Infinity;
+      for (const bar of data as CandlestickData<Time>[]) {
+        if (bar.high > dayHigh) dayHigh = bar.high;
+        if (bar.low < dayLow) dayLow = bar.low;
+      }
+      const dataRange = dayHigh > dayLow ? dayHigh - dayLow : 0;
+      priceOverrideRef.current = defaultPriceRange(close, minMove, margins, dataRange);
       applyOverride();
     };
     applyDefaultRangeRef.current = applyDefaultRange;
@@ -2548,15 +2719,28 @@ export function ChartPanel({
       },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
       crosshair: {
-        vertLine: { color: colors.crosshair, labelBackgroundColor: label },
-        horzLine: { color: colors.crosshair, labelBackgroundColor: label },
+        // Colour, width AND style all apply live (Settings > Canvas >
+        // Crosshair). Width/style used to be hardcoded at creation
+        // (1px / LargeDashed), so changing them in the dialog did nothing.
+        vertLine: {
+          color: colors.crosshair,
+          width: Math.min(4, Math.max(1, Number(chartPrefs.crosshairLineWidth) || 1)) as LineWidth,
+          style: toGridLineStyle(chartPrefs.crosshairLineStyle),
+          labelBackgroundColor: label,
+        },
+        horzLine: {
+          color: colors.crosshair,
+          width: Math.min(4, Math.max(1, Number(chartPrefs.crosshairLineWidth) || 1)) as LineWidth,
+          style: toGridLineStyle(chartPrefs.crosshairLineStyle),
+          labelBackgroundColor: label,
+        },
       },
       watermark: { color: colors.watermark },
     });
     boldTicksRef.current?.setColors(colors.text, colors.background);
     countdownRef.current?.setColors({ upColor: colors.up, downColor: colors.down, background: colors.background });
     volumeLabelRef.current?.setColors({ background: colors.background });
-  }, [isDark, colors, chartPrefs.backgroundStyle, chartEpoch]);
+  }, [isDark, colors, chartPrefs.backgroundStyle, chartPrefs.crosshairLineWidth, chartPrefs.crosshairLineStyle, chartEpoch]);
 
   // Update watermark text when symbol changes (visibility comes from settings)
   useEffect(() => {
@@ -2576,17 +2760,137 @@ export function ChartPanel({
   }, [selectedSymbol, timeframe, colors.watermark, chartPrefs.showWatermark, chartPrefs.watermarkMode, chartEpoch]);
 
   // ── Live appearance settings (no chart recreation) ──
+  // The candle colours are chart-type aware: while an alternate series is
+  // active (Line / Bars / Area / Baseline / Heikin Ashi) the CandlestickSeries
+  // renders transparent — it stays the data backbone (pill, drawings, price
+  // lines) — and Hollow candles leave the up bodies unfilled.
   useEffect(() => {
+    const type = chartPrefs.chartType || "Candles";
+    const altActive = (ALT_SERIES_TYPES as readonly string[]).includes(type);
+    const hollow = type === "Hollow candles";
+    const candleColors = altActive
+      ? {
+          upColor: "transparent",
+          downColor: "transparent",
+          borderUpColor: "transparent",
+          borderDownColor: "transparent",
+          wickUpColor: "transparent",
+          wickDownColor: "transparent",
+        }
+      : hollow
+        ? { ...colors.candles, upColor: "transparent" }
+        : colors.candles;
     candleSeriesRef.current?.applyOptions({
-      ...colors.candles,
+      ...candleColors,
       wickVisible: chartPrefs.showWicks,
       borderVisible: chartPrefs.showCandleBorders,
     });
   }, [
+    chartPrefs.chartType,
     chartPrefs.showWicks,
     chartPrefs.showCandleBorders,
     colors.candles,
     chartEpoch,
+  ]);
+
+  // ── Chart type: alternate-series data sync + visibility ──
+  // Feeds the visible alternate series from the CandlestickSeries' data.
+  // setData for a fresh load, update for a live tick on the last bar.
+  const syncAltSeries = useCallback(() => {
+    const type = chartPrefs.chartType || "Candles";
+    const candles = candleSeriesRef.current?.data() as CandlestickData<Time>[] | undefined;
+    if (!candles || candles.length === 0) return;
+    const source = chartPrefs.linePriceSource || "Close";
+    const setOrUpdate = <T extends { time: Time }>(
+      series: ISeriesApi<"Line" | "Area" | "Bar" | "Baseline" | "Candlestick"> | null,
+      data: T[],
+    ) => {
+      if (!series || data.length === 0) return;
+      const existing = series.data();
+      const last = data[data.length - 1];
+      if (!last) return;
+      const lastExisting = existing[existing.length - 1];
+      if (lastExisting && lastExisting.time === last.time) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (series as any).update(last);
+      } else {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (series as any).setData(data);
+      }
+    };
+    if (type === "Line" && chartPrefs.lineStyle === "Gradient") {
+      setOrUpdate(areaSeriesRef.current, candles.map((b) => ({ time: b.time, value: linePriceSourceValue(b, source) }) as AreaData<Time>));
+    } else if (type === "Line") {
+      setOrUpdate(lineSeriesRef.current, candles.map((b) => ({ time: b.time, value: linePriceSourceValue(b, source) }) as LineData<Time>));
+    } else if (type === "Bars") {
+      setOrUpdate(barSeriesRef.current, candles.map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close }) as BarData<Time>));
+    } else if (type === "Area") {
+      setOrUpdate(areaSeriesRef.current, candles.map((b) => ({ time: b.time, value: linePriceSourceValue(b, source) }) as AreaData<Time>));
+    } else if (type === "Baseline") {
+      // TradingView's base is the first VISIBLE bar's close — the first bar
+      // of the whole series can sit far below the visible range (the demo
+      // series spans 1000 bars), which would paint the entire visible line
+      // one colour and hide the red/green split.
+      const range = chartRef.current?.timeScale().getVisibleLogicalRange();
+      const firstVisible = range ? Math.max(0, Math.floor(range.from)) : 0;
+      const base = candles[Math.min(firstVisible, candles.length - 1)]?.close ?? candles[0]?.close ?? 0;
+      baselineSeriesRef.current?.applyOptions({ baseValue: { type: "price", price: base } });
+      setOrUpdate(baselineSeriesRef.current, candles.map((b) => ({ time: b.time, value: linePriceSourceValue(b, source) }) as BaselineData<Time>));
+    } else if (type === "Heikin Ashi") {
+      setOrUpdate(haSeriesRef.current, toHeikinAshi(candles));
+    }
+  }, [chartPrefs.chartType, chartPrefs.linePriceSource, chartPrefs.lineStyle]);
+  useEffect(() => {
+    altSyncRef.current = syncAltSeries;
+  }, [syncAltSeries]);
+
+  // Applies the active chart type: which alternate series is visible and its
+  // live options (line colour/width, area fill, bar colours, HA colours).
+  useEffect(() => {
+    const type = chartPrefs.chartType || "Candles";
+    const lineColor = chartPrefs.lineColor || "#000000";
+    const lineWidth = Math.min(4, Math.max(1, Number(chartPrefs.lineWidth) || 1)) as LineWidth;
+    const gradient = type === "Line" && chartPrefs.lineStyle === "Gradient";
+    // The area fill fades from 28% of the picked opacity at the line to
+    // fully transparent at the bottom (TradingView's gradient look).
+    const lineAlpha = hexAlpha(lineColor);
+    lineSeriesRef.current?.applyOptions({
+      visible: type === "Line" && !gradient,
+      color: lineColor,
+      lineWidth,
+    });
+    areaSeriesRef.current?.applyOptions({
+      visible: gradient || type === "Area",
+      lineColor,
+      topColor: withOpacity(lineColor, lineAlpha * 0.28),
+      bottomColor: withOpacity(lineColor, 0),
+      lineWidth,
+    });
+    barSeriesRef.current?.applyOptions({
+      visible: type === "Bars",
+      // Bars are thin lines, so they use the candle colours at FULL opacity
+      // (the candle bodies are 15% by theme — a 15% bar would be invisible).
+      upColor: baseHex(colors.candles.upColor),
+      downColor: baseHex(colors.candles.downColor),
+    });
+    baselineSeriesRef.current?.applyOptions({
+      visible: type === "Baseline",
+      lineWidth,
+    });
+    haSeriesRef.current?.applyOptions({
+      visible: type === "Heikin Ashi",
+      ...colors.candles,
+    });
+    syncAltSeries();
+  }, [
+    chartPrefs.chartType,
+    chartPrefs.linePriceSource,
+    chartPrefs.lineStyle,
+    chartPrefs.lineColor,
+    chartPrefs.lineWidth,
+    colors.candles,
+    chartEpoch,
+    syncAltSeries,
   ]);
 
   useEffect(() => {
@@ -2863,6 +3167,8 @@ export function ChartPanel({
   // ── Chart plugin overlays ──────────────────────────────────
   // Re-runs when active plugins change or the chart is recreated (isDark /
   // symbol / timeframe), so primitives are always attached to the live series.
+  // The session-breaks style prefs are deps too — changing the Events-tab
+  // colour/width/style rebuilds the plugin live.
   const symbolCategory = symbolInfo?.category;
   useEffect(() => {
     if (!candleSeriesRef.current) return;
@@ -2872,10 +3178,17 @@ export function ChartPanel({
     attachPlugins(
       series,
       activePlugins,
-      { isDark, timeframe, symbolCategory },
+      {
+        isDark,
+        timeframe,
+        symbolCategory,
+        sessionBreaksColor: chartPrefs.sessionBreaksColor,
+        sessionBreaksLineWidth: chartPrefs.sessionBreaksLineWidth,
+        sessionBreaksLineStyle: chartPrefs.sessionBreaksLineStyle,
+      },
       chartPluginsRef.current,
     );
-  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory]);
+  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory, chartPrefs.sessionBreaksColor, chartPrefs.sessionBreaksLineWidth, chartPrefs.sessionBreaksLineStyle]);
 
   // ── Live bid/ask price tracking lines ──────────────────────
   // applyBidAskLines moves the existing price lines in-place (applyOptions) or
@@ -2891,12 +3204,18 @@ export function ChartPanel({
     applyBidAskLines(
       tick,
       {
-        showBidLine: chartPrefs.showBidLine && chartPrefs.bidAskMode !== "Hidden",
-        showAskLine: chartPrefs.showAskLine && chartPrefs.bidAskMode !== "Hidden",
+        // Settings → Scales and lines → Bid and ask: the mode ("Hidden" /
+        // "Line") is the control. It used to be gated on showBidLine /
+        // showAskLine, which no UI ever sets — so the lines could never
+        // appear even with the mode on "Line".
+        showBidLine: chartPrefs.bidAskMode !== "Hidden",
+        showAskLine: chartPrefs.bidAskMode !== "Hidden",
+        lineWidth: Number(chartPrefs.bidAskLineWidth) || 2,
+        lineStyle: toGridLineStyle(chartPrefs.bidAskLineStyle),
       },
       makeRtCtx(series),
     );
-  }, [tick, chartPrefs.showBidLine, chartPrefs.showAskLine, chartPrefs.bidAskMode, makeRtCtx]);
+  }, [tick, chartPrefs.bidAskMode, chartPrefs.bidAskLineWidth, chartPrefs.bidAskLineStyle, makeRtCtx]);
 
   // Previous-day close and today's high/low lines (Settings → Scales and
   // lines). "Value" shows the axis label only, "Line" the line only,
@@ -2912,8 +3231,10 @@ export function ChartPanel({
     upsertPriceLine(prevDayCloseLineRef, series, pdc !== "Hidden" && dayLevels != null, {
       price: dayLevels?.prevDayClose ?? 0,
       color: chartPrefs.colorPrevDayClose || "#787b86",
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
+      // Settings → Scales and lines → Previous day close: the line picker
+      // (width/style) used to be ignored — the line was always 1px dashed.
+      lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.prevDayCloseLineWidth) || 1)) as LineWidth,
+      lineStyle: toGridLineStyle(chartPrefs.prevDayCloseLineStyle),
       title: "PDC",
       ...labelMode(pdc),
     });
@@ -2921,16 +3242,17 @@ export function ChartPanel({
     upsertPriceLine(dayHighLineRef, series, hl !== "Hidden" && dayLevels != null, {
       price: dayLevels?.dayHigh ?? 0,
       color: chartPrefs.colorHighLowUp || "#089981",
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
+      // Settings → Scales and lines → High and low: same — wire the picker.
+      lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.highLowLineWidth) || 1)) as LineWidth,
+      lineStyle: toGridLineStyle(chartPrefs.highLowLineStyle),
       title: "H",
       ...labelMode(hl),
     });
     upsertPriceLine(dayLowLineRef, series, hl !== "Hidden" && dayLevels != null, {
       price: dayLevels?.dayLow ?? 0,
       color: chartPrefs.colorHighLowDown || "#f23645",
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
+      lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.highLowLineWidth) || 1)) as LineWidth,
+      lineStyle: toGridLineStyle(chartPrefs.highLowLineStyle),
       title: "L",
       ...labelMode(hl),
     });
@@ -2938,9 +3260,13 @@ export function ChartPanel({
     dayLevels,
     chartPrefs.prevDayCloseMode,
     chartPrefs.colorPrevDayClose,
+    chartPrefs.prevDayCloseLineWidth,
+    chartPrefs.prevDayCloseLineStyle,
     chartPrefs.highLowMode,
     chartPrefs.colorHighLowUp,
     chartPrefs.colorHighLowDown,
+    chartPrefs.highLowLineWidth,
+    chartPrefs.highLowLineStyle,
     chartEpoch,
   ]);
 
@@ -2952,7 +3278,10 @@ export function ChartPanel({
     clearPriceLines(series, lines);
     priceLineRef.current = [];
     slTpLinesRef.current.clear();
-    if (!chartPrefs.overlayPositionsOnChart) return;
+    // Settings → Trading → Appearance → "Positions and orders" used to be
+    // ignored — the overlay only read overlayPositionsOnChart. Both must
+    // be on for positions/orders to draw.
+    if (!chartPrefs.overlayPositionsOnChart || !chartPrefs.showPositionsAndOrders) return;
 
     const opts: OverlayOpts = {
       symbol: selectedSymbol,
@@ -2973,6 +3302,7 @@ export function ChartPanel({
     symbolInfo,
     colors,
     chartPrefs.overlayPositionsOnChart,
+    chartPrefs.showPositionsAndOrders,
   ]);
 
   const profiles = drawings

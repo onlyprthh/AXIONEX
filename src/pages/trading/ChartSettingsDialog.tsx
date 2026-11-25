@@ -96,6 +96,12 @@ const PRECISION_OPTIONS: Option[] = [
   ...["1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/128", "1/320"].map((f) => opt(f)),
 ];
 
+// Settings > Symbol, LINE section (live on real TradingView): which OHLC
+// field the line follows, and Solid vs Gradient (a gradient fills the area
+// under the line). The line itself has no dashed/dotted option.
+const LINE_PRICE_SOURCE_OPTIONS: Option[] = ["Open", "High", "Low", "Close"].map((v) => opt(v));
+const LINE_STYLE_DROPDOWN_OPTIONS: Option[] = [opt("Solid"), opt("Gradient")];
+
 const TIMEZONE_OPTIONS: Option[] = [
   opt("UTC", "(UTC) UTC"),
   opt("exchange", "Exchange"),
@@ -627,11 +633,14 @@ function CheckMenu({ label, value, options, onChange, disabled }: {
 // ── Colour picker ───────────────────────────────────────────────────────────
 /**
  * Picker variants: "fill" (palette + opacity), "line" (palette + opacity +
- * thickness + line style), "gridline" (palette + opacity + line style, NO
- * thickness — real TradingView's grid-line picker has none), "background"
- * (palette only, no opacity — the Canvas Background picker has none).
+ * thickness + line style), "linethick" (palette + opacity + thickness, NO
+ * line style — the LINE section's colour/width button; its Solid/Gradient
+ * choice is a separate combobox), "gridline" (palette + opacity + line
+ * style, NO thickness — real TradingView's grid-line picker has none),
+ * "background" (palette only, no opacity — the Canvas Background picker
+ * has none).
  */
-type PickerVariant = "fill" | "line" | "gridline" | "background";
+type PickerVariant = "fill" | "line" | "linethick" | "gridline" | "background";
 interface LineSpec {
   width: string;
   style: string;
@@ -798,9 +807,9 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
             </div>
           </div>
         )}
-        {(variant === "line" || variant === "gridline") && line && onLineChange && (
+        {(variant === "line" || variant === "linethick" || variant === "gridline") && line && onLineChange && (
           <div className="border-t border-[#2b2f3a] px-3 py-2">
-            {variant === "line" && (
+            {(variant === "line" || variant === "linethick") && (
               <>
                 <div className="mb-1 text-[13px] text-[#8a8f9a]">Thickness</div>
                 <div className="mb-2 flex gap-1">
@@ -822,24 +831,28 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
                 </div>
               </>
             )}
-            <div className="mb-1 text-[13px] text-[#8a8f9a]">Line style</div>
-            <div className="flex gap-1">
-              {LINE_STYLE_OPTIONS.map((s) => (
-                <button
-                  key={s.value}
-                  type="button"
-                  aria-label={`Line style ${s.label}`}
-                  aria-pressed={line.style === s.value}
-                  onClick={() => onLineChange({ ...line, style: s.value })}
-                  className={cn(
-                    "flex h-8 w-[45px] items-center justify-center rounded-md border border-[#3a3f4b]",
-                    line.style === s.value ? "bg-white" : "bg-[#262932]",
-                  )}
-                >
-                  <span className="w-6" style={{ borderTop: `2px ${s.value} ${line.style === s.value ? "#000" : "#d1d4dc"}` }} />
-                </button>
-              ))}
-            </div>
+            {(variant === "line" || variant === "gridline") && (
+              <>
+                <div className="mb-1 text-[13px] text-[#8a8f9a]">Line style</div>
+                <div className="flex gap-1">
+                  {LINE_STYLE_OPTIONS.map((s) => (
+                    <button
+                      key={s.value}
+                      type="button"
+                      aria-label={`Line style ${s.label}`}
+                      aria-pressed={line.style === s.value}
+                      onClick={() => onLineChange({ ...line, style: s.value })}
+                      className={cn(
+                        "flex h-8 w-[45px] items-center justify-center rounded-md border border-[#3a3f4b]",
+                        line.style === s.value ? "bg-white" : "bg-[#262932]",
+                      )}
+                    >
+                      <span className="w-6" style={{ borderTop: `2px ${s.value} ${line.style === s.value ? "#000" : "#d1d4dc"}` }} />
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
         {customOpen && (
@@ -1149,18 +1162,40 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
     case "symbol":
       return (
         <>
-          <Group title="Candles">
-            <Toggle {...fields} pref="colorByPreviousClose" label="Color bars based on previous close" />
-            {CANDLE_ROWS.map(({ label, toggle, up, down, fallbackUp, fallbackDown }) => (
-              <div key={toggle} className={rowClass}>
-                <Check label={label} checked={prefs[toggle]} onChange={(checked) => set({ [toggle]: checked })} />
-                <div className="flex items-center gap-3">
-                  <Swatch label={`Rising candle ${label.toLowerCase()}`} color={prefs[up]} fallback={theme.candles[fallbackUp]} variant="fill" onPick={(color) => set({ [up]: color })} />
-                  <Swatch label={`Falling candle ${label.toLowerCase()}`} color={prefs[down]} fallback={theme.candles[fallbackDown]} variant="fill" onPick={(color) => set({ [down]: color })} />
-                </div>
+          {(prefs.chartType === "Line" || prefs.chartType === "Area") ? (
+            <Group title={prefs.chartType === "Line" ? "Line" : "Area"}>
+              <Dropdown label="Price source" value={prefs.linePriceSource} options={LINE_PRICE_SOURCE_OPTIONS} onChange={(value) => set({ linePriceSource: value })} />
+              {prefs.chartType === "Line" && (
+                <Dropdown label="Line" value={prefs.lineStyle} options={LINE_STYLE_DROPDOWN_OPTIONS} onChange={(value) => set({ lineStyle: value })} />
+              )}
+              <div className={rowClass}>
+                <span className={labelClass}>{prefs.chartType === "Line" ? "Line" : "Area"}</span>
+                <Swatch
+                  label={`${prefs.chartType} line color`}
+                  color={prefs.lineColor}
+                  fallback="#000000"
+                  variant="linethick"
+                  line={{ width: prefs.lineWidth, style: "solid" }}
+                  onPick={(color) => set({ lineColor: color })}
+                  onLineChange={(line) => set({ lineWidth: line.width })}
+                  showLineSample
+                />
               </div>
-            ))}
-          </Group>
+            </Group>
+          ) : (
+            <Group title="Candles">
+              <Toggle {...fields} pref="colorByPreviousClose" label="Color bars based on previous close" />
+              {CANDLE_ROWS.map(({ label, toggle, up, down, fallbackUp, fallbackDown }) => (
+                <div key={toggle} className={rowClass}>
+                  <Check label={label} checked={prefs[toggle]} onChange={(checked) => set({ [toggle]: checked })} />
+                  <div className="flex items-center gap-3">
+                    <Swatch label={`Rising candle ${label.toLowerCase()}`} color={prefs[up]} fallback={theme.candles[fallbackUp]} variant="fill" onPick={(color) => set({ [up]: color })} />
+                    <Swatch label={`Falling candle ${label.toLowerCase()}`} color={prefs[down]} fallback={theme.candles[fallbackDown]} variant="fill" onPick={(color) => set({ [down]: color })} />
+                  </div>
+                </div>
+              ))}
+            </Group>
+          )}
           <Group title="Data modification">
             <Dropdown label="Precision" value={prefs.pricePrecision} options={PRECISION_OPTIONS} onChange={(value) => set({ pricePrecision: value })} />
             <Dropdown label="Timezone" value={prefs.chartTimezone} options={[{ value: "", label: "Local (auto-detect)" }, ...TIMEZONE_OPTIONS]} onChange={(value) => set({ chartTimezone: value })} />
@@ -1787,13 +1822,6 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose 
     setLocal(patch);
     updateChartPreferences(patch);
   };
-  const changedPlugins = useMemo(
-    () =>
-      activePlugins
-        .filter((id) => !pluginChanges.includes(id))
-        .concat(pluginChanges.filter((id) => !activePlugins.includes(id))),
-    [activePlugins, pluginChanges],
-  );
   const togglePlugin = (id: string) => {
     onTogglePlugin?.(id);
     setPluginChanges((ids) => (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]));
@@ -1911,13 +1939,18 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose 
                   {error}
                 </p>
               )}
+              {/* The section reads the LIVE plugin list: toggling applies
+                  immediately via onTogglePlugin (Cancel re-toggles to
+                  revert), so a symmetric-difference view of the pending
+                  changes would cancel the live toggle out and the checkbox
+                  would never appear checked while the dialog is open. */}
               <SettingsSection
                 section={section}
                 prefs={settings}
                 set={set}
                 setLocal={setLocal}
                 isDark={isDark}
-                activePlugins={changedPlugins}
+                activePlugins={activePlugins}
                 onTogglePlugin={onTogglePlugin ? togglePlugin : undefined}
               />
             </div>

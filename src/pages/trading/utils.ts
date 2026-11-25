@@ -84,13 +84,23 @@ export function getMinMove(pipDigits: number): number {
  * last price; applied once when data first loads, on symbol/interval
  * change and on explicit Reset view — never on ticks, never over a manual
  * zoom (a user pan/wheel replaces it with their own range).
+ *
+ * `dataRange` (optional) is the high−low range of the loaded bars. When a
+ * symbol moves far more than 20x minMove per bar — BTCUSD 5m bars span
+ * dollars, not cents — the fixed 20x-minMove step makes the window so
+ * narrow the live price (and the previous-day close) fall outside it and
+ * the chart looks empty on fresh load. So the step widens to fit the
+ * data: step = max(20x minMove, dataRange / 21), keeping the 21-label
+ * structure. For forex the day range stays under 21 steps, so the step
+ * (and the axis) is unchanged.
  */
 export function defaultPriceRange(
   lastPrice: number,
   minMove: number,
   margins: { top: number; bottom: number },
+  dataRange?: number,
 ): { min: number; max: number } {
-  const step = 20 * minMove;
+  const step = Math.max(20 * minMove, (dataRange ?? 0) / 21);
   const visibleSpan = 21 * step;
   const span = visibleSpan * (1 - margins.top - margins.bottom);
   return { min: lastPrice - span / 2, max: lastPrice + span / 2 };

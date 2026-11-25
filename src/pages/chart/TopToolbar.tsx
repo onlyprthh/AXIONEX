@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
+import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import type { IndicatorType } from "../../lib/indicators.ts";
 import { cn } from "../../lib/utils.ts";
 import { TIMEFRAMES, type Timeframe, timeframeMs } from "../trading/constants.ts";
@@ -131,6 +132,18 @@ const CHART_TYPE_GROUPS: { label: string; Icon: typeof ChartCandlestick }[][] = 
 
 const CHART_TYPES = CHART_TYPE_GROUPS.flat();
 
+/** Chart types the clone renders natively (Step 1). Everything else in the
+ * menu keeps the honest "not available" message — it is not faked. */
+const IMPLEMENTED_CHART_TYPES = new Set([
+  "Bars",
+  "Candles",
+  "Hollow candles",
+  "Line",
+  "Area",
+  "Baseline",
+  "Heikin Ashi",
+]);
+
 const PLUGIN_ITEMS: { id: string; label: string }[] = [
   { id: "crosshair", label: "Crosshair highlight" },
   { id: "session", label: "Session highlighting" },
@@ -183,10 +196,14 @@ export function TopToolbar(p: TopToolbarProps) {
   const [customOpen, setCustomOpen] = useState(false);
   const [customIntervals, setCustomIntervals] = useCustomIntervals();
   const chartStyles = useFavorites("opencharts_favorite_chart_styles");
+  const chartType = useChartPreferences().chartType || "Candles";
   const close = () => setMenu(null);
   const pickChartStyle = (style: string) => {
     close();
-    if (style !== "Candles") notAvailable(`${style} chart type`);
+    // Implemented types switch the chart live (ChartPanel reads the pref);
+    // the exotic types keep the honest "not available" message.
+    if (IMPLEMENTED_CHART_TYPES.has(style)) updateChartPreferences({ chartType: style });
+    else notAvailable(`${style} chart type`);
   };
   const ticker = p.symbol.includes(":") ? p.symbol.slice(p.symbol.indexOf(":") + 1) : p.symbol;
 
@@ -286,7 +303,7 @@ export function TopToolbar(p: TopToolbarProps) {
       {chartStyles.favorites.length > 0 && (
         <div role="group" aria-label="Starred chart styles" className="flex shrink-0 items-center">
           {CHART_TYPES.filter(({ label }) => chartStyles.favorites.includes(label)).map(({ label, Icon }) => (
-            <HeaderButton key={label} title={label} active={label === "Candles"} onClick={() => pickChartStyle(label)}>
+            <HeaderButton key={label} title={label} active={label === chartType} onClick={() => pickChartStyle(label)}>
               <Icon aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.5} />
             </HeaderButton>
           ))}
@@ -297,7 +314,11 @@ export function TopToolbar(p: TopToolbarProps) {
         onClose={close}
         trigger={
           <HeaderButton title="Chart style" active={menu === "type"} onClick={() => setMenu(menu === "type" ? null : "type")}>
-            {!chartStyles.favorites.includes("Candles") && <ChartCandlestick aria-hidden="true" className="h-[20px] w-[20px]" strokeWidth={1.25} />}
+            {!chartStyles.favorites.includes(chartType) &&
+              (() => {
+                const ActiveIcon = CHART_TYPES.find((t) => t.label === chartType)?.Icon ?? ChartCandlestick;
+                return <ActiveIcon aria-hidden="true" className="h-[20px] w-[20px]" strokeWidth={1.25} />;
+              })()}
             <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
           </HeaderButton>
         }
@@ -308,7 +329,7 @@ export function TopToolbar(p: TopToolbarProps) {
             {group.map(({ label, Icon }) => (
               <div key={label} className="flex min-w-[190px] items-center pr-1">
                 <div className="min-w-0 flex-1">
-                  <MenuItem icon={<Icon aria-hidden="true" className="h-4 w-4" />} selected={label === "Candles"} onClick={() => pickChartStyle(label)}>
+                  <MenuItem icon={<Icon aria-hidden="true" className="h-4 w-4" />} selected={label === chartType} onClick={() => pickChartStyle(label)}>
                     {label}
                   </MenuItem>
                 </div>
