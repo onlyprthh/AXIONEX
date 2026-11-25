@@ -496,6 +496,9 @@ export function volumeProfile(
   const max = Math.max(...total);
   const poc = total.indexOf(max);
   const sum = total.reduce((acc, v) => acc + v, 0);
+  // No volume anywhere in the range: there is no profile to draw, and a
+  // POC at row 0 would be a fabricated one.
+  if (sum === 0) return null;
   let va = total[poc]!;
   let vaLow = poc;
   let vaHigh = poc;

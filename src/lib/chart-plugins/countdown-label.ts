@@ -51,6 +51,12 @@ export interface SeriesLabelOptions {
    * volume has no scale of its own, and TradingView shows its labels here.
    */
   dataSeries?: ISeriesApi<SeriesType>;
+  /**
+   * Text drawn instead of the series value when the newest bar has none —
+   * the volume label shows this ("N/A") when the feed carries no volume,
+   * never a 0. The pill sits where a zero value would: the pane's bottom.
+   */
+  emptyText?: string;
 }
 
 // lightweight-charts' label: 12px text with 3px above and below; TradingView
@@ -152,6 +158,34 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
     const shown = last && edge && edge.time !== last.time ? edge : null;
     const format = series.priceFormatter();
     const countdown = src.state?.text ?? null;
+    // No value for the newest bar (the volume label on a feed with no
+    // volume): a pill with the empty text at the pane's bottom, where a
+    // zero value would sit — never a fabricated 0. This takes precedence
+    // over older bars in the series, so a stale volume never shows once
+    // the current bar has none. Colour follows the attached series'
+    // newest bar, as the volume pill's colour does.
+    if (src.empty && src.opts.emptyText && src.visible) {
+      const anchor = src.series.dataByIndex(Number.MAX_SAFE_INTEGER, MismatchDirection.NearestLeft) as Bar | null;
+      const up = anchor == null || (anchor.close ?? 0) >= (anchor.open ?? 0);
+      const fill = solid(up ? (src.opts.upColor ?? "#089981") : (src.opts.downColor ?? "#f23645"));
+      const text = src.opts.emptyText;
+      return {
+        draw: (target: CanvasRenderingTarget2D) => {
+          target.useBitmapCoordinateSpace(({ context: ctx, bitmapSize, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
+            ctx.font = `${Math.round(FONT_SIZE * v)}px ${src.opts.fontFamily}`;
+            ctx.textBaseline = "middle";
+            const pillW = LAST_PRICE_PILL_WIDTH * h;
+            const pillLeft = bitmapSize.width - pillW;
+            const top = bitmapSize.height / v - LINE_BOX;
+            const textX = Math.round(pillLeft + TEXT_LEFT * h);
+            ctx.fillStyle = fill;
+            ctx.fillRect(pillLeft, Math.round(top * v), pillW, Math.round(LINE_BOX * v));
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(text, textX, Math.round((top + HALF_LINE) * v));
+          });
+        },
+      };
+    }
     return {
       draw: (target: CanvasRenderingTarget2D) => {
         if (!last) return;
@@ -214,6 +248,8 @@ export class CountdownLabel extends PluginBase {
   state: CountdownLabelState | null = null;
   /** Off while bid / ask lines stand in for the last price. */
   visible = true;
+  /** The newest bar has no value for this label (volume with no feed volume). */
+  empty = false;
   private readonly _views = [new SeriesLabelsView(this)];
 
   constructor(readonly opts: SeriesLabelOptions) {
@@ -222,6 +258,13 @@ export class CountdownLabel extends PluginBase {
 
   setState(state: CountdownLabelState | null): void {
     this.state = state;
+    this.requestUpdate();
+  }
+
+  /** The newest bar has (or has not) a value: flips the label to the empty text. */
+  setEmpty(empty: boolean): void {
+    if (this.empty === empty) return;
+    this.empty = empty;
     this.requestUpdate();
   }
 

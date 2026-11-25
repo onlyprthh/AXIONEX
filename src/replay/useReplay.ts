@@ -78,7 +78,7 @@ function toBars(candles: Candle[]): ReplayBar[] {
   for (const c of candles) {
     const time = c.time > 1e12 ? Math.floor(c.time / 1000) : c.time;
     if (!(time > last) || !Number.isFinite(c.close)) continue;
-    out.push({ time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume ?? 0 });
+    out.push({ time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
     last = time;
   }
   return out;

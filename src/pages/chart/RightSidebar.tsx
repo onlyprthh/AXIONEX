@@ -617,7 +617,7 @@ function WatchRow({
         return stat ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : "—";
       case "volume":
         // Deriv/Yahoo return no volume for FX; the app never invents one.
-        return stat?.volume != null ? compact(stat.volume) : "—";
+        return stat?.volume != null ? compact(stat.volume) : "N/A";
       case "extendedHours":
         // The app has no extended-hours quotes: always "—", never a made-up price.
         return "—";
@@ -732,7 +732,7 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
       )}
       {stat && (
         <div className="mt-4 grid grid-cols-2 gap-y-2 text-[13px]">
-          <DetailCell label="Volume" value={stat.volume != null ? compact(stat.volume) : "—"} />
+          <DetailCell label="Volume" value={stat.volume != null ? compact(stat.volume) : "N/A"} />
           <DetailCell label="Prev. close" value={stat.prevClose != null ? fmt(stat.prevClose, d) : "—"} right />
           <DetailCell label="Day's range" value={stat.low != null && stat.high != null ? `${fmt(stat.low, d)} – ${fmt(stat.high, d)}` : "—"} />
           <DetailCell label="Open" value={stat.open != null ? fmt(stat.open, d) : "—"} right />

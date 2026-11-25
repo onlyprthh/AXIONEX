@@ -241,12 +241,12 @@ export function makeSymbol({ id, description, type, tickSize, price }: SymbolSpe
 
 // ── Bars ───────────────────────────────────────────────────
 
-/** Sort oldest first, drop non-finite rows and keep the last bar seen for each time. */
+/** Sort oldest first, drop non-finite rows and keep the last bar seen for each time. A missing volume stays missing (undefined) — never 0. */
 export function cleanCandles(rows: Candle[]): Candle[] {
   const byTime = new Map<number, Candle>();
   for (const c of rows) {
     if (![c.time, c.open, c.high, c.low, c.close].every(Number.isFinite)) continue;
-    byTime.set(c.time, { ...c, volume: Number.isFinite(c.volume) ? c.volume : 0 });
+    byTime.set(c.time, { ...c, volume: Number.isFinite(c.volume) ? c.volume : undefined });
   }
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
@@ -267,7 +267,9 @@ export function aggregateCandles(rows: Candle[], bucketSec: number): Candle[] {
       cur.high = Math.max(cur.high, c.high);
       cur.low = Math.min(cur.low, c.low);
       cur.close = c.close;
-      cur.volume += c.volume;
+      // A bucket's volume is the sum of the bars that have one; a bucket
+      // with no volume anywhere stays missing instead of summing to 0.
+      if (c.volume != null) cur.volume = (cur.volume ?? 0) + c.volume;
     }
   }
   if (cur) out.push(cur);

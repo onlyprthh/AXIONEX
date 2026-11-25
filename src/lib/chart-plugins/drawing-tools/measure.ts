@@ -305,17 +305,22 @@ export class MeasurePrimitive implements ISeriesPrimitive<Time> {
     return x1 === null || x2 === null ? null : [Math.min(x1, x2), Math.max(x1, x2)];
   }
 
-  /** SeriesTimeRangeVolumeCalculator: the volume of the bars between the two indices. */
+  /** SeriesTimeRangeVolumeCalculator: the volume of the bars between the two indices. NaN when none of them has a volume (the label omits the Vol line instead of showing a fabricated 0). */
   private volume(i1: number, i2: number): number {
     const vol = this.volumeSeries?.data();
     const bars = this.series?.data();
     if (!vol || !bars || vol.length === 0) return NaN;
     const byTime = new Map(vol.map((v) => [v.time as number, (v as { value?: number }).value ?? 0]));
     let sum = 0;
+    let seen = false;
     for (let i = Math.max(0, Math.min(i1, i2)); i <= Math.min(bars.length - 1, Math.max(i1, i2)); i++) {
-      sum += byTime.get(bars[i]!.time as number) ?? 0;
+      const v = byTime.get(bars[i]!.time as number);
+      if (v !== undefined) {
+        seen = true;
+        sum += v;
+      }
     }
-    return sum;
+    return seen ? sum : NaN;
   }
 
   draw(ctx: CanvasRenderingContext2D, paneH: number): void {

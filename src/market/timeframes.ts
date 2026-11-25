@@ -92,7 +92,9 @@ export function aggregateTimeframe(rows: Candle[], tf: string): Candle[] {
       cur.high = Math.max(cur.high, c.high);
       cur.low = Math.min(cur.low, c.low);
       cur.close = c.close;
-      cur.volume += c.volume;
+      // A bucket's volume is the sum of the bars that have one; a bucket
+      // with no volume anywhere stays missing instead of summing to 0.
+      if (c.volume != null) cur.volume = (cur.volume ?? 0) + c.volume;
     }
   }
   if (cur) out.push(cur);

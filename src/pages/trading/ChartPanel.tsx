@@ -74,20 +74,13 @@ import { formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/draw
 import { futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, timeframeSeconds } from "../../market/timeframes.ts";
 import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
+import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
 import { InlineTextEditor } from "./InlineTextEditor.tsx";
 import { MarketStatusPill } from "./MarketStatusPill.tsx";
 import { useSymbolSessions } from "../../market/index.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
-
-function axisVolume(v: number): string {
-  const abs = Math.abs(v);
-  if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `${(v / 1e3).toFixed(2)}K`;
-  return String(Math.round(v));
-}
 
 /**
  * Settings "Line style" strings ("solid"/"dashed"/"dotted") to
@@ -311,7 +304,8 @@ export interface ChartPanelProps {
     high: number;
     low: number;
     close: number;
-    volume: number;
+    /** Absent when the feed carries no volume — never 0 by default. */
+    volume?: number;
     timestamp: number;
   };
   pipDigits: number;
@@ -376,7 +370,8 @@ export interface CrosshairBar {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  /** null when the feed carries no volume for this bar — never 0. */
+  volume: number | null;
   /** Close of the bar before it (TradingView's "Change" is against this). */
   prevClose: number | null;
 }
@@ -384,7 +379,7 @@ export interface CrosshairBar {
 /** Window event (detail: drawing id) that selects a drawing on the chart. */
 export const SELECT_DRAWING_EVENT = "tvclone:select-drawing";
 
-function lowerBoundTime(data: CandlestickData<Time>[], t: number): number {
+function lowerBoundTime(data: readonly { time: Time }[], t: number): number {
   let lo = 0;
   let hi = data.length;
   while (lo < hi) {
@@ -397,14 +392,33 @@ function lowerBoundTime(data: CandlestickData<Time>[], t: number): number {
 
 function barAt(data: CandlestickData<Time>[], volume: HistogramData<Time>[], i: number): CrosshairBar {
   const c = data[i]!;
+  // Volume is looked up by time, not by index: bars with no volume get no
+  // histogram entry, so the volume array is shorter than the candle array
+  // and an index lookup would read a neighbour's volume as this bar's.
+  const t = Number(c.time);
+  const vi = lowerBoundTime(volume, t);
+  const vol = vi < volume.length && Number(volume[vi]!.time) === t ? volume[vi]!.value : null;
   return {
-    time: Number(c.time),
+    time: t,
     open: c.open,
     high: c.high,
     low: c.low,
     close: c.close,
-    volume: volume[i]?.value ?? 0,
+    volume: vol,
     prevClose: i > 0 ? data[i - 1]!.close : null,
+  };
+}
+
+/** The tick-built live bar, which is not in the historical arrays. */
+function liveBarAt(last: CandlestickData<Time>, prevClose: number | null, volume: number | null): CrosshairBar {
+  return {
+    time: Number(last.time),
+    open: last.open,
+    high: last.high,
+    low: last.low,
+    close: last.close,
+    volume,
+    prevClose,
   };
 }
 
@@ -478,11 +492,12 @@ interface OhlcvLegend {
   h: number;
   l: number;
   c: number;
-  v: number;
+  /** null when the feed carries no volume — the legend shows N/A, never 0. */
+  v: number | null;
   change: number;
 }
 
-function candleToLegend(c: CandlestickData<Time>, volume: number): OhlcvLegend {
+function candleToLegend(c: CandlestickData<Time>, volume: number | null): OhlcvLegend {
   const change = c.open ? ((c.close - c.open) / c.open) * 100 : 0;
   return { o: c.open, h: c.high, l: c.low, c: c.close, v: volume, change };
 }
@@ -499,7 +514,8 @@ type LiveCandleData = {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  /** Absent when the feed carries no volume — never 0 by default. */
+  volume?: number;
   timestamp: number;
 };
 type TickData = { bid: number; ask: number; timestamp: number };
@@ -512,7 +528,9 @@ interface RtCtx {
   colorByPreviousClose: boolean;
   sessionOffset: Ref<number>;
   liveCandleTs: Ref<number>;
-  legendVol: Ref<number>;
+  legendVol: Ref<number | null>;
+  /** The volume axis label: flipped to its empty text when the newest bar has no volume. */
+  volumeLabel: Ref<CountdownLabel | null>;
   gapAt: Ref<number>;
   bidLine: Ref<IPriceLine | null>;
   askLine: Ref<IPriceLine | null>;
@@ -545,9 +563,17 @@ function liveCandleStyle(bar: CandlestickData<Time>, ctx: RtCtx) {
 }
 
 // Paint the authoritative server volume bar for the current candle.
+// A feed with no volume leaves the bar — and the legend and axis label —
+// without one: the label shows N/A, never a 0.
 function paintServerVolume(live: LiveCandleData, barTime: Time, ctx: RtCtx): void {
-  if (!ctx.volume || live.volume == null) return;
+  if (!ctx.volume) return;
+  if (live.volume == null) {
+    ctx.legendVol.current = null;
+    ctx.volumeLabel.current?.setEmpty(true);
+    return;
+  }
   ctx.legendVol.current = live.volume;
+  ctx.volumeLabel.current?.setEmpty(false);
   try {
     ctx.volume.update({
       time: barTime,
@@ -581,7 +607,7 @@ function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
   }
   ctx.lastCandle.current = bar;
   paintServerVolume(live, bar.time, ctx);
-  ctx.setLegend(candleToLegend(bar, live.volume || 0));
+  ctx.setLegend(candleToLegend(bar, live.volume ?? null));
 }
 
 // Build the tick-smoothed bar for the current bucket (continuation or fresh).
@@ -618,8 +644,11 @@ function buildTickBar(
   };
 }
 
-// A new bucket has no aggregated volume yet — seed it at 0 so a fresh candle
-// never inherits the previous bar's full-height volume.
+// A new bucket has no aggregated volume yet — it stays unknown (null), so
+// a fresh candle never inherits the previous bar's full-height volume and
+// never shows a fabricated 0: the axis label reads N/A until a server
+// candle with volume arrives. Ticks carry no volume, so a tick-built bar
+// keeps whatever the last server candle said (null on a no-volume feed).
 function paintTickVolume(
   bar: CandlestickData<Time>,
   isContinuation: boolean,
@@ -627,7 +656,12 @@ function paintTickVolume(
   ctx: RtCtx,
 ): void {
   if (!ctx.volume) return;
-  if (!isContinuation) ctx.legendVol.current = 0;
+  if (!isContinuation) ctx.legendVol.current = null;
+  if (ctx.legendVol.current == null) {
+    ctx.volumeLabel.current?.setEmpty(true);
+    return;
+  }
+  ctx.volumeLabel.current?.setEmpty(false);
   try {
     ctx.volume.update({
       time: bucketTime,
@@ -660,10 +694,7 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   }
   ctx.lastCandle.current = bar;
   paintTickVolume(bar, isContinuation, bucketTime, ctx);
-  ctx.setLegend((prevLegend) => ({
-    ...candleToLegend(bar, 0),
-    v: isContinuation ? (prevLegend?.v ?? 0) : 0,
-  }));
+  ctx.setLegend((prevLegend) => candleToLegend(bar, isContinuation ? (prevLegend?.v ?? null) : null));
 }
 
 function removePriceLineSafe(ref: Ref<IPriceLine | null>, series: ISeriesApi<"Candlestick">): void {
@@ -780,12 +811,11 @@ function liveBarFrom(live: LiveCandleData): CandlestickData<Time> | null {
 
 function legendFromSeries(
   chartData: CandlestickData<Time>[],
-  volumeData: HistogramData<Time>[],
+  lastVolume: number | null,
 ): OhlcvLegend | null {
   const last = chartData[chartData.length - 1];
   if (!last) return null;
-  const vol = volumeData.length > 0 ? (volumeData[volumeData.length - 1]?.value ?? 0) : 0;
-  return candleToLegend(last, vol);
+  return candleToLegend(last, lastVolume);
 }
 
 // The time scale runs on into the future (see futureBarTimes), so "latest"
@@ -1010,7 +1040,7 @@ function addOrderOverlay(
 function restoreLegendOnLeave(
   restored: Ref<boolean>,
   lastCandle: Ref<CandlestickData<Time> | null>,
-  legendVol: Ref<number>,
+  legendVol: Ref<number | null>,
   setLegend: Dispatch<SetStateAction<OhlcvLegend | null>>,
 ): void {
   if (!restored.current && lastCandle.current) {
@@ -1211,13 +1241,6 @@ function snapshotLegendLines(
     },
     ...(showVolume && prefs.showLegendVolume ? [{ text: "Vol", values: [{ value: compactVolume(legend.v), color }] }] : []),
   ].filter((line) => line.text || line.values.length);
-}
-
-function compactVolume(v: number): string {
-  if (v >= 1e9) return `${(v / 1e9).toFixed(2)} B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(2)} M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(2)} K`;
-  return v.toFixed(v < 10 ? 2 : 0);
 }
 
 function OhlcValue({ label, value, digits, tone }: { label: string; value: number; digits: number; tone: string }) {
@@ -1928,7 +1951,7 @@ export function ChartPanel({
       historicalExtra.view === `${selectedSymbol}:${timeframe}` ? historicalExtra.bars : [];
     return extra.length === 0 ? candles : [...extra, ...candles];
   }, [historicalExtra, candles, selectedSymbol, timeframe]);
-  const { chartData, volumeData } = useChartData(
+  const { chartData, volumeData, lastVolume } = useChartData(
     allCandles,
     colors,
     timeframe,
@@ -2094,6 +2117,20 @@ export function ChartPanel({
     const onMove = (param: MouseEventParams<Time>) => {
       const { data, volume } = chartDataRef.current;
       if (data.length === 0) return;
+      const lastHist = data[data.length - 1]!;
+      // The tick-built live bar is newer than the last historical bar and
+      // is not in `data` — hovering it (or leaving the chart, or hovering
+      // the empty future space right of it, while it exists) must report
+      // it, with its volume (null when the feed carries none, so the Data
+      // window shows N/A instead of the last closed bar's volume).
+      const live = lastCandleRef.current;
+      if (live && Number(live.time) > Number(lastHist.time)) {
+        const t = param.time != null ? Number(param.time) : Number(live.time);
+        if (t >= Number(live.time)) {
+          onCrosshairBarRef.current?.(liveBarAt(live, lastHist.close, legendVolRef.current));
+          return;
+        }
+      }
       let idx = data.length - 1;
       if (param.time != null) {
         const t = Number(param.time);
@@ -2344,7 +2381,8 @@ export function ChartPanel({
     });
     volumeSeriesRef.current = volumeSeries;
     // Volume gets the same current / last-visible labels as TradingView's.
-    const volumeLabel = new CountdownLabel({ fontFamily: CHART_FONT, background: colors.background, dataSeries: volumeSeries });
+    // emptyText: a feed with no volume shows N/A on the axis, never 0.
+    const volumeLabel = new CountdownLabel({ fontFamily: CHART_FONT, background: colors.background, dataSeries: volumeSeries, emptyText: "N/A" });
     candleSeries.attachPrimitive(volumeLabel);
     volumeLabelRef.current = volumeLabel;
 
@@ -2451,7 +2489,7 @@ export function ChartPanel({
       const data = param.seriesData.get(candleSeries) as CandlestickData<Time> | undefined;
       if (data) {
         const vol = param.seriesData.get(volumeSeries) as HistogramData<Time> | undefined;
-        setLegendCoalesced(candleToLegend(data, vol?.value || 0));
+        setLegendCoalesced(candleToLegend(data, vol?.value ?? null));
       }
     });
 
@@ -2705,7 +2743,7 @@ export function ChartPanel({
       // Clear per-chart state so it doesn't bleed into the recreated chart
       // (theme toggle also destroys/recreates the chart instance).
       lastCandleRef.current = null;
-      legendVolRef.current = 0;
+      legendVolRef.current = null;
       liveCandleTsRef.current = 0;
       // The legend's values belonged to that chart's bars.
       setLegend(null);
@@ -3025,7 +3063,7 @@ export function ChartPanel({
   const liveCandleTsRef = useRef<number>(0);
   // Last known volume — needed to keep the volume bar coloured during tick
   // smoothing without overwriting the value with 0.
-  const legendVolRef = useRef<number>(0);
+  const legendVolRef = useRef<number | null>(null);
 
   // Bundle the refs/config the real-time helpers need. Memoised so the live
   // effects can depend on `makeRtCtx` directly — it changes identity exactly when
@@ -3041,6 +3079,7 @@ export function ChartPanel({
       sessionOffset: sessionOffsetRef,
       liveCandleTs: liveCandleTsRef,
       legendVol: legendVolRef,
+      volumeLabel: volumeLabelRef,
       gapAt: lastGapRefetchAtRef,
       bidLine: bidLineRef,
       askLine: askLineRef,
@@ -3069,6 +3108,8 @@ export function ChartPanel({
     shownTimeframeRef.current = timeframe;
     candleSeriesRef.current?.setData([]);
     volumeSeriesRef.current?.setData([]);
+    // No bars on screen: the volume label reads N/A until new data lands.
+    volumeLabelRef.current?.setEmpty(true);
     // Real-time bookkeeping refs, as in the data effect below.
     // eslint-disable-next-line react-hooks/immutability
     lastCandleRef.current = null;
@@ -3094,6 +3135,8 @@ export function ChartPanel({
       ? chartData.map((bar, index) => colorCandle(bar, chartData[index - 1]?.close, ctx.colors.candles))
       : chartData);
     volumeSeriesRef.current?.setData(volumeData);
+    // The axis volume label shows N/A while the newest bar has no volume.
+    volumeLabelRef.current?.setEmpty(lastVolume == null);
     futureSeriesRef.current?.setData(
       futureBarTimes(chartData.map((c) => c.time as number), timeframe, FUTURE_BARS).map((t) => ({ time: t as Time })),
     );
@@ -3105,7 +3148,11 @@ export function ChartPanel({
     // eslint-disable-next-line react-hooks/immutability
     lastCandleRef.current = chartData[chartData.length - 1] ?? null;
     previousCloseRef.current = chartData[chartData.length - 2]?.close;
-    setLegend(legendFromSeries(chartData, volumeData));
+    setLegend(legendFromSeries(chartData, lastVolume));
+    // The last bar is the live bar until a server candle or tick says
+    // otherwise — the leave-the-crosshair restore reads this volume.
+    // eslint-disable-next-line react-hooks/immutability
+    legendVolRef.current = lastVolume;
 
     const buffered = latestLiveCandleRef.current;
     if (!isNewSymbol && isReplaying) {
@@ -3146,7 +3193,7 @@ export function ChartPanel({
     liveCandleTsRef.current = 0;
     replayBufferedLive(buffered, chartData, ctx);
     return scheduleStaleRefetch(chartData, ctx);
-  }, [chartData, volumeData, selectedSymbol, timeframe, makeRtCtx, isReplaying]);
+  }, [chartData, volumeData, lastVolume, selectedSymbol, timeframe, makeRtCtx, isReplaying]);
 
   // ── Real-time candle updates ──────────────────────────
 
@@ -3628,7 +3675,7 @@ export function ChartPanel({
 
 // ── Local helper: Build chart data (candles + volume) ────────
 
-type CandleRow = CandlestickData<Time> & { volume: number };
+type CandleRow = CandlestickData<Time> & { volume: number | null };
 
 // Treat values below 1e12 as seconds, at/above as milliseconds.
 function secOrMsToMs(v: number): number {
@@ -3651,7 +3698,8 @@ function toCandleRow(c: Candle): CandleRow {
     high: Number(c.high),
     low: Number(c.low),
     close: Number(c.close),
-    volume: Number(c.volume) || 0,
+    // A missing volume stays missing (null) — never 0.
+    volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : null,
   };
 }
 
@@ -3689,12 +3737,18 @@ function useChartData(
     const deduped = dedupeByTime(sorted);
 
     const chartData: CandlestickData<Time>[] = deduped.map(({ volume: _v, ...rest }) => rest);
-    const volumeData: HistogramData<Time>[] = deduped.map((c) => ({
-      time: c.time,
-      value: c.volume,
-      color: c.close >= c.open ? colors.volumeUp : colors.volumeDown,
-    }));
+    // Bars with no volume get no histogram bar at all — a zero-height bar
+    // would still feed a "0" into the axis label. The newest bar's volume
+    // (null when missing) drives the legend and the label's empty state.
+    const volumeData: HistogramData<Time>[] = deduped
+      .filter((c) => c.volume != null)
+      .map((c) => ({
+        time: c.time,
+        value: c.volume!,
+        color: c.close >= c.open ? colors.volumeUp : colors.volumeDown,
+      }));
+    const lastVolume = deduped.length > 0 ? deduped[deduped.length - 1]!.volume : null;
 
-    return { chartData, volumeData };
+    return { chartData, volumeData, lastVolume };
   }, [candles, colors.volumeUp, colors.volumeDown, timeframe, chartTimezone, hour12, dateFormat, showDayOfWeek]);
 }

@@ -2,6 +2,7 @@ import { ChartCandlestick, Copy, Eye, EyeOff, FolderPlus, ListChecks, Lock, Lock
 import { useState } from "react";
 import { INDICATOR_REGISTRY, type IndicatorType } from "../../lib/indicators.ts";
 import { cn } from "../../lib/utils.ts";
+import { compactVolume } from "../../lib/volume-format.ts";
 import type { DrawingLine } from "../trading/constants.ts";
 import type { CrosshairBar } from "../trading/ChartPanel.tsx";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
@@ -269,7 +270,7 @@ function DataWindow({ symbol, intervalLabel, bar, intraday, dayChange }: Paramet
   const up = bar.close >= bar.open;
   const tone = up ? "text-[#089981]" : "text-[#f23645]";
   const f = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
-  const vol = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)} B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)} M` : v >= 1e3 ? `${(v / 1e3).toFixed(2)} K` : String(Math.round(v)));
+  const vol = compactVolume;
   const ch = bar.prevClose != null ? bar.close - bar.prevClose : bar.close - bar.open;
   const chPct = bar.prevClose ? (ch / bar.prevClose) * 100 : 0;
   const signed = (v: number, digits = d) => `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}`;

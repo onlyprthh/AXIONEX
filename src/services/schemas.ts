@@ -176,7 +176,11 @@ export const CandleSchema = z.object({
   high: z.number(),
   low: z.number(),
   close: z.number(),
-  volume: z.number(),
+  // Volume is genuinely optional: feeds that carry none (Deriv ticks_history,
+  // Yahoo nulls) must not have it invented as 0 — every display shows N/A
+  // instead. Providers and the chart normalise a missing value to undefined
+  // here and to null in chart-local rows.
+  volume: z.number().optional(),
   timestamp: z.union([z.number(), z.string()]).optional(),
 });
 export type Candle = z.infer<typeof CandleSchema>;

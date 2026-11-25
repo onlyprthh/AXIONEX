@@ -103,7 +103,9 @@ export function chartToCandles(result: ChartResult): Candle[] {
     const close = q.close?.[i];
     // Yahoo pads gaps with nulls.
     if (open == null || high == null || low == null || close == null) continue;
-    rows.push({ time: ts[i]!, open, high, low, close, volume: q.volume?.[i] ?? 0 });
+    // A null volume stays missing — never 0: the chart shows N/A for bars
+    // the feed has no volume for.
+    rows.push({ time: ts[i]!, open, high, low, close, volume: q.volume?.[i] ?? undefined });
   }
   return rows;
 }

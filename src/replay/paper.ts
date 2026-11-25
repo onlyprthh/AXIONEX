@@ -20,7 +20,8 @@ export interface ReplayBar {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  /** Absent when the feed carries no volume — never 0 by default. */
+  volume?: number;
 }
 
 export type ReplaySide = "BUY" | "SELL";
