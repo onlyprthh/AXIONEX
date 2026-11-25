@@ -1,136 +1,121 @@
-import { ChevronDown } from "lucide-react";
+import { Info } from "lucide-react";
 import { useState } from "react";
-import { cn } from "../../lib/utils.ts";
+import { createPortal } from "react-dom";
+import { parseIntervalInput } from "../../market/intervalInput.ts";
 import type { Timeframe } from "../trading/constants.ts";
-import { notAvailable } from "./notAvailable.ts";
 import { useDismiss } from "./shared.ts";
 
-/** TradingView's types, in its order; ranges are a paid feature. */
-const TYPES = [
-  { label: "minutes", unit: "m" },
-  { label: "hours", unit: "h" },
-  { label: "days", unit: "d" },
-  { label: "weeks", unit: "w" },
-  { label: "months", unit: "M" },
-  { label: "range", unit: null },
-] as const;
-
 /**
- * "Add custom interval": a type and a count. Add stays disabled until the
- * count is a positive whole number; the new interval opens at once.
+ * "Change interval", TradingView's way: one text box, the resolved interval
+ * live underneath it. Type minutes (45), or 2h, 1D, 2w, 1M — in this box
+ * `m` means months, never minutes, and a plain number is minutes, so 60
+ * becomes 1 hour and 120 becomes 2 hours. Enter switches the chart at
+ * once, Escape closes. An interval no provider can build gets the honest
+ * message instead of a blank chart — it is never faked.
  */
 export function CustomIntervalDialog({
   open,
+  initialValue = "",
+  symbol,
+  canServe,
   onClose,
   onAdd,
 }: {
   open: boolean;
+  /** Prefilled text (typing while the interval menu is open starts here). */
+  initialValue?: string;
+  /** Shown in the not-available message. */
+  symbol?: string;
+  /** Whether the data layer can build an interval; omitted means it can. */
+  canServe?: (tf: Timeframe) => boolean;
   onClose: () => void;
   onAdd: (tf: Timeframe) => void;
 }) {
   if (!open) return null;
-  return <DialogBody onClose={onClose} onAdd={onAdd} />;
+  return <DialogBody initialValue={initialValue} symbol={symbol} canServe={canServe} onClose={onClose} onAdd={onAdd} />;
 }
 
-function DialogBody({ onClose, onAdd }: { onClose: () => void; onAdd: (tf: Timeframe) => void }) {
-  const [type, setType] = useState<(typeof TYPES)[number]>(TYPES[0]);
-  const [value, setValue] = useState("");
-  const [listOpen, setListOpen] = useState(false);
+function DialogBody({
+  initialValue,
+  symbol,
+  canServe,
+  onClose,
+  onAdd,
+}: {
+  initialValue: string;
+  symbol?: string;
+  canServe?: (tf: Timeframe) => boolean;
+  onClose: () => void;
+  onAdd: (tf: Timeframe) => void;
+}) {
+  const [value, setValue] = useState(initialValue);
   const ref = useDismiss<HTMLDivElement>(true, onClose);
-  const n = /^\d+$/.test(value) ? Number(value) : 0;
-  const valid = n > 0 && type.unit !== null;
+  const parsed = parseIntervalInput(value);
+  const servable = parsed ? (canServe?.(parsed.tf) ?? true) : true;
   const submit = () => {
-    if (valid) onAdd(`${n}${type.unit}` as Timeframe);
+    if (parsed && servable) onAdd(parsed.tf);
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
-      <div
-        ref={ref}
-        role="dialog"
-        aria-label="Add custom interval"
-        data-name="add-custom-interval-dialog"
-        className="w-[400px] max-w-full rounded-[6px] bg-popover text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
-      >
-        <div className="flex h-[68px] items-center justify-between border-b border-border pl-5 pr-[22px]">
-          <h2 className="text-[20px] font-semibold">Add custom interval</h2>
-          <button type="button" onClick={onClose} aria-label="Close menu" className="flex h-6 w-6 items-center justify-center rounded hover:bg-secondary">
-            <svg viewBox="0 0 14 14" className="h-[14px] w-[14px]" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
-              <path d="m1.5 1.5 11 11m0-11-11 11" />
-            </svg>
-          </button>
-        </div>
-        <form
-          className="px-5 py-5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
+  // Portalled to document.body (same `.opencharts` pattern as the Settings
+  // dialog): `fixed inset-0` must be viewport-relative, not relative to a
+  // transformed ancestor — otherwise the dialog can land off-centre instead
+  // of in the middle of the screen. Centred, like Settings; the shell is
+  // the Settings plate (rgba(39,39,42,0.82)) — only the colour and
+  // transparency, never the layout or content.
+  return createPortal(
+    <div className="opencharts">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
+        <div
+          ref={ref}
+          role="dialog"
+          aria-label="Change interval"
+          data-name="change-interval-dialog"
+          className="tv-plate w-[440px] max-w-[calc(100vw-32px)] rounded-[12px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
         >
-          <div className="flex h-[34px] items-center">
-            <span className="w-[108px] text-[14px]">Type</span>
-            <div className="relative">
-              <button
-                type="button"
-                aria-haspopup="listbox"
-                aria-expanded={listOpen}
-                onClick={() => setListOpen((v) => !v)}
-                className={cn(
-                  "flex h-[34px] w-[180px] items-center justify-between rounded-[6px] border pl-2 pr-[6px] text-[14px]",
-                  listOpen ? "border-[#2962ff]" : "border-border hover:border-muted-foreground",
-                )}
-              >
-                {type.label}
-                <ChevronDown className={cn("h-[18px] w-[18px] transition-transform", listOpen && "rotate-180")} strokeWidth={1.5} />
-              </button>
-              {listOpen && (
-                <div role="listbox" className="absolute left-0 top-[38px] z-10 w-[180px] rounded-[6px] bg-popover py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]">
-                  {TYPES.map((t) => (
-                    <button
-                      key={t.label}
-                      type="button"
-                      role="option"
-                      aria-selected={t === type}
-                      onClick={() => {
-                        setListOpen(false);
-                        if (t.unit === null) notAvailable("Range intervals");
-                        else setType(t);
-                      }}
-                      className={cn("flex h-8 w-full items-center px-3 text-left text-[14px]", t === type ? "bg-tv-active text-tv-active-foreground" : "hover:bg-secondary")}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="mt-3 flex h-[34px] items-center">
-            <span className="w-[108px] text-[14px]">Interval</span>
+          <form
+            className="flex flex-col items-center px-6 pb-7 pt-6"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit();
+            }}
+          >
+            <h2 className="flex items-center gap-2 text-[20px] font-semibold">
+              Change interval
+              <span title="Type minutes (45), or 2h, 1D, 2w, 1M — in this box m means months" className="flex">
+                <Info aria-hidden="true" className="h-[18px] w-[18px] text-muted-foreground" />
+              </span>
+            </h2>
             <input
               autoFocus
-              inputMode="numeric"
-              maxLength={6}
+              aria-label="Change interval"
               value={value}
-              onChange={(e) => setValue(e.target.value.replace(/\D/g, ""))}
-              className="h-[34px] w-[180px] rounded-[6px] border border-border bg-transparent px-2 text-[14px] outline-none focus:border-[#2962ff]"
+              maxLength={6}
+              spellCheck={false}
+              onChange={(e) => setValue(e.target.value)}
+              className="mt-5 h-[56px] w-[340px] max-w-full rounded-[8px] border border-border bg-transparent px-3 text-center text-[20px] outline-none focus:border-[#2962ff]"
             />
-          </div>
-        </form>
-        <div className="flex justify-end gap-3 border-t border-border px-5 py-4">
-          <button type="button" onClick={onClose} className="h-[34px] rounded-[8px] border border-foreground px-[11px] text-[16px] hover:bg-secondary">
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={!valid}
-            onClick={submit}
-            className="h-[34px] rounded-[8px] bg-foreground px-[11px] text-[16px] text-background disabled:bg-secondary disabled:text-muted-foreground"
-          >
-            Add
-          </button>
+            <p
+              aria-live="polite"
+              className={
+                value.trim() === ""
+                  ? "mt-3 min-h-[20px] text-center text-[14px] text-muted-foreground"
+                  : parsed && servable
+                    ? "mt-3 min-h-[20px] text-center text-[14px] text-muted-foreground"
+                    : "mt-3 min-h-[20px] text-center text-[14px] text-[#f23645]"
+              }
+            >
+              {value.trim() === ""
+                ? "Minutes, or 2h · 1D · 2w · 1M"
+                : parsed
+                  ? servable
+                    ? parsed.label
+                    : `${parsed.label} isn't available for ${symbol ?? "this symbol"}`
+                  : "Not an interval — try 45, 2h, 1D, 2w or 1M"}
+            </p>
+          </form>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

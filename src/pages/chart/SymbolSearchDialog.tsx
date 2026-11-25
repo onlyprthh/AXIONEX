@@ -1,5 +1,6 @@
 import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils.ts";
 import { type SymbolSearchResult, useSymbolSearch } from "../../market/index.ts";
 import { notAvailable } from "./notAvailable.ts";
@@ -94,14 +95,21 @@ function SearchBody({
     onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-[68px]">
-      <div
-        ref={ref}
-        role="dialog"
-        aria-label={title ?? "Symbol Search"}
-        className="flex h-[min(680px,calc(100vh-90px))] w-full max-w-[840px] flex-col overflow-hidden rounded-[20px] bg-popover text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
-      >
+  // Portalled to document.body (same `.opencharts` pattern as the Settings
+  // dialog): `fixed inset-0` must be viewport-relative, not relative to a
+  // transformed ancestor — otherwise the dialog can land off-centre instead
+  // of in the middle of the screen. Centred, like Settings; the panel is
+  // the Settings plate (rgba(39,39,42,0.82)) — only the colour and
+  // transparency, never the layout or content.
+  return createPortal(
+    <div className="opencharts">
+      <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
+        <div
+          ref={ref}
+          role="dialog"
+          aria-label={title ?? "Symbol Search"}
+          className="tv-plate flex h-[min(680px,calc(100vh-90px))] w-full max-w-[840px] flex-col overflow-hidden rounded-[20px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
+        >
         <div className="flex h-[70px] shrink-0 items-center gap-2 px-5">
           <Search className="h-[22px] w-[22px] shrink-0" strokeWidth={1.5} />
           <input
@@ -201,8 +209,10 @@ function SearchBody({
             </div>
           )}
         </div>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

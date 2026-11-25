@@ -48,6 +48,13 @@ export interface LiveMarketData extends MarketDataSource {
   getActiveProvider(symbol: string): string | null;
   /** Called with every resolved symbol (the live adapter registers it with the paper engine). */
   onResolved(handler: (symbol: Symbol) => void): Unsubscribe;
+  /**
+   * Whether any provider that can serve `symbol` can build `tf` — natively,
+   * or by merging its nearest finer bars. The "Change interval" box asks
+   * this before switching, so an interval no provider can build gets the
+   * honest not-available message instead of a blank chart.
+   */
+  canServeTimeframe(symbol: string, tf: string): boolean;
 }
 
 export function createCompositeMarketData(providers: MarketProvider[]): LiveMarketData {
@@ -238,6 +245,9 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     resolveSymbol,
 
     getActiveProvider: (symbol: string) => active.get(symbol) ?? null,
+
+    canServeTimeframe: (symbol: string, tf: string) =>
+      route(symbol).some((p) => baseTimeframe(tf, p.timeframes) !== null),
 
     onActiveProviderChange(handler) {
       providerListeners.add(handler);

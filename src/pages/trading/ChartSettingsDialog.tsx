@@ -1899,7 +1899,7 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose 
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
-          className="tv-settings-v4 flex h-[562px] w-[750px] flex-col overflow-hidden"
+          className="tv-plate tv-settings-v4 flex h-[562px] w-[750px] flex-col overflow-hidden"
         >
           <header className="flex h-[52px] shrink-0 items-center justify-between px-5">
             <h2 className="text-[18px] font-semibold text-white">Settings</h2>

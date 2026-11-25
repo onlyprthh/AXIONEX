@@ -12,6 +12,7 @@ const candle = (time: number, close = 1): Candle => ({ time, open: close, high: 
 function fakeProvider(id: string, opts: Partial<MarketProvider> & { handles?: (s: string) => boolean } = {}): MarketProvider {
   return {
     id,
+    ...(opts.timeframes ? { timeframes: opts.timeframes } : {}),
     canHandle: opts.handles ?? (() => true),
     search: opts.search ?? (async () => []),
     resolve: opts.resolve ?? (async (s) => makeSymbol({ id: s })),
@@ -217,5 +218,46 @@ describe("yahoo provider", () => {
       status: 429,
       message: "yahoo: Yahoo HTTP 429: Too Many Requests",
     });
+  });
+});
+
+describe("canServeTimeframe", () => {
+  // The default live providers' native intervals, as the "Change interval"
+  // box asks about them.
+  const yahooLike = fakeProvider("yahoo", {
+    timeframes: ["1m", "2m", "5m", "15m", "30m", "1h", "1d", "1w", "1M", "3M"],
+  });
+  const tvLike = fakeProvider("tradingview", {
+    timeframes: ["1m", "3m", "5m", "15m", "30m", "45m", "1h", "2h", "3h", "4h", "1d", "1w", "1M", "3M", "6M", "12M"],
+  });
+
+  it("serves every interval the user asked for, built from finer bars", () => {
+    const md = createCompositeMarketData([yahooLike, tvLike]);
+    for (const tf of ["67m", "90m", "2d", "5d", "2w", "3w", "4w", "2M", "45m", "3h", "12M", "7m"]) {
+      expect(md.canServeTimeframe("FX:EURUSD", tf)).toBe(true);
+    }
+  });
+
+  it("says no when no provider that handles the symbol can build it", () => {
+    const daysOnly = fakeProvider("days-only", { timeframes: ["1d"] });
+    const md = createCompositeMarketData([daysOnly]);
+    expect(md.canServeTimeframe("NASDAQ:AAPL", "45m")).toBe(false);
+    expect(md.canServeTimeframe("NASDAQ:AAPL", "7m")).toBe(false);
+    expect(md.canServeTimeframe("NASDAQ:AAPL", "2d")).toBe(true);
+    // Months build from 1d when no month interval is native.
+    expect(md.canServeTimeframe("NASDAQ:AAPL", "2M")).toBe(true);
+  });
+
+  it("only asks providers that can handle the symbol", () => {
+    const binance = fakeProvider("binance", {
+      handles: (s) => s.startsWith("BINANCE:"),
+      timeframes: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"],
+    });
+    const daysOnly = fakeProvider("days-only", { timeframes: ["1d"] });
+    const md = createCompositeMarketData([binance, daysOnly]);
+    // Binance builds 45m from its 15m bars.
+    expect(md.canServeTimeframe("BINANCE:BTCUSDT", "45m")).toBe(true);
+    // A stock only days-only can handle cannot build 45m from days.
+    expect(md.canServeTimeframe("NASDAQ:AAPL", "45m")).toBe(false);
   });
 });

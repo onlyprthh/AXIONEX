@@ -226,13 +226,22 @@ await page.waitForTimeout(1200);
 // midnight boundary — and no break line — is in view yet. Pan back in
 // time (drag the pane right) to reveal one, as a user scrolling back
 // would; the break then draws at the day boundary.
-await page.mouse.move(700, 500);
-await page.mouse.down();
-await page.mouse.move(1100, 500, { steps: 20 });
-await page.mouse.up();
-await page.waitForTimeout(1500);
-const sbRun = await maxColRun(page, "red");
-console.log(`red column run (session breaks): ${sbRun}`);
+// Pan back until a day boundary is in view: how far back "now" sits in the
+// UTC day decides whether one 400px drag reaches midnight (it does when the
+// last-18h window already crosses midnight, it does not late in the UTC day),
+// so drag in stages and stop as soon as the line appears. The property under
+// test is unchanged: a thick red vertical line at the boundary, run >= 3.
+let sbRun = 0;
+for (const [label, to] of [["400px", 1100], ["+800px", 1500], ["+800px", 1500]]) {
+  await page.mouse.move(700, 500);
+  await page.mouse.down();
+  await page.mouse.move(to, 500, { steps: 20 });
+  await page.mouse.up();
+  await page.waitForTimeout(1500);
+  sbRun = await maxColRun(page, "red");
+  console.log(`red column run after ${label} drag: ${sbRun}`);
+  if (sbRun >= 3) break;
+}
 check("4b. Session breaks draw thick red vertical lines live", sbRun >= 3, `run=${sbRun}`);
 await page.screenshot({ path: `${SHOTS}/tv-session-breaks-v8.png` });
 

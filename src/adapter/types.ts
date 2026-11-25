@@ -73,6 +73,13 @@ export interface MarketDataSource {
   /** Current top of book, used to prime a symbol before the first tick. */
   getQuote?(symbol: string): Promise<Quote | null>;
 
+  /**
+   * Whether `tf` can be served for `symbol` — natively, or built from finer
+   * bars. Omitted: assume it can (the bundled demo has no provider list).
+   * The "Change interval" box asks this before switching.
+   */
+  canServeTimeframe?(symbol: string, tf: string): boolean;
+
   /** Live prices and bar updates. Return an unsubscribe function. */
   subscribe(handler: (event: MarketEvent) => void): Unsubscribe;
 

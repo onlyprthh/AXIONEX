@@ -24,7 +24,8 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { getAdapter, hasAdapter } from "../../adapter/registry.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import type { IndicatorType } from "../../lib/indicators.ts";
 import { cn } from "../../lib/utils.ts";
@@ -194,10 +195,31 @@ const SNAPSHOT_KEYS = IS_MAC
 export function TopToolbar(p: TopToolbarProps) {
   const [menu, setMenu] = useState<"interval" | "type" | "layout" | "snapshot" | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
+  const [customInitial, setCustomInitial] = useState("");
   const [customIntervals, setCustomIntervals] = useCustomIntervals();
   const chartStyles = useFavorites("opencharts_favorite_chart_styles");
   const chartType = useChartPreferences().chartType || "Candles";
   const close = () => setMenu(null);
+  // Whether the data layer can build an interval for this symbol (natively,
+  // or by merging finer bars); without the live composite, assume it can.
+  const canServe = hasAdapter() ? getAdapter().marketData.canServeTimeframe : undefined;
+  const canServeInterval = canServe ? (tf: Timeframe) => canServe(p.symbol, tf) : undefined;
+  // TradingView lets you type while the interval menu is open: the first
+  // character opens the Change interval box prefilled with it.
+  useEffect(() => {
+    if (menu !== "interval") return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      if (!/^[0-9a-zA-Z]$/.test(e.key)) return;
+      setCustomInitial(e.key);
+      setMenu(null);
+      setCustomOpen(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [menu]);
   const pickChartStyle = (style: string) => {
     close();
     // Implemented types switch the chart live (ChartPanel reads the pref);
@@ -298,9 +320,16 @@ export function TopToolbar(p: TopToolbarProps) {
       </Popover>
       <CustomIntervalDialog
         open={customOpen}
-        onClose={() => setCustomOpen(false)}
+        initialValue={customInitial}
+        symbol={p.symbol}
+        canServe={canServeInterval}
+        onClose={() => {
+          setCustomOpen(false);
+          setCustomInitial("");
+        }}
         onAdd={(tf) => {
           setCustomOpen(false);
+          setCustomInitial("");
           if (!TIMEFRAMES.includes(tf as (typeof TIMEFRAMES)[number]) && !customIntervals.includes(tf)) {
             setCustomIntervals([...customIntervals, tf]);
           }
@@ -508,7 +537,7 @@ function IntervalMenu({
   return (
     <div className="max-h-[calc(100vh-60px)] w-[260px] overflow-y-auto">
       <MenuItem icon={<Plus className="h-[18px] w-[18px]" strokeWidth={1.25} />} onClick={onAddCustom}>
-        Add custom interval…
+        Change interval…
       </MenuItem>
       {withCustom(custom).map((sec) => (
         <div key={sec.title}>

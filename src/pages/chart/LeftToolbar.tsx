@@ -767,7 +767,9 @@ function ToolCell({
   );
   if (!onChevron || !children) return cell;
   return (
-    <Popover open={!!menuOpen} onClose={onChevron} side="right" trigger={cell} className="min-w-[248px] border border-border">
+    // The flyout opens in the middle of the screen, like Settings — not
+    // anchored beside the toolbar cell. The shell is the Settings plate.
+    <Popover open={!!menuOpen} onClose={onChevron} side="right" trigger={cell} centered className="min-w-[248px] border border-border">
       {children}
     </Popover>
   );

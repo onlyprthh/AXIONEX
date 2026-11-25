@@ -61,8 +61,8 @@ describe("chart navigation", () => {
     for (const section of ["Ticks", "Seconds", "Minutes", "Hours", "Days", "Ranges"]) {
       expect(intervals.getByRole("button", { name: section })).toBeVisible();
     }
-    // "Add custom interval…" moved to the top of the menu, as on TradingView.
-    expect(intervals.getAllByRole("button").at(0)).toHaveTextContent("Add custom interval");
+    // "Change interval…" sits at the top of the menu, as on TradingView.
+    expect(intervals.getAllByRole("button").at(0)).toHaveTextContent("Change interval");
     // Ticks, Seconds and Ranges are listed but collapsed; their rows explain
     // the engine does not serve them instead of switching to a broken interval.
     fireEvent.click(intervals.getByRole("button", { name: "Ticks" }));

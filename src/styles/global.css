@@ -367,6 +367,21 @@
 }
 
 
+/* ── Settings plate ─────────────────────────────────────────────────────────
+ * ONE single flat colour, semi-transparent — the chart shows faintly
+ * through the panel, blurred and saturated, with a hairline border. The
+ * Settings dialog's plate, shared by every dialog and flyout (symbol
+ * search, indicator library, left-toolbar menus, change-interval dialog):
+ * only the colour and transparency change, never the layout or content.
+ */
+.tv-plate {
+  background: rgba(39, 39, 42, 0.82);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #d1d4dc;
+}
+
 /* ── Settings dialog v4 (from-scratch rebuild) ──────────────────────────────
  * TradingView's Settings, rebuilt from the live site: ONE single flat
  * colour, semi-transparent — the chart shows faintly through the panel
@@ -378,13 +393,8 @@
  * White checkboxes with black checks, like the real one.
  */
 .tv-settings-v4 {
-  background: rgba(39, 39, 42, 0.82);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
-  backdrop-filter: blur(18px) saturate(1.3);
-  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 12px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
-  color: #d1d4dc;
   animation: tv-settings-in 200ms ease-out;
 }
 @keyframes tv-settings-in {
