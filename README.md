@@ -318,12 +318,8 @@ project's license.
   Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/
   ```
 
-- **OpenCharts satisfies this via the chart's built-in attribution logo.** The
-  `attributionLogo` layout option defaults to `true` and this project never
-  overrides it, so the TradingView link renders on the chart pane. **Do not set
-  `attributionLogo: false` unless you place the notice and link somewhere else
-  users can see.** The option is set (or, here, left alone) where the chart is
-  created in [`src/pages/trading/ChartPanel.tsx`](src/pages/trading/ChartPanel.tsx).
+- The OpenCharts terminal displays the notice and link in its main menu.
+  Embedded chart panels default to the library's in-pane attribution logo.
 - **Keep the notice when you redistribute.** Apache 2.0 requires that you pass
   along the license and notice with any copy or derivative — that includes the
   adapted plugin code in `src/lib/chart-plugins/`.

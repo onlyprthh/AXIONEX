@@ -1,6 +1,47 @@
-import type { CandlestickData, Time } from "lightweight-charts";
+import type { CandlestickData, IChartApi, ISeriesApi, Logical, Time } from "lightweight-charts";
+import { optimalCandlestickWidth } from "../../lib/chart-plugins/drawing-tools/ghostfeed.ts";
 import type { CandleData } from "../../lib/indicators.ts";
 import { KNOWN_CURRENCIES } from "./constants.ts";
+
+/** Check the painted body or wick under a point in chart-pane coordinates. */
+export function hitsCandlestick(
+  chart: Pick<IChartApi, "paneSize" | "timeScale">,
+  series: Pick<ISeriesApi<"Candlestick">, "dataByIndex" | "priceToCoordinate">,
+  point: { x: number; y: number },
+  visible: { body: boolean; borders: boolean; wicks: boolean },
+  pixelRatio: number,
+): boolean {
+  const { width, height } = chart.paneSize();
+  const { x, y } = point;
+  if (x < 0 || x >= width || y < 0 || y >= height) return false;
+
+  const scale = chart.timeScale();
+  const index = scale.coordinateToLogical(x);
+  if (index === null) return false;
+  const candle = series.dataByIndex(index);
+  if (!candle || !("close" in candle) || !Number.isFinite(candle.close)) return false;
+  const center = scale.logicalToCoordinate(index);
+  if (center === null) return false;
+  const neighbor = scale.logicalToCoordinate((index + 1) as Logical) ??
+    scale.logicalToCoordinate((index - 1) as Logical);
+  const spacing = neighbor === null ? scale.options().barSpacing : Math.abs(neighbor - center);
+
+  const fromCenter = Math.abs(x - center);
+  const halfBody = optimalCandlestickWidth(spacing, pixelRatio) / pixelRatio / 2;
+  const withinPriceSpan = (a: number, b: number) => {
+    const first = series.priceToCoordinate(a);
+    const second = series.priceToCoordinate(b);
+    return first !== null && second !== null && y >= Math.min(first, second) - 1 && y <= Math.max(first, second) + 1;
+  };
+
+  return (
+    ((visible.body || visible.borders) && fromCenter <= Math.max(1, halfBody) && withinPriceSpan(candle.open, candle.close)) ||
+    (visible.wicks && fromCenter <= 2 && (
+      withinPriceSpan(candle.high, Math.max(candle.open, candle.close)) ||
+      withinPriceSpan(Math.min(candle.open, candle.close), candle.low)
+    ))
+  );
+}
 
 /** Derive pip (decimal) precision from symbolInfo.tickSize or symbol name */
 export function getPipDigits(

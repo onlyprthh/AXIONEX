@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { labelCenterY, measureText, tvVolume } from "../lib/chart-plugins/drawing-tools/measure";
+import { renderMeasureTool } from "../lib/chart-plugins/drawing-tools/measuretools";
+import type { DrawCtxInfo, ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types";
 
 describe("Measure", () => {
   it("writes TradingView's three lines", () => {
@@ -33,5 +36,65 @@ describe("Measure", () => {
     expect(labelCenterY(56, 300, 200, 10, 800)).toBe(200 - 10 - 28); // rising: above
     expect(labelCenterY(56, 200, 300, 10, 800)).toBe(300 + 10 + 28); // falling: below
     expect(labelCenterY(56, 300, 20, 10, 800)).toBe(300 + 10 + 28); // no room above: below
+  });
+});
+
+describe("volume profile drawing settings", () => {
+  it.each(["frvp", "avp"] as const)("uses the row count and value area for %s", (type) => {
+    const bars = [
+      { time: 1, open: 10, low: 10, high: 20, close: 20, volume: 40 },
+      { time: 2, open: 20, low: 10, high: 20, close: 10, volume: 40 },
+    ];
+    const info: DrawCtxInfo = {
+      accountEquity: 0,
+      priceFormat: String,
+      tickSize: 1,
+      bars: () => bars,
+      timeToX: (time) => time * 20,
+      priceToY: (price) => 30 - price,
+    };
+    const fills: string[] = [];
+    const context = {
+      fillStyle: "",
+      fillRect() { fills.push(this.fillStyle); },
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      setLineDash: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+    };
+    const scope = {
+      context,
+      horizontalPixelRatio: 1,
+      verticalPixelRatio: 1,
+    } as unknown as BitmapCoordinatesRenderingScope;
+    const entry: ResolvedEntry = {
+      d: {
+        id: "profile",
+        type,
+        price: 20,
+        color: "#2962ff",
+        points: [{ time: 1, price: 20 }],
+        profileRows: 4,
+        profileValueArea: 100,
+      },
+      pts: [{ x: 20, y: 10 }],
+      x1: 20,
+      y1: 10,
+      x2: null,
+      y2: null,
+      state: "normal",
+    };
+    if (type === "frvp") entry.d.points!.push({ time: 2, price: 10 });
+    renderMeasureTool(scope, entry, info);
+    expect(fills).toHaveLength(9);
+    expect(fills.slice(1).every((color) => color.endsWith("0.75)"))).toBe(true);
+    fills.length = 0;
+    renderMeasureTool(scope, { ...entry, d: { ...entry.d, profileRows: 8, profileValueArea: 1 } }, info);
+    expect(fills).toHaveLength(17);
+    expect(fills.slice(1).filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
   });
 });

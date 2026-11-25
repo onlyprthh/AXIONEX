@@ -11,7 +11,7 @@ import {
   stochastic,
   vwap,
   INDICATOR_REGISTRY,
-  type IndicatorType,
+  type ActiveIndicator,
 } from "../../lib/indicators.ts";
 import { toIndicatorCandles } from "./utils.ts";
 import { CHART_COLORS } from "./constants.ts";
@@ -20,8 +20,9 @@ export function useIndicators(
   chartRef: React.RefObject<IChartApi | null>,
   candleSeriesRef: React.RefObject<ISeriesApi<"Candlestick"> | null>,
   chartData: CandlestickData<Time>[],
-  activeIndicators: IndicatorType[],
+  indicators: ActiveIndicator[],
   isDark: boolean,
+  chartEpoch: number,
 ): void {
   const indicatorSeriesRef = useRef<Map<string, ISeriesApi<"Line"> | ISeriesApi<"Histogram">>>(
     new Map(),
@@ -29,7 +30,7 @@ export function useIndicators(
   const colors = isDark ? CHART_COLORS.dark : CHART_COLORS.light;
 
   useEffect(() => {
-    if (!chartRef.current || !candleSeriesRef.current || chartData.length === 0) return;
+    if (!chartRef.current || !candleSeriesRef.current) return;
 
     const chart = chartRef.current;
     const indCandles = toIndicatorCandles(chartData);
@@ -44,13 +45,17 @@ export function useIndicators(
     }
     indicatorSeriesRef.current.clear();
 
-    for (const type of activeIndicators) {
+    if (chartData.length === 0) return;
+
+    for (const { type, settings } of indicators) {
+      if (settings.hidden) continue;
       const config = INDICATOR_REGISTRY.find((r) => r.type === type);
       if (!config) continue;
+      const params = { ...config.defaultParams, ...settings.params };
 
       switch (type) {
         case "SMA": {
-          const data = sma(indCandles, config.defaultParams.period!);
+          const data = sma(indCandles, params.period!);
           const s = chart.addLineSeries({
             color: config.color,
             lineWidth: 1,
@@ -61,7 +66,7 @@ export function useIndicators(
           break;
         }
         case "EMA": {
-          const data = ema(indCandles, config.defaultParams.period!);
+          const data = ema(indCandles, params.period!);
           const s = chart.addLineSeries({
             color: config.color,
             lineWidth: 1,
@@ -72,7 +77,7 @@ export function useIndicators(
           break;
         }
         case "RSI": {
-          const data = rsi(indCandles, config.defaultParams.period);
+          const data = rsi(indCandles, params.period);
           const s = chart.addLineSeries({ color: config.color, lineWidth: 1, priceScaleId: "rsi" });
           s.setData(data.map((p) => ({ time: p.time as Time, value: p.value })));
           indicatorSeriesRef.current.set("RSI", s);
@@ -97,9 +102,9 @@ export function useIndicators(
         case "MACD": {
           const data = macd(
             indCandles,
-            config.defaultParams.fast,
-            config.defaultParams.slow,
-            config.defaultParams.signal,
+            params.fast,
+            params.slow,
+            params.signal,
           );
           const mLine = chart.addLineSeries({
             color: "#2196f3",
@@ -129,8 +134,8 @@ export function useIndicators(
         case "BOLL": {
           const data = bollingerBands(
             indCandles,
-            config.defaultParams.period,
-            config.defaultParams.stdDev,
+            params.period,
+            params.stdDev,
           );
           const upper = chart.addLineSeries({
             color: config.color + "80",
@@ -156,7 +161,7 @@ export function useIndicators(
           break;
         }
         case "ATR": {
-          const data = atr(indCandles, config.defaultParams.period);
+          const data = atr(indCandles, params.period);
           const s = chart.addLineSeries({ color: config.color, lineWidth: 1, priceScaleId: "atr" });
           s.setData(data.map((p) => ({ time: p.time as Time, value: p.value })));
           indicatorSeriesRef.current.set("ATR", s);
@@ -165,8 +170,8 @@ export function useIndicators(
         case "STOCH": {
           const data = stochastic(
             indCandles,
-            config.defaultParams.kPeriod,
-            config.defaultParams.dPeriod,
+            params.kPeriod,
+            params.dPeriod,
           );
           const kLine = chart.addLineSeries({
             color: "#ab47bc",
@@ -188,7 +193,7 @@ export function useIndicators(
           const data = vwap(indCandles);
           const s = chart.addLineSeries({
             color: config.color,
-            lineWidth: 2,
+            lineWidth: ([1, 2, 3, 4] as const).find((width) => width === params.lineWidth) ?? 2,
             lineStyle: LineStyle.Dashed,
             priceScaleId: "right",
           });
@@ -200,5 +205,5 @@ export function useIndicators(
     }
     // chartRef/candleSeriesRef are stable refs; colors derived from isDark dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeIndicators, chartData, isDark]);
+  }, [indicators, chartData, isDark, chartEpoch]);
 }

@@ -25,7 +25,9 @@ export function Chart() {
       selectedSymbol={t.selectedSymbol}
       timeframe={t.timeframe}
       isDark={t.isDark}
-      activeIndicators={t.activeIndicators}
+      indicators={t.indicators}
+      onUpdateIndicator={t.updateIndicator}
+      onRemoveIndicator={t.removeIndicator}
       drawingTool={t.drawingTool}
       cursorMode={t.chartPrefs.cursorMode}
       drawings={t.drawings}

@@ -40,6 +40,8 @@ export function isMeasureTool(type: string): type is MeasureToolType {
   return type in MEASURE_TOOLS;
 }
 
+export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 70 };
+
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 type P = { x: number; y: number };
 
@@ -360,7 +362,11 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       // 30% of the box, POC black 2px, VAH / VAL off, box tinted #37a6ef at 94.
       const start = times[0]!;
       const end = type === "frvp" ? times[1] ?? start : bars[bars.length - 1]?.time ?? start;
-      const vp = volumeProfile(inRange(Math.min(start, end), Math.max(start, end)));
+      const vp = volumeProfile(
+        inRange(Math.min(start, end), Math.max(start, end)),
+        d.profileRows,
+        d.profileValueArea,
+      );
       if (!vp) break;
       const xa = info.timeToX(start);
       const xb = info.timeToX(end);
@@ -471,8 +477,8 @@ function barIndexer(info: DrawCtxInfo) {
  */
 export function volumeProfile(
   bars: readonly { high: number; low: number; open: number; close: number; volume?: number }[],
-  rows = 24,
-  vaPercent = 70,
+  rows = VOLUME_PROFILE_DEFAULTS.rows,
+  vaPercent = VOLUME_PROFILE_DEFAULTS.valueArea,
 ): { hi: number; lo: number; rowH: number; up: number[]; down: number[]; poc: number; pocPrice: number; vaLow: number; vaHigh: number } | null {
   if (bars.length === 0) return null;
   const hi = Math.max(...bars.map((x) => x.high));

@@ -49,6 +49,21 @@ function contentToPrefsPatch(content: ChartTemplateContent): Partial<ChartPrefer
     const value = content.prefs[key];
     if (value !== undefined) patch[key] = value;
   }
+  if (typeof content.prefs.showGrid === "boolean") {
+    patch.showVerticalGrid ??= content.prefs.showGrid;
+    patch.showHorizontalGrid ??= content.prefs.showGrid;
+  }
+  if (typeof content.prefs.showSymbolTitle === "boolean") {
+    patch.showSymbolLogo ??= content.prefs.showSymbolTitle;
+  }
+  if (typeof content.prefs.candleUpColor === "string") {
+    patch.candleBorderUpColor ??= content.prefs.candleUpColor;
+    patch.candleWickUpColor ??= content.prefs.candleUpColor;
+  }
+  if (typeof content.prefs.candleDownColor === "string") {
+    patch.candleBorderDownColor ??= content.prefs.candleDownColor;
+    patch.candleWickDownColor ??= content.prefs.candleDownColor;
+  }
   return patch as Partial<ChartPreferences>;
 }
 

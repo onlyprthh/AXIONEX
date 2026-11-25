@@ -120,22 +120,34 @@ export function priceDigits(v: number, tickDigits?: number): number {
 }
 
 const CUSTOM_INTERVALS_KEY = "tv_custom_intervals";
+const PINNED_INTERVALS_KEY = "opencharts_pinned_intervals";
+const DEFAULT_PINNED_INTERVALS: Timeframe[] = ["5m", "15m", "1h", "4h", "1d"];
 
-function readCustomIntervals(): Timeframe[] {
+function readIntervals(key: string, fallback: Timeframe[]): Timeframe[] {
   try {
-    const parsed: unknown = JSON.parse(safeStorage.getItem(CUSTOM_INTERVALS_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter(isTimeframe) : [];
+    const parsed: unknown = JSON.parse(safeStorage.getItem(key) ?? "null");
+    return Array.isArray(parsed) ? [...new Set(parsed.filter(isTimeframe))] : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
 /** Intervals added with "Add custom interval…", kept across sessions. */
 export function useCustomIntervals(): [Timeframe[], (next: Timeframe[]) => void] {
-  const [list, setList] = useState(readCustomIntervals);
+  const [list, setList] = useState(() => readIntervals(CUSTOM_INTERVALS_KEY, []));
   const update = (next: Timeframe[]) => {
     setList(next);
     safeStorage.setItem(CUSTOM_INTERVALS_KEY, JSON.stringify(next));
   };
   return [list, update];
+}
+
+export function usePinnedIntervals() {
+  const [intervals, setIntervals] = useState(() => readIntervals(PINNED_INTERVALS_KEY, DEFAULT_PINNED_INTERVALS));
+  const toggle = (tf: Timeframe) => {
+    const next = intervals.includes(tf) ? intervals.filter((item) => item !== tf) : [...intervals, tf];
+    setIntervals(next);
+    safeStorage.setItem(PINNED_INTERVALS_KEY, JSON.stringify(next));
+  };
+  return { intervals, toggle };
 }

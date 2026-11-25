@@ -8,12 +8,21 @@ export { isTimeframe } from "../../market/timeframes.ts";
 /** TradingView's standard interval menu: minutes, hours, then days and up. */
 export const TIMEFRAMES = STANDARD_TIMEFRAMES;
 
+const CHART_CANVAS = "#9d9fb6";
+const CANDLE_COLORS = {
+  upColor: "#3179f526",
+  downColor: "#0f0f0fa9",
+  borderUpColor: "#000000",
+  borderDownColor: "#000000",
+  wickUpColor: "#000000",
+  wickDownColor: "#000000",
+};
+
 export const CHART_COLORS = {
   dark: {
-    // TradingView's dark chart theme: cold-gray-900 background, cold-gray-300
-    // scale text, cold-gray-100 grid at 20 %, cold-gray-400 crosshair.
-    background: "#000000",
-    text: "#b8b8b8",
+    background: CHART_CANVAS,
+    text: "#000000",
+    candles: CANDLE_COLORS,
     grid: "rgba(242, 242, 242, 0.2)",
     crosshair: "#9c9c9c",
     up: "#089981",
@@ -34,10 +43,9 @@ export const CHART_COLORS = {
     slLine: "#f23645",
   },
   light: {
-    background: "#ffffff",
-    // TradingView's light chart theme: cold-gray-900 scale text, cold-gray-800
-    // grid at 20 %, cold-gray-400 crosshair.
+    background: CHART_CANVAS,
     text: "#000000",
+    candles: CANDLE_COLORS,
     grid: "rgba(26, 26, 26, 0.2)",
     crosshair: "#9c9c9c",
     up: "#089981",
@@ -77,12 +85,16 @@ export interface ChartColorOverrides {
   colorOrderLine: string;
   colorTpLine: string;
   colorSlLine: string;
-  /** Candle body colors (also drive wicks/borders unless overridden). */
   candleUpColor: string;
   candleDownColor: string;
+  candleBorderUpColor: string;
+  candleBorderDownColor: string;
+  candleWickUpColor: string;
+  candleWickDownColor: string;
+  showCandleBody: boolean;
 }
 
-const COLOR_OVERRIDE_MAP: ReadonlyArray<[keyof ChartColorOverrides, keyof ChartColors]> = [
+const COLOR_OVERRIDE_MAP: ReadonlyArray<[Exclude<keyof ChartColorOverrides, "showCandleBody">, Exclude<keyof ChartColors, "candles">]> = [
   ["colorBackground", "background"],
   ["colorGrid", "grid"],
   ["colorScaleText", "text"],
@@ -105,6 +117,15 @@ export function mergeChartColors(theme: ChartColors, overrides: ChartColorOverri
     const value = overrides[overrideKey];
     if (value) merged[themeKey] = value;
   }
+  const { candleUpColor, candleDownColor, showCandleBody } = overrides;
+  merged.candles = {
+    upColor: showCandleBody ? candleUpColor || theme.candles.upColor : "transparent",
+    downColor: showCandleBody ? candleDownColor || theme.candles.downColor : "transparent",
+    borderUpColor: overrides.candleBorderUpColor || theme.candles.borderUpColor,
+    borderDownColor: overrides.candleBorderDownColor || theme.candles.borderDownColor,
+    wickUpColor: overrides.candleWickUpColor || theme.candles.wickUpColor,
+    wickDownColor: overrides.candleWickDownColor || theme.candles.wickDownColor,
+  };
   return merged;
 }
 
@@ -284,6 +305,9 @@ export interface DrawingLine {
   extendRight?: boolean;
   /** Hidden drawings stay in the object tree but don't render or hit-test. */
   hidden?: boolean;
+  /** Volume profile resolution and percentage of volume used for the value area. */
+  profileRows?: number;
+  profileValueArea?: number;
   /** Render order — higher draws on top. Defaults to creation order. */
   zIndex?: number;
   /** Timeframe the drawing was created on (used by visibility "tf"). */

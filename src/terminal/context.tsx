@@ -15,7 +15,7 @@ import {
 } from "../hooks/useChartPreferences.ts";
 import { useTradeSound } from "../hooks/useTradeSound.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
-import type { IndicatorType } from "../lib/indicators.ts";
+import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/indicators.ts";
 import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api/journal.ts";
 import { api } from "../services/api.ts";
 import {
@@ -169,13 +169,24 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
   // ── Chart configuration
   const chartPrefs = useChartPreferences();
-  const [activeIndicators, setActiveIndicators] = useState<IndicatorType[]>([]);
+  const [indicators, setIndicators] = useState<ActiveIndicator[]>([]);
+  const activeIndicators = useMemo(() => indicators.map(({ type }) => type), [indicators]);
   const toggleIndicator = useCallback((type: IndicatorType) => {
-    setActiveIndicators((prev) =>
-      prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type],
+    setIndicators((prev) =>
+      prev.some((indicator) => indicator.type === type)
+        ? prev.filter((indicator) => indicator.type !== type)
+        : [...prev, { type, settings: {} }],
     );
   }, []);
-  const clearIndicators = useCallback(() => setActiveIndicators([]), []);
+  const updateIndicator = useCallback((type: IndicatorType, settings: IndicatorSettings) => {
+    setIndicators((prev) => prev.map((indicator) =>
+      indicator.type === type ? { type, settings: { ...indicator.settings, ...settings } } : indicator,
+    ));
+  }, []);
+  const removeIndicator = useCallback((type: IndicatorType) => {
+    setIndicators((prev) => prev.filter((indicator) => indicator.type !== type));
+  }, []);
+  const clearIndicators = useCallback(() => setIndicators([]), []);
 
   const [activePlugins, setActivePlugins] = useState<string[]>(
     () => getChartPreferencesFromStorage().activePlugins,
@@ -542,8 +553,11 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     replay,
 
     chartPrefs,
+    indicators,
     activeIndicators,
     toggleIndicator,
+    updateIndicator,
+    removeIndicator,
     clearIndicators,
     activePlugins,
     togglePlugin,

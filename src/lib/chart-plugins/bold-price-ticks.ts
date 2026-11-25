@@ -10,10 +10,7 @@ import { PluginBase } from "./plugin-base";
  * the regular ones.
  */
 
-// lightweight-charts' price-axis metrics for a 12px font.
 const FONT_SIZE = 12;
-const TICK_MARK_HEIGHT = Math.ceil(FONT_SIZE * 2.5);
-const TEXT_LEFT = 5 + (FONT_SIZE / 12) * 5; // tick length + inner padding
 const EPS = 1e-14;
 
 const ge = (a: number, b: number) => a - b > -EPS;
@@ -58,9 +55,9 @@ function fractionalDividers(base: number): number[] {
 }
 
 /** The tick values lightweight-charts labels, top to bottom. */
-export function priceTicks(high: number, low: number, height: number, base: number): number[] {
+export function priceTicks(high: number, low: number, height: number, base: number, fontSize = FONT_SIZE): number[] {
   if (!(high > low) || height <= 0) return [];
-  const maxSpan = ((high - low) * TICK_MARK_HEIGHT) / height;
+  const maxSpan = ((high - low) * Math.ceil(fontSize * 2.5)) / height;
   const span = Math.min(
     spanFor(base, [2, 2.5, 2], high, low, maxSpan),
     spanFor(base, [2, 2, 2.5], high, low, maxSpan),
@@ -125,7 +122,9 @@ class BoldTicksView implements ISeriesPrimitivePaneView {
         const top = series.coordinateToPrice(0);
         const bottom = series.coordinateToPrice(height - 1);
         if (top === null || bottom === null) return;
-        const ticks = priceTicks(Math.max(top, bottom), Math.min(top, bottom), height, src.base);
+        const fontSize = src.chart.options().layout.fontSize;
+        const textLeft = 5 + (fontSize / 12) * 5; // tick length + inner padding
+        const ticks = priceTicks(Math.max(top, bottom), Math.min(top, bottom), height, src.base, fontSize);
         const bold = boldTicks(ticks, src.base);
         if (bold.length === 0) return;
         const format = series.priceFormatter();
@@ -136,14 +135,14 @@ class BoldTicksView implements ISeriesPrimitivePaneView {
             const y = series.priceToCoordinate(v);
             if (y === null) continue;
             const label = format.format(v);
-            ctx.font = `${FONT_SIZE}px ${src.fontFamily}`;
+            ctx.font = `${fontSize}px ${src.fontFamily}`;
             const m = ctx.measureText(label);
             const yMid = ((m.actualBoundingBoxAscent || 0) - (m.actualBoundingBoxDescent || 0)) / 2;
             ctx.fillStyle = src.background;
-            ctx.fillRect(TEXT_LEFT - 1, y - FONT_SIZE / 2 - 2, mediaSize.width - TEXT_LEFT + 1, FONT_SIZE + 4);
-            ctx.font = `bold ${FONT_SIZE}px ${src.fontFamily}`;
+            ctx.fillRect(textLeft - 1, y - fontSize / 2 - 2, mediaSize.width - textLeft + 1, fontSize + 4);
+            ctx.font = `bold ${fontSize}px ${src.fontFamily}`;
             ctx.fillStyle = src.textColor;
-            ctx.fillText(label, TEXT_LEFT, y + yMid);
+            ctx.fillText(label, textLeft, y + yMid);
           }
         });
       },

@@ -1,5 +1,6 @@
 import {
   AlarmClockPlus,
+  CalendarRange,
   Camera,
   Copy,
   Download,
@@ -17,6 +18,7 @@ import {
   Rewind,
   Search,
   Settings,
+  Pin,
   Square,
   Undo2,
   X,
@@ -28,7 +30,7 @@ import { TIMEFRAMES, type Timeframe, timeframeMs } from "../trading/constants.ts
 import { CustomIntervalDialog } from "./CustomIntervalDialog.tsx";
 import { ChartTemplatesMenu } from "../trading/ChartTemplatesMenu.tsx";
 import { notAvailable } from "./notAvailable.ts";
-import { intervalLong, intervalShort, useCustomIntervals } from "./shared.ts";
+import { DATE_RANGES, type DateRange, intervalLong, intervalShort, useCustomIntervals } from "./shared.ts";
 import { HeaderButton, MenuDivider, MenuItem, MenuTitle, Popover, ToolbarSeparator } from "./ui.tsx";
 
 /** TradingView's interval menu, section by section; `tf` marks the ones this chart serves. */
@@ -78,6 +80,9 @@ export interface TopToolbarProps {
   symbol: string;
   timeframe: Timeframe;
   onTimeframe: (tf: Timeframe) => void;
+  pinnedIntervals: Timeframe[];
+  onTogglePinnedInterval: (tf: Timeframe) => void;
+  onRange: (range: DateRange) => void;
   onOpenSymbolSearch: () => void;
   onOpenIndicators: () => void;
   activeIndicators: IndicatorType[];
@@ -105,13 +110,10 @@ const SNAPSHOT_KEYS = IS_MAC
   : { download: "Ctrl + Alt + S", copy: "Ctrl + Shift + S", link: "Alt + S" };
 
 /**
- * The chart's top toolbar, in TradingView's order: symbol search · compare ·
- * interval · chart type · indicators · indicator templates · alert · replay ·
- * undo / redo … layout · save · quick search · settings · fullscreen ·
- * snapshot · trade.
+ * Symbol and chart navigation sit before analysis, history and workspace actions.
  */
 export function TopToolbar(p: TopToolbarProps) {
-  const [menu, setMenu] = useState<"interval" | "type" | "layout" | "snapshot" | null>(null);
+  const [menu, setMenu] = useState<"interval" | "range" | "type" | "layout" | "snapshot" | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customIntervals, setCustomIntervals] = useCustomIntervals();
   const close = () => setMenu(null);
@@ -156,7 +158,12 @@ export function TopToolbar(p: TopToolbarProps) {
         <IntervalMenu
           current={p.timeframe}
           custom={customIntervals}
-          onRemoveCustom={(tf) => setCustomIntervals(customIntervals.filter((c) => c !== tf))}
+          pinned={p.pinnedIntervals}
+          onTogglePinned={p.onTogglePinnedInterval}
+          onRemoveCustom={(tf) => {
+            setCustomIntervals(customIntervals.filter((c) => c !== tf));
+            if (p.pinnedIntervals.includes(tf)) p.onTogglePinnedInterval(tf);
+          }}
           onPick={(tf) => {
             p.onTimeframe(tf);
             close();
@@ -182,6 +189,28 @@ export function TopToolbar(p: TopToolbarProps) {
           p.onTimeframe(tf);
         }}
       />
+
+      <Popover
+        open={menu === "range"}
+        onClose={close}
+        trigger={
+          <HeaderButton
+            title="Chart range"
+            active={menu === "range"}
+            onClick={() => setMenu(menu === "range" ? null : "range")}
+          >
+            <CalendarRange aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.5} />
+            <span className="hidden md:inline">Range</span>
+          </HeaderButton>
+        }
+      >
+        <MenuTitle>Chart range</MenuTitle>
+        {DATE_RANGES.map((range) => (
+          <MenuItem key={range.label} onClick={() => { p.onRange(range); close(); }}>
+            {range.title}
+          </MenuItem>
+        ))}
+      </Popover>
 
       <ToolbarSeparator />
 
@@ -368,6 +397,8 @@ function withCustom(custom: Timeframe[]): typeof INTERVAL_SECTIONS {
 function IntervalMenu({
   current,
   custom,
+  pinned,
+  onTogglePinned,
   onRemoveCustom,
   onPick,
   onAddCustom,
@@ -375,6 +406,8 @@ function IntervalMenu({
 }: {
   current: Timeframe;
   custom: Timeframe[];
+  pinned: Timeframe[];
+  onTogglePinned: (tf: Timeframe) => void;
   onRemoveCustom: (tf: Timeframe) => void;
   onPick: (tf: Timeframe) => void;
   onAddCustom: () => void;
@@ -398,32 +431,42 @@ function IntervalMenu({
             <ChevronUp className={cn("h-4 w-4 transition-transform", collapsed[sec.title] && "rotate-180")} strokeWidth={1.5} />
           </button>
           {!collapsed[sec.title] &&
-            sec.items.map((it) => (
-              <MenuItem
-                key={it.label}
-                selected={it.tf === current}
-                onClick={() => (it.tf ? onPick(it.tf) : onUnavailable(it.label))}
-              >
-                <span className="group/custom flex items-center">
-                  <span className="flex-1">{it.label}</span>
-                  {it.custom && it.tf && (
-                    <span
-                      role="button"
-                      tabIndex={-1}
-                      title="Remove from favorites"
-                      aria-label="Remove"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveCustom(it.tf!);
-                      }}
-                      className="invisible flex h-5 w-5 items-center justify-center group-hover/custom:visible"
+            sec.items.map(({ tf, label, custom: isCustom }) => {
+              const isPinned = tf !== undefined && pinned.includes(tf);
+              const pinLabel = `${isPinned ? "Unpin" : "Pin"} ${label}`;
+              return (
+                <div key={label} className="flex items-center">
+                  <div className="min-w-0 flex-1">
+                    <MenuItem selected={tf === current} onClick={() => (tf ? onPick(tf) : onUnavailable(label))}>
+                      {label}
+                    </MenuItem>
+                  </div>
+                  {tf && (
+                    <button
+                      type="button"
+                      title={pinLabel}
+                      aria-label={pinLabel}
+                      aria-pressed={isPinned}
+                      onClick={() => onTogglePinned(tf)}
+                      className={cn("grid h-8 w-8 shrink-0 place-items-center rounded hover:bg-secondary", isPinned ? "text-foreground" : "text-muted-foreground")}
                     >
-                      <X className="h-[14px] w-[14px]" strokeWidth={1.5} />
-                    </span>
+                      <Pin aria-hidden="true" className={cn("h-3.5 w-3.5", isPinned && "fill-current")} />
+                    </button>
                   )}
-                </span>
-              </MenuItem>
-            ))}
+                  {isCustom && tf && (
+                    <button
+                      type="button"
+                      title={`Remove ${label}`}
+                      aria-label={`Remove ${label}`}
+                      onClick={() => onRemoveCustom(tf)}
+                      className="grid h-8 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary"
+                    >
+                      <X aria-hidden="true" className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
         </div>
       ))}
     </div>

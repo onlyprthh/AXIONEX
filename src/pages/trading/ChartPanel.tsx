@@ -27,7 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useChartPreferences } from "../../hooks/useChartPreferences.ts";
+import { type ChartPreferences, updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import { BandsIndicator } from "../../lib/chart-plugins/bands-indicator/bands-indicator.ts";
 import { DeltaTooltipPrimitive } from "../../lib/chart-plugins/delta-tooltip/delta-tooltip.ts";
 import {
@@ -39,7 +39,8 @@ import { CrosshairHighlightPrimitive } from "../../lib/chart-plugins/highlight-b
 import { SessionBreaks } from "../../lib/chart-plugins/session-breaks/session-breaks.ts";
 import { SessionHighlighting } from "../../lib/chart-plugins/session-highlighting/session-highlighting.ts";
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
-import type { IndicatorType } from "../../lib/indicators.ts";
+import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
+import { MEASURE_TOOLS, VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
 import { cn } from "../../lib/utils.ts";
 import { api } from "../../services/api.ts";
 import { queryKeys } from "../../services/queries.ts";
@@ -86,10 +87,12 @@ import { DRAWING_STYLES_EVENT, getStyleDefaults } from "./drawingStyles.ts";
 import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
 import { useIndicators } from "./useIndicators.ts";
+import { ChartIndicatorRow, ChartIndicatorSettings } from "./ChartIndicatorControls.tsx";
 import { useNewsOverlay } from "./useNewsOverlay.ts";
 import { useSlTpDrag } from "./useSlTpDrag.ts";
 import {
   getMinMove,
+  hitsCandlestick,
   toUnixMs,
   toUnixSeconds,
 } from "./utils.ts";
@@ -224,11 +227,15 @@ function makeHistoryLoader(
 // ── Props ────────────────────────────────────────────────────
 
 export interface ChartPanelProps {
+  /** Disable the in-pane logo when the host displays the attribution separately. */
+  showAttributionLogo?: boolean;
   candles: Candle[];
   selectedSymbol: string;
   timeframe: Timeframe;
   isDark: boolean;
-  activeIndicators: IndicatorType[];
+  indicators: ActiveIndicator[];
+  onUpdateIndicator: (type: IndicatorType, settings: IndicatorSettings) => void;
+  onRemoveIndicator: (type: IndicatorType) => void;
   drawingTool: DrawingTool;
   /** Cross / Dot / Arrow / Demonstration. */
   cursorMode?: CursorMode;
@@ -439,6 +446,8 @@ interface RtCtx {
   series: ISeriesApi<"Candlestick">;
   volume: ISeriesApi<"Histogram"> | null;
   lastCandle: Ref<CandlestickData<Time> | null>;
+  previousClose: Ref<number | undefined>;
+  colorByPreviousClose: boolean;
   sessionOffset: Ref<number>;
   liveCandleTs: Ref<number>;
   legendVol: Ref<number>;
@@ -455,6 +464,22 @@ interface RtCtx {
 
 function intervalSecOf(tf: Timeframe): number {
   return (timeframeMs(tf) || 60_000) / 1000;
+}
+
+function colorCandle(bar: CandlestickData<Time>, previousClose: number | undefined, colors: ChartColors["candles"]) {
+  const rising = bar.close >= (previousClose ?? bar.open);
+  return {
+    ...bar,
+    color: rising ? colors.upColor : colors.downColor,
+    borderColor: rising ? colors.borderUpColor : colors.borderDownColor,
+    wickColor: rising ? colors.wickUpColor : colors.wickDownColor,
+  };
+}
+
+function liveCandleStyle(bar: CandlestickData<Time>, ctx: RtCtx) {
+  const last = ctx.lastCandle.current;
+  if (last && (bar.time as number) > (last.time as number)) ctx.previousClose.current = last.close;
+  return ctx.colorByPreviousClose ? colorCandle(bar, ctx.previousClose.current, ctx.colors.candles) : bar;
 }
 
 // Paint the authoritative server volume bar for the current candle.
@@ -486,13 +511,13 @@ function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
     low: live.low,
     close: live.close,
   };
-  ctx.lastCandle.current = bar;
   ctx.liveCandleTs.current = toUnixMs(live.timestamp);
   try {
-    ctx.series.update(bar);
+    ctx.series.update(liveCandleStyle(bar, ctx));
   } catch {
     /* timestamp older than series — safe to ignore */
   }
+  ctx.lastCandle.current = bar;
   paintServerVolume(live, bar.time, ctx);
   ctx.setLegend(candleToLegend(bar, live.volume || 0));
 }
@@ -566,12 +591,12 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   const isContinuation = prev.time === bucketTime;
   const bar = buildTickBar(prev, isContinuation, bucketTime, mid, ctx);
   if (!bar) return;
-  ctx.lastCandle.current = bar;
   try {
-    ctx.series.update(bar);
+    ctx.series.update(liveCandleStyle(bar, ctx));
   } catch {
     /* safe to ignore */
   }
+  ctx.lastCandle.current = bar;
   paintTickVolume(bar, isContinuation, bucketTime, ctx);
   ctx.setLegend((prevLegend) => ({
     ...candleToLegend(bar, 0),
@@ -703,7 +728,8 @@ function legendFromSeries(
 // view relative to it instead of using scrollToRealTime / scrollPosition.
 
 /** Right margin in bars after the newest bar. */
-function rightMarginBars(tf: string): number {
+function rightMarginBars(tf: string, override: string): number {
+  if (override) return Number(override);
   return tf === "1m" ? 10 : 6;
 }
 
@@ -737,7 +763,7 @@ function reapplyLive(live: LiveCandleData | undefined, ctx: RtCtx): void {
   const bar = liveBarFrom(live);
   if (!bar) return;
   try {
-    ctx.series.update(bar);
+    ctx.series.update(liveCandleStyle(bar, ctx));
   } catch {
     /* safe to ignore */
   }
@@ -758,7 +784,7 @@ function replayBufferedLive(
   const liveBar = liveBarFrom(buffered);
   if (!liveBar) return;
   try {
-    ctx.series.update(liveBar);
+    ctx.series.update(liveCandleStyle(liveBar, ctx));
     ctx.lastCandle.current = liveBar;
     ctx.liveCandleTs.current = toUnixMs(buffered.timestamp);
   } catch {
@@ -1015,6 +1041,10 @@ const TF_LABEL: Record<string, string> = {
   "1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "1h", "4h": "4h", "1d": "1D", "1w": "1W",
 };
 
+type LegendPreferences = Pick<ChartPreferences,
+  "showOhlcLegend" | "showSymbolTitle" | "showSymbolLogo" | "showMarketStatus" | "showQuoteButtons" | "showBarChange" | "showLegendVolume"
+>;
+
 /** The legend's lines for a snapshot: the series with O / H / L / C and change, then Vol. */
 function snapshotLegendLines(
   selectedSymbol: string,
@@ -1022,12 +1052,16 @@ function snapshotLegendLines(
   timeframe: Timeframe,
   legend: OhlcvLegend | null,
   digits: number,
+  showVolume: boolean,
+  prefs: LegendPreferences,
 ): LegendLine[] {
   const colon = selectedSymbol.indexOf(":");
   const exchange = colon > 0 ? selectedSymbol.slice(0, colon) : null;
   const ticker = colon > 0 ? selectedSymbol.slice(colon + 1) : selectedSymbol;
-  const text = [description || ticker, TF_LABEL[timeframe] ?? timeframe, exchange].filter(Boolean).join(" · ");
-  if (!legend) return [{ text, values: [] }];
+  const text = prefs.showSymbolTitle
+    ? [description || ticker, TF_LABEL[timeframe] ?? timeframe, exchange].filter(Boolean).join(" · ")
+    : "";
+  if (!legend) return text ? [{ text, values: [] }] : [];
   const color = legend.c >= legend.o ? "#089981" : "#f23645";
   const change = legend.c - legend.o;
   const sign = (v: number) => (v >= 0 ? "+" : "−");
@@ -1035,15 +1069,19 @@ function snapshotLegendLines(
     {
       text,
       values: [
-        { title: "O", value: legend.o.toFixed(digits), color },
-        { title: "H", value: legend.h.toFixed(digits), color },
-        { title: "L", value: legend.l.toFixed(digits), color },
-        { title: "C", value: legend.c.toFixed(digits), color },
-        { value: `${sign(change)}${Math.abs(change).toFixed(digits)} (${sign(legend.change)}${Math.abs(legend.change).toFixed(2)}%)`, color },
+        ...(prefs.showOhlcLegend ? [
+          { title: "O", value: legend.o.toFixed(digits), color },
+          { title: "H", value: legend.h.toFixed(digits), color },
+          { title: "L", value: legend.l.toFixed(digits), color },
+          { title: "C", value: legend.c.toFixed(digits), color },
+        ] : []),
+        ...(prefs.showBarChange ? [{
+          value: `${sign(change)}${Math.abs(change).toFixed(digits)} (${sign(legend.change)}${Math.abs(legend.change).toFixed(2)}%)`, color,
+        }] : []),
       ],
     },
-    { text: "Vol", values: [{ value: compactVolume(legend.v), color }] },
-  ];
+    ...(showVolume && prefs.showLegendVolume ? [{ text: "Vol", values: [{ value: compactVolume(legend.v), color }] }] : []),
+  ].filter((line) => line.text || line.values.length);
 }
 
 function compactVolume(v: number): string {
@@ -1114,12 +1152,13 @@ function ChartLegendHeader({
   legend,
   tick,
   pipDigits,
-  showOhlcLegend,
+  prefs,
   isReplaying,
   replayPrice,
   onMarketOrder,
   tradingConnected,
   availableWidth,
+  children,
 }: {
   /** The legend's available width (px), which picks its layout as TradingView's does. */
   availableWidth: number;
@@ -1129,12 +1168,13 @@ function ChartLegendHeader({
   legend: OhlcvLegend | null;
   tick?: TickData;
   pipDigits: number;
-  showOhlcLegend: boolean;
+  prefs: LegendPreferences;
   isReplaying: boolean;
   /** Close of the bar under the replay cursor: what replay orders fill at. */
   replayPrice?: number;
   onMarketOrder?: (side: "BUY" | "SELL") => void;
   tradingConnected?: boolean;
+  children?: React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   // The market status pill needs the symbol's sessions (TradingView's symbol info).
@@ -1166,9 +1206,12 @@ function ChartLegendHeader({
         style={{ maxWidth: availableWidth }}
       >
         <div className="flex min-w-0 max-w-full flex-nowrap items-center gap-1.5">
+          {prefs.showSymbolLogo && (
           <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-tv-active text-[10px] font-bold text-tv-active-foreground">
             {ticker.charAt(0)}
           </span>
+          )}
+          {prefs.showSymbolTitle && (
           <span className="flex min-w-0 items-center overflow-hidden whitespace-nowrap text-[16px] text-foreground">
             <span className="min-w-[23px] truncate" style={{ flex: "0 1 auto" }}>{title}</span>
             {showIntervalAndExchange && (
@@ -1184,8 +1227,9 @@ function ChartLegendHeader({
               </span>
             )}
           </span>
-          {!isReplaying && sessions && <MarketStatusPill sessions={sessions} />}
-          {!isReplaying && !sessions && (
+          )}
+          {prefs.showMarketStatus && !isReplaying && sessions && <MarketStatusPill sessions={sessions} />}
+          {prefs.showMarketStatus && !isReplaying && !sessions && (
             <span
               title="Live data"
               className="flex h-[20px] shrink-0 items-center rounded-[10px] bg-[#089981]/15 px-[7px]"
@@ -1204,23 +1248,27 @@ function ChartLegendHeader({
             </span>
           )}
         </div>
-        {legend && showOhlcLegend && !collapsed && (
+        {legend && (prefs.showOhlcLegend || prefs.showBarChange) && !collapsed && (
           // A values row too long for the legend is cut off with an ellipsis.
           <span className={cn("block max-w-full overflow-hidden text-ellipsis whitespace-nowrap tabular-nums [&>span]:mr-2", !stacked && "ml-1")}>
-            {!hideUnimportant && <OhlcValue label="O" value={legend.o} digits={pipDigits} tone={tone} />}
-            {!hideUnimportant && <OhlcValue label="H" value={legend.h} digits={pipDigits} tone={tone} />}
-            {!hideUnimportant && <OhlcValue label="L" value={legend.l} digits={pipDigits} tone={tone} />}
-            <OhlcValue label="C" value={legend.c} digits={pipDigits} tone={tone} />
-            <span className={cn("whitespace-nowrap", tone)}>
+            {prefs.showOhlcLegend && (
+              <>
+                {!hideUnimportant && <OhlcValue label="O" value={legend.o} digits={pipDigits} tone={tone} />}
+                {!hideUnimportant && <OhlcValue label="H" value={legend.h} digits={pipDigits} tone={tone} />}
+                {!hideUnimportant && <OhlcValue label="L" value={legend.l} digits={pipDigits} tone={tone} />}
+                <OhlcValue label="C" value={legend.c} digits={pipDigits} tone={tone} />
+              </>
+            )}
+            {prefs.showBarChange && <span className={cn("whitespace-nowrap", tone)}>
               {absChange >= 0 ? "+" : "−"}
               {Math.abs(absChange).toFixed(pipDigits)} ({legend.change >= 0 ? "+" : "−"}
               {Math.abs(legend.change).toFixed(2)}%)
-            </span>
+            </span>}
           </span>
         )}
       </div>
 
-      {!collapsed && bid != null && ask != null && (
+      {!collapsed && prefs.showQuoteButtons && bid != null && ask != null && (
         // TradingView's strip: 4px 5px padding on half-transparent white, the
         // spread in 10px between the two boxes.
         <div className="-ml-[4px] mt-[2px] flex w-fit items-center bg-card/50 px-[5px] py-1">
@@ -1232,10 +1280,9 @@ function ChartLegendHeader({
         </div>
       )}
 
-      {!collapsed && legend && (
-        <div className="mt-2 flex items-center gap-2">
-          <span className="text-foreground">Vol</span>
-          <span className={cn("tabular-nums", tone)}>{compactVolume(legend.v)}</span>
+      {!collapsed && (
+        <div className="pointer-events-auto flex max-h-[min(40vh,260px)] w-fit flex-col items-start gap-0.5 overflow-auto empty:hidden" style={{ maxWidth: availableWidth }}>
+          {children}
         </div>
       )}
 
@@ -1303,11 +1350,14 @@ function DrawingOverlays({
 // ═══════════════════════════════════════════════════════════
 
 export function ChartPanel({
+  showAttributionLogo = true,
   candles,
   selectedSymbol,
   timeframe,
   isDark,
-  activeIndicators,
+  indicators,
+  onUpdateIndicator,
+  onRemoveIndicator,
   drawingTool,
   cursorMode = "cross",
   drawings,
@@ -1392,18 +1442,24 @@ export function ChartPanel({
 
   // OHLCV legend state
   const [legend, setLegend] = useState<OhlcvLegend | null>(null);
+  const [volumeHidden, setVolumeHidden] = useState(false);
+  const [volumeHeight, setVolumeHeight] = useState(25);
+  const chartPrefs = useChartPreferences();
+  const displayDigits = chartPrefs.pricePrecision === "" ? pipDigits : Number(chartPrefs.pricePrecision);
+  const rightMargin = rightMarginBars(timeframe, chartPrefs.rightMargin);
+  const rightMarginRef = useRef(rightMargin);
+  const showVolume = chartPrefs.showVolume && !volumeHidden;
   // Chart snapshots draw the legend as it reads now.
   useEffect(() => {
     if (!snapshotLegendRef) return;
     snapshotLegendRef.current = () =>
-      snapshotLegendLines(selectedSymbol, symbolInfo?.displayName ?? null, timeframe, legend, pipDigits);
+      snapshotLegendLines(selectedSymbol, symbolInfo?.displayName ?? null, timeframe, legend, displayDigits, showVolume, chartPrefs);
   });
   // True once the legend has been restored to the latest bar after the crosshair
   // left the series — prevents re-setting (and re-rendering) on every off-series
   // mouse move while the cursor sits outside the plotted data.
   const legendRestoredRef = useRef(true);
 
-  const chartPrefs = useChartPreferences();
   // Theme palette with the user's Chart Settings color overrides applied.
   // Everything downstream (chart options, bid/ask lines, position overlays,
   // volume bars) reads from this merged object.
@@ -1437,6 +1493,9 @@ export function ChartPanel({
   // ── Drawing selection (floating toolbar / settings dialog / object tree) ──
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<string[]>([]);
   const [showDrawingSettings, setShowDrawingSettings] = useState(false);
+  const [indicatorEditor, setIndicatorEditor] = useState<
+    { kind: "indicator"; type: IndicatorType } | { kind: "profile"; id: string } | { kind: "volume" } | null
+  >(null);
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
   // ── Chart-wide context menu + settings dialog ──
@@ -1746,12 +1805,29 @@ export function ChartPanel({
     setChartMenu({ x: e.clientX, y: e.clientY, price });
   }, []);
 
+  const handleCandleDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || drawingTool !== "none" || replayPicking) return;
+    const chart = chartRef.current;
+    const series = candleSeriesRef.current;
+    if (!chart || !series) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (hitsCandlestick(
+      chart,
+      series,
+      { x: event.clientX - rect.left, y: event.clientY - rect.top },
+      { body: chartPrefs.showCandleBody, borders: chartPrefs.showCandleBorders, wicks: chartPrefs.showWicks },
+      window.devicePixelRatio || 1,
+    )) {
+      setShowChartSettings(true);
+    }
+  };
+
   const handleResetView = useCallback(() => {
     const chart = chartRef.current;
     if (!chart) return;
     chart.priceScale("right").applyOptions({ autoScale: true });
     resetPriceOverrideRef.current?.();
-    initialView(chart, candleSeriesRef.current?.data().length ?? 0, rightMarginBars(timeframeRef.current));
+    initialView(chart, candleSeriesRef.current?.data().length ?? 0, rightMarginRef.current);
   }, []);
 
   // The Object tree selects drawings on the chart through a window event.
@@ -1827,7 +1903,7 @@ export function ChartPanel({
     [onAddDrawing, pipDigits, timeframe, selectedSymbol],
   );
 
-  useIndicators(chartRef, candleSeriesRef, chartData, activeIndicators, isDark);
+  useIndicators(chartRef, candleSeriesRef, chartData, indicators, isDark, chartEpoch);
 
   // ── Replay trade event markers ─────────────────────────────
   useEffect(() => {
@@ -1893,6 +1969,7 @@ export function ChartPanel({
           formatAxisTime(t as number, (timeframeMs(timeframeRef.current) || 60_000) < 86_400_000, true),
       },
       layout: {
+        attributionLogo: showAttributionLogo,
         background: { type: ColorType.Solid, color: colors.background },
         textColor: colors.text,
         fontFamily: CHART_FONT,
@@ -1936,7 +2013,7 @@ export function ChartPanel({
         borderVisible: false,
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: timeframeRef.current === "1m" ? 10 : 6,
+        rightOffset: rightMarginRef.current,
         minBarSpacing: 0.5,
         // TradingView's time scale keeps the newest bar in place while the
         // wheel zooms (its rightBarStaysOnScroll default).
@@ -1978,12 +2055,7 @@ export function ChartPanel({
         const o = priceOverrideRef.current;
         return o ? { priceRange: { minValue: o.min, maxValue: o.max } } : original();
       },
-      upColor: colors.up,
-      downColor: colors.down,
-      borderUpColor: colors.up,
-      borderDownColor: colors.down,
-      wickUpColor: colors.up,
-      wickDownColor: colors.down,
+      ...colors.candles,
       // TradingView groups thousands on the scale and labels: 80,021.85.
       priceFormat: {
         type: "custom",
@@ -2183,7 +2255,7 @@ export function ChartPanel({
       const rect = paneEl.getBoundingClientRect();
       if (e.clientY - rect.top > rect.height - chart.timeScale().height()) {
         // Time scale: default bar spacing, newest bar at the right margin.
-        initialView(chart, candleSeries.data().length, rightMarginBars(timeframeRef.current));
+        initialView(chart, candleSeries.data().length, rightMarginRef.current);
         return;
       }
       if (e.clientX - rect.left <= chart.timeScale().width()) return;
@@ -2298,7 +2370,7 @@ export function ChartPanel({
       };
       lastGapRefetchAtRef.current = 0;
     };
-  }, [pipDigits, selectedSymbol]); // Re-create on precision / symbol change — NOT theme or timeframe (the
+  }, [pipDigits, selectedSymbol, showAttributionLogo]); // Re-create on precision / symbol change — NOT theme or timeframe (the
   // chart persists across both, as TradingView's does: drawings never blink
   // out and the view keeps its position and scale; the effects below update
   // the live state in place).
@@ -2317,14 +2389,6 @@ export function ChartPanel({
         horzLine: { color: colors.crosshair, labelBackgroundColor: label },
       },
       watermark: { color: colors.watermark },
-    });
-    candleSeriesRef.current?.applyOptions({
-      upColor: colors.up,
-      downColor: colors.down,
-      borderUpColor: colors.up,
-      borderDownColor: colors.down,
-      wickUpColor: colors.up,
-      wickDownColor: colors.down,
     });
     boldTicksRef.current?.setColors(colors.text, colors.background);
     countdownRef.current?.setColors({ upColor: colors.up, downColor: colors.down, background: colors.background });
@@ -2347,41 +2411,69 @@ export function ChartPanel({
 
   // ── Live appearance settings (no chart recreation) ──
   useEffect(() => {
-    // `colors` already carries the user's overrides (mergeChartColors).
-    const up = colors.up;
-    const down = colors.down;
     candleSeriesRef.current?.applyOptions({
-      upColor: up,
-      downColor: down,
-      borderUpColor: up,
-      borderDownColor: down,
-      wickUpColor: up,
-      wickDownColor: down,
+      ...colors.candles,
       wickVisible: chartPrefs.showWicks,
       borderVisible: chartPrefs.showCandleBorders,
     });
   }, [
-    chartPrefs.candleUpColor,
-    chartPrefs.candleDownColor,
     chartPrefs.showWicks,
     chartPrefs.showCandleBorders,
-    colors.up,
-    colors.down,
+    colors.candles,
     chartEpoch,
   ]);
 
   useEffect(() => {
-    volumeSeriesRef.current?.applyOptions({ visible: chartPrefs.showVolume });
-  }, [chartPrefs.showVolume, chartEpoch]);
-
-  useEffect(() => {
-    chartRef.current?.applyOptions({
-      grid: {
-        vertLines: { visible: chartPrefs.showGrid },
-        horzLines: { visible: chartPrefs.showGrid },
+    candleSeriesRef.current?.applyOptions({
+      priceFormat: {
+        type: "custom",
+        minMove: getMinMove(pipDigits),
+        formatter: (price: number) => price.toLocaleString("en-US", {
+          minimumFractionDigits: displayDigits,
+          maximumFractionDigits: displayDigits,
+        }).replace("-", "−"),
       },
     });
-  }, [chartPrefs.showGrid, chartEpoch]);
+  }, [displayDigits, pipDigits, chartEpoch]);
+
+  useEffect(() => {
+    const volumeSeries = volumeSeriesRef.current;
+    if (!volumeSeries) return;
+    volumeSeries.applyOptions({ visible: showVolume });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 1 - volumeHeight / 100, bottom: 0 } });
+    volumeLabelRef.current?.setVisible(showVolume);
+  }, [showVolume, volumeHeight, chartEpoch]);
+
+  const { showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels } = chartPrefs;
+  useEffect(() => {
+    chartRef.current?.applyOptions({
+      layout: { fontSize: Number(scaleFontSize) },
+      grid: {
+        vertLines: { visible: showVerticalGrid },
+        horzLines: { visible: showHorizontalGrid },
+      },
+      rightPriceScale: {
+        borderVisible: showAxisBorders,
+        alignLabels: alignPriceLabels,
+        scaleMargins: { top: Number(topMargin) / 100, bottom: Number(bottomMargin) / 100 },
+      },
+      timeScale: { borderVisible: showAxisBorders },
+    });
+    countdownRef.current?.setAlignLabels(alignPriceLabels);
+    volumeLabelRef.current?.setAlignLabels(alignPriceLabels);
+  }, [showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels, chartEpoch]);
+
+  useEffect(() => {
+    const previous = rightMarginRef.current;
+    rightMarginRef.current = rightMargin;
+    const chart = chartRef.current;
+    const barCount = candleSeriesRef.current?.data().length ?? 0;
+    const range = chart?.timeScale().getVisibleLogicalRange();
+    if (previous !== rightMargin && timeframeRef.current === timeframe && barCount > 0 &&
+        range && Math.abs(range.to - (barCount - 1 + previous)) < 2) {
+      scrollToLatest(chart, barCount, rightMargin);
+    }
+  }, [rightMargin, timeframe]);
 
   // Timeframe change — the chart instance is NOT recreated (so drawings stay
   // attached); instead we update the persistent chart's options and re-point
@@ -2392,7 +2484,7 @@ export function ChartPanel({
     resetPriceOverrideRef.current?.();
     chartRef.current?.applyOptions({
       timeScale: {
-        rightOffset: timeframe === "1m" ? 10 : 6,
+        rightOffset: rightMarginRef.current,
         minBarSpacing: 0.5,
       },
     });
@@ -2404,6 +2496,7 @@ export function ChartPanel({
 
   // ── Refs for smooth real-time streaming ────────────────
   const lastCandleRef = useRef<CandlestickData<Time> | null>(null);
+  const previousCloseRef = useRef<number | undefined>(undefined);
   // Where the history's intraday bars start each day, for live bucketing.
   const sessionOffsetRef = useRef(0);
   const lastLoadKeyRef = useRef<string>("");
@@ -2427,6 +2520,8 @@ export function ChartPanel({
       series,
       volume: volumeSeriesRef.current,
       lastCandle: lastCandleRef,
+      previousClose: previousCloseRef,
+      colorByPreviousClose: chartPrefs.colorByPreviousClose,
       sessionOffset: sessionOffsetRef,
       liveCandleTs: liveCandleTsRef,
       legendVol: legendVolRef,
@@ -2440,7 +2535,7 @@ export function ChartPanel({
       qc: queryClient,
       setLegend,
     }),
-    [colors, timeframe, selectedSymbol, queryClient],
+    [colors, timeframe, selectedSymbol, queryClient, chartPrefs.colorByPreviousClose],
   );
 
   // Keep latest live candle in a ref (avoids stale closure in setData effect)
@@ -2475,7 +2570,9 @@ export function ChartPanel({
     const isNewChart = lastLoadKeyRef.current !== loadKey;
     const followRight = showsLatest(chartRef.current, series.data().length);
 
-    series.setData(chartData);
+    series.setData(ctx.colorByPreviousClose
+      ? chartData.map((bar, index) => colorCandle(bar, chartData[index - 1]?.close, ctx.colors.candles))
+      : chartData);
     volumeSeriesRef.current?.setData(volumeData);
     futureSeriesRef.current?.setData(
       futureBarTimes(chartData.map((c) => c.time as number), timeframe, FUTURE_BARS).map((t) => ({ time: t as Time })),
@@ -2487,13 +2584,14 @@ export function ChartPanel({
     // sync around it would buy nothing but risk.
     // eslint-disable-next-line react-hooks/immutability
     lastCandleRef.current = chartData[chartData.length - 1] ?? null;
+    previousCloseRef.current = chartData[chartData.length - 2]?.close;
     setLegend(legendFromSeries(chartData, volumeData));
 
     const buffered = latestLiveCandleRef.current;
     if (!isNewChart && isReplaying) {
       // Replay reveals bars by replacing the data; keep the newest bar in view
       // when the user was following it, as a live chart does.
-      if (followRight) scrollToLatest(chartRef.current, chartData.length, rightMarginBars(timeframe));
+      if (followRight) scrollToLatest(chartRef.current, chartData.length, rightMarginRef.current);
       return;
     }
     if (!isNewChart) {
@@ -2502,7 +2600,7 @@ export function ChartPanel({
       return;
     }
 
-    initialView(chartRef.current, chartData.length, rightMarginBars(timeframe));
+    initialView(chartRef.current, chartData.length, rightMarginRef.current);
     lastLoadKeyRef.current = loadKey;
     // eslint-disable-next-line react-hooks/immutability
     liveCandleTsRef.current = 0;
@@ -2547,13 +2645,15 @@ export function ChartPanel({
     const nowSec = Math.floor(tick.timestamp / 1000);
     const crossed = detectCrossings(drawingsRef.current, prev, mid, nowSec, alertFiredRef.current);
     for (const d of crossed) {
-      toast.info(
-        "Price alert",
-        d.alertMessage ?? `${selectedSymbol} crossed your ${d.type} @ ${mid.toFixed(pipDigits)}`,
-      );
-      playAlertBeep();
+      if (chartPrefs.showAlertToasts) {
+        toast.info(
+          "Price alert",
+          d.alertMessage ?? `${selectedSymbol} crossed your ${d.type} @ ${mid.toFixed(pipDigits)}`,
+        );
+      }
+      if (chartPrefs.playAlertSound) playAlertBeep();
     }
-  }, [tick, selectedSymbol, pipDigits]);
+  }, [tick, selectedSymbol, pipDigits, chartPrefs.showAlertToasts, chartPrefs.playAlertSound]);
 
   // ── Staleness watchdog ────────────────────────────────────────
   // Guards against the case where CandleUpdates stop arriving entirely
@@ -2635,6 +2735,19 @@ export function ChartPanel({
     chartPrefs.overlayPositionsOnChart,
   ]);
 
+  const profiles = drawings
+    .filter((drawing): drawing is DrawingLine & { type: "frvp" | "avp" } =>
+      drawing.type === "frvp" || drawing.type === "avp",
+    )
+    .filter((drawing) => drawing.visibility !== "tf" || drawing.createdTf === timeframe);
+  const editedIndicator = indicatorEditor?.kind === "indicator"
+    ? indicators.find(({ type }) => type === indicatorEditor.type)
+    : undefined;
+  const editedConfig = INDICATOR_REGISTRY.find(({ type }) => type === editedIndicator?.type);
+  const editedProfile = indicatorEditor?.kind === "profile"
+    ? profiles.find(({ id }) => id === indicatorEditor.id)
+    : undefined;
+
   return (
     <div className="relative w-full h-full">
       {/* OHLCV Legend Overlay */}
@@ -2648,10 +2761,85 @@ export function ChartPanel({
         timeframe={timeframe}
         legend={legend}
         tick={tick}
-        pipDigits={pipDigits}
-        showOhlcLegend={chartPrefs.showOhlcLegend}
+        pipDigits={displayDigits}
+        prefs={chartPrefs}
         availableWidth={legendWidth}
-      />
+      >
+        {chartPrefs.showVolume && (
+          <ChartIndicatorRow
+            label="Vol"
+            hidden={volumeHidden}
+            value={legend && !volumeHidden && chartPrefs.showLegendVolume && (
+              <span className={cn("tabular-nums", legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]")}>
+                {compactVolume(legend.v)}
+              </span>
+            )}
+            onToggle={() => setVolumeHidden((hidden) => !hidden)}
+            onSettings={() => setIndicatorEditor({ kind: "volume" })}
+            onRemove={() => {
+              setVolumeHidden(false);
+              setVolumeHeight(25);
+              updateChartPreferences({ showVolume: false });
+            }}
+          />
+        )}
+        {indicators.map(({ type, settings }) => {
+          const config = INDICATOR_REGISTRY.find((indicator) => indicator.type === type);
+          if (!config) return null;
+          return (
+            <ChartIndicatorRow
+              key={type}
+              label={config.label}
+              hidden={settings.hidden}
+              onToggle={() => onUpdateIndicator(type, { hidden: !settings.hidden })}
+              onSettings={() => setIndicatorEditor({ kind: "indicator", type })}
+              onRemove={() => onRemoveIndicator(type)}
+            />
+          );
+        })}
+        {onUpdateDrawing && onRemoveDrawing && profiles.map((profile) => (
+          <ChartIndicatorRow
+            key={profile.id}
+            label={MEASURE_TOOLS[profile.type].name}
+            hidden={profile.hidden}
+            onToggle={() => onUpdateDrawing({ ...profile, hidden: !profile.hidden })}
+            onSettings={() => setIndicatorEditor({ kind: "profile", id: profile.id })}
+            onRemove={() => onRemoveDrawing(profile.id)}
+          />
+        ))}
+      </ChartLegendHeader>
+
+      {indicatorEditor?.kind === "volume" && chartPrefs.showVolume && (
+        <ChartIndicatorSettings
+          label="Vol"
+          values={{ height: volumeHeight }}
+          onSave={({ height }) => setVolumeHeight(height!)}
+          onClose={() => setIndicatorEditor(null)}
+        />
+      )}
+      {editedIndicator && editedConfig && (
+        <ChartIndicatorSettings
+          key={editedIndicator.type}
+          label={editedConfig.label}
+          values={{ ...editedConfig.defaultParams, ...editedIndicator.settings.params }}
+          onSave={(params) => onUpdateIndicator(editedIndicator.type, { params })}
+          onClose={() => setIndicatorEditor(null)}
+        />
+      )}
+      {editedProfile && (
+        <ChartIndicatorSettings
+          key={editedProfile.id}
+          label={MEASURE_TOOLS[editedProfile.type].name}
+          values={{
+            rows: editedProfile.profileRows ?? VOLUME_PROFILE_DEFAULTS.rows,
+            valueArea: editedProfile.profileValueArea ?? VOLUME_PROFILE_DEFAULTS.valueArea,
+          }}
+          onSave={({ rows, valueArea }) => {
+            onUpdateDrawing?.({ ...editedProfile, profileRows: rows, profileValueArea: valueArea });
+          }}
+          onClose={() => setIndicatorEditor(null)}
+        />
+      )}
 
       {/* Drag-to-edit tooltip */}
       {dragPrice && (
@@ -2733,7 +2921,7 @@ export function ChartPanel({
           symbol={selectedSymbol}
           tick={tick}
           drawingsCount={visibleDrawings.length}
-          indicatorsCount={activeIndicators.length}
+          indicatorsCount={indicators.length}
           onClose={() => setChartMenu(null)}
           onResetView={handleResetView}
           onCopyPrice={handleCopyPrice}
@@ -2758,7 +2946,7 @@ export function ChartPanel({
       />
 
       {/* Chart container — cursor is managed imperatively by DrawingToolsManager */}
-      <div ref={containerRef} className="w-full h-full" onContextMenu={handleChartContextMenu} />
+      <div ref={containerRef} className="w-full h-full" onContextMenu={handleChartContextMenu} onDoubleClick={handleCandleDoubleClick} />
       <input
         ref={imageInputRef}
         type="file"

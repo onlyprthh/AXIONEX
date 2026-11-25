@@ -30,6 +30,7 @@ export interface SeriesLabelOptions {
   downColor?: string;
   /** Chart background, the fill of the outlined label. */
   background: string;
+  alignLabels?: boolean;
   /**
    * Label another series on this one's price scale: an overlay such as
    * volume has no scale of its own, and TradingView shows its labels here.
@@ -145,7 +146,12 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           const lastBox: LabelBox = { top: yLast - HALF_LINE, height: countdown ? COUNTDOWN_BOX : LINE_BOX };
           const yShown = shown ? series.priceToCoordinate(value(shown)) : null;
           const shownBox: LabelBox | null = yShown !== null ? { top: yShown - HALF_LINE, height: LINE_BOX } : null;
-          alignLabels(shownBox ? [lastBox, shownBox] : [lastBox], bitmapSize.height / v);
+          if (src.opts.alignLabels !== false) {
+            alignLabels(shownBox ? [lastBox, shownBox] : [lastBox], bitmapSize.height / v);
+          } else {
+            alignLabels([lastBox], bitmapSize.height / v);
+            if (shownBox) alignLabels([shownBox], bitmapSize.height / v);
+          }
           const lastTop = lastBox.top;
           const lastH = lastBox.height;
 
@@ -192,6 +198,11 @@ export class CountdownLabel extends PluginBase {
 
   setVisible(visible: boolean): void {
     this.visible = visible;
+    this.requestUpdate();
+  }
+
+  setAlignLabels(align: boolean): void {
+    this.opts.alignLabels = align;
     this.requestUpdate();
   }
 

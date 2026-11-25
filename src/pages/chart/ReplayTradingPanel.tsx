@@ -329,7 +329,12 @@ function EquityChart({ points }: { points: EquityPoint[] }) {
     const styles = getComputedStyle(host.current);
     const c = createChart(host.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: styles.color, fontSize: 11 },
+      layout: {
+        attributionLogo: false,
+        background: { type: ColorType.Solid, color: "transparent" },
+        textColor: styles.color,
+        fontSize: 11,
+      },
       grid: { vertLines: { visible: false }, horzLines: { color: "rgba(128,128,128,0.12)" } },
       rightPriceScale: { borderVisible: false },
       timeScale: { borderVisible: false, timeVisible: true },

@@ -13,7 +13,7 @@ import { cn } from "../../lib/utils.ts";
 import { REPLAY_SPEEDS, type ReplayController } from "../../replay/useReplay.ts";
 import type { Timeframe } from "../trading/constants.ts";
 import { utcOffsetLabel } from "../../lib/chart-time.ts";
-import { DATE_RANGES, type DateRange, intervalShort } from "./shared.ts";
+import { intervalShort } from "./shared.ts";
 import { notAvailable } from "./notAvailable.ts";
 import { MenuItem, MenuTitle, Popover } from "./ui.tsx";
 
@@ -35,10 +35,8 @@ function speedLabel(s: number): string {
 }
 
 export function ChartControlsBar({
-  onRange,
   onGoTo,
 }: {
-  onRange: (r: DateRange) => void;
   onGoTo: (timeSec: number) => void;
 }) {
   const clock = useLocalClock();
@@ -46,24 +44,8 @@ export function ChartControlsBar({
   const [goTo, setGoTo] = useState("");
 
   return (
-    <div className="relative flex h-[39px] shrink-0 items-center border-t-[1px] border-background bg-card px-2 text-[14px]">
+    <div className="relative flex min-h-[39px] shrink-0 flex-wrap items-center gap-x-2 border-t border-background bg-card px-2 text-[14px]">
       <div className="flex items-center">
-        {DATE_RANGES.map((r) => (
-          <button
-            key={r.label}
-            type="button"
-            title={r.title}
-            onClick={() => onRange(r)}
-            className="group flex h-[38px] items-center px-[6px] text-[14px]"
-          >
-            {/* TradingView: 0 6px padding, 14px text. */}
-            <span className="rounded group-hover:bg-secondary">{r.label}</span>
-          </button>
-        ))}
-        {/* TradingView's 9px separator cell. */}
-        <span className="flex h-[38px] w-[9px] items-center justify-center">
-          <span className="h-[22px] w-px bg-border" />
-        </span>
         <Popover
           open={goToOpen}
           onClose={() => setGoToOpen(false)}
@@ -71,11 +53,14 @@ export function ChartControlsBar({
           trigger={
             <button
               type="button"
-              title="Go to"
+              title="Go to date"
+              aria-label="Go to date"
+              aria-expanded={goToOpen}
               onClick={() => setGoToOpen((v) => !v)}
-              className="flex h-[38px] w-[38px] items-center justify-center hover:bg-secondary"
+              className="flex h-[30px] items-center gap-1.5 rounded px-2 hover:bg-secondary"
             >
-              <CalendarClock className="h-[18px] w-[18px]" strokeWidth={1.5} />
+              <CalendarClock aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.5} />
+              <span className="hidden sm:inline">Go to date</span>
             </button>
           }
         >
@@ -116,7 +101,7 @@ export function ChartControlsBar({
 
 /**
  * The replay controls row TradingView adds between the time axis and the
- * date ranges while Bar replay is on, centred:
+ * chart footer while Bar replay is on, centred:
  * Select bar ▾ │ ▷ ▷| 1x 15m │ ▷|| (jump to real-time).
  */
 export function ReplayToolbarRow(props: Parameters<typeof ReplayToolbar>[0]) {

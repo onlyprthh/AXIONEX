@@ -25,6 +25,13 @@ export interface ChartPreferences {
   candleUpColor: string;
   /** Hex override for down candles; empty string = theme default. */
   candleDownColor: string;
+  candleBorderUpColor: string;
+  candleBorderDownColor: string;
+  candleWickUpColor: string;
+  candleWickDownColor: string;
+  showCandleBody: boolean;
+  colorByPreviousClose: boolean;
+  pricePrecision: string;
   // ── Color overrides (Chart Settings → Colors; empty = theme default) ──
   colorBackground: string;
   colorGrid: string;
@@ -46,9 +53,25 @@ export interface ChartPreferences {
   showCandleBorders: boolean;
   showVolume: boolean;
   showGrid: boolean;
+  showVerticalGrid: boolean;
+  showHorizontalGrid: boolean;
+  showAxisBorders: boolean;
+  scaleFontSize: string;
+  topMargin: string;
+  bottomMargin: string;
+  rightMargin: string;
   showWatermark: boolean;
   showCountdown: boolean;
   showOhlcLegend: boolean;
+  showSymbolTitle: boolean;
+  showSymbolLogo: boolean;
+  showMarketStatus: boolean;
+  showQuoteButtons: boolean;
+  showBarChange: boolean;
+  showLegendVolume: boolean;
+  alignPriceLabels: boolean;
+  showAlertToasts: boolean;
+  playAlertSound: boolean;
   // ── Challenge-aware overlays ──
   /** Master switch for rule-derived price lines (daily loss / max DD / target). */
   challengeOverlay: boolean;
@@ -61,7 +84,7 @@ type TraderPrefs = Record<string, string>;
 
 const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
 
-const DEFAULT_CHART_PREFS: ChartPreferences = {
+export const DEFAULT_CHART_PREFS: ChartPreferences = {
   // TradingView shows one last-price label, not bid/ask lines.
   showBidLine: false,
   showAskLine: false,
@@ -73,6 +96,13 @@ const DEFAULT_CHART_PREFS: ChartPreferences = {
   activePlugins: [],
   candleUpColor: "",
   candleDownColor: "",
+  candleBorderUpColor: "",
+  candleBorderDownColor: "",
+  candleWickUpColor: "",
+  candleWickDownColor: "",
+  showCandleBody: true,
+  colorByPreviousClose: false,
+  pricePrecision: "",
   colorBackground: "",
   colorGrid: "",
   colorScaleText: "",
@@ -90,10 +120,26 @@ const DEFAULT_CHART_PREFS: ChartPreferences = {
   showCandleBorders: true,
   showVolume: true,
   showGrid: true,
+  showVerticalGrid: true,
+  showHorizontalGrid: true,
+  showAxisBorders: false,
+  scaleFontSize: "12",
+  topMargin: "10",
+  bottomMargin: "8",
+  rightMargin: "",
   showWatermark: false,
   // TradingView's "Countdown to bar close" is on by default.
   showCountdown: true,
   showOhlcLegend: true,
+  showSymbolTitle: true,
+  showSymbolLogo: true,
+  showMarketStatus: true,
+  showQuoteButtons: true,
+  showBarChange: true,
+  showLegendVolume: true,
+  alignPriceLabels: true,
+  showAlertToasts: true,
+  playAlertSound: true,
   challengeOverlay: false,
   challengeDailyLossLine: false,
   challengeMaxDrawdownLine: false,
@@ -109,11 +155,22 @@ const BOOL_PREF_KEYS = [
   "stayInDrawingMode",
   "showWicks",
   "showCandleBorders",
+  "showCandleBody",
+  "colorByPreviousClose",
   "showVolume",
   "showGrid",
+  "showAxisBorders",
   "showWatermark",
   "showCountdown",
   "showOhlcLegend",
+  "showSymbolTitle",
+  "showMarketStatus",
+  "showQuoteButtons",
+  "showBarChange",
+  "showLegendVolume",
+  "alignPriceLabels",
+  "showAlertToasts",
+  "playAlertSound",
   "challengeOverlay",
   "challengeDailyLossLine",
   "challengeMaxDrawdownLine",
@@ -125,6 +182,11 @@ const BOOL_PREF_KEYS = [
 const STRING_PREF_KEYS = [
   "candleUpColor",
   "candleDownColor",
+  "candleBorderUpColor",
+  "candleBorderDownColor",
+  "candleWickUpColor",
+  "candleWickDownColor",
+  "pricePrecision",
   "colorBackground",
   "colorGrid",
   "colorScaleText",
@@ -137,6 +199,10 @@ const STRING_PREF_KEYS = [
   "colorTpLine",
   "colorSlLine",
   "activeChartTemplate",
+  "scaleFontSize",
+  "topMargin",
+  "bottomMargin",
+  "rightMargin",
 ] as const;
 
 /**
@@ -150,17 +216,40 @@ export const TEMPLATE_PREF_KEYS = [
   "overlayPositionsOnChart",
   "showWicks",
   "showCandleBorders",
+  "showCandleBody",
+  "colorByPreviousClose",
   "showVolume",
   "showGrid",
+  "showVerticalGrid",
+  "showHorizontalGrid",
+  "showAxisBorders",
+  "scaleFontSize",
+  "topMargin",
+  "bottomMargin",
+  "rightMargin",
   "showWatermark",
   "showCountdown",
   "showOhlcLegend",
+  "showSymbolTitle",
+  "showSymbolLogo",
+  "showMarketStatus",
+  "showQuoteButtons",
+  "showBarChange",
+  "showLegendVolume",
+  "alignPriceLabels",
+  "showAlertToasts",
+  "playAlertSound",
   "challengeOverlay",
   "challengeDailyLossLine",
   "challengeMaxDrawdownLine",
   "challengeProfitTargetLine",
   "candleUpColor",
   "candleDownColor",
+  "candleBorderUpColor",
+  "candleBorderDownColor",
+  "candleWickUpColor",
+  "candleWickDownColor",
+  "pricePrecision",
   "colorBackground",
   "colorGrid",
   "colorScaleText",
@@ -175,6 +264,14 @@ export const TEMPLATE_PREF_KEYS = [
 ] as const;
 
 export type TemplatePrefKey = (typeof TEMPLATE_PREF_KEYS)[number];
+
+export const CHART_NUMBER_LIMITS = {
+  scaleFontSize: { min: 8, max: 24 },
+  topMargin: { min: 0, max: 45 },
+  bottomMargin: { min: 0, max: 45 },
+  rightMargin: { min: 0, max: 40 },
+  pricePrecision: { min: 0, max: 12 },
+} as const;
 
 function toMagnetMode(input: string | undefined): MagnetMode | undefined {
   return input === "weak" || input === "strong" || input === "none" ? input : undefined;
@@ -216,6 +313,23 @@ export function getChartPreferencesFromStorage(): ChartPreferences {
   for (const key of STRING_PREF_KEYS) {
     result[key] = prefs[key] ?? DEFAULT_CHART_PREFS[key];
   }
+  for (const key of Object.keys(CHART_NUMBER_LIMITS) as (keyof typeof CHART_NUMBER_LIMITS)[]) {
+    const { min, max } = CHART_NUMBER_LIMITS[key];
+    const raw = result[key];
+    const value = Number(raw);
+    if (typeof raw !== "string" || !raw.trim() || !Number.isInteger(value) || value < min || value > max) {
+      result[key] = DEFAULT_CHART_PREFS[key];
+    } else {
+      result[key] = String(value);
+    }
+  }
+  result.showVerticalGrid = toBool(prefs.showVerticalGrid, result.showGrid);
+  result.showHorizontalGrid = toBool(prefs.showHorizontalGrid, result.showGrid);
+  result.showSymbolLogo = toBool(prefs.showSymbolLogo, result.showSymbolTitle);
+  result.candleBorderUpColor = prefs.candleBorderUpColor ?? result.candleUpColor;
+  result.candleBorderDownColor = prefs.candleBorderDownColor ?? result.candleDownColor;
+  result.candleWickUpColor = prefs.candleWickUpColor ?? result.candleUpColor;
+  result.candleWickDownColor = prefs.candleWickDownColor ?? result.candleDownColor;
   // Migrate the old boolean magnet flag to the tri-state when unset.
   result.magnetMode =
     toMagnetMode(prefs.magnetMode) ?? (toBool(prefs.drawingMagnet, false) ? "weak" : "none");
@@ -227,6 +341,12 @@ export function getChartPreferencesFromStorage(): ChartPreferences {
 
 export function updateChartPreferences(patch: Partial<ChartPreferences>): TraderPrefs {
   const next: TraderPrefs = { ...readTraderPrefs() };
+  // Materialize older derived colors before a body color changes independently.
+  next.candleBorderUpColor ??= next.candleUpColor ?? "";
+  next.candleBorderDownColor ??= next.candleDownColor ?? "";
+  next.candleWickUpColor ??= next.candleUpColor ?? "";
+  next.candleWickDownColor ??= next.candleDownColor ?? "";
+  next.showSymbolLogo ??= next.showSymbolTitle ?? "true";
   for (const [key, value] of Object.entries(patch)) {
     if (value == null) continue;
     // Strings store raw; booleans/arrays serialise to "true"/"false"/JSON —

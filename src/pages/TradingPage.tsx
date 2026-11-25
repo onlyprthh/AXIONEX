@@ -27,7 +27,8 @@ import {
   snapshotFileName,
   type LegendLine,
 } from "../lib/chart-snapshot.ts";
-import { type DateRange, intervalShort, useWatchlist } from "./chart/shared.ts";
+import { type DateRange, intervalShort, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
+import { ChartWorkspaceBar, type ChartNavigationAction } from "./chart/ChartWorkspaceBar.tsx";
 import { SymbolSearchDialog } from "./chart/SymbolSearchDialog.tsx";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
@@ -86,6 +87,7 @@ export function TradingPage() {
   const [tradeOpen, setTradeOpen] = useState(false);
   const [bottomHeight, setBottomHeight] = useState(() => Number(safeStorage.getItem(BOTTOM_H_KEY)) || 260);
   const watchlist = useWatchlist();
+  const pinnedIntervals = usePinnedIntervals();
   const [crosshairBar, setCrosshairBar] = useState<CrosshairBar | null>(null);
 
   // The bottom panel shows Replay Trading while a replay is on.
@@ -145,12 +147,19 @@ export function TradingPage() {
   };
 
   // ── Header actions
-  const zoomIn = () => {
+  const navigateChart = (action: ChartNavigationAction) => {
+    if (action === "reset") {
+      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      return;
+    }
     const ts = chartApi?.timeScale();
     const r = ts?.getVisibleLogicalRange();
     if (!ts || !r) return;
-    const mid = (r.from + r.to) / 2;
-    const half = ((r.to - r.from) / 2) * 0.7;
+    const span = r.to - r.from;
+    const pan = { panLeft: -0.2, panRight: 0.2, zoomIn: 0, zoomOut: 0 }[action];
+    const zoom = { panLeft: 1, panRight: 1, zoomIn: 0.7, zoomOut: 1 / 0.7 }[action];
+    const mid = (r.from + r.to) / 2 + span * pan;
+    const half = (span / 2) * zoom;
     ts.setVisibleLogicalRange({ from: mid - half, to: mid + half });
   };
 
@@ -395,7 +404,8 @@ export function TradingPage() {
             symbol={t.selectedSymbol}
             intervalLabel={intervalShort(t.timeframe).replace(/m$/, "")}
             indicators={t.activeIndicators}
-            onRemoveIndicator={t.toggleIndicator}
+            showVolume={t.chartPrefs.showVolume}
+            onRemoveIndicator={t.removeIndicator}
             drawings={t.drawings}
             onUpdateDrawing={t.updateDrawing}
             onRemoveDrawing={t.removeDrawing}
@@ -424,6 +434,9 @@ export function TradingPage() {
           symbol={t.selectedSymbol}
           timeframe={t.timeframe}
           onTimeframe={t.setTimeframe}
+          pinnedIntervals={pinnedIntervals.intervals}
+          onTogglePinnedInterval={pinnedIntervals.toggle}
+          onRange={onRange}
           onOpenSymbolSearch={() => setSearch({ open: true, query: "", mode: "change" })}
           onOpenIndicators={() => setIndicatorsOpen(true)}
           activeIndicators={t.activeIndicators}
@@ -468,19 +481,29 @@ export function TradingPage() {
             onClearIndicators={t.clearIndicators}
             positionsShown={positionsShown}
             onTogglePositions={() => updateChartPreferences({ overlayPositionsOnChart: !positionsShown })}
-            onZoomIn={zoomIn}
+            onZoomIn={() => navigateChart("zoomIn")}
           />
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
           <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
+            <ChartWorkspaceBar
+              timeframe={t.timeframe}
+              pinned={pinnedIntervals.intervals}
+              canNavigate={chartApi !== null}
+              onTimeframe={t.setTimeframe}
+              onNavigate={navigateChart}
+            />
             <div className={`relative min-h-0 flex-1 ${replayPicking ? "cursor-crosshair" : ""}`}>
               <ChartPanel
+                showAttributionLogo={false}
                 candles={t.replayCandles ?? t.candles ?? []}
                 selectedSymbol={t.selectedSymbol}
                 timeframe={t.timeframe}
                 isDark={theme === "dark"}
-                activeIndicators={t.activeIndicators}
+                indicators={t.indicators}
+                onUpdateIndicator={t.updateIndicator}
+                onRemoveIndicator={t.removeIndicator}
                 drawingTool={t.drawingTool}
                 cursorMode={t.chartPrefs.cursorMode}
                 drawings={t.drawings}
@@ -537,7 +560,7 @@ export function TradingPage() {
                 }}
               />
             )}
-            <ChartControlsBar onRange={onRange} onGoTo={goTo} />
+            <ChartControlsBar onGoTo={goTo} />
           </div>
 
           {replayOn && !replayPanelOpen && (
@@ -622,6 +645,10 @@ export function TradingPage() {
         open={indicatorsOpen}
         active={t.activeIndicators}
         onToggle={t.toggleIndicator}
+        onSelectProfile={(type) => {
+          t.setDrawingTool(type);
+          setIndicatorsOpen(false);
+        }}
         onClose={() => setIndicatorsOpen(false)}
       />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
@@ -667,7 +694,7 @@ function PaperTradingBar({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-/** TradingView's top-left menu: theme switch, shortcuts, settings. */
+/** The terminal menu holds appearance, shortcuts, settings, and credits. */
 function MainMenu({
   dark,
   onToggleTheme,
@@ -710,6 +737,15 @@ function MainMenu({
         <MenuItem hint="Ctrl + /" onClick={() => { onShortcuts(); setOpen(false); }}>
           Keyboard shortcuts
         </MenuItem>
+        <MenuDivider />
+        <a
+          href="https://www.tradingview.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block px-3 py-2 text-xs text-muted-foreground underline underline-offset-2 hover:bg-secondary hover:text-foreground"
+        >
+          TradingView Lightweight Charts™ © 2025 TradingView, Inc.
+        </a>
       </Popover>
     </div>
   );

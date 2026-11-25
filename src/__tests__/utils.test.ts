@@ -1,5 +1,40 @@
 import { describe, it, expect } from "vitest";
+import type { Coordinate, IChartApi, Logical, Time } from "lightweight-charts";
 import { cn, formatCurrency, formatNumber, pnlClass } from "@/lib/utils";
+import { hitsCandlestick } from "@/pages/trading/utils";
+
+describe("hitsCandlestick", () => {
+  const chart = {
+    paneSize: () => ({ width: 100, height: 100 }),
+    timeScale: () => ({
+      coordinateToLogical: (x: number) => Math.round(x / 10) as Logical,
+      logicalToCoordinate: (index: Logical) => (index * 10) as Coordinate,
+    }) as ReturnType<IChartApi["timeScale"]>,
+  };
+  const series = {
+    dataByIndex: (index: number) => {
+      if (index === 2) return { time: 100 as Time, high: 80, low: 20, open: 40, close: 60 };
+      return index === 3 ? { time: 110 as Time } : null;
+    },
+    priceToCoordinate: (price: number) => (100 - price) as Coordinate,
+  };
+  const visible = { body: true, borders: true, wicks: true };
+  const hit = (x: number, y: number, parts = visible) => hitsCandlestick(chart, series, { x, y }, parts, 1);
+
+  it("hits candle bodies and narrow wicks", () => {
+    expect(hit(23, 50)).toBe(true);
+    expect(hit(20, 22)).toBe(true);
+    expect(hit(23, 22)).toBe(false);
+    expect(hit(20, 50, { body: false, borders: false, wicks: true })).toBe(false);
+  });
+
+  it("excludes chart axes, chart gaps, and empty future bars", () => {
+    expect(hit(101, 50)).toBe(false);
+    expect(hit(20, 101)).toBe(false);
+    expect(hit(20, 10)).toBe(false);
+    expect(hit(30, 50)).toBe(false);
+  });
+});
 
 describe("cn (class name merge)", () => {
   it("merges class names", () => {

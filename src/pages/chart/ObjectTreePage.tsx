@@ -104,6 +104,7 @@ const DRAWING_NAMES: Record<string, string> = {
 export function ObjectTreePage(props: {
   symbol: string;
   intervalLabel: string;
+  showVolume: boolean;
   indicators: IndicatorType[];
   onRemoveIndicator: (t: IndicatorType) => void;
   drawings: DrawingLine[];
@@ -142,6 +143,7 @@ export function ObjectTreePage(props: {
 function Tree({
   symbol,
   intervalLabel,
+  showVolume,
   indicators,
   onRemoveIndicator,
   drawings,
@@ -170,7 +172,7 @@ function Tree({
       </div>
       <div className="tv-scroll min-h-0 flex-1 py-2">
         <Row icon={<ChartCandlestick className="h-[18px] w-[18px]" strokeWidth={1.25} />} label={title} bold />
-        <Row icon={<Spline className="h-[18px] w-[18px]" strokeWidth={1.25} />} label="Vol" />
+        {showVolume && <Row icon={<Spline className="h-[18px] w-[18px]" strokeWidth={1.25} />} label="Vol" />}
         {indicators.map((t) => (
           <Row
             key={t}
