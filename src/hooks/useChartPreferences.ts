@@ -135,8 +135,10 @@ export interface ChartPreferences {
   colorHighLowUp: string;
   /** Low line colour (empty = #f23645). */
   colorHighLowDown: string;
-  /** Bid and ask: "Hidden" | "Line". "Hidden" is TradingView's default. */
-  bidAskMode: string;
+  /** Bid and ask lines + axis labels: the on/off switch (Settings → Scales
+   * and lines). Off by default — the old Hidden/Line combobox is gone, so a
+   * stale stored bidAskMode can never turn them on. */
+  showBidAsk: boolean;
   // ── Canvas (TradingView Settings → Canvas) ──
   /** Chart background style: "Solid" | "Gradient". */
   backgroundStyle: string;
@@ -328,7 +330,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   highLowMode: "Hidden",
   colorHighLowUp: "",
   colorHighLowDown: "",
-  bidAskMode: "Hidden",
+  showBidAsk: false,
   backgroundStyle: "Solid",
   colorWatermark: "",
   watermarkMode: "Ticker, Interval",
@@ -405,6 +407,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
 const BOOL_PREF_KEYS = [
   "showBidLine",
   "showAskLine",
+  "showBidAsk",
   "overlayPositionsOnChart",
   "drawingMagnet",
   "stayInDrawingMode",
@@ -517,7 +520,6 @@ const STRING_PREF_KEYS = [
   "highLowMode",
   "colorHighLowUp",
   "colorHighLowDown",
-  "bidAskMode",
   "backgroundStyle",
   "colorWatermark",
   "watermarkMode",
@@ -561,6 +563,7 @@ const STRING_PREF_KEYS = [
 export const TEMPLATE_PREF_KEYS = [
   "showBidLine",
   "showAskLine",
+  "showBidAsk",
   "overlayPositionsOnChart",
   "showWicks",
   "showCandleBorders",
@@ -624,7 +627,6 @@ export const TEMPLATE_PREF_KEYS = [
   "highLowMode",
   "colorHighLowUp",
   "colorHighLowDown",
-  "bidAskMode",
   "backgroundStyle",
   "colorWatermark",
   "watermarkMode",

@@ -1139,10 +1139,6 @@ const VALUE_LINE_OPTIONS = [
   { value: "Value", label: "Value" },
   { value: "line", label: "Line" },
 ];
-const BID_ASK_MENU_OPTIONS = [
-  { value: "Value", label: "Value" },
-  { value: "Line", label: "Line" },
-];
 const WATERMARK_MENU_OPTIONS = [
   { value: "Ticker", label: "Ticker" },
   { value: "Interval", label: "Interval" },
@@ -1319,15 +1315,15 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
               </span>
             </div>
             <div className={rowClass}>
-              <span className={labelClass}>Bid and ask</span>
+              <Check label="Bid and ask" checked={prefs.showBidAsk} onChange={(checked) => set({ showBidAsk: checked })} />
               <span className="flex items-center gap-3">
-                <CheckMenu label="Bid and ask" value={prefs.bidAskMode} options={BID_ASK_MENU_OPTIONS} onChange={(value) => set({ bidAskMode: value })} />
                 <Swatch
                   label="Bid line color"
                   color={prefs.colorBidLine}
                   fallback={theme.bidLine}
                   variant="line"
                   checkerWhenEmpty
+                  disabled={!prefs.showBidAsk}
                   line={{ width: prefs.bidAskLineWidth, style: prefs.bidAskLineStyle }}
                   onPick={(color) => set({ colorBidLine: color })}
                   onLineChange={(line) => set({ bidAskLineWidth: line.width, bidAskLineStyle: line.style })}
@@ -1338,6 +1334,7 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
                   fallback={theme.askLine}
                   variant="line"
                   checkerWhenEmpty
+                  disabled={!prefs.showBidAsk}
                   line={{ width: prefs.bidAskLineWidth, style: prefs.bidAskLineStyle }}
                   onPick={(color) => set({ colorAskLine: color })}
                   onLineChange={(line) => set({ bidAskLineWidth: line.width, bidAskLineStyle: line.style })}

@@ -103,6 +103,10 @@ const COLOR_OVERRIDE_MAP: ReadonlyArray<[Exclude<keyof ChartColorOverrides, "sho
   ["colorWatermark", "watermark"],
   ["colorBidLine", "bidLine"],
   ["colorAskLine", "askLine"],
+  // The axis-label pills follow the line colour — a colour change recolours
+  // both the line and its pill (Settings → Scales and lines → Bid and ask).
+  ["colorBidLine", "bidLabelBg"],
+  ["colorAskLine", "askLabelBg"],
   ["colorPositionLong", "positionLong"],
   ["colorPositionShort", "positionShort"],
   ["colorOrderLine", "orderLine"],

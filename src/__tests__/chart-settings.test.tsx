@@ -95,7 +95,9 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("combobox", { name: "Previous day close" })).toHaveTextContent("Hidden");
     expect(screen.getByRole("combobox", { name: "Indicators and financials" })).toHaveTextContent("Value");
     expect(screen.getByRole("combobox", { name: "High and low" })).toHaveTextContent("Hidden");
-    expect(screen.getByRole("combobox", { name: "Bid and ask" })).toHaveTextContent("Hidden");
+    expect(screen.getByRole("checkbox", { name: "Bid and ask" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Bid line color" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ask line color" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Day of week on labels" })).not.toBeChecked();
     expect(screen.getByRole("combobox", { name: "Date format" })).toHaveTextContent("29 Sep '97");
     expect(screen.getByRole("combobox", { name: "Time hours format" })).toHaveTextContent("12-hours");
@@ -132,6 +134,26 @@ describe("chart settings and indicator library", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     // Cancel reverts everything back to the state at open.
     expect(getChartPreferencesFromStorage().showWicks).toBe(true);
+  });
+
+  it("Bid and ask checkbox turns the lines on, enables its colours, and Cancel reverts", () => {
+    const onClose = vi.fn();
+    render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={onClose} onOpenNewsConfig={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Scales and lines" }));
+    const box = screen.getByRole("checkbox", { name: "Bid and ask" });
+    expect(box).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Bid line color" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ask line color" })).toBeDisabled();
+    fireEvent.click(box);
+    expect(screen.getByRole("checkbox", { name: "Bid and ask" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Bid line color" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ask line color" })).not.toBeDisabled();
+    // Live: the chart already sees the change while the dialog is open.
+    expect(getChartPreferencesFromStorage().showBidAsk).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Cancel reverts everything back to the state at open.
+    expect(getChartPreferencesFromStorage().showBidAsk).toBe(false);
   });
 
   it("renders transparent single-colour glass like TradingView: no drag handle, no blue buttons", () => {

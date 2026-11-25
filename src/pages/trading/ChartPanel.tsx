@@ -717,7 +717,8 @@ function applyBidAskLines(
     lineWidth: Math.max(1, Math.min(4, prefs.lineWidth || 2)) as LineWidth,
     lineStyle: prefs.lineStyle,
     axisLabelVisible: true,
-    title: "Bid",
+    // No title: the axis label shows the price only — the colour alone
+    // identifies it (green = bid, red = ask).
     axisLabelColor: ctx.colors.bidLabelBg,
     axisLabelTextColor: "#ffffff",
   });
@@ -727,7 +728,7 @@ function applyBidAskLines(
     lineWidth: Math.max(1, Math.min(4, prefs.lineWidth || 2)) as LineWidth,
     lineStyle: prefs.lineStyle,
     axisLabelVisible: true,
-    title: "Ask",
+    // No title: price only, colour identifies it.
     axisLabelColor: ctx.colors.askLabelBg,
     axisLabelTextColor: "#ffffff",
   });
@@ -1717,9 +1718,10 @@ export function ChartPanel({
   // (CountdownLabel): lightweight-charts' own follows the last visible bar.
   // The series' own last-price label/pill shows unless the bid/ask lines
   // are up — on TradingView the bid/ask labels replace it. The bid/ask
-  // mode (Settings → Scales and lines) is the control; showBidLine /
-  // showAskLine have no UI and no longer gate it.
-  const showSeriesLast = isReplaying || chartPrefs.bidAskMode === "Hidden";
+  // checkbox (Settings → Scales and lines → showBidAsk, off by default) is
+  // the control; the old bidAskMode is gone, so a stale stored "Line" can
+  // never turn them on.
+  const showSeriesLast = isReplaying || !chartPrefs.showBidAsk;
   const countdownRef = useRef<CountdownLabel | null>(null);
   // Settings → Scales and lines → Symbol: which of the candle series' own
   // last-value label and price line to show ("Value, line" is TradingView's
@@ -3204,18 +3206,20 @@ export function ChartPanel({
     applyBidAskLines(
       tick,
       {
-        // Settings → Scales and lines → Bid and ask: the mode ("Hidden" /
-        // "Line") is the control. It used to be gated on showBidLine /
-        // showAskLine, which no UI ever sets — so the lines could never
-        // appear even with the mode on "Line".
-        showBidLine: chartPrefs.bidAskMode !== "Hidden",
-        showAskLine: chartPrefs.bidAskMode !== "Hidden",
+        // Settings → Scales and lines → Bid and ask: the checkbox
+        // (showBidAsk, off by default) is the control. It used to be gated
+        // on bidAskMode ("Hidden" / "Line"), which the old build had
+        // defaulted to "Line" and persisted — so the lines stayed on with no
+        // visible switch. showBidLine / showAskLine have no UI and no longer
+        // gate it either.
+        showBidLine: chartPrefs.showBidAsk,
+        showAskLine: chartPrefs.showBidAsk,
         lineWidth: Number(chartPrefs.bidAskLineWidth) || 2,
         lineStyle: toGridLineStyle(chartPrefs.bidAskLineStyle),
       },
       makeRtCtx(series),
     );
-  }, [tick, chartPrefs.bidAskMode, chartPrefs.bidAskLineWidth, chartPrefs.bidAskLineStyle, makeRtCtx]);
+  }, [tick, chartPrefs.showBidAsk, chartPrefs.bidAskLineWidth, chartPrefs.bidAskLineStyle, makeRtCtx]);
 
   // Previous-day close and today's high/low lines (Settings → Scales and
   // lines). "Value" shows the axis label only, "Line" the line only,

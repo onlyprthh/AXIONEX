@@ -171,25 +171,35 @@ const pdcRun = await maxRowRun(page, "red", 400, TALL);
 console.log(`red row run (PDC line): ${pdcRun}`);
 check("2b. PDC line draws thick red live", pdcRun >= 3, `run=${pdcRun}`);
 
-// ── 3. Bid/ask lines: mode Line ────────────────────────────────────────
+// ── 3. Bid/ask lines: checkbox ON ──────────────────────────────────────
+// The old Hidden/Line combobox is gone: the Bid and ask checkbox is the
+// visibility control (off by default). Checking it shows the lines.
 console.log("\n== 3. Bid/ask lines ==");
 await openSettings();
 await dialog().getByRole("button", { name: "Scales and lines", exact: true }).click();
 await page.waitForTimeout(500);
-await dialog().getByRole("combobox", { name: "Bid and ask" }).click();
-await page.waitForTimeout(400);
-const baMenu = page.locator("[data-tv-popup]").last();
-const baLine = baMenu.getByText("Line", { exact: true });
-if (await baLine.count()) { await baLine.first().click(); await page.waitForTimeout(300); }
+const baCheck = dialog().getByRole("checkbox", { name: "Bid and ask" });
+check("3a-pre. Bid and ask checkbox exists and is OFF by default", (await baCheck.count()) === 1 && !(await baCheck.isChecked()));
+await baCheck.click();
+await page.waitForTimeout(500);
 await closeOk();
 await page.waitForTimeout(1500);
 const baPrefs = await readPrefs(page);
-console.log(`stored bidAskMode: ${baPrefs.bidAskMode}`);
-check("3a. Dialog stored Bid/Ask mode Line", baPrefs.bidAskMode === "Line", `mode=${baPrefs.bidAskMode}`);
+console.log(`stored showBidAsk: ${baPrefs.showBidAsk}`);
+check("3a. Dialog stored Bid/Ask ON", baPrefs.showBidAsk === true || baPrefs.showBidAsk === "true", `showBidAsk=${baPrefs.showBidAsk}`);
 const bidRun = await maxRowRun(page, "green", 150);
 const askRun = await maxRowRun(page, "red", 150);
 console.log(`bid (green) row run: ${bidRun}, ask (red) row run: ${askRun}`);
 check("3b. Bid/ask lines appear live", bidRun >= 1 && askRun >= 1, `bid=${bidRun} ask=${askRun}`);
+// Leave the feature ON for the later sections' baseline, then turn it back
+// off so the run ends in the default state.
+await openSettings();
+await dialog().getByRole("button", { name: "Scales and lines", exact: true }).click();
+await page.waitForTimeout(500);
+await dialog().getByRole("checkbox", { name: "Bid and ask" }).click();
+await page.waitForTimeout(300);
+await closeOk();
+await page.waitForTimeout(800);
 
 // ── 4. Session breaks: enable + red + width 4 + solid ─────────────────
 console.log("\n== 4. Session breaks ==");
