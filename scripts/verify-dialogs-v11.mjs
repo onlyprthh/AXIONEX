@@ -141,7 +141,7 @@ await page.waitForTimeout(120);
 check('"abc" is rejected, not faked', (await resolvedLabel()).includes("Not an interval"), `got "${await resolvedLabel()}"`);
 await page.locator(changeInput).fill("");
 await page.waitForTimeout(120);
-check("empty input shows the format hint", (await resolvedLabel()).includes("Minutes, or 2h"), `got "${await resolvedLabel()}"`);
+check("empty input shows no hint text", (await resolvedLabel()).trim() === "", `got "${await resolvedLabel()}"`);
 
 // Enter switches the chart at once (30m has a demo bundle, so bars render).
 await page.locator(changeInput).fill("30");

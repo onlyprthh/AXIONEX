@@ -105,7 +105,7 @@ function DialogBody({
               }
             >
               {value.trim() === ""
-                ? "Minutes, or 2h · 1D · 2w · 1M"
+                ? ""
                 : parsed
                   ? servable
                     ? parsed.label
