@@ -5,7 +5,6 @@ import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
-import { uid } from "../lib/uid.ts";
 import { useMarketInterest, useQuoteStats } from "../market/index.ts";
 import { chartTitle } from "../routing.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
@@ -32,6 +31,7 @@ import { SymbolSearchDialog } from "./chart/SymbolSearchDialog.tsx";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { OrderTicketPanel } from "./chart/OrderTicketPanel.tsx";
+import { CreateAlertPanel } from "./chart/CreateAlertPanel.tsx";
 import { PaperTradingPanel } from "./chart/PaperTradingPanel.tsx";
 import { ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
@@ -77,6 +77,7 @@ export function TradingPage() {
     mode: "change",
   });
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
+  const [alertPanelOpen, setAlertPanelOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsRequest, setSettingsRequest] = useState(0);
   const [sidePage, setSidePageState] = useState<SidePage | null>(readSidePage);
@@ -193,6 +194,26 @@ export function TradingPage() {
     if (action === "download") downloadSnapshot(canvas, snapshotFileName(t.selectedSymbol));
     else void copySnapshotImage(canvas).then((ok) => ok && toast.info("Chart image copied to clipboard 👍", ""));
   };
+  // Layout menu: the charted bars as CSV (time, open, high, low, close, volume).
+  const downloadChartData = () => {
+    const rows = t.replayCandles ?? t.candles ?? [];
+    if (rows.length === 0) {
+      toast.info("No chart data to download yet", "");
+      return;
+    }
+    const toSec = (c: { time: number }) => (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time);
+    const lines = rows.map((c) =>
+      [new Date(toSec(c) * 1000).toISOString(), c.open, c.high, c.low, c.close, c.volume ?? ""].join(","),
+    );
+    const blob = new Blob([["time,open,high,low,close,volume", ...lines].join("\n")], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${t.selectedSymbol.replace(":", "_")}_${t.timeframe}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Chart data downloaded", `${rows.length} bars`);
+  };
   const snapshotRef = useRef(snapshot);
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -218,19 +239,11 @@ export function TradingPage() {
     else void document.documentElement.requestFullscreen?.();
   };
 
-  const lastPrice = (): number | null => {
-    if (replay.snapshot) return replay.snapshot.price;
-    if (t.tick) return (t.tick.bid + t.tick.ask) / 2;
-    const c = t.candles?.[t.candles.length - 1];
-    return c ? c.close : null;
-  };
-
+  // The top toolbar's Alert button opens TradingView's floating "Create
+  // alert" panel. The panel is UI only: it creates no alert, saves nothing,
+  // and draws no alert line on the chart.
   const addAlert = () => {
-    const price = lastPrice();
-    if (price == null) return;
-    const rounded = Number(price.toFixed(t.pipDigits));
-    t.addDrawing({ id: uid(), type: "horizontal", price: rounded, color: "#2962ff", alertEnabled: true, createdTf: t.timeframe });
-    toast.info("Alert created", `${t.selectedSymbol} crossing ${rounded}`);
+    setAlertPanelOpen(true);
   };
 
   const setIndicators = useCallback(
@@ -457,6 +470,7 @@ export function TradingPage() {
           onOpenSettings={() => setSettingsRequest((n) => n + 1)}
           onFullscreen={fullscreen}
           onSnapshot={snapshot}
+          onDownloadChartData={downloadChartData}
           tradeOpen={bottomOpen}
           onToggleTrade={() => setTradeOpen((v) => !v)}
         />
@@ -564,7 +578,7 @@ export function TradingPage() {
                 }}
               />
             )}
-            <ChartControlsBar onGoTo={goTo} canNavigate={chartApi !== null} onNavigate={navigateChart} />
+            <ChartControlsBar onGoTo={goTo} canNavigate={chartApi !== null} onNavigate={navigateChart} navigationButtons={t.chartPrefs.navigationButtons} paneButtons={t.chartPrefs.paneButtons} />
           </div>
 
           {replayOn && !replayPanelOpen && (
@@ -638,6 +652,7 @@ export function TradingPage() {
         </div>
       </div>
 
+      <CreateAlertPanel open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} />
       <SymbolSearchDialog
         open={search.open}
         initialQuery={search.query}

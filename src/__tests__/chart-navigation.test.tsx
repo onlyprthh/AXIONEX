@@ -2,13 +2,14 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
 import { describe, expect, it, vi } from "vitest";
 import { ChartControlsBar } from "../pages/chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "../pages/chart/LeftToolbar.tsx";
+import { dismissNotAvailable } from "../pages/chart/notAvailable.ts";
 import { DATE_RANGES, useFavorites, usePinnedIntervals } from "../pages/chart/shared.ts";
 import { TopToolbar } from "../pages/chart/TopToolbar.tsx";
 
 vi.mock("../pages/trading/ChartTemplatesMenu.tsx", () => ({ ChartTemplatesMenu: () => null }));
 
 describe("chart navigation", () => {
-  it("shows starred intervals and range shortcuts in the top toolbar", () => {
+  it("shows starred intervals in the top toolbar (no Range button, as on TradingView)", () => {
     const onRange = vi.fn();
     const onTimeframe = vi.fn();
     const onTogglePinnedInterval = vi.fn();
@@ -36,6 +37,7 @@ describe("chart navigation", () => {
         onOpenSettings={noop}
         onFullscreen={noop}
         onSnapshot={noop}
+        onDownloadChartData={noop}
         tradeOpen={false}
         onToggleTrade={noop}
       />,
@@ -44,24 +46,28 @@ describe("chart navigation", () => {
     const pinned = within(toolbar.getByRole("group", { name: "Starred intervals" }));
     expect(pinned.getAllByRole("button").map((button) => button.textContent)).toEqual(["3m", "5m", "15m"]);
     expect(pinned.getByRole("button", { name: "15 minutes" })).toHaveAttribute("aria-pressed", "true");
+    // Real TradingView intervals are 14px #B8B8B8; the active pill is #303030
+    // with #B8B8B8 text (not a white pill).
+    const active = pinned.getByRole("button", { name: "15 minutes" });
+    expect(active.className).toContain("text-[14px]");
+    expect(active.className).toContain("bg-[#303030]");
+    expect(active.className).toContain("text-[#B8B8B8]");
     fireEvent.click(pinned.getByRole("button", { name: "3 minutes" }));
     expect(onTimeframe).toHaveBeenCalledWith("3m");
-    const rangeButton = screen.getByRole("button", { name: "Chart range" });
-    for (const range of DATE_RANGES) {
-      fireEvent.click(rangeButton);
-      fireEvent.click(within(screen.getByRole("menu")).getByRole("button", { name: range.title }));
-      expect(onRange).toHaveBeenLastCalledWith(range);
-      expect(screen.queryByRole("menu")).toBeNull();
-    }
+    // Real TradingView has no Range button in the top toolbar.
+    expect(toolbar.queryByRole("button", { name: "Chart range" })).toBeNull();
     fireEvent.click(toolbar.getByRole("button", { name: "Chart interval" }));
     const intervals = within(screen.getByRole("menu"));
-    for (const section of ["Minutes", "Hours", "Days"]) {
+    for (const section of ["Ticks", "Seconds", "Minutes", "Hours", "Days", "Ranges"]) {
       expect(intervals.getByRole("button", { name: section })).toBeVisible();
     }
-    for (const section of ["Ticks", "Seconds", "Ranges"]) {
-      expect(intervals.queryByRole("button", { name: section })).toBeNull();
-    }
-    expect(intervals.getAllByRole("button").at(-1)).toHaveTextContent("Add custom interval");
+    // "Add custom interval…" moved to the top of the menu, as on TradingView.
+    expect(intervals.getAllByRole("button").at(0)).toHaveTextContent("Add custom interval");
+    // Ticks, Seconds and Ranges are listed but collapsed; their rows explain
+    // the engine does not serve them instead of switching to a broken interval.
+    fireEvent.click(intervals.getByRole("button", { name: "Ticks" }));
+    fireEvent.click(intervals.getByRole("button", { name: "1 tick" }));
+    dismissNotAvailable();
     fireEvent.click(intervals.getByRole("button", { name: "Unstar 5 minutes" }));
     expect(onTogglePinnedInterval).toHaveBeenLastCalledWith("5m");
     fireEvent.click(intervals.getByRole("button", { name: "Star 30 minutes" }));
@@ -142,7 +148,7 @@ describe("chart navigation", () => {
       const restored = renderHook(usePinnedIntervals);
       expect(restored.result.current.intervals).toContain("30m");
       const onNavigate = vi.fn();
-      render(<ChartControlsBar onGoTo={vi.fn()} canNavigate onNavigate={onNavigate} />);
+      render(<ChartControlsBar onGoTo={vi.fn()} canNavigate onNavigate={onNavigate} navigationButtons="Always visible" paneButtons="Always visible" />);
       expect(screen.queryByRole("group", { name: "Starred intervals" })).toBeNull();
       for (const [label, action] of [
         ["Pan chart left", "panLeft"],
@@ -161,7 +167,7 @@ describe("chart navigation", () => {
 
   it("keeps Go to date in the footer", () => {
     const onGoTo = vi.fn();
-    render(<ChartControlsBar onGoTo={onGoTo} canNavigate={false} onNavigate={vi.fn()} />);
+    render(<ChartControlsBar onGoTo={onGoTo} canNavigate={false} onNavigate={vi.fn()} navigationButtons="Always visible" paneButtons="Always visible" />);
     for (const range of DATE_RANGES) {
       expect(screen.queryByRole("button", { name: range.label })).toBeNull();
     }

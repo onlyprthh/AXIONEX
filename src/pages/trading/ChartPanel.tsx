@@ -59,10 +59,14 @@ import {
 } from "./constants.ts";
 import { ChartContextMenu } from "./ChartContextMenu.tsx";
 import { ChartSettingsDialog } from "./ChartSettingsDialog.tsx";
+import { createRafCoalescedSetter } from "../../lib/raf-coalesce.ts";
+import { useSupabasePrefsSync } from "../../hooks/useSupabasePrefsSync.ts";
+import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
-import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
+import { SymbolFlags } from "../chart/ui.tsx";
+import { formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, timeframeSeconds } from "../../market/timeframes.ts";
-import { fromChartTime, setChartTimeShift, toChartTime } from "../../lib/chart-time.ts";
+import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { InlineTextEditor } from "./InlineTextEditor.tsx";
 import { MarketStatusPill } from "./MarketStatusPill.tsx";
@@ -79,6 +83,17 @@ function axisVolume(v: number): string {
   return String(Math.round(v));
 }
 
+/**
+ * Settings "Line style" strings ("solid"/"dashed"/"dotted") to
+ * lightweight-charts LineStyle. TradingView's grid default is solid — the
+ * chart used to hardcode SparseDotted here instead.
+ */
+function toGridLineStyle(style: string): LineStyle {
+  if (style === "dashed") return LineStyle.Dashed;
+  if (style === "dotted") return LineStyle.Dotted;
+  return LineStyle.Solid;
+}
+
 /** How far the time scale runs past the newest bar. */
 const FUTURE_BARS = 1000;
 
@@ -89,9 +104,11 @@ import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
 import { useIndicators } from "./useIndicators.ts";
 import { ChartIndicatorRow, ChartIndicatorSettings } from "./ChartIndicatorControls.tsx";
+import { FIELDS } from "../../lib/indicator-fields.ts";
 import { useNewsOverlay } from "./useNewsOverlay.ts";
 import { useSlTpDrag } from "./useSlTpDrag.ts";
 import {
+  defaultPriceRange,
   getMinMove,
   hitsCandlestick,
   toUnixMs,
@@ -1043,10 +1060,66 @@ const TF_LABEL: Record<string, string> = {
 };
 
 type LegendPreferences = Pick<ChartPreferences,
-  "showOhlcLegend" | "showSymbolTitle" | "showSymbolLogo" | "showMarketStatus" | "showQuoteButtons" | "showBarChange" | "showLegendVolume"
+  "showOhlcLegend" | "showSymbolTitle" | "showSymbolLogo" | "showMarketStatus" | "showQuoteButtons" | "showBarChange" | "showLegendVolume" | "showLastDayChange" | "titleMode"
 >;
 
+/** UTC/local day key for a bar timestamp (seconds), in the chart's timezone. */
+function dayKey(timeSec: number, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(timeSec * 1000));
+}
+
+/** The previous day's close and the current day's high/low, from the loaded bars. */
+export interface DayLevels {
+  prevDayClose: number;
+  dayHigh: number;
+  dayLow: number;
+}
+
+function computeDayLevels(bars: CandlestickData<Time>[], timeZone: string): DayLevels | null {
+  if (bars.length === 0) return null;
+  const last = bars[bars.length - 1]!;
+  const lastKey = dayKey(Number(last.time), timeZone);
+  let dayStart = bars.length - 1;
+  while (dayStart > 0 && dayKey(Number(bars[dayStart - 1]!.time), timeZone) === lastKey) dayStart--;
+  if (dayStart === 0) return null;
+  const dayBars = bars.slice(dayStart);
+  return {
+    prevDayClose: bars[dayStart - 1]!.close,
+    dayHigh: Math.max(...dayBars.map((b) => b.high)),
+    dayLow: Math.min(...dayBars.map((b) => b.low)),
+  };
+}
+
+/** Darken a #rrggbb colour by a factor (1 = unchanged); anything else passes through. */
+function shadeHex(hex: string, factor: number): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const n = parseInt(m[1]!, 16);
+  const r = Math.round(((n >> 16) & 255) * factor);
+  const g = Math.round(((n >> 8) & 255) * factor);
+  const b = Math.round((n & 255) * factor);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
+}
+
 /** The legend's lines for a snapshot: the series with O / H / L / C and change, then Vol. */
+/** Legend value text for an indicator row, from the Status-line settings. */
+function indicatorParamsText(
+  params: Record<string, number> | undefined,
+  showInputs: boolean,
+  showValues: boolean,
+): string | undefined {
+  const entries = Object.entries(params ?? {});
+  if (entries.length === 0 || (!showInputs && !showValues)) return undefined;
+  return entries
+    .map(([name, value]) => {
+      const label = FIELDS[name]?.label ?? name;
+      if (showInputs && showValues) return `${label} ${value}`;
+      if (showValues) return `${value}`;
+      return label;
+    })
+    .join(", ");
+}
+
 function snapshotLegendLines(
   selectedSymbol: string,
   description: string | null,
@@ -1055,17 +1128,21 @@ function snapshotLegendLines(
   digits: number,
   showVolume: boolean,
   prefs: LegendPreferences,
+  prevDayClose: number | null,
 ): LegendLine[] {
   const colon = selectedSymbol.indexOf(":");
   const exchange = colon > 0 ? selectedSymbol.slice(0, colon) : null;
   const ticker = colon > 0 ? selectedSymbol.slice(colon + 1) : selectedSymbol;
+  const titleText = prefs.titleMode === "Ticker" ? ticker : prefs.titleMode === "Description" ? (description ?? ticker) : (description || ticker);
   const text = prefs.showSymbolTitle
-    ? [description || ticker, TF_LABEL[timeframe] ?? timeframe, exchange].filter(Boolean).join(" · ")
+    ? [titleText, TF_LABEL[timeframe] ?? timeframe, exchange].filter(Boolean).join(" · ")
     : "";
   if (!legend) return text ? [{ text, values: [] }] : [];
   const color = legend.c >= legend.o ? "#089981" : "#f23645";
   const change = legend.c - legend.o;
   const sign = (v: number) => (v >= 0 ? "+" : "−");
+  const dayChange = prevDayClose != null ? legend.c - prevDayClose : null;
+  const dayPct = dayChange != null && prevDayClose !== 0 ? (dayChange / prevDayClose!) * 100 : null;
   return [
     {
       text,
@@ -1078,6 +1155,10 @@ function snapshotLegendLines(
         ] : []),
         ...(prefs.showBarChange ? [{
           value: `${sign(change)}${Math.abs(change).toFixed(digits)} (${sign(legend.change)}${Math.abs(legend.change).toFixed(2)}%)`, color,
+        }] : []),
+        ...(prefs.showLastDayChange && dayChange != null && dayPct != null ? [{
+          value: `${sign(dayChange)}${Math.abs(dayChange).toFixed(digits)} (${sign(dayPct)}${Math.abs(dayPct).toFixed(2)}%)`,
+          color: dayChange >= 0 ? "#089981" : "#f23645",
         }] : []),
       ],
     },
@@ -1154,6 +1235,7 @@ export function ChartLegendHeader({
   tick,
   pipDigits,
   prefs,
+  prevDayClose,
   isReplaying,
   replayPrice,
   onMarketOrder,
@@ -1170,6 +1252,8 @@ export function ChartLegendHeader({
   tick?: TickData;
   pipDigits: number;
   prefs: LegendPreferences;
+  /** Close of the previous day, for the "Last day change values" row. */
+  prevDayClose?: number | null;
   isReplaying: boolean;
   /** Close of the bar under the replay cursor: what replay orders fill at. */
   replayPrice?: number;
@@ -1183,14 +1267,17 @@ export function ChartLegendHeader({
   const colon = selectedSymbol.indexOf(":");
   const exchange = colon > 0 ? selectedSymbol.slice(0, colon) : null;
   const ticker = colon > 0 ? selectedSymbol.slice(colon + 1) : selectedSymbol;
-  const title = description || ticker;
+  const title = prefs.titleMode === "Ticker" ? ticker : prefs.titleMode === "Description" ? (description ?? ticker) : (description || ticker);
   const up = legend ? legend.c >= legend.o : true;
   const tone = up ? "text-[#089981]" : "text-[#f23645]";
   const absChange = legend ? legend.c - legend.o : 0;
+  const dayChange = legend && prevDayClose != null ? legend.c - prevDayClose : null;
+  const dayPct = dayChange != null && prevDayClose !== 0 ? (dayChange / prevDayClose!) * 100 : null;
+  const dayTone = dayChange != null && dayChange >= 0 ? "text-[#089981]" : "text-[#f23645]";
   // In replay the quote boxes trade the close of the bar under the cursor.
   const bid = isReplaying ? replayPrice : tick?.bid;
   const ask = isReplaying ? replayPrice : tick?.ask;
-  const hasValues = legend !== null && (prefs.showOhlcLegend || prefs.showBarChange);
+  const hasValues = legend !== null && (prefs.showOhlcLegend || prefs.showBarChange || prefs.showLastDayChange);
   const hasQuotes = prefs.showQuoteButtons && bid != null && ask != null;
   const hasIndicatorRows = Children.toArray(children).length > 0;
   // The legend's width modes (LegendRenderer.updateMode).
@@ -1210,11 +1297,7 @@ export function ChartLegendHeader({
         style={{ maxWidth: availableWidth }}
       >
         <div className="flex min-w-0 max-w-full flex-nowrap items-center gap-1.5">
-          {prefs.showSymbolLogo && (
-          <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-tv-active text-[10px] font-bold text-tv-active-foreground">
-            {ticker.charAt(0)}
-          </span>
-          )}
+          {prefs.showSymbolLogo && <SymbolFlags symbol={selectedSymbol} size={18} />}
           {prefs.showSymbolTitle && (
           <span className="flex min-w-0 items-center overflow-hidden whitespace-nowrap text-[16px] text-foreground">
             <span className="min-w-[23px] truncate" style={{ flex: "0 1 auto" }}>{title}</span>
@@ -1267,6 +1350,11 @@ export function ChartLegendHeader({
               {absChange >= 0 ? "+" : "−"}
               {Math.abs(absChange).toFixed(pipDigits)} ({legend.change >= 0 ? "+" : "−"}
               {Math.abs(legend.change).toFixed(2)}%)
+            </span>}
+            {prefs.showLastDayChange && dayChange != null && dayPct != null && <span className={cn("whitespace-nowrap", dayTone)}>
+              {dayChange >= 0 ? "+" : "−"}
+              {Math.abs(dayChange).toFixed(pipDigits)} ({dayPct >= 0 ? "+" : "−"}
+              {Math.abs(dayPct).toFixed(2)}%)
             </span>}
           </span>
         )}
@@ -1448,6 +1536,16 @@ export function ChartPanel({
 
   // OHLCV legend state
   const [legend, setLegend] = useState<OhlcvLegend | null>(null);
+  // High-frequency legend updates (live ticks, crosshair moves) are coalesced
+  // to one React render per animation frame (lib/raf-coalesce.ts). The chart
+  // series itself is still updated synchronously per tick, so candles stay
+  // live; only the React legend state is deferred. One-off resets below
+  // keep the direct setter so they apply immediately.
+  const setLegendCoalesced = useMemo(() => createRafCoalescedSetter(setLegend), []);
+  // Chart-preference autosave to Supabase (restores remote prefs on mount,
+  // debounce-saves local changes). No-ops without a Supabase session.
+  useSupabasePrefsSync();
+  const syncStatus = useSyncStatus();
   const [volumeHidden, setVolumeHidden] = useState(false);
   const [volumeHeight, setVolumeHeight] = useState(25);
   const chartPrefs = useChartPreferences();
@@ -1455,12 +1553,6 @@ export function ChartPanel({
   const rightMargin = rightMarginBars(timeframe, chartPrefs.rightMargin);
   const rightMarginRef = useRef(rightMargin);
   const showVolume = chartPrefs.showVolume && !volumeHidden;
-  // Chart snapshots draw the legend as it reads now.
-  useEffect(() => {
-    if (!snapshotLegendRef) return;
-    snapshotLegendRef.current = () =>
-      snapshotLegendLines(selectedSymbol, symbolInfo?.displayName ?? null, timeframe, legend, displayDigits, showVolume, chartPrefs);
-  });
   // True once the legend has been restored to the latest bar after the crosshair
   // left the series — prevents re-setting (and re-rendering) on every off-series
   // mouse move while the cursor sits outside the plotted data.
@@ -1562,14 +1654,27 @@ export function ChartPanel({
   // (CountdownLabel): lightweight-charts' own follows the last visible bar.
   const showSeriesLast = isReplaying || (!chartPrefs.showBidLine && !chartPrefs.showAskLine);
   const countdownRef = useRef<CountdownLabel | null>(null);
+  // Settings → Scales and lines → Symbol: which of the candle series' own
+  // last-value label and price line to show ("Value, line" is TradingView's
+  // default). The native label stays OFF in every mode: the label is ours
+  // (CountdownLabel) — lightweight-charts' own follows the last visible bar
+  // and paints a full-width band in the bar's colour around our pill (red
+  // on a down bar). The mode still controls the dotted price line, whose
+  // colour is the Symbol-row label colour (black by default). Our pill can
+  // still sit close to the Ask label when the spread rounds to the same
+  // displayed price — that is the screenshot's default, kept as-is.
+  const symbolLabelMode = chartPrefs.symbolPriceLabelMode;
+  const symbolLabelColor = chartPrefs.colorSymbolLabel || colors.text;
   useEffect(() => {
     candleSeriesRef.current?.applyOptions({
       lastValueVisible: false,
-      priceLineVisible: showSeriesLast,
+      priceLineVisible: symbolLabelMode === "Value, line" || symbolLabelMode === "Line",
       priceLineStyle: LineStyle.Dotted,
+      priceLineColor: symbolLabelColor,
     });
+    countdownRef.current?.setColors({ labelColor: symbolLabelColor });
     countdownRef.current?.setVisible(showSeriesLast);
-  }, [showSeriesLast, chartEpoch]);
+  }, [symbolLabelMode, symbolLabelColor, showSeriesLast, chartEpoch]);
   // The style toolbar / settings dialog only apply to a single selection.
   const selectedDrawing = useMemo(
     () =>
@@ -1605,6 +1710,8 @@ export function ChartPanel({
   /** Manually panned price range (TradingView's auto-scale off), or null. */
   const priceOverrideRef = useRef<{ min: number; max: number } | null>(null);
   const resetPriceOverrideRef = useRef<(() => void) | null>(null);
+  /** TradingView's default price-scale zoom (21 labels), applied on load/reset. */
+  const applyDefaultRangeRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     drawingToolRef.current = drawingTool;
     drawingManagerRef.current?.setTool(drawingTool);
@@ -1747,7 +1854,30 @@ export function ChartPanel({
       historicalExtra.view === `${selectedSymbol}:${timeframe}` ? historicalExtra.bars : [];
     return extra.length === 0 ? candles : [...extra, ...candles];
   }, [historicalExtra, candles, selectedSymbol, timeframe]);
-  const { chartData, volumeData } = useChartData(allCandles, colors, timeframe);
+  const { chartData, volumeData } = useChartData(
+    allCandles,
+    colors,
+    timeframe,
+    chartPrefs.chartTimezone,
+    chartPrefs.timeHoursFormat === "12-hours",
+    chartPrefs.dateFormat,
+    chartPrefs.showDayOfWeek,
+  );
+
+  // Previous-day close and today's high/low, for the legend's last-day-change
+  // row and the Scales-and-lines price lines. Day boundaries follow the
+  // chart's timezone (the browser's zone when "Local (auto-detect)" is set).
+  const dayLevels = useMemo(
+    () => computeDayLevels(chartData, chartPrefs.chartTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone),
+    [chartData, chartPrefs.chartTimezone],
+  );
+
+  // Chart snapshots draw the legend as it reads now.
+  useEffect(() => {
+    if (!snapshotLegendRef) return;
+    snapshotLegendRef.current = () =>
+      snapshotLegendLines(selectedSymbol, symbolInfo?.displayName ?? null, timeframe, legend, displayDigits, showVolume, chartPrefs, dayLevels?.prevDayClose ?? null);
+  });
 
   const {
     newsConfig,
@@ -1834,6 +1964,8 @@ export function ChartPanel({
     chart.priceScale("right").applyOptions({ autoScale: true });
     resetPriceOverrideRef.current?.();
     initialView(chart, candleSeriesRef.current?.data().length ?? 0, rightMarginRef.current);
+    // Back to TradingView's default price-scale zoom (21 labels).
+    applyDefaultRangeRef.current?.();
   }, []);
 
   // The Object tree selects drawings on the chart through a window event.
@@ -1909,7 +2041,7 @@ export function ChartPanel({
     [onAddDrawing, pipDigits, timeframe, selectedSymbol],
   );
 
-  useIndicators(chartRef, candleSeriesRef, chartData, indicators, isDark, chartEpoch);
+  useIndicators(chartRef, candleSeriesRef, chartData, indicators, isDark, chartEpoch, chartPrefs.indicatorsPriceLabelMode);
 
   // ── Replay trade event markers ─────────────────────────────
   useEffect(() => {
@@ -1981,11 +2113,13 @@ export function ChartPanel({
         fontFamily: CHART_FONT,
         fontSize: 12,
       },
-      // TradingView defaults both grids to LINESTYLE_DOTTED (1px on, 3px off);
-      // SparseDotted (1 on, 4 off) is the nearest lightweight-charts style.
+      // Grid lines follow the Settings > Canvas prefs (colour, solid/dashed/
+      // dotted); the prefs effect below re-applies them live on every change.
+      // Note: lightweight-charts grid lines have no width option, so the
+      // gridLineWidth pref has nothing to apply here.
       grid: {
-        vertLines: { color: colors.grid, style: LineStyle.SparseDotted },
-        horzLines: { color: colors.grid, style: LineStyle.SparseDotted },
+        vertLines: { color: colors.grid, style: toGridLineStyle(chartPrefs.gridLineStyle) },
+        horzLines: { color: colors.grid, style: toGridLineStyle(chartPrefs.gridLineStyle) },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
@@ -2078,7 +2212,7 @@ export function ChartPanel({
       lastValueVisible: false,
       priceLineVisible: false,
       priceLineWidth: 1,
-      priceLineColor: "",
+      priceLineColor: chartPrefs.colorSymbolLabel || colors.text,
       priceLineStyle: LineStyle.Dotted,
     });
     const boldTicks = new BoldPriceTicks(CHART_FONT, colors.text, colors.background, Math.round(1 / minMove));
@@ -2088,6 +2222,7 @@ export function ChartPanel({
       fontFamily: CHART_FONT,
       upColor: colors.up,
       downColor: colors.down,
+      labelColor: chartPrefs.colorSymbolLabel || colors.text,
       background: colors.background,
     });
     candleSeries.attachPrimitive(countdownLabel);
@@ -2147,14 +2282,14 @@ export function ChartPanel({
     // Subscribe to crosshair move for OHLCV legend
     chart.subscribeCrosshairMove((param) => {
       if (!param?.time) {
-        restoreLegendOnLeave(legendRestoredRef, lastCandleRef, legendVolRef, setLegend);
+        restoreLegendOnLeave(legendRestoredRef, lastCandleRef, legendVolRef, setLegendCoalesced);
         return;
       }
       legendRestoredRef.current = false;
       const data = param.seriesData.get(candleSeries) as CandlestickData<Time> | undefined;
       if (data) {
         const vol = param.seriesData.get(volumeSeries) as HistogramData<Time> | undefined;
-        setLegend(candleToLegend(data, vol?.value || 0));
+        setLegendCoalesced(candleToLegend(data, vol?.value || 0));
       }
     });
 
@@ -2224,6 +2359,21 @@ export function ChartPanel({
     const paneEl = containerRef.current;
     let pan: { x: number; y: number; min: number; max: number; perPx: number } | null = null;
     const applyOverride = () => candleSeries.applyOptions({ autoscaleInfoProvider: candleSeries.options().autoscaleInfoProvider });
+    // TradingView's default price-scale zoom (21 labels, step 20x minMove),
+    // centred on the last price. Called once when data first loads, on
+    // symbol/interval change and on explicit Reset view — never on ticks,
+    // and never over a range the user panned or wheeled to (those set the
+    // override themselves and this is not re-run for them).
+    const applyDefaultRange = () => {
+      const last = lastCandleRef.current;
+      const data = candleSeries.data();
+      const close = last?.close ?? (data[data.length - 1] as CandlestickData<Time> | undefined)?.close;
+      if (close == null) return;
+      const margins = chart.priceScale("right").options().scaleMargins;
+      priceOverrideRef.current = defaultPriceRange(close, minMove, margins);
+      applyOverride();
+    };
+    applyDefaultRangeRef.current = applyDefaultRange;
     const onPaneDown = (e: MouseEvent) => {
       if (e.button !== 0 || !["none", "eraser", "measure"].includes(drawingToolRef.current)) return;
       const rect = paneEl.getBoundingClientRect();
@@ -2340,6 +2490,7 @@ export function ChartPanel({
       window.removeEventListener("mouseup", onPaneUp);
       paneEl.removeEventListener("dblclick", onAxisDblClick);
       resetPriceOverrideRef.current = null;
+      applyDefaultRangeRef.current = null;
       // A new symbol (or theme) starts auto-scaled again.
       priceOverrideRef.current = null;
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRangeChange);
@@ -2376,7 +2527,8 @@ export function ChartPanel({
       };
       lastGapRefetchAtRef.current = 0;
     };
-  }, [pipDigits, selectedSymbol, showAttributionLogo]); // Re-create on precision / symbol change — NOT theme or timeframe (the
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gridLineStyle is read at creation only; the prefs effect below owns live grid updates, and re-creating the chart on a style change would reset the view.
+  }, [pipDigits, selectedSymbol, showAttributionLogo, setLegendCoalesced]); // Re-create on precision / symbol change — NOT theme or timeframe (the
   // chart persists across both, as TradingView's does: drawings never blink
   // out and the view keeps its position and scale; the effects below update
   // the live state in place).
@@ -2388,7 +2540,12 @@ export function ChartPanel({
     if (!chart) return;
     const label = isDark ? "#4a4a4a" : "#131722";
     chart.applyOptions({
-      layout: { background: { type: ColorType.Solid, color: colors.background }, textColor: colors.text },
+      layout: {
+        background: chartPrefs.backgroundStyle === "Gradient"
+          ? { type: ColorType.VerticalGradient, topColor: colors.background, bottomColor: shadeHex(colors.background, 0.82) }
+          : { type: ColorType.Solid, color: colors.background },
+        textColor: colors.text,
+      },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
       crosshair: {
         vertLine: { color: colors.crosshair, labelBackgroundColor: label },
@@ -2399,21 +2556,24 @@ export function ChartPanel({
     boldTicksRef.current?.setColors(colors.text, colors.background);
     countdownRef.current?.setColors({ upColor: colors.up, downColor: colors.down, background: colors.background });
     volumeLabelRef.current?.setColors({ background: colors.background });
-  }, [isDark, colors, chartEpoch]);
+  }, [isDark, colors, chartPrefs.backgroundStyle, chartEpoch]);
 
   // Update watermark text when symbol changes (visibility comes from settings)
   useEffect(() => {
+    const colon = selectedSymbol.indexOf(":");
+    const ticker = colon > 0 ? selectedSymbol.slice(colon + 1) : selectedSymbol;
+    const mode = chartPrefs.watermarkMode;
     chartRef.current?.applyOptions({
       watermark: {
-        visible: chartPrefs.showWatermark,
-        text: selectedSymbol,
+        visible: chartPrefs.showWatermark && mode !== "Hidden",
+        text: mode === "Ticker" ? ticker : `${ticker}, ${TF_LABEL[timeframe] ?? timeframe}`,
         fontSize: 56,
         color: colors.watermark,
         horzAlign: "center",
         vertAlign: "center",
       },
     });
-  }, [selectedSymbol, colors.watermark, chartPrefs.showWatermark, chartEpoch]);
+  }, [selectedSymbol, timeframe, colors.watermark, chartPrefs.showWatermark, chartPrefs.watermarkMode, chartEpoch]);
 
   // ── Live appearance settings (no chart recreation) ──
   useEffect(() => {
@@ -2450,24 +2610,42 @@ export function ChartPanel({
     volumeLabelRef.current?.setVisible(showVolume);
   }, [showVolume, volumeHeight, chartEpoch]);
 
-  const { showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels } = chartPrefs;
+  const { showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels, colorScaleLines, scalesPlacement, gridLineStyle } = chartPrefs;
   useEffect(() => {
-    chartRef.current?.applyOptions({
+    const chart = chartRef.current;
+    const left = scalesPlacement === "Left";
+    const borderVisible = showAxisBorders || colorScaleLines !== "";
+    const margins = { top: Number(topMargin) / 100, bottom: Number(bottomMargin) / 100 };
+    candleSeriesRef.current?.applyOptions({ priceScaleId: left ? "left" : "right" });
+    chart?.applyOptions({
       layout: { fontSize: Number(scaleFontSize) },
+      // Grid colour (Settings > Canvas, or the theme fallback) and line
+      // style apply live here — this effect used to set only `visible`, so
+      // the grid colour/opacity/style controls did nothing on the chart.
+      // (Grid lines have no width option in lightweight-charts.)
       grid: {
-        vertLines: { visible: showVerticalGrid },
-        horzLines: { visible: showHorizontalGrid },
+        vertLines: { visible: showVerticalGrid, color: colors.grid, style: toGridLineStyle(gridLineStyle) },
+        horzLines: { visible: showHorizontalGrid, color: colors.grid, style: toGridLineStyle(gridLineStyle) },
+      },
+      leftPriceScale: {
+        visible: left,
+        borderVisible,
+        borderColor: colorScaleLines || undefined,
+        alignLabels: alignPriceLabels,
+        scaleMargins: margins,
       },
       rightPriceScale: {
-        borderVisible: showAxisBorders,
+        visible: !left,
+        borderVisible,
+        borderColor: colorScaleLines || undefined,
         alignLabels: alignPriceLabels,
-        scaleMargins: { top: Number(topMargin) / 100, bottom: Number(bottomMargin) / 100 },
+        scaleMargins: margins,
       },
-      timeScale: { borderVisible: showAxisBorders },
+      timeScale: { borderVisible, borderColor: colorScaleLines || undefined },
     });
     countdownRef.current?.setAlignLabels(alignPriceLabels);
     volumeLabelRef.current?.setAlignLabels(alignPriceLabels);
-  }, [showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels, chartEpoch]);
+  }, [showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels, colorScaleLines, scalesPlacement, gridLineStyle, colors, chartEpoch]);
 
   useEffect(() => {
     const previous = rightMarginRef.current;
@@ -2539,9 +2717,9 @@ export function ChartPanel({
       timeframe,
       symbol: selectedSymbol,
       qc: queryClient,
-      setLegend,
+      setLegend: setLegendCoalesced,
     }),
-    [colors, timeframe, selectedSymbol, queryClient, chartPrefs.colorByPreviousClose],
+    [colors, timeframe, selectedSymbol, queryClient, chartPrefs.colorByPreviousClose, setLegendCoalesced],
   );
 
   // Keep latest live candle in a ref (avoids stale closure in setData effect)
@@ -2607,6 +2785,8 @@ export function ChartPanel({
     }
 
     initialView(chartRef.current, chartData.length, rightMarginRef.current);
+    // TradingView's default price-scale zoom (21 labels) for the new chart.
+    applyDefaultRangeRef.current?.();
     lastLoadKeyRef.current = loadKey;
     // eslint-disable-next-line react-hooks/immutability
     liveCandleTsRef.current = 0;
@@ -2700,15 +2880,69 @@ export function ChartPanel({
   // ── Live bid/ask price tracking lines ──────────────────────
   // applyBidAskLines moves the existing price lines in-place (applyOptions) or
   // creates them — remove+create would force two full chart redraws per tick.
+  // The Scales-and-lines price lines (previous-day close, today's high/low)
+  // are drawn the same way, from the loaded bars.
+  const prevDayCloseLineRef = useRef<IPriceLine | null>(null);
+  const dayHighLineRef = useRef<IPriceLine | null>(null);
+  const dayLowLineRef = useRef<IPriceLine | null>(null);
   useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
     applyBidAskLines(
       tick,
-      { showBidLine: chartPrefs.showBidLine, showAskLine: chartPrefs.showAskLine },
+      {
+        showBidLine: chartPrefs.showBidLine && chartPrefs.bidAskMode !== "Hidden",
+        showAskLine: chartPrefs.showAskLine && chartPrefs.bidAskMode !== "Hidden",
+      },
       makeRtCtx(series),
     );
-  }, [tick, chartPrefs.showBidLine, chartPrefs.showAskLine, makeRtCtx]);
+  }, [tick, chartPrefs.showBidLine, chartPrefs.showAskLine, chartPrefs.bidAskMode, makeRtCtx]);
+
+  // Previous-day close and today's high/low lines (Settings → Scales and
+  // lines). "Value" shows the axis label only, "Line" the line only,
+  // "Value, line" both; "Hidden" removes the line.
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    const labelMode = (mode: string) => ({
+      axisLabelVisible: mode === "Value" || mode === "Value, line",
+      lineVisible: mode === "Value, line" || mode === "Line",
+    });
+    const pdc = chartPrefs.prevDayCloseMode;
+    upsertPriceLine(prevDayCloseLineRef, series, pdc !== "Hidden" && dayLevels != null, {
+      price: dayLevels?.prevDayClose ?? 0,
+      color: chartPrefs.colorPrevDayClose || "#787b86",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      title: "PDC",
+      ...labelMode(pdc),
+    });
+    const hl = chartPrefs.highLowMode;
+    upsertPriceLine(dayHighLineRef, series, hl !== "Hidden" && dayLevels != null, {
+      price: dayLevels?.dayHigh ?? 0,
+      color: chartPrefs.colorHighLowUp || "#089981",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      title: "H",
+      ...labelMode(hl),
+    });
+    upsertPriceLine(dayLowLineRef, series, hl !== "Hidden" && dayLevels != null, {
+      price: dayLevels?.dayLow ?? 0,
+      color: chartPrefs.colorHighLowDown || "#f23645",
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      title: "L",
+      ...labelMode(hl),
+    });
+  }, [
+    dayLevels,
+    chartPrefs.prevDayCloseMode,
+    chartPrefs.colorPrevDayClose,
+    chartPrefs.highLowMode,
+    chartPrefs.colorHighLowUp,
+    chartPrefs.colorHighLowDown,
+    chartEpoch,
+  ]);
 
   // ── Position/order overlays ────────────────────────────────
   useEffect(() => {
@@ -2769,12 +3003,16 @@ export function ChartPanel({
         tick={tick}
         pipDigits={displayDigits}
         prefs={chartPrefs}
+        prevDayClose={dayLevels?.prevDayClose ?? null}
         availableWidth={legendWidth}
       >
         {chartPrefs.showVolume && (
           <ChartIndicatorRow
             label="Vol"
             hidden={volumeHidden}
+            showTitle={chartPrefs.showIndicatorTitles}
+            showBackground={chartPrefs.showIndicatorBackground}
+            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
             value={legend && !volumeHidden && chartPrefs.showLegendVolume && (
               <span className={cn("tabular-nums", legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]")}>
                 {compactVolume(legend.v)}
@@ -2797,6 +3035,13 @@ export function ChartPanel({
               key={type}
               label={config.label}
               hidden={settings.hidden}
+              showTitle={chartPrefs.showIndicatorTitles}
+              showBackground={chartPrefs.showIndicatorBackground}
+            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
+              value={(() => {
+                const text = indicatorParamsText(settings.params, chartPrefs.showIndicatorInputs, chartPrefs.showIndicatorValues);
+                return text ? <span className="tabular-nums text-muted-foreground">{text}</span> : undefined;
+              })()}
               onToggle={() => onUpdateIndicator(type, { hidden: !settings.hidden })}
               onSettings={() => setIndicatorEditor({ kind: "indicator", type })}
               onRemove={() => onRemoveIndicator(type)}
@@ -2808,12 +3053,29 @@ export function ChartPanel({
             key={profile.id}
             label={MEASURE_TOOLS[profile.type].name}
             hidden={profile.hidden}
+            showTitle={chartPrefs.showIndicatorTitles}
+            showBackground={chartPrefs.showIndicatorBackground}
+            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
             onToggle={() => onUpdateDrawing({ ...profile, hidden: !profile.hidden })}
             onSettings={() => setIndicatorEditor({ kind: "profile", id: profile.id })}
             onRemove={() => onRemoveDrawing(profile.id)}
           />
         ))}
       </ChartLegendHeader>
+
+      {/* Autosave status — small, unobtrusive, never a popup. */}
+      <span
+        className="pointer-events-none absolute top-1.5 right-2 z-10 text-[10px] text-muted-foreground"
+        title={syncStatus.detail || "Autosave status"}
+      >
+        {syncStatus.state === "saving"
+          ? "● Saving…"
+          : syncStatus.state === "supabase"
+            ? "● Saved to Supabase"
+            : syncStatus.state === "offline"
+              ? "● Offline — saved locally"
+              : "● Saved locally"}
+      </span>
 
       {indicatorEditor?.kind === "volume" && chartPrefs.showVolume && (
         <ChartIndicatorSettings
@@ -3022,9 +3284,21 @@ function dedupeByTime(sorted: CandleRow[]): CandleRow[] {
   return out;
 }
 
-function useChartData(candles: Candle[], colors: { volumeUp: string; volumeDown: string }, timeframe: Timeframe) {
+function useChartData(
+  candles: Candle[],
+  colors: { volumeUp: string; volumeDown: string },
+  timeframe: Timeframe,
+  chartTimezone: string,
+  hour12: boolean,
+  dateFormat: string,
+  showDayOfWeek: boolean,
+) {
   return useMemo(() => {
-    // Intraday bars are drawn in the viewer's timezone (see chart-time.ts).
+    // Intraday bars are drawn in the viewer's timezone (see chart-time.ts),
+    // or the timezone picked in Symbol settings; the axis labels follow the
+    // Scales settings (12/24-hour clock, date format, weekday).
+    setChartTimezone(chartTimezone || null);
+    setAxisTimeOptions({ hour12, dateFormat, showDayOfWeek });
     setChartTimeShift(isIntraday(timeframe));
     const sorted = candles
       .map(toCandleRow)
@@ -3040,5 +3314,5 @@ function useChartData(candles: Candle[], colors: { volumeUp: string; volumeDown:
     }));
 
     return { chartData, volumeData };
-  }, [candles, colors.volumeUp, colors.volumeDown, timeframe]);
+  }, [candles, colors.volumeUp, colors.volumeDown, timeframe, chartTimezone, hour12, dateFormat, showDayOfWeek]);
 }

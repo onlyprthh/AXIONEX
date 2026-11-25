@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, CloudUpload, Plus, Save, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, FolderOpen, Info, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ChartPreferences,
@@ -15,20 +15,28 @@ import {
   chartTemplatesApi,
 } from "../../services/api/chart-templates.ts";
 import { toast } from "../../services/toast.ts";
+import { notAvailable } from "../chart/notAvailable.ts";
+import { intervalShort } from "../chart/shared.ts";
+import { Popover, Switch } from "../chart/ui.tsx";
+import type { Timeframe } from "./constants.ts";
 
-// ── Chart templates (TradingView/TradeLocker-style layout templates) ─────────
+// ── Chart templates (TradingView's layout menu) ────────────────────────────
 // Save/load named snapshots of chart appearance (colors, element visibility,
 // challenge overlays), active indicators and plugins. Stored server-side via
 // the trader-qol ChartLayout endpoints, so templates follow the user across
 // devices. Optional autosave keeps the active template in sync with changes.
 
 const AUTOSAVE_DEBOUNCE_MS = 1_500;
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export interface ChartTemplatesMenuProps {
   activeIndicators: IndicatorType[];
   onSetIndicators: (indicators: IndicatorType[]) => void;
   activePlugins: string[];
   onSetPlugins: (ids: string[]) => void;
+  symbol: string;
+  timeframe: Timeframe;
+  onDownloadChartData: () => void;
 }
 
 function snapshotContent(
@@ -80,12 +88,12 @@ function useChartTemplates() {
     mutationFn: (vars: { name: string; content: ChartTemplateContent }) =>
       chartTemplatesApi.save(vars.name, vars.content),
     onSuccess: invalidate,
-    onError: () => toast.error("Templates", "Failed to save template"),
+    onError: () => toast.error("Layouts", "Failed to save layout"),
   });
   const remove = useMutation({
     mutationFn: (id: string) => chartTemplatesApi.remove(id),
     onSuccess: invalidate,
-    onError: () => toast.error("Templates", "Failed to delete template"),
+    onError: () => toast.error("Layouts", "Failed to delete layout"),
   });
   return { templates, save, remove };
 }
@@ -124,14 +132,24 @@ function useTemplateAutosave(
   }, [activeName]);
 }
 
+function isTextInput(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
 function MenuRow({
   icon,
   label,
+  hint,
   disabled = false,
   onClick,
 }: {
-  icon: React.ReactNode;
+  icon?: React.ReactNode;
   label: string;
+  hint?: string;
   disabled?: boolean;
   onClick: () => void;
 }) {
@@ -139,61 +157,61 @@ function MenuRow({
     <button
       onClick={onClick}
       disabled={disabled}
-      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-secondary disabled:opacity-40 disabled:hover:bg-transparent"
+      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground hover:bg-secondary disabled:opacity-40 disabled:hover:bg-transparent"
     >
-      <span className="flex h-3.5 w-3.5 items-center justify-center text-muted-foreground">
-        {icon}
-      </span>
+      {icon && (
+        <span className="flex h-4 w-4 items-center justify-center text-muted-foreground">
+          {icon}
+        </span>
+      )}
       <span className="truncate">{label}</span>
+      {hint && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{hint}</span>}
     </button>
   );
 }
 
-function AutosaveRow({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
+function ToggleRow({
+  label,
+  info,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  info?: string;
+  checked: boolean;
+  onToggle: (v: boolean) => void;
+}) {
   return (
-    <div className="flex items-center justify-between px-3 py-1.5">
-      <div className="flex items-center gap-2 text-xs text-foreground">
-        <CloudUpload className="h-3.5 w-3.5 text-muted-foreground" />
-        Autosave
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={enabled}
-        onClick={onToggle}
-        className={cn(
-          "inline-flex h-4 w-8 shrink-0 cursor-default items-center rounded-full border-0 p-0 transition-colors",
-          enabled ? "bg-primary" : "bg-secondary",
+    <div className="flex items-center justify-between px-3 py-2">
+      <span className="flex items-center gap-1.5 text-sm text-foreground">
+        {label}
+        {info && (
+          <span title={info}>
+            <Info aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
+          </span>
         )}
-      >
-        <span
-          className={cn(
-            "inline-block h-3 w-3 rounded-full bg-white shadow transition-transform",
-            enabled ? "translate-x-[18px]" : "translate-x-[2px]",
-          )}
-        />
-      </button>
+      </span>
+      <Switch checked={checked} onChange={onToggle} />
     </div>
   );
 }
 
-function AddTemplateRow({ onAdd }: { onAdd: (name: string) => void }) {
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState("");
-  if (!adding) {
-    return (
-      <MenuRow
-        icon={<Plus className="h-3.5 w-3.5" />}
-        label="Add template"
-        onClick={() => setAdding(true)}
-      />
-    );
-  }
+function NameRow({
+  initial,
+  placeholder,
+  onCommit,
+  onCancel,
+}: {
+  initial: string;
+  placeholder: string;
+  onCommit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(initial);
   const commit = () => {
     const trimmed = name.trim();
-    if (trimmed) onAdd(trimmed);
-    setAdding(false);
-    setName("");
+    if (trimmed) onCommit(trimmed);
+    onCancel();
   };
   return (
     <div className="px-3 py-1.5">
@@ -203,70 +221,32 @@ function AddTemplateRow({ onAdd }: { onAdd: (name: string) => void }) {
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") commit();
-          if (e.key === "Escape") setAdding(false);
+          if (e.key === "Escape") onCancel();
         }}
         onBlur={commit}
-        placeholder="Template name…"
-        className="w-full rounded border border-border bg-transparent px-2 py-1 text-xs text-foreground outline-none"
+        placeholder={placeholder}
+        className="w-full rounded border border-border bg-transparent px-2 py-1.5 text-sm text-foreground outline-none"
       />
     </div>
   );
 }
 
-function TemplateList({
-  templates,
-  activeName,
-  manageMode,
-  onApply,
-  onDelete,
-}: {
-  templates: ChartTemplate[];
-  activeName: string;
-  manageMode: boolean;
-  onApply: (t: ChartTemplate) => void;
-  onDelete: (t: ChartTemplate) => void;
-}) {
-  if (templates.length === 0) {
-    return <div className="px-3 py-2 text-[11px] text-muted-foreground">No templates yet</div>;
-  }
-  return (
-    <>
-      {templates.map((t) => (
-        <div key={t.id} className="group flex items-center">
-          <button
-            onClick={() => onApply(t)}
-            className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-secondary"
-          >
-            <span className="flex h-3.5 w-3.5 items-center justify-center text-foreground">
-              {t.name === activeName && <Check className="h-3.5 w-3.5" />}
-            </span>
-            <span className="truncate">{t.name}</span>
-          </button>
-          {manageMode && (
-            <button
-              onClick={() => onDelete(t)}
-              title={`Delete "${t.name}"`}
-              className="px-2 text-red-400/70 hover:text-red-400"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      ))}
-    </>
-  );
-}
-
 export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
-  const { activeIndicators, onSetIndicators, activePlugins, onSetPlugins } = props;
+  const { activeIndicators, onSetIndicators, activePlugins, onSetPlugins, symbol, timeframe, onDownloadChartData } = props;
   const prefs = useChartPreferences();
   const { templates, save, remove } = useChartTemplates();
   const [open, setOpen] = useState(false);
-  const [manageMode, setManageMode] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState(false);
 
   const activeName = prefs.activeChartTemplate;
   const autosave = prefs.chartTemplateAutosave;
   const content = snapshotContent(prefs, activeIndicators, activePlugins);
+  const activeTemplate = templates.find((t) => t.name === activeName);
+  const ticker = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
+  // TradingView's layout card reads "EURUSD, 5" for a 5-minute chart.
+  const intervalLabel = timeframe.endsWith("m") ? timeframe.slice(0, -1) : intervalShort(timeframe);
 
   // react-query guarantees `mutate` identity is stable across renders.
   const { mutate: saveMutate } = save;
@@ -276,6 +256,32 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
   );
   useTemplateAutosave(autosave, activeName, content, saveFn);
 
+  const saveLayout = (name: string) => {
+    save.mutate({ name, content });
+    updateChartPreferences({ activeChartTemplate: name });
+    toast.success("Layouts", `Saved "${name}"`);
+  };
+
+  // TradingView's Ctrl+S: save the active layout (or ask for a name when
+  // there is none yet). Kept in a ref so the listener never goes stale.
+  const saveLayoutRef = useRef(() => {});
+  useEffect(() => {
+    saveLayoutRef.current = () => {
+      if (activeName) saveLayout(activeName);
+      else setCreating(true);
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.altKey || e.shiftKey || e.code !== "KeyS" || isTextInput(e.target)) return;
+      e.preventDefault();
+      saveLayoutRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const applyTemplate = (t: ChartTemplate) => {
     const c = t.panels[0];
     if (!c) return;
@@ -283,13 +289,23 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
     onSetIndicators((c.indicators ?? []) as IndicatorType[]);
     onSetPlugins(c.plugins ?? []);
     setOpen(false);
-    toast.info("Templates", `Loaded "${t.name}"`);
+    toast.info("Layouts", `Loaded "${t.name}"`);
   };
 
-  const addTemplate = (name: string) => {
+  const makeCopy = () => {
+    if (!activeName) return;
+    const taken = new Set(templates.map((t) => t.name));
+    let name = `Copy of ${activeName}`;
+    for (let n = 2; taken.has(name); n++) name = `Copy of ${activeName} ${n}`;
+    saveLayout(name);
+  };
+
+  const renameLayout = (name: string) => {
+    if (!activeName || name === activeName) return;
     save.mutate({ name, content });
+    if (activeTemplate) remove.mutate(activeTemplate.id);
     updateChartPreferences({ activeChartTemplate: name });
-    toast.success("Templates", `Saved "${name}"`);
+    toast.success("Layouts", `Renamed to "${name}"`);
   };
 
   const deleteTemplate = (t: ChartTemplate) => {
@@ -298,72 +314,147 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
   };
 
   return (
-    <div className="relative hidden h-[38px] items-center md:flex">
-      {/* TradingView's layout name (72px) and its 24px "Manage layouts" chevron. */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        title="All changes saved"
-        className="flex h-[38px] w-[71px] items-center px-[3px] text-[14px] text-foreground"
-      >
-        <span className={cn("flex h-[32px] w-full items-center justify-center rounded px-[3px]", open ? "bg-secondary" : "hover:bg-secondary")}>
-          <span className="truncate">{activeName || "Unnamed"}</span>
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        title="Manage layouts"
-        aria-label="Manage layouts"
-        className="flex h-[38px] w-[24px] items-center justify-center text-foreground"
-      >
-        <span className={cn("flex h-[32px] w-full items-center justify-center rounded", open ? "bg-secondary" : "hover:bg-secondary")}>
-          <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
-        </span>
-      </button>
-
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-border bg-popover py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.2)]">
-            <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Layout templates
-            </div>
-            <AutosaveRow
-              enabled={autosave}
-              onToggle={() => updateChartPreferences({ chartTemplateAutosave: !autosave })}
-            />
-            <AddTemplateRow onAdd={addTemplate} />
+    <Popover
+      open={open}
+      onClose={() => setOpen(false)}
+      align="right"
+      className="w-[300px] rounded-md border border-border py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.2)]"
+      trigger={
+        <div className="hidden h-[38px] items-center md:flex">
+          {/* TradingView's layout name (72px) and its 24px "Manage layouts" chevron. */}
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            title="All changes saved"
+            className="flex h-[38px] w-[71px] items-center px-[3px] text-[14px] text-foreground"
+          >
+            <span className={cn("flex h-[32px] w-full items-center justify-center rounded px-[3px]", open ? "bg-secondary" : "hover:bg-secondary")}>
+              <span className="truncate">{activeName || "Unnamed"}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            title="Manage layouts"
+            aria-label="Manage layouts"
+            className="flex h-[38px] w-[24px] items-center justify-center text-foreground"
+          >
+            <span className={cn("flex h-[32px] w-full items-center justify-center rounded", open ? "bg-secondary" : "hover:bg-secondary")}>
+              <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
+            </span>
+          </button>
+        </div>
+      }
+    >
             <MenuRow
-              icon={<Save className="h-3.5 w-3.5" />}
-              label={activeName ? `Save "${activeName}"` : "Save template"}
-              disabled={!activeName || autosave}
+              icon={<Save className="h-4 w-4" />}
+              label="Save layout"
+              hint={IS_MAC ? "⌘ + S" : "Ctrl + S"}
               onClick={() => {
-                save.mutate({ name: activeName, content });
-                toast.success("Templates", `Saved "${activeName}"`);
+                saveLayoutRef.current();
+                setOpen(false);
               }}
             />
+            <ToggleRow
+              label="Autosave"
+              checked={autosave}
+              onToggle={() => updateChartPreferences({ chartTemplateAutosave: !autosave })}
+            />
+            <ToggleRow
+              label="Share layout"
+              info="Share this layout with a link"
+              checked={false}
+              onToggle={() => notAvailable("Sharing layouts")}
+            />
             <MenuRow
-              icon={<Trash2 className="h-3.5 w-3.5" />}
-              label={manageMode ? "Done managing" : "Manage templates…"}
-              onClick={() => setManageMode((v) => !v)}
+              icon={<Copy className="h-4 w-4" />}
+              label="Make a copy…"
+              disabled={!activeName}
+              onClick={() => {
+                makeCopy();
+                setOpen(false);
+              }}
+            />
+            {renaming ? (
+              <NameRow initial={activeName} placeholder="Layout name…" onCommit={renameLayout} onCancel={() => setRenaming(false)} />
+            ) : (
+              <MenuRow
+                icon={<Pencil className="h-4 w-4" />}
+                label="Rename…"
+                disabled={!activeName}
+                onClick={() => setRenaming(true)}
+              />
+            )}
+            <MenuRow
+              icon={<Download className="h-4 w-4" />}
+              label="Download chart data…"
+              onClick={() => {
+                onDownloadChartData();
+                setOpen(false);
+              }}
             />
             <div className="my-1 border-t border-border" />
-            <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {creating ? (
+              <NameRow initial="" placeholder="Layout name…" onCommit={(name) => saveLayout(name)} onCancel={() => setCreating(false)} />
+            ) : (
+              <MenuRow
+                icon={<Plus className="h-4 w-4" />}
+                label="Create new layout…"
+                onClick={() => setCreating(true)}
+              />
+            )}
+            <div className="my-1 border-t border-border" />
+            <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               Recently used
             </div>
-            <div className="max-h-48 overflow-y-auto">
-              <TemplateList
-                templates={templates}
-                activeName={activeName}
-                manageMode={manageMode}
-                onApply={applyTemplate}
-                onDelete={deleteTemplate}
-              />
-            </div>
-          </div>
-        </>
-      )}
-    </div>
+            {activeTemplate ? (
+              <button
+                onClick={() => setOpen(false)}
+                className="mx-2 mb-1 block w-[calc(100%-16px)] rounded-md bg-white px-3 py-2 text-left text-black"
+              >
+                <span className="block truncate text-sm">{activeTemplate.name}</span>
+                <span className="block text-[13px] text-black/70">
+                  {ticker}, {intervalLabel}
+                </span>
+              </button>
+            ) : (
+              <div className="px-3 py-2 text-xs text-muted-foreground">No layouts yet</div>
+            )}
+            <div className="my-1 border-t border-border" />
+            <MenuRow
+              icon={<FolderOpen className="h-4 w-4" />}
+              label="Open layout…"
+              onClick={() => setShowAll((v) => !v)}
+            />
+            {showAll && (
+              <div className="max-h-48 overflow-y-auto">
+                {templates.length === 0 ? (
+                  <div className="px-3 py-2 text-xs text-muted-foreground">No layouts yet</div>
+                ) : (
+                  templates.map((t) => (
+                    <div key={t.id} className="group flex items-center">
+                      <button
+                        onClick={() => applyTemplate(t)}
+                        className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm text-foreground hover:bg-secondary"
+                      >
+                        <span className="flex h-4 w-4 items-center justify-center text-foreground">
+                          {t.name === activeName && <Check className="h-4 w-4" />}
+                        </span>
+                        <span className="truncate">{t.name}</span>
+                      </button>
+                      <button
+                        onClick={() => deleteTemplate(t)}
+                        title={`Delete "${t.name}"`}
+                        aria-label={`Delete "${t.name}"`}
+                        className="px-2 text-red-400/70 opacity-0 hover:text-red-400 group-hover:opacity-100"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+    </Popover>
   );
 }

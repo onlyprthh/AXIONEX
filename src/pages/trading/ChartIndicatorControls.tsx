@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { Eye, EyeOff, Settings, Trash2 } from "lucide-react";
 import { Modal } from "../chart/ui.tsx";
+import { FIELDS } from "../../lib/indicator-fields.ts";
 
 export function ChartIndicatorRow({
   label,
   value,
   hidden,
+  showTitle = true,
+  showBackground = true,
+  backgroundOpacity = 0,
   onToggle,
   onSettings,
   onRemove,
@@ -13,6 +17,12 @@ export function ChartIndicatorRow({
   label: string;
   value?: React.ReactNode;
   hidden?: boolean;
+  /** Status-line setting: show the indicator title (label). */
+  showTitle?: boolean;
+  /** Status-line setting: shaded background behind the row. */
+  showBackground?: boolean;
+  /** Status-line setting: background opacity 0–100 (the slider beside Background). */
+  backgroundOpacity?: number;
   onToggle: () => void;
   onSettings: () => void;
   onRemove: () => void;
@@ -21,8 +31,11 @@ export function ChartIndicatorRow({
   const Visibility = hidden ? EyeOff : Eye;
   const buttonClass = "flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-secondary";
   return (
-    <div className="flex w-fit max-w-full items-center gap-1 rounded bg-card/80 px-1 text-foreground">
-      <span className="min-w-0 truncate" title={label}>{label}</span>
+    <div
+      className="flex w-fit max-w-full items-center gap-1 rounded px-1 text-foreground"
+      style={showBackground ? { backgroundColor: `hsl(var(--card) / ${Math.min(100, Math.max(0, backgroundOpacity)) / 100})` } : undefined}
+    >
+      {showTitle && <span className="min-w-0 truncate" title={label}>{label}</span>}
       {value}
       <div className="pointer-events-auto flex items-center">
         <button type="button" title={visibilityLabel} aria-label={visibilityLabel} onClick={onToggle} className={buttonClass}>
@@ -39,19 +52,6 @@ export function ChartIndicatorRow({
   );
 }
 
-const FIELDS: Record<string, { label: string; min?: number; max?: number; step?: number }> = {
-  period: { label: "Length" },
-  fast: { label: "Fast length" },
-  slow: { label: "Slow length" },
-  signal: { label: "Signal length" },
-  stdDev: { label: "Standard deviations", max: 100, step: 0.1 },
-  kPeriod: { label: "%K length" },
-  dPeriod: { label: "%D length" },
-  lineWidth: { label: "Line width", max: 4 },
-  rows: { label: "Rows", max: 200 },
-  valueArea: { label: "Value area (%)", max: 100 },
-  height: { label: "Pane height (%)", min: 5, max: 75 },
-};
 
 export function ChartIndicatorSettings({
   label,

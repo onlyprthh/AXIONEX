@@ -1,8 +1,9 @@
-import { Equal, GripVertical, Minus, MoveUpRight, MoveVertical, Plus, Spline } from "lucide-react";
+import { Equal, GripVertical, Minus, MoveUpRight, MoveVertical, Plus, Spline, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useState } from "react";
 import { cn } from "../../lib/utils.ts";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
+import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import type { CursorMode, DrawingLine, DrawingTool, MagnetMode } from "../trading/constants.ts";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -101,7 +102,8 @@ import {
   ImageIcon,
 } from "./icons.tsx";
 import { IconsPicker } from "./IconsPicker.tsx";
-import { FavoriteButton, MenuDivider, MenuItem, MenuTitle, Popover } from "./ui.tsx";
+import { FavoriteButton, MenuDivider, MenuItem, MenuTitle, Popover, Switch } from "./ui.tsx";
+import { notAvailable } from "./notAvailable.ts";
 
 type Icon = ComponentType<{ className?: string; strokeWidth?: number }>;
 
@@ -140,7 +142,7 @@ const GROUPS: ToolGroup[] = [
       {
         title: "Lines",
         tools: [
-          { tool: "trendline", icon: TrendLineIcon, label: "Trend line", tip: "Trendline", shortcut: shortcutFor("Alt + T") },
+          { tool: "trendline", icon: TrendLineIcon, label: "Trendline", tip: "Trendline", shortcut: shortcutFor("Alt + T") },
           { tool: "ray", icon: MoveUpRight, label: "Ray" },
           { tool: "infoline", icon: TrendLineIcon, label: "Info line" },
           { tool: "extended", icon: Spline, label: "Extended line" },
@@ -360,7 +362,7 @@ export interface LeftToolbarProps {
   onZoomIn: () => void;
 }
 
-// TradingView's cursor group: Cross, Dot, Arrow, Demonstration, then Eraser.
+// TradingView's cursor group: Cross, Dot, Arrow, Demonstration, Magic, then Eraser.
 const CURSOR_TOOLS: { mode: CursorMode; icon: ToolMeta["icon"]; label: string }[] = [
   { mode: "cross", icon: CrossIcon, label: "Cross" },
   { mode: "dot", icon: DotIcon, label: "Dot" },
@@ -449,6 +451,8 @@ export function LeftToolbar(p: LeftToolbarProps) {
   // The main button of a group re-arms the last tool used from it.
   const [lastUsed, setLastUsed] = useState<Record<string, DrawingTool>>({});
   const favoriteProps = { favorites: p.favorites, onToggleFavorite: p.onToggleFavorite };
+  // Cursor menu's "Values tooltip on long press" toggle (Settings → Canvas stores it too).
+  const chartPrefs = useChartPreferences();
 
   const pick = (group: string, tool: DrawingTool) => {
     setLastUsed((m) => ({ ...m, [group]: tool }));
@@ -495,6 +499,14 @@ export function LeftToolbar(p: LeftToolbarProps) {
                   {...favoriteProps}
                 />
               ))}
+              {/* Magic has no cursor mode in this app yet; it explains that rather than switching. */}
+              <div className="flex items-center pr-1">
+                <div className="min-w-0 flex-1">
+                  <MenuItem icon={<WandSparkles className="h-[26px] w-[26px]" />} selected={false} onClick={() => notAvailable("Magic cursor")}>
+                    Magic
+                  </MenuItem>
+                </div>
+              </div>
               <MenuDivider />
               <FavoriteToolRow
                 id="eraser"
@@ -504,6 +516,14 @@ export function LeftToolbar(p: LeftToolbarProps) {
                 onPick={() => pick(g.id, "eraser")}
                 {...favoriteProps}
               />
+              <MenuDivider />
+              <div className="flex items-center justify-between gap-2 px-2 py-1.5 text-[13px]">
+                <span>Values tooltip on long press</span>
+                <Switch
+                  checked={chartPrefs.showLongPressValuesTooltip}
+                  onChange={(v) => updateChartPreferences({ showLongPressValuesTooltip: v })}
+                />
+              </div>
             </ToolCell>,
           ];
         }

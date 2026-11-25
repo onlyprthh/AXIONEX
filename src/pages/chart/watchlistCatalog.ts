@@ -1,0 +1,363 @@
+import { useState } from "react";
+import { safeStorage } from "../../lib/safe-storage.ts";
+import type { WatchlistSection } from "../../market/index.ts";
+import { parseId, toYahooTicker } from "../../market/symbols.ts";
+import { DEMO_SYMBOL_NAMES } from "../../services/demo/instruments.ts";
+
+/**
+ * Watchlist catalogues (TradingView's "Watchlists" dialog): the user's own
+ * lists plus TradingView's US-Exchanges Hotlists. Lists and the columns-menu
+ * display prefs persist in localStorage, like the rest of the app's prefs.
+ *
+ * Hotlists are STATIC presets: the app has no live screener, so their
+ * symbols are well-known US tickers the app's providers can quote (Yahoo
+ * maps every NASDAQ/NYSE id directly). A row with no live quote shows "—",
+ * never an invented price.
+ */
+
+export interface WatchlistList {
+  id: string;
+  name: string;
+  /** "Red list" is TradingView's flagged list; hotlists are the presets. */
+  kind: "flagged" | "created" | "hotlist";
+  sections: WatchlistSection[];
+}
+
+export interface WatchlistCatalog {
+  lists: WatchlistList[];
+  activeId: string;
+}
+
+/** TradingView's Hotlists (US Exchanges), in the order TradingView shows them. */
+export const HOTLIST_NAMES = [
+  "Volume Gainers",
+  "Percent Change Gainers",
+  "Percent Change Losers",
+  "Percent Range Gainers",
+  "Percent Range Losers",
+  "Gap Gainers",
+  "Gap Losers",
+  "Percent Gap Gainers",
+  "Percent Gap Losers",
+] as const;
+
+/**
+ * Static hotlist seeds — well-known US large caps, all Yahoo-mappable, so
+ * the app can quote them. They are preset membership only: the app has no
+ * live screener, so nothing here claims a symbol is gaining or losing today.
+ */
+const HOTLIST_SEEDS: Record<(typeof HOTLIST_NAMES)[number], string[]> = {
+  "Volume Gainers": ["NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NVDA", "NASDAQ:AMD", "NASDAQ:MSFT"],
+  "Percent Change Gainers": ["NASDAQ:NVDA", "NASDAQ:TSLA", "NASDAQ:META", "NASDAQ:AMD", "NASDAQ:NFLX"],
+  "Percent Change Losers": ["NASDAQ:INTC", "NYSE:BA", "NASDAQ:PYPL", "NYSE:DIS", "NASDAQ:ZM"],
+  "Percent Range Gainers": ["NASDAQ:NVDA", "NASDAQ:AMZN", "NASDAQ:MSFT", "NASDAQ:GOOGL", "NASDAQ:AAPL"],
+  "Percent Range Losers": ["NASDAQ:INTC", "NYSE:BA", "NASDAQ:ZM", "NYSE:DIS", "NASDAQ:PYPL"],
+  "Gap Gainers": ["NASDAQ:TSLA", "NASDAQ:NVDA", "NASDAQ:META", "NASDAQ:AMD", "NASDAQ:NFLX"],
+  "Gap Losers": ["NASDAQ:INTC", "NYSE:BA", "NASDAQ:PYPL", "NYSE:DIS", "NASDAQ:ZM"],
+  "Percent Gap Gainers": ["NASDAQ:NVDA", "NASDAQ:TSLA", "NASDAQ:AMZN", "NASDAQ:GOOGL", "NASDAQ:MSFT"],
+  "Percent Gap Losers": ["NASDAQ:INTC", "NYSE:BA", "NASDAQ:ZM", "NASDAQ:PYPL", "NYSE:DIS"],
+};
+
+export const CATALOG_KEY = "tv_watchlists_v2";
+const LEGACY_KEY = "tv_watchlist_v1";
+
+function hotlist(id: string, name: (typeof HOTLIST_NAMES)[number]): WatchlistList {
+  return { id, name, kind: "hotlist", sections: [{ section: "SECTION 1", symbols: [...HOTLIST_SEEDS[name]] }] };
+}
+
+/** The fresh catalogue: TradingView's "forex" list (1 symbol, SECTION 1), the flagged Red list, and the 9 hotlists. */
+export function defaultCatalog(): WatchlistCatalog {
+  return {
+    lists: [
+      { id: "red", name: "Red list", kind: "flagged", sections: [{ section: "SECTION 1", symbols: ["NASDAQ:AAPL", "NASDAQ:TSLA"] }] },
+      { id: "forex", name: "forex", kind: "created", sections: [{ section: "SECTION 1", symbols: ["FX:EURUSD"] }] },
+      ...HOTLIST_NAMES.map((name, i) => hotlist(`hotlist-${i + 1}`, name)),
+    ],
+    activeId: "forex",
+  };
+}
+
+function validCatalog(parsed: unknown): parsed is WatchlistCatalog {
+  if (!parsed || typeof parsed !== "object") return false;
+  const c = parsed as WatchlistCatalog;
+  return (
+    typeof c.activeId === "string" &&
+    Array.isArray(c.lists) &&
+    c.lists.every(
+      (l) =>
+        typeof l?.id === "string" &&
+        typeof l?.name === "string" &&
+        ["flagged", "created", "hotlist"].includes(l.kind) &&
+        Array.isArray(l.sections) &&
+        l.sections.every((s) => typeof s?.section === "string" && Array.isArray(s.symbols)),
+    ) &&
+    c.lists.some((l) => l.id === c.activeId)
+  );
+}
+
+export function readCatalog(): WatchlistCatalog {
+  try {
+    const raw = safeStorage.getItem(CATALOG_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (validCatalog(parsed)) return parsed;
+  } catch {
+    // Fall through to the legacy list, then the default.
+  }
+  // Migrate the pre-catalogue single list (tv_watchlist_v1) into "forex",
+  // preserving the user's symbols and sections.
+  try {
+    const raw = safeStorage.getItem(LEGACY_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed) && parsed.every((s) => typeof s?.section === "string" && Array.isArray(s.symbols))) {
+      const base = defaultCatalog();
+      base.lists = base.lists.map((l) =>
+        l.id === "forex" ? { ...l, sections: (parsed as WatchlistSection[]).map((s) => ({ ...s, symbols: [...s.symbols] })) } : l,
+      );
+      return base;
+    }
+  } catch {
+    // Fall through to the default.
+  }
+  return defaultCatalog();
+}
+
+export function writeCatalog(catalog: WatchlistCatalog): void {
+  safeStorage.setItem(CATALOG_KEY, JSON.stringify(catalog));
+}
+
+export function activeList(catalog: WatchlistCatalog): WatchlistList {
+  return catalog.lists.find((l) => l.id === catalog.activeId) ?? catalog.lists[0]!;
+}
+
+/** Next free "SECTION n" name inside a list. */
+export function nextSectionName(list: WatchlistList): string {
+  let n = list.sections.length + 1;
+  const taken = new Set(list.sections.map((s) => s.section));
+  while (taken.has(`SECTION ${n}`)) n++;
+  return `SECTION ${n}`;
+}
+
+/** Next free copy name ("forex copy", "forex copy 2", …). */
+export function nextCopyName(catalog: WatchlistCatalog, name: string): string {
+  const taken = new Set(catalog.lists.map((l) => l.name));
+  if (!taken.has(`${name} copy`)) return `${name} copy`;
+  let n = 2;
+  while (taken.has(`${name} copy ${n}`)) n++;
+  return `${name} copy ${n}`;
+}
+
+// ── Upload: which symbols the app knows ─────────────────────────────────────
+
+const KNOWN_EXCHANGES = new Set([
+  "NASDAQ", "NYSE", "AMEX", "ARCA", "NYSEARCA", "BATS", "CBOE", "OTC",
+  "FX", "FX_IDC", "OANDA", "FOREXCOM", "FXCM", "SAXO", "PEPPERSTONE",
+  "BINANCE", "COINBASE", "BITSTAMP", "KRAKEN", "CRYPTO", "BITFINEX", "GEMINI",
+  "SP", "DJ", "TVC", "COMEX", "NYMEX", "CME_MINI", "CBOT_MINI", "CME",
+  "LSE", "TSE", "XETR", "FWB", "HKEX", "TSX", "TSXV", "ASX", "EURONEXT", "SIX",
+  "BME", "MIL", "NSE", "BSE", "KRX", "SSE", "SZSE", "TWSE", "SGX", "OMXSTO", "OSL", "BMFBOVESPA",
+]);
+
+/**
+ * Normalise one uploaded line to a TradingView-style id the app can quote,
+ * or null when the app has no mapping for it. Bare 1–5 letter tickers read
+ * as NASDAQ (the app's symbol search resolves them the same way).
+ */
+export function normaliseUploadedSymbol(line: string): string | null {
+  const raw = line.trim().replace(/^["']|["']$/g, "").split(/[,\t;]/)[0]?.trim() ?? "";
+  if (!raw) return null;
+  if (!raw.includes(":")) {
+    const upper = raw.toUpperCase();
+    // The bundled demo crypto names (BTCUSD, …) are symbols in their own right.
+    if (DEMO_SYMBOL_NAMES.includes(upper)) return upper;
+    if (!/^[A-Za-z][A-Za-z0-9.-]{0,4}$/.test(raw)) return null;
+    return `NASDAQ:${upper.replace(/\./g, ".")}`;
+  }
+  const id = raw.toUpperCase();
+  const { exchange, ticker } = parseId(id);
+  if (!exchange || !ticker || !KNOWN_EXCHANGES.has(exchange)) return null;
+  // Yahoo must be able to spell the ticker (US/FX/crypto/specials all map).
+  if (toYahooTicker(id) === null) return null;
+  return id;
+}
+
+/** Split uploaded text into symbols the app knows and lines it skipped. */
+export function parseUpload(text: string): { known: string[]; skipped: string[] } {
+  const known: string[] = [];
+  const skipped: string[] = [];
+  const seen = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const id = normaliseUploadedSymbol(trimmed);
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      known.push(id);
+    } else if (!id) {
+      skipped.push(trimmed);
+    }
+  }
+  return { known, skipped };
+}
+
+// ── Display names (Symbol display → Name) ───────────────────────────────────
+
+/** Display names for the symbols the app ships with; anything else falls back to its ticker. */
+const DISPLAY_NAMES: Record<string, string> = {
+  "NASDAQ:AAPL": "Apple Inc.",
+  "NASDAQ:TSLA": "Tesla, Inc.",
+  "NASDAQ:NVDA": "NVIDIA Corporation",
+  "NASDAQ:MSFT": "Microsoft Corporation",
+  "NASDAQ:AMZN": "Amazon.com, Inc.",
+  "NASDAQ:META": "Meta Platforms, Inc.",
+  "NASDAQ:GOOGL": "Alphabet Inc.",
+  "NASDAQ:AMD": "Advanced Micro Devices, Inc.",
+  "NASDAQ:NFLX": "Netflix, Inc.",
+  "NASDAQ:INTC": "Intel Corporation",
+  "NASDAQ:PYPL": "PayPal Holdings, Inc.",
+  "NASDAQ:ZM": "Zoom Video Communications, Inc.",
+  "NYSE:BA": "The Boeing Company",
+  "NYSE:DIS": "The Walt Disney Company",
+  "SP:SPX": "S&P 500",
+  "NASDAQ:NDX": "Nasdaq 100",
+  "DJ:DJI": "Dow Jones Industrial Average",
+  "TVC:VIX": "Volatility S&P 500 Index",
+  "TVC:DXY": "U.S. Dollar Index",
+  "FX:EURUSD": "Euro / U.S. Dollar",
+  "FX:GBPUSD": "British Pound / U.S. Dollar",
+  "FX:USDJPY": "U.S. Dollar / Japanese Yen",
+  "FX:XAUUSD": "Gold / U.S. Dollar",
+  "COMEX:GC1!": "Gold Futures",
+  "NYMEX:CL1!": "Crude Oil Futures",
+  "BINANCE:BTCUSDT": "Bitcoin / TetherUS",
+  "BINANCE:ETHUSDT": "Ethereum / TetherUS",
+};
+
+export function displayNameFor(symbol: string): string {
+  return DISPLAY_NAMES[symbol] ?? symbol.slice(symbol.indexOf(":") + 1);
+}
+
+// ── Group by ────────────────────────────────────────────────────────────────
+
+export type GroupBy = "none" | "custom" | "currency" | "symbolType" | "sector" | "exchange";
+
+export const GROUP_BY_OPTIONS: { id: GroupBy; label: string }[] = [
+  { id: "none", label: "No group" },
+  { id: "custom", label: "Custom sections" },
+  { id: "currency", label: "Currency" },
+  { id: "symbolType", label: "Symbol type" },
+  { id: "sector", label: "Sector" },
+  { id: "exchange", label: "Exchange" },
+];
+
+const SECTOR_BY_TICKER: Record<string, string> = {
+  AAPL: "Technology", MSFT: "Technology", NVDA: "Technology", AMD: "Technology", INTC: "Technology",
+  ZM: "Technology", PYPL: "Financial", META: "Communication", GOOGL: "Communication", NFLX: "Communication",
+  DIS: "Communication", AMZN: "Consumer Discretionary", TSLA: "Consumer Discretionary",
+  BA: "Industrials", BTCUSDT: "Crypto", ETHUSDT: "Crypto",
+};
+
+function currencyOf(symbol: string): string {
+  const { exchange, ticker } = parseId(symbol);
+  if (exchange === "FX" || exchange === "FX_IDC" || exchange === "OANDA") {
+    return /^[A-Z]{6}$/.test(ticker) ? ticker.slice(3) : "—";
+  }
+  if (ticker.endsWith("USDT") || ticker.endsWith("USDC")) return "USD";
+  if (ticker.endsWith("EUR")) return "EUR";
+  if (ticker.endsWith("GBP")) return "GBP";
+  return "USD";
+}
+
+function symbolTypeOf(symbol: string): string {
+  const { exchange, ticker } = parseId(symbol);
+  if (["FX", "FX_IDC", "OANDA", "FOREXCOM", "FXCM", "SAXO", "PEPPERSTONE"].includes(exchange)) return "Forex";
+  if (["BINANCE", "COINBASE", "BITSTAMP", "KRAKEN", "CRYPTO"].includes(exchange) || /^[A-Z]+USD$/.test(ticker)) return "Crypto";
+  if (["SP", "DJ", "TVC"].includes(exchange) && !ticker.endsWith("!")) return "Index";
+  if (ticker.endsWith("!")) return "Futures";
+  if (ticker === "XAUUSD" || ticker === "GOLD") return "Forex";
+  return "Stock";
+}
+
+function sectorOf(symbol: string): string {
+  const { ticker } = parseId(symbol);
+  return SECTOR_BY_TICKER[ticker] ?? (symbolTypeOf(symbol) === "Stock" ? "Other" : symbolTypeOf(symbol));
+}
+
+/** Regroup the active list's symbols for the columns menu's GROUP BY choice. */
+export function groupSymbols(sections: WatchlistSection[], groupBy: GroupBy): { group: string; symbols: string[] }[] {
+  if (groupBy === "custom" || groupBy === "none") {
+    if (groupBy === "none") {
+      return [{ group: "SYMBOLS", symbols: sections.flatMap((s) => s.symbols) }];
+    }
+    return sections.map((s) => ({ group: s.section, symbols: [...s.symbols] }));
+  }
+  const keyOf = groupBy === "currency" ? currencyOf : groupBy === "symbolType" ? symbolTypeOf : groupBy === "sector" ? sectorOf : (s: string) => parseId(s).exchange || "—";
+  const byKey = new Map<string, string[]>();
+  for (const s of sections.flatMap((x) => x.symbols)) {
+    const key = keyOf(s);
+    const list = byKey.get(key) ?? [];
+    list.push(s);
+    byKey.set(key, list);
+  }
+  return [...byKey.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([group, symbols]) => ({ group, symbols }));
+}
+
+// ── Columns-menu display prefs ──────────────────────────────────────────────
+
+export interface WatchlistDisplayPrefs {
+  tableView: boolean;
+  groupBy: GroupBy;
+  columns: { last: boolean; change: boolean; changePct: boolean; volume: boolean; extendedHours: boolean };
+  showLogo: boolean;
+  /** "symbol" shows the ticker, "name" the display name. */
+  symbolMode: "symbol" | "name";
+}
+
+export const DEFAULT_DISPLAY_PREFS: WatchlistDisplayPrefs = {
+  tableView: false,
+  groupBy: "custom",
+  columns: { last: true, change: true, changePct: true, volume: false, extendedHours: false },
+  showLogo: true,
+  symbolMode: "symbol",
+};
+
+export const DISPLAY_PREFS_KEY = "tv_watchlist_display_v1";
+
+export function readDisplayPrefs(): WatchlistDisplayPrefs {
+  try {
+    const parsed: unknown = JSON.parse(safeStorage.getItem(DISPLAY_PREFS_KEY) ?? "null");
+    if (parsed && typeof parsed === "object") {
+      const p = parsed as Partial<WatchlistDisplayPrefs>;
+      const groupBy = GROUP_BY_OPTIONS.some((o) => o.id === p.groupBy) ? (p.groupBy as GroupBy) : "custom";
+      return {
+        tableView: typeof p.tableView === "boolean" ? p.tableView : false,
+        groupBy,
+        columns: {
+          last: p.columns?.last !== false,
+          change: p.columns?.change !== false,
+          changePct: p.columns?.changePct !== false,
+          volume: p.columns?.volume === true,
+          extendedHours: p.columns?.extendedHours === true,
+        },
+        showLogo: p.showLogo !== false,
+        symbolMode: p.symbolMode === "name" ? "name" : "symbol",
+      };
+    }
+  } catch {
+    // Fall through to the defaults.
+  }
+  return { ...DEFAULT_DISPLAY_PREFS, columns: { ...DEFAULT_DISPLAY_PREFS.columns } };
+}
+
+export function writeDisplayPrefs(prefs: WatchlistDisplayPrefs): void {
+  safeStorage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(prefs));
+}
+
+/** The columns-menu display prefs, kept across sessions. */
+export function useWatchlistDisplay(): [WatchlistDisplayPrefs, (next: WatchlistDisplayPrefs) => void] {
+  const [prefs, setPrefs] = useState<WatchlistDisplayPrefs>(readDisplayPrefs);
+  const update = (next: WatchlistDisplayPrefs) => {
+    setPrefs(next);
+    writeDisplayPrefs(next);
+  };
+  return [prefs, update];
+}

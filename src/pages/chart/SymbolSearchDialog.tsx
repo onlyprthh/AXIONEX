@@ -4,7 +4,7 @@ import { cn } from "../../lib/utils.ts";
 import { type SymbolSearchResult, useSymbolSearch } from "../../market/index.ts";
 import { notAvailable } from "./notAvailable.ts";
 import { useDismiss } from "./shared.ts";
-import { SymbolBadge } from "./ui.tsx";
+import { SymbolFlags } from "./ui.tsx";
 
 /** TradingView's search categories → the provider-neutral `type` filter. */
 const CATEGORIES: { label: string; type?: string }[] = [
@@ -253,7 +253,7 @@ function Row({
         active ? "bg-secondary" : "hover:bg-secondary",
       )}
     >
-      <SymbolBadge symbol={id} size={32} />
+      <SymbolFlags symbol={id} size={32} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[16px] leading-[20px]">
           <span className="text-primary">{ticker.slice(0, hit)}</span>

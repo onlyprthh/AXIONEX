@@ -24,7 +24,7 @@ export const CHART_COLORS = {
     text: "#000000",
     candles: CANDLE_COLORS,
     grid: "rgba(242, 242, 242, 0.2)",
-    crosshair: "#9c9c9c",
+    crosshair: "rgba(156, 156, 156, 0.51)",
     up: "#089981",
     down: "#f23645",
     volumeUp: "rgba(8, 153, 129, 0.5)",
@@ -47,7 +47,7 @@ export const CHART_COLORS = {
     text: "#000000",
     candles: CANDLE_COLORS,
     grid: "rgba(26, 26, 26, 0.2)",
-    crosshair: "#9c9c9c",
+    crosshair: "rgba(156, 156, 156, 0.51)",
     up: "#089981",
     down: "#f23645",
     volumeUp: "rgba(8, 153, 129, 0.5)",
@@ -78,6 +78,7 @@ export interface ChartColorOverrides {
   colorGrid: string;
   colorScaleText: string;
   colorCrosshair: string;
+  colorWatermark: string;
   colorBidLine: string;
   colorAskLine: string;
   colorPositionLong: string;
@@ -99,6 +100,7 @@ const COLOR_OVERRIDE_MAP: ReadonlyArray<[Exclude<keyof ChartColorOverrides, "sho
   ["colorGrid", "grid"],
   ["colorScaleText", "text"],
   ["colorCrosshair", "crosshair"],
+  ["colorWatermark", "watermark"],
   ["colorBidLine", "bidLine"],
   ["colorAskLine", "askLine"],
   ["colorPositionLong", "positionLong"],

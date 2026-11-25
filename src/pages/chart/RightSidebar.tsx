@@ -1,11 +1,21 @@
-import { AlarmClock, Bell, Calendar, ChevronDown, CircleHelp, Columns3, Ellipsis, Layers, LayoutGrid, List, MessageSquare, Mountain, Plus, Rss, Sparkles, Target, Trash2 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { AlarmClock, ChevronDown, CircleHelp, Columns3, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { priceDigits, type useWatchlist } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
-import { type QuoteStats, useMarketInterest, useQuoteStats } from "../../market/index.ts";
+import { type QuoteStats, marketStatusAt, useMarketInterest, useQuoteStats, useSymbolSessions } from "../../market/index.ts";
 import type { Symbol } from "../../services/schemas.ts";
+import { toast } from "../../services/toast.ts";
 import { notAvailable } from "./notAvailable.ts";
-import { SymbolBadge } from "./ui.tsx";
+import { MenuDivider, MenuItem, MenuTitle, Modal, Popover, Switch, SymbolFlags } from "./ui.tsx";
+import {
+  GROUP_BY_OPTIONS,
+  HOTLIST_NAMES,
+  displayNameFor,
+  groupSymbols,
+  parseUpload,
+  useWatchlistDisplay,
+  type WatchlistDisplayPrefs,
+} from "./watchlistCatalog.ts";
 
 export type SidePage = "watchlist" | "objtree";
 
@@ -19,14 +29,12 @@ const RAIL: { id: SidePage | null; title: string; icon: typeof List }[] = [
   { id: "objtree", title: "Object tree and data window", icon: Layers },
 ];
 
+// Real TradingView right rail, lower half: Pine Screener, Products, Help
+// (Help is rendered separately below, after the gap). The clone-only icons
+// (AI Copilot, Pine Editor, Calendars, Community, Notifications, Chats)
+// are gone.
 const RAIL_LOWER: { title: string; icon: typeof List }[] = [
-  { title: "AI Copilot", icon: Sparkles },
-  { title: "Screeners", icon: Target },
-  { title: "Pine Editor", icon: Mountain },
-  { title: "Calendars", icon: Calendar },
-  { title: "Community", icon: Rss },
-  { title: "Notifications", icon: Bell },
-  { title: "Chats", icon: MessageSquare },
+  { title: "Pine Screener", icon: Filter },
   { title: "Products", icon: LayoutGrid },
 ];
 
@@ -60,15 +68,14 @@ export function RightRail({
         </button>
       ))}
       <div className="flex-1" />
-      {RAIL_LOWER.map((r, i) => (
+      {RAIL_LOWER.map((r) => (
         <button
           key={r.title}
           type="button"
           title={r.title}
           aria-label={r.title}
           onClick={() => notAvailable(r.title)}
-          // AI Copilot and Screeners touch on TradingView.
-          className={cn(cell(false), i === 0 && "!mb-0", i === 1 && "!mt-0")}
+          className={cell(false)}
         >
           <r.icon className="h-[24px] w-[24px]" strokeWidth={1.25} />
         </button>
@@ -80,6 +87,16 @@ export function RightRail({
     </div>
   );
 }
+
+/** The watchlist's columns, in header order. Volume / Extended Hours show "—" where the app has no data. */
+const COLUMN_DEFS = [
+  { key: "last", label: "Last", width: 68 },
+  { key: "change", label: "Chg", width: 58 },
+  { key: "changePct", label: "Chg%", width: 60 },
+  { key: "volume", label: "Vol", width: 62 },
+  { key: "extendedHours", label: "Ext. hrs", width: 68 },
+] as const;
+type ColumnKey = (typeof COLUMN_DEFS)[number]["key"];
 
 /** Watchlist on top, the selected symbol's details below, as on TradingView. */
 export function WatchlistPage({
@@ -96,15 +113,34 @@ export function WatchlistPage({
   watchlist: ReturnType<typeof useWatchlist>;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [watchlistsOpen, setWatchlistsOpen] = useState(false);
+  // Bumped on every open so the dialog remounts fresh on "My watchlists"
+  // (reopening always lands there, like TradingView) with no reset effect.
+  const [wlSession, setWlSession] = useState(0);
+  const openWatchlists = () => {
+    setWlSession((n) => n + 1);
+    setWatchlistsOpen(true);
+  };
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const [display, setDisplay] = useWatchlistDisplay();
   const all = useMemo(() => [...new Set([...watchlist.symbols, selected])], [watchlist.symbols, selected]);
   useMarketInterest(all);
   const stats = useQuoteStats(all);
+  const groups = useMemo(() => groupSymbols(watchlist.sections, display.groupBy), [watchlist.sections, display.groupBy]);
+  const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
+  const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-[50px] shrink-0 items-center justify-between pl-4 pr-1.5">
-        <button type="button" className="flex items-center gap-1 rounded px-1 py-0.5 text-[14px] font-semibold hover:bg-secondary">
-          Watchlist <ChevronDown className="h-4 w-4" />
+        <button
+          type="button"
+          title="Watchlists"
+          aria-label="Watchlists"
+          onClick={openWatchlists}
+          className="flex items-center gap-1 rounded px-1 py-0.5 text-[14px] font-semibold hover:bg-secondary"
+        >
+          {watchlist.activeList.name} <ChevronDown className="h-4 w-4" />
         </button>
         <div className="flex items-center">
           <button
@@ -123,42 +159,63 @@ export function WatchlistPage({
           >
             <Columns3 className="h-[22px] w-[22px]" strokeWidth={1.25} />
           </button>
-          <button
-            type="button"
-            title="More"
-            onClick={() => notAvailable("Watchlist options")}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded hover:bg-secondary"
+          <Popover
+            open={columnsOpen}
+            onClose={() => setColumnsOpen(false)}
+            className="w-[300px]"
+            trigger={
+              <button
+                type="button"
+                title="More"
+                aria-label="Watchlist options"
+                onClick={() => setColumnsOpen((v) => !v)}
+                className="flex h-[34px] w-[34px] items-center justify-center rounded hover:bg-secondary"
+              >
+                <Ellipsis className="h-[22px] w-[22px]" strokeWidth={1.25} />
+              </button>
+            }
           >
-            <Ellipsis className="h-[22px] w-[22px]" strokeWidth={1.25} />
-          </button>
+            <WatchlistColumnsMenu display={display} onChange={setDisplay} />
+          </Popover>
         </div>
       </div>
 
-      <div className="flex h-[30px] shrink-0 items-center border-y border-border pl-4 text-[14px] text-muted-foreground">
+      <div data-testid="watchlist-header" className="flex h-[30px] shrink-0 items-center border-y border-border pl-4 text-[14px] text-muted-foreground">
         <span className="flex-1">Symbol</span>
-        <span className="h-full w-[76px] border-l border-border pr-2 text-right leading-[28px]">Last</span>
-        <span className="h-full w-[66px] border-l border-border pr-2 text-right leading-[28px]">Chg</span>
-        <span className="h-full w-[66px] border-l border-border pr-2 text-right leading-[28px]">Chg%</span>
+        {enabledColumns.map((c) => (
+          <span key={c.key} className="h-full border-l border-border pr-2 text-right leading-[28px]" style={{ width: c.width }}>
+            {c.label}
+          </span>
+        ))}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {watchlist.sections.map((sec) => (
-          <div key={sec.section}>
-            <button
-              type="button"
-              onClick={() => setCollapsed((c) => ({ ...c, [sec.section]: !c[sec.section] }))}
-              className="flex h-[38px] w-full items-center gap-1.5 pl-4 text-[11px] uppercase tracking-[0.4px] text-muted-foreground hover:bg-secondary"
-            >
-              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", collapsed[sec.section] && "-rotate-90")} />
-              {sec.section}
-            </button>
-            {!collapsed[sec.section] &&
-              sec.symbols.map((s) => (
+        {totalSymbols === 0 && (
+          <div className="px-4 py-6 text-[13px] text-muted-foreground">
+            This watchlist is empty — use + to add symbols.
+          </div>
+        )}
+        {groups.map((group) => (
+          <div key={`${display.groupBy}:${group.group}`}>
+            {display.groupBy !== "none" && (
+              <button
+                type="button"
+                onClick={() => setCollapsed((c) => ({ ...c, [group.group]: !c[group.group] }))}
+                className="flex h-[38px] w-full items-center gap-1.5 pl-4 text-[11px] uppercase tracking-[0.4px] text-muted-foreground hover:bg-secondary"
+              >
+                <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", collapsed[group.group] && "-rotate-90")} />
+                {group.group}
+              </button>
+            )}
+            {!collapsed[group.group] &&
+              group.symbols.map((s) => (
                 <WatchRow
                   key={s}
                   symbol={s}
                   stat={stats[s]}
                   active={s === selected}
+                  display={display}
+                  enabledColumns={enabledColumns}
                   onSelect={() => onSelect(s)}
                   onRemove={() => watchlist.remove(s)}
                 />
@@ -169,7 +226,344 @@ export function WatchlistPage({
 
       <div className="h-[4px] shrink-0 bg-background" />
       <SymbolDetails symbol={selected} stat={stats[selected]} symbolInfo={symbolInfo} />
+      <WatchlistsDialog key={wlSession} open={watchlistsOpen} onClose={() => setWatchlistsOpen(false)} watchlist={watchlist} />
     </div>
+  );
+}
+
+/** TradingView's watchlist "…" menu: Table view, GROUP BY, CUSTOMIZE COLUMNS, SYMBOL DISPLAY. */
+function WatchlistColumnsMenu({
+  display,
+  onChange,
+}: {
+  display: WatchlistDisplayPrefs;
+  onChange: (next: WatchlistDisplayPrefs) => void;
+}) {
+  const set = (patch: Partial<WatchlistDisplayPrefs>) => onChange({ ...display, ...patch });
+  const setColumn = (key: ColumnKey, value: boolean) => set({ columns: { ...display.columns, [key]: value } });
+  const columnRow = (key: ColumnKey, label: string) => (
+    <label className="flex h-8 cursor-pointer items-center gap-3 px-3 text-[14px] hover:bg-secondary">
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={display.columns[key]}
+        onChange={(e) => setColumn(key, e.target.checked)}
+        className="h-4 w-4 shrink-0 accent-white"
+      />
+      {label}
+    </label>
+  );
+  return (
+    <div role="menu" aria-label="Watchlist options" className="py-1">
+      <div className="flex h-[44px] items-center justify-between px-3">
+        <span className="text-[14px]">Table view</span>
+        <Switch checked={display.tableView} onChange={(v) => set({ tableView: v })} />
+      </div>
+      <MenuDivider />
+      <MenuTitle>Group by</MenuTitle>
+      {GROUP_BY_OPTIONS.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="menuitemradio"
+          aria-checked={display.groupBy === o.id}
+          onClick={() => set({ groupBy: o.id })}
+          className={cn(
+            "mx-2 flex h-8 w-[calc(100%-16px)] items-center rounded-[4px] px-2 text-left text-[14px]",
+            display.groupBy === o.id ? "bg-white font-medium text-black" : "hover:bg-secondary",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+      <MenuDivider />
+      <MenuTitle>Customize columns</MenuTitle>
+      {columnRow("last", "Last")}
+      {columnRow("change", "Change")}
+      {columnRow("changePct", "Change %")}
+      {columnRow("volume", "Volume")}
+      {columnRow("extendedHours", "Extended Hours")}
+      <MenuDivider />
+      <MenuTitle>Symbol display</MenuTitle>
+      <label className="flex h-8 cursor-pointer items-center gap-3 px-3 text-[14px] hover:bg-secondary">
+        <input
+          type="checkbox"
+          aria-label="Logo"
+          checked={display.showLogo}
+          onChange={(e) => set({ showLogo: e.target.checked })}
+          className="h-4 w-4 shrink-0 accent-white"
+        />
+        Logo
+      </label>
+      <label className="flex h-8 cursor-pointer items-center gap-3 px-3 text-[14px] hover:bg-secondary">
+        <input
+          type="radio"
+          name="watchlist-symbol-display"
+          aria-label="Symbol"
+          checked={display.symbolMode === "symbol"}
+          onChange={() => set({ symbolMode: "symbol" })}
+          className="h-4 w-4 shrink-0 accent-white"
+        />
+        Symbol
+      </label>
+      <label className="flex h-8 cursor-pointer items-center gap-3 px-3 text-[14px] hover:bg-secondary">
+        <input
+          type="radio"
+          name="watchlist-symbol-display"
+          aria-label="Name"
+          checked={display.symbolMode === "name"}
+          onChange={() => set({ symbolMode: "name" })}
+          className="h-4 w-4 shrink-0 accent-white"
+        />
+        Name
+      </label>
+    </div>
+  );
+}
+
+/** Copy text to the clipboard, with a fallback for contexts without the Clipboard API. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/** TradingView's "Watchlists" dialog: My watchlists (flagged + created) and Hotlists (US Exchanges). */
+function WatchlistsDialog({
+  open,
+  onClose,
+  watchlist,
+}: {
+  open: boolean;
+  onClose: () => void;
+  watchlist: ReturnType<typeof useWatchlist>;
+}) {
+  const [tab, setTab] = useState<"mine" | "hotlists">("mine");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [editing, setEditing] = useState<{ mode: "create" | "rename"; value: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const active = watchlist.activeList;
+  const flagged = watchlist.lists.filter((l) => l.kind === "flagged");
+  const created = watchlist.lists.filter((l) => l.kind === "created");
+  const hotlists = watchlist.lists.filter((l) => l.kind === "hotlist");
+  const editable = active.kind !== "hotlist";
+  const countLabel = (l: { sections: { symbols: string[] }[] }) => {
+    const n = l.sections.reduce((a, s) => a + s.symbols.length, 0);
+    return `${n} symbol${n === 1 ? "" : "s"}`;
+  };
+  const pick = (id: string) => {
+    watchlist.setActive(id);
+    onClose();
+  };
+  const listRow = (l: { id: string; name: string; sections: { symbols: string[] }[] }) => (
+    <button
+      key={l.id}
+      type="button"
+      onClick={() => pick(l.id)}
+      className={cn(
+        "flex h-[40px] w-full items-center justify-between rounded px-3 text-left text-[14px] hover:bg-secondary",
+        l.id === active.id && "bg-secondary",
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="truncate font-medium">{l.name}</span>
+        {l.id === active.id && <span className="shrink-0 text-[12px] text-muted-foreground">Current</span>}
+      </span>
+      <span className="shrink-0 text-[13px] text-muted-foreground">{countLabel(l)}</span>
+    </button>
+  );
+  const listText = (l: typeof active) =>
+    [l.name, ...l.sections.flatMap((s) => (s.symbols.length > 0 ? [`[${s.section}]`, ...s.symbols] : []))].join("\n");
+  const shareLink = (l: typeof active) => {
+    const symbols = l.sections.flatMap((s) => s.symbols).join(",");
+    const first = l.sections.flatMap((s) => s.symbols)[0];
+    const url = new URL(`${window.location.origin}/chart/`);
+    if (first) url.searchParams.set("symbol", first);
+    if (symbols) url.searchParams.set("watchlist", symbols);
+    return url.toString();
+  };
+  const doUpload = async (file: File) => {
+    const text = await file.text();
+    const { known, skipped } = parseUpload(text);
+    const added = watchlist.uploadSymbols(known);
+    if (added > 0) toast.success("List uploaded", `${added} symbol${added === 1 ? "" : "s"} added to ${active.name}`);
+    else toast.warning("Nothing added", known.length === 0 ? "No symbols in the file are known to the app." : "Those symbols are already in the list.");
+    if (skipped.length > 0) toast.warning("Some lines skipped", `${skipped.length} line${skipped.length === 1 ? "" : "s"} are not symbols the app knows.`);
+  };
+  const saveEditing = () => {
+    if (!editing) return;
+    if (editing.mode === "create") {
+      const id = watchlist.createList(editing.value);
+      if (id) toast.success("Watchlist created", editing.value.trim());
+      else toast.warning("Could not create list", "Enter a name that is not already used.");
+    } else {
+      watchlist.renameList(active.id, editing.value);
+    }
+    setEditing(null);
+  };
+  return (
+    <Modal open={open} title="Watchlists" onClose={onClose} width={560}>
+      <div className="flex shrink-0 items-center gap-1 border-b border-border px-3">
+        {(["mine", "hotlists"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={cn(
+              "h-[40px] px-3 text-[14px]",
+              tab === t ? "border-b-2 border-foreground font-semibold" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {t === "mine" ? "My watchlists" : "Hotlists"}
+          </button>
+        ))}
+        <div className="flex-1" />
+        <Popover
+          open={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          align="right"
+          className="min-w-[220px]"
+          trigger={
+            <button
+              type="button"
+              title="List menu"
+              aria-label="List menu"
+              onClick={() => setMenuOpen((v) => !v)}
+              className="flex h-[34px] w-[34px] items-center justify-center rounded hover:bg-secondary"
+            >
+              <Ellipsis className="h-[20px] w-[20px]" strokeWidth={1.25} />
+            </button>
+          }
+        >
+          <MenuItem icon={<Plus className="h-4 w-4" />} onClick={() => { setEditing({ mode: "create", value: "" }); setMenuOpen(false); }}>
+            Create new list
+          </MenuItem>
+          <MenuItem icon={<Copy className="h-4 w-4" />} onClick={() => { watchlist.copyList(active.id); toast.success("List copied", `${active.name} copy created`); setMenuOpen(false); }}>
+            Make a copy
+          </MenuItem>
+          <MenuItem
+            icon={<Upload className="h-4 w-4" />}
+            disabled={!editable}
+            onClick={() => { fileRef.current?.click(); setMenuOpen(false); }}
+          >
+            Upload list
+          </MenuItem>
+          <MenuItem
+            icon={<Pencil className="h-4 w-4" />}
+            disabled={!editable}
+            onClick={() => { setEditing({ mode: "rename", value: active.name }); setMenuOpen(false); }}
+          >
+            Rename
+          </MenuItem>
+          <MenuItem
+            icon={<ListPlus className="h-4 w-4" />}
+            disabled={!editable}
+            onClick={() => { watchlist.addSection(active.id); toast.success("Section added", `${active.name} has a new section`); setMenuOpen(false); }}
+          >
+            Add section
+          </MenuItem>
+          <MenuItem
+            icon={<Trash2 className="h-4 w-4" />}
+            disabled={!editable}
+            onClick={() => { watchlist.clearList(active.id); toast.warning("List cleared", `${active.name} is now empty`); setMenuOpen(false); }}
+          >
+            Clear list
+          </MenuItem>
+          <MenuDivider />
+          <MenuItem
+            icon={<Share2 className="h-4 w-4" />}
+            onClick={() => { void copyText(listText(active)).then((ok) => toast[ok ? "success" : "error"](ok ? "List copied" : "Could not copy", ok ? `${active.name} is on the clipboard` : "Clipboard access was denied")); setMenuOpen(false); }}
+          >
+            Share list
+          </MenuItem>
+          <MenuItem
+            icon={<Link2 className="h-4 w-4" />}
+            onClick={() => { void copyText(shareLink(active)).then((ok) => toast[ok ? "success" : "error"](ok ? "Link copied" : "Could not copy", ok ? "A link to this list is on the clipboard" : "Clipboard access was denied")); setMenuOpen(false); }}
+          >
+            Copy link
+          </MenuItem>
+        </Popover>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".txt,.csv"
+          aria-label="Upload watchlist file"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void doUpload(f);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      {editing && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
+          <input
+            autoFocus
+            aria-label={editing.mode === "create" ? "New list name" : "List name"}
+            value={editing.value}
+            placeholder="List name"
+            onChange={(e) => setEditing({ ...editing, value: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveEditing();
+              if (e.key === "Escape") setEditing(null);
+            }}
+            className="h-9 min-w-0 flex-1 rounded border border-border bg-background px-3 text-[14px] outline-none focus:border-foreground"
+          />
+          <button type="button" onClick={saveEditing} className="flex h-9 items-center rounded bg-white px-4 text-[14px] font-medium text-black">
+            Save
+          </button>
+          <button type="button" onClick={() => setEditing(null)} className="flex h-9 items-center rounded px-3 text-[14px] hover:bg-secondary">
+            Cancel
+          </button>
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        {tab === "mine" ? (
+          <>
+            <MenuTitle>Flagged lists</MenuTitle>
+            {flagged.map(listRow)}
+            <MenuTitle>Created lists</MenuTitle>
+            {created.map(listRow)}
+            {created.length === 0 && <div className="px-3 py-2 text-[13px] text-muted-foreground">No created lists yet.</div>}
+            {!editable && (
+              <div className="px-3 pt-2 text-[12px] text-muted-foreground">
+                The current list is a hotlist: Rename, Upload, Add section and Clear list are disabled — make a copy first.
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <MenuTitle>US Exchanges</MenuTitle>
+            {HOTLIST_NAMES.map((name) => {
+              const l = hotlists.find((h) => h.name === name);
+              return l ? listRow(l) : null;
+            })}
+            <div className="px-3 pt-3 text-[12px] leading-relaxed text-muted-foreground">
+              Hotlists are static presets — the app has no live screener, so membership does not mean a symbol is
+              gaining or losing today. Quotes update live where the app can fetch them; rows without a quote show "—".
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -196,18 +590,39 @@ function WatchRow({
   symbol,
   stat,
   active,
+  display,
+  enabledColumns,
   onSelect,
   onRemove,
 }: {
   symbol: string;
   stat?: QuoteStats;
   active: boolean;
+  display: WatchlistDisplayPrefs;
+  enabledColumns: readonly { key: ColumnKey; label: string; width: number }[];
   onSelect: () => void;
   onRemove: () => void;
 }) {
   const ticker = symbol.slice(symbol.indexOf(":") + 1);
   const tone = !stat || stat.change === 0 ? "" : stat.change > 0 ? "text-success" : "text-destructive";
   const d = stat ? priceDigits(stat.last) : 2;
+  const label = display.symbolMode === "name" ? displayNameFor(symbol) : ticker;
+  const cell = (key: ColumnKey) => {
+    switch (key) {
+      case "last":
+        return stat ? <TickPrice value={stat.last} digits={d} /> : "—";
+      case "change":
+        return stat ? `${stat.change < 0 ? "−" : ""}${fmt(Math.abs(stat.change), d)}` : "—";
+      case "changePct":
+        return stat ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : "—";
+      case "volume":
+        // Deriv/Yahoo return no volume for FX; the app never invents one.
+        return stat?.volume != null ? compact(stat.volume) : "—";
+      case "extendedHours":
+        // The app has no extended-hours quotes: always "—", never a made-up price.
+        return "—";
+    }
+  };
   return (
     <div
       role="button"
@@ -216,20 +631,27 @@ function WatchRow({
       onKeyDown={(e) => e.key === "Enter" && onSelect()}
       title={symbol}
       className={cn(
-        "group relative mx-1 flex h-[30px] cursor-default items-center rounded-[4px] pl-3 text-[14px] tabular-nums",
+        "group relative mx-1 flex cursor-default items-center rounded-[4px] pl-3 text-[14px] tabular-nums",
+        display.tableView ? "h-[26px]" : "h-[30px]",
         active ? "ring-[1.5px] ring-inset ring-foreground" : "hover:bg-secondary",
       )}
     >
       {/* TradingView's flag stub at the row's left edge. */}
       <span aria-hidden="true" className="absolute left-0 top-1/2 h-[14px] w-[7px] -translate-y-1/2 bg-border [clip-path:polygon(0_0,100%_0,60%_50%,100%_100%,0_100%)]" />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <SymbolBadge symbol={symbol} />
-        <span className="truncate">{ticker}</span>
+        {display.showLogo && <SymbolFlags symbol={symbol} />}
+        <span className="truncate">{label}</span>
         {stat?.delayed && <span className="-mt-2 text-[10px] font-bold text-warning">D</span>}
       </span>
-      <span className="w-[76px] pr-2 text-right">{stat ? <TickPrice value={stat.last} digits={d} /> : "—"}</span>
-      <span className={cn("w-[66px] pr-2 text-right", tone)}>{stat ? `${stat.change < 0 ? "−" : ""}${fmt(Math.abs(stat.change), d)}` : ""}</span>
-      <span className={cn("w-[62px] pr-1 text-right", tone)}>{stat ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : ""}</span>
+      {enabledColumns.map((c) => (
+        <span
+          key={c.key}
+          style={{ width: c.width }}
+          className={cn("shrink-0 pr-2 text-right", c.key === "last" ? "" : tone, c.key === "changePct" && "pr-1")}
+        >
+          {cell(c.key)}
+        </span>
+      ))}
       <button
         type="button"
         title="Remove from watchlist"
@@ -262,10 +684,21 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
   const ticker = symbol.slice(colon + 1);
   const d = stat ? priceDigits(stat.last) : 2;
   const tone = !stat || stat.change >= 0 ? "text-success" : "text-destructive";
+  const sessions = useSymbolSessions(symbol);
+  // The status is re-checked every 30s so "Market open" does not go stale
+  // while the panel sits open (Date.now() in render is impure; keep it in state).
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const status = sessions ? marketStatusAt(sessions, nowMs) : null;
+  const statusLabel = status === "open" ? "Market open" : status === "pre" ? "Pre-market" : status === "post" ? "Post-market" : status === "holiday" ? "Market holiday" : status === "overnight" ? "Overnight session" : status ? "Market closed" : null;
+  const statusDot = status === "open" ? "bg-success" : status === "pre" || status === "post" || status === "overnight" ? "bg-warning" : "bg-destructive";
   return (
     <div className="max-h-[48%] shrink-0 overflow-y-auto px-4 pb-4 pt-3">
       <div className="flex items-center gap-2">
-        <SymbolBadge symbol={symbol} size={26} />
+        <SymbolFlags symbol={symbol} size={26} />
         <span className="text-[16px] font-semibold">{ticker}</span>
       </div>
       <div className="mt-2 text-[14px]">
@@ -289,6 +722,12 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
         <div className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
           <span className={cn("h-2 w-2 rounded-full", stat.delayed ? "bg-warning" : "bg-success")} />
           {stat.delayed ? "Delayed data" : "Real-time"} · via {stat.provider}
+        </div>
+      )}
+      {statusLabel && (
+        <div className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
+          <span className={cn("h-2 w-2 rounded-full", statusDot)} />
+          {statusLabel}
         </div>
       )}
       {stat && (

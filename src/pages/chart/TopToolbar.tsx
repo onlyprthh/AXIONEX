@@ -5,14 +5,12 @@ import {
   ChartBarIncreasing,
   ChartLine,
   ChartNoAxesColumn,
-  CalendarRange,
   Camera,
   Copy,
   Download,
   ExternalLink,
   Link2,
   ChartCandlestick,
-  Lightbulb,
   Plus,
   ChevronUp,
   ChartNoAxesCombined,
@@ -21,7 +19,6 @@ import {
   Maximize,
   Redo2,
   Rewind,
-  Search,
   Settings,
   Square,
   Undo2,
@@ -34,10 +31,32 @@ import { TIMEFRAMES, type Timeframe, timeframeMs } from "../trading/constants.ts
 import { CustomIntervalDialog } from "./CustomIntervalDialog.tsx";
 import { ChartTemplatesMenu } from "../trading/ChartTemplatesMenu.tsx";
 import { notAvailable } from "./notAvailable.ts";
-import { DATE_RANGES, type DateRange, intervalLong, intervalShort, useCustomIntervals, useFavorites } from "./shared.ts";
+import { type DateRange, intervalLong, intervalShort, useCustomIntervals, useFavorites } from "./shared.ts";
 import { FavoriteButton, HeaderButton, MenuDivider, MenuItem, MenuTitle, Popover, ToolbarSeparator } from "./ui.tsx";
 
-const INTERVAL_SECTIONS: { title: string; items: { label: string; tf: Timeframe; custom?: boolean }[] }[] = [
+const INTERVAL_SECTIONS: { title: string; items: { label: string; tf?: Timeframe; unavailable?: string; custom?: boolean }[] }[] = [
+  {
+    // Ticks, seconds and ranges are listed (collapsed, as on TradingView) but
+    // the engine only serves minute/hour/day/week/month bars, so picking one
+    // explains that instead of switching to a broken interval.
+    title: "Ticks",
+    items: [
+      { label: "1 tick", unavailable: "Tick charts" },
+      { label: "10 ticks", unavailable: "Tick charts" },
+      { label: "100 ticks", unavailable: "Tick charts" },
+      { label: "1000 ticks", unavailable: "Tick charts" },
+    ],
+  },
+  {
+    title: "Seconds",
+    items: [
+      { label: "1 second", unavailable: "Second intervals" },
+      { label: "5 seconds", unavailable: "Second intervals" },
+      { label: "10 seconds", unavailable: "Second intervals" },
+      { label: "15 seconds", unavailable: "Second intervals" },
+      { label: "30 seconds", unavailable: "Second intervals" },
+    ],
+  },
   {
     title: "Minutes",
     items: [
@@ -63,17 +82,54 @@ const INTERVAL_SECTIONS: { title: string; items: { label: string; tf: Timeframe;
       { label: "12 months", tf: "12M" },
     ],
   },
+  {
+    title: "Ranges",
+    items: [
+      { label: "1 range", unavailable: "Range bars" },
+      { label: "10 ranges", unavailable: "Range bars" },
+      { label: "100 ranges", unavailable: "Range bars" },
+    ],
+  },
 ];
 
-const CHART_TYPES = [
-  { label: "Bars", Icon: ChartNoAxesColumn },
-  { label: "Candles", Icon: ChartCandlestick },
-  { label: "Hollow candles", Icon: ChartCandlestick },
-  { label: "Line", Icon: ChartLine },
-  { label: "Area", Icon: ChartArea },
-  { label: "Baseline", Icon: Activity },
-  { label: "Heikin Ashi", Icon: ChartBarIncreasing },
-] as const;
+/** TradingView's chart-type menu, in its order and groups; only Candles is implemented. */
+const CHART_TYPE_GROUPS: { label: string; Icon: typeof ChartCandlestick }[][] = [
+  [
+    { label: "Bars", Icon: ChartNoAxesColumn },
+    { label: "Candles", Icon: ChartCandlestick },
+    { label: "Hollow candles", Icon: ChartCandlestick },
+    { label: "Volume candles", Icon: ChartCandlestick },
+  ],
+  [
+    { label: "Line", Icon: ChartLine },
+    { label: "Line with markers", Icon: ChartLine },
+    { label: "Step line", Icon: ChartLine },
+  ],
+  [
+    { label: "Area", Icon: ChartArea },
+    { label: "HLC area", Icon: ChartArea },
+    { label: "Baseline", Icon: Activity },
+  ],
+  [
+    { label: "Columns", Icon: ChartNoAxesColumn },
+    { label: "High-low", Icon: ChartNoAxesColumn },
+  ],
+  [
+    { label: "Volume footprint", Icon: ChartBarIncreasing },
+    { label: "Time price opportunity", Icon: ChartNoAxesColumn },
+    { label: "Session volume profile", Icon: ChartBarIncreasing },
+  ],
+  [
+    { label: "Heikin Ashi", Icon: ChartBarIncreasing },
+    { label: "Renko", Icon: Square },
+    { label: "Line break", Icon: ChartLine },
+    { label: "Kagi", Icon: ChartLine },
+    { label: "Point & figure", Icon: X },
+    { label: "Range", Icon: ChartBarIncreasing },
+  ],
+];
+
+const CHART_TYPES = CHART_TYPE_GROUPS.flat();
 
 const PLUGIN_ITEMS: { id: string; label: string }[] = [
   { id: "crosshair", label: "Crosshair highlight" },
@@ -107,6 +163,8 @@ export interface TopToolbarProps {
   onFullscreen: () => void;
   /** Take a snapshot's menu: download or copy the chart image. */
   onSnapshot: (action: "download" | "copy") => void;
+  /** Layout menu: download the charted bars as a CSV file. */
+  onDownloadChartData: () => void;
   tradeOpen: boolean;
   onToggleTrade: () => void;
 }
@@ -121,7 +179,7 @@ const SNAPSHOT_KEYS = IS_MAC
  * Symbol and chart navigation sit before analysis, history and workspace actions.
  */
 export function TopToolbar(p: TopToolbarProps) {
-  const [menu, setMenu] = useState<"interval" | "range" | "type" | "layout" | "snapshot" | null>(null);
+  const [menu, setMenu] = useState<"interval" | "type" | "layout" | "snapshot" | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customIntervals, setCustomIntervals] = useCustomIntervals();
   const chartStyles = useFavorites("opencharts_favorite_chart_styles");
@@ -166,8 +224,8 @@ export function TopToolbar(p: TopToolbarProps) {
                 close();
               }}
               className={cn(
-                "min-w-7 shrink-0 rounded-md px-1.5 py-1 text-[13px] leading-[18px] tabular-nums",
-                p.timeframe === interval ? "bg-tv-active text-tv-active-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                "h-[30px] min-w-[35px] shrink-0 rounded-md px-1.5 text-[14px] font-normal leading-[18px] tabular-nums",
+                p.timeframe === interval ? "bg-[#303030] text-[#B8B8B8]" : "text-[#B8B8B8] hover:bg-secondary hover:text-foreground",
               )}
             >
               {intervalShort(interval)}
@@ -223,28 +281,6 @@ export function TopToolbar(p: TopToolbarProps) {
         }}
       />
 
-      <Popover
-        open={menu === "range"}
-        onClose={close}
-        trigger={
-          <HeaderButton
-            title="Chart range"
-            active={menu === "range"}
-            onClick={() => setMenu(menu === "range" ? null : "range")}
-          >
-            <CalendarRange aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.5} />
-            <span className="hidden md:inline">Range</span>
-          </HeaderButton>
-        }
-      >
-        <MenuTitle>Chart range</MenuTitle>
-        {DATE_RANGES.map((range) => (
-          <MenuItem key={range.label} onClick={() => { p.onRange(range); close(); }}>
-            {range.title}
-          </MenuItem>
-        ))}
-      </Popover>
-
       <ToolbarSeparator />
 
       {chartStyles.favorites.length > 0 && (
@@ -266,14 +302,19 @@ export function TopToolbar(p: TopToolbarProps) {
           </HeaderButton>
         }
       >
-        {CHART_TYPES.map(({ label, Icon }) => (
-          <div key={label} className="flex min-w-[190px] items-center pr-1">
-            <div className="min-w-0 flex-1">
-              <MenuItem icon={<Icon aria-hidden="true" className="h-4 w-4" />} selected={label === "Candles"} onClick={() => pickChartStyle(label)}>
-                {label}
-              </MenuItem>
-            </div>
-            <FavoriteButton label={label} favorite={chartStyles.favorites.includes(label)} onToggle={() => chartStyles.toggle(label)} />
+        {CHART_TYPE_GROUPS.map((group, groupIndex) => (
+          <div key={groupIndex}>
+            {groupIndex > 0 && <MenuDivider />}
+            {group.map(({ label, Icon }) => (
+              <div key={label} className="flex min-w-[190px] items-center pr-1">
+                <div className="min-w-0 flex-1">
+                  <MenuItem icon={<Icon aria-hidden="true" className="h-4 w-4" />} selected={label === "Candles"} onClick={() => pickChartStyle(label)}>
+                    {label}
+                  </MenuItem>
+                </div>
+                <FavoriteButton label={label} favorite={chartStyles.favorites.includes(label)} onToggle={() => chartStyles.toggle(label)} />
+              </div>
+            ))}
           </div>
         ))}
       </Popover>
@@ -350,13 +391,13 @@ export function TopToolbar(p: TopToolbarProps) {
         onSetIndicators={p.onSetIndicators}
         activePlugins={p.activePlugins}
         onSetPlugins={p.onSetPlugins}
+        symbol={p.symbol}
+        timeframe={p.timeframe}
+        onDownloadChartData={p.onDownloadChartData}
       />
 
       <ToolbarSeparator />
 
-      <HeaderButton title="Quick search" onClick={p.onOpenSymbolSearch}>
-        <Search className="h-[22px] w-[22px]" strokeWidth={1.25} />
-      </HeaderButton>
       <HeaderButton title="Settings" onClick={p.onOpenSettings}>
         <Settings className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
@@ -397,28 +438,6 @@ export function TopToolbar(p: TopToolbarProps) {
         </MenuItem>
       </Popover>
 
-      <HeaderButton title="Publish idea" onClick={() => notAvailable("Publishing ideas")}>
-        <Lightbulb className="h-[22px] w-[22px]" strokeWidth={1.25} />
-      </HeaderButton>
-
-      <button
-        type="button"
-        onClick={p.onToggleTrade}
-        className={cn(
-          // TradingView: 60 × 28 and 78 × 28 pills, 4px apart from the icons, 8px between.
-          "ml-1 mr-2 h-[28px] w-[60px] shrink-0 rounded-[14px] border text-[14px] transition-colors",
-          p.tradeOpen ? "border-tv-active bg-tv-active text-tv-active-foreground" : "border-border hover:bg-secondary",
-        )}
-      >
-        Trade
-      </button>
-      <button
-        type="button"
-        onClick={() => notAvailable("Upgrading your plan")}
-        className="mr-1 h-[28px] w-[78px] shrink-0 rounded-[14px] bg-tv-active text-[14px] text-tv-active-foreground hover:opacity-90"
-      >
-        Upgrade
-      </button>
     </div>
   );
 }
@@ -430,7 +449,7 @@ function withCustom(custom: Timeframe[]): typeof INTERVAL_SECTIONS {
   return INTERVAL_SECTIONS.map((sec) => {
     const extra = custom.filter((tf) => sectionOf(tf) === sec.title).map((tf) => ({ label: intervalLong(tf), tf, custom: true }));
     if (extra.length === 0) return sec;
-    const items = [...sec.items, ...extra].sort((a, b) => timeframeMs(a.tf) - timeframeMs(b.tf));
+    const items = [...sec.items, ...extra].sort((a, b) => (a.tf && b.tf ? timeframeMs(a.tf) - timeframeMs(b.tf) : 0));
     return { ...sec, items };
   });
 }
@@ -452,12 +471,17 @@ function IntervalMenu({
   onPick: (tf: Timeframe) => void;
   onAddCustom: () => void;
 }) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // TradingView's interval menu opens with Ticks, Seconds and Ranges
+  // collapsed; Minutes, Hours and Days open.
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ Ticks: true, Seconds: true, Ranges: true });
   return (
-    <div className="max-h-[calc(100vh-60px)] w-[188px] overflow-y-auto">
-      {withCustom(custom).map((sec, index) => (
+    <div className="max-h-[calc(100vh-60px)] w-[260px] overflow-y-auto">
+      <MenuItem icon={<Plus className="h-[18px] w-[18px]" strokeWidth={1.25} />} onClick={onAddCustom}>
+        Add custom interval…
+      </MenuItem>
+      {withCustom(custom).map((sec) => (
         <div key={sec.title}>
-          {index > 0 && <MenuDivider />}
+          <MenuDivider />
           <button
             type="button"
             onClick={() => setCollapsed((c) => ({ ...c, [sec.title]: !c[sec.title] }))}
@@ -467,21 +491,21 @@ function IntervalMenu({
             <ChevronUp className={cn("h-4 w-4 transition-transform", collapsed[sec.title] && "rotate-180")} strokeWidth={1.5} />
           </button>
           {!collapsed[sec.title] &&
-            sec.items.map(({ tf, label, custom: isCustom }) => {
+            sec.items.map(({ tf, label, custom: isCustom, unavailable }) => {
               return (
                 <div key={label} className="flex items-center">
                   <div className="min-w-0 flex-1">
-                    <MenuItem selected={tf === current} onClick={() => onPick(tf)}>
+                    <MenuItem selected={tf === current} onClick={() => (unavailable ? notAvailable(unavailable) : tf && onPick(tf))}>
                       {label}
                     </MenuItem>
                   </div>
-                  <FavoriteButton label={label} favorite={pinned.includes(tf)} onToggle={() => onTogglePinned(tf)} />
+                  {tf && <FavoriteButton label={label} favorite={pinned.includes(tf)} onToggle={() => onTogglePinned(tf)} />}
                   {isCustom && (
                     <button
                       type="button"
                       title={`Remove ${label}`}
                       aria-label={`Remove ${label}`}
-                      onClick={() => onRemoveCustom(tf)}
+                      onClick={() => tf && onRemoveCustom(tf)}
                       className="grid h-8 w-7 shrink-0 place-items-center rounded text-muted-foreground hover:bg-secondary"
                     >
                       <X aria-hidden="true" className="h-3.5 w-3.5" />
@@ -492,10 +516,6 @@ function IntervalMenu({
             })}
         </div>
       ))}
-      <MenuDivider />
-      <MenuItem icon={<Plus className="h-[18px] w-[18px]" strokeWidth={1.25} />} onClick={onAddCustom}>
-        Add custom interval…
-      </MenuItem>
     </div>
   );
 }

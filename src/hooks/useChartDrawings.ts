@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DrawingLine } from "../pages/trading/constants";
 import { api } from "../services/api";
+import {
+  canSyncToSupabase,
+  dispatchSyncStatus,
+  isSupabaseConfigured,
+  supabaseDrawings,
+} from "../services/supabase";
 
 // One reversible mutation for the undo/redo stacks.
 type HistoryOp =
@@ -10,6 +16,9 @@ type HistoryOp =
   | { kind: "clear"; drawings: DrawingLine[] };
 
 const HISTORY_LIMIT = 100;
+
+/** Debounce for Supabase drawing writes: drags fire many updates per second. */
+const SUPABASE_DEBOUNCE_MS = 800;
 
 // Render order: lower zIndex first (drawn underneath). Stable for ties, so
 // drawings without an explicit zIndex keep creation order.
@@ -40,29 +49,95 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const drawingsRef = useRef<DrawingLine[]>([]);
   const undoStackRef = useRef<HistoryOp[]>([]);
   const redoStackRef = useRef<HistoryOp[]>([]);
+  // Pending Supabase upserts, flushed on a debounce after the last mutation.
+  const pendingSupabaseRef = useRef(new Map<string, DrawingLine>());
+  const supabaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushSupabase = useCallback(() => {
+    if (supabaseTimerRef.current) {
+      clearTimeout(supabaseTimerRef.current);
+      supabaseTimerRef.current = null;
+    }
+    const pending = [...pendingSupabaseRef.current.values()];
+    pendingSupabaseRef.current.clear();
+    if (pending.length === 0) return;
+    if (!canSyncToSupabase()) return;
+    dispatchSyncStatus("saving", `Saving ${pending.length} drawing${pending.length === 1 ? "" : "s"}…`);
+    void Promise.all(pending.map((d) => supabaseDrawings.upsert(symbol, timeframe, d))).then((results) => {
+      dispatchSyncStatus(
+        results.every(Boolean) ? "supabase" : "offline",
+        results.every(Boolean) ? "Saved to Supabase" : "Saved locally — Supabase sync failed",
+      );
+    });
+  }, [symbol, timeframe]);
+
+  const queueSupabaseUpsert = useCallback(
+    (d: DrawingLine) => {
+      if (!canSyncToSupabase()) return;
+      pendingSupabaseRef.current.set(d.id, d);
+      dispatchSyncStatus("saving", "Saving…");
+      if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
+      supabaseTimerRef.current = setTimeout(flushSupabase, SUPABASE_DEBOUNCE_MS);
+    },
+    [flushSupabase],
+  );
+
+  // Flush any pending Supabase write when the symbol changes or on unmount,
+  // so a drag that ends right before a switch is not lost.
+  useEffect(() => () => {
+    if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
+    const pending = [...pendingSupabaseRef.current.values()];
+    pendingSupabaseRef.current.clear();
+    if (pending.length > 0 && canSyncToSupabase()) {
+      void Promise.all(pending.map((d) => supabaseDrawings.upsert(symbol, timeframe, d))).catch(() => {});
+    }
+  }, [symbol, timeframe]);
 
   // Drawings load per symbol and are shared across timeframes (TradingView
   // behavior) — switching TF keeps them in place with no refetch.
+  //
+  // Autosave order: the local store paints instantly (it is the offline
+  // fallback), then Supabase — the primary store when a session exists —
+  // is loaded and wins for any drawing it holds. Drawings that exist only
+  // locally (drawn while signed out) are pushed up, so work done offline
+  // syncs after sign-in instead of being dropped.
   useEffect(() => {
     let cancelled = false;
-    // Everything is swapped when the new symbol's drawings land, so the effect
-    // body itself stays free of state and ref mutation. Until then the tagged
-    // state below renders as empty rather than showing the old symbol's work.
-    api.chartDrawings
-      .list(symbol)
-      .then((data) => {
-        if (cancelled) return;
-        const sorted = sortByZ(data ?? []);
-        drawingsRef.current = sorted;
-        undoStackRef.current = [];
-        redoStackRef.current = [];
-        setLoaded({ symbol, list: sorted });
-      })
-      .catch(() => {});
+    void (async () => {
+      const local = await api.chartDrawings.list(symbol).catch(() => [] as DrawingLine[]);
+      if (cancelled) return;
+      const sortedLocal = sortByZ(local ?? []);
+      drawingsRef.current = sortedLocal;
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setLoaded({ symbol, list: sortedLocal });
+
+      const remote = await supabaseDrawings.list(symbol);
+      if (cancelled) return;
+      if (remote === null) {
+        dispatchSyncStatus(
+          isSupabaseConfigured() ? "offline" : "local",
+          isSupabaseConfigured()
+            ? "Saved locally — sign in to sync drawings"
+            : "Saved locally",
+        );
+        return;
+      }
+      const remoteIds = new Set(remote.map((d) => d.id));
+      const localOnly = sortedLocal.filter((d) => !remoteIds.has(d.id));
+      if (localOnly.length > 0) {
+        await Promise.all(localOnly.map((d) => supabaseDrawings.upsert(symbol, timeframe, d))).catch(() => {});
+      }
+      if (cancelled) return;
+      const merged = sortByZ([...remote, ...localOnly]);
+      drawingsRef.current = merged;
+      setLoaded({ symbol, list: merged });
+      dispatchSyncStatus("supabase", "Saved to Supabase");
+    })();
     return () => {
       cancelled = true;
     };
-  }, [symbol]);
+  }, [symbol, timeframe]);
 
   // ── Primitive applies (state + ref mirror + server, no history) ──
 
@@ -70,20 +145,28 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     drawingsRef.current = sortByZ([...drawingsRef.current, d]);
     setDrawings(drawingsRef.current);
     api.chartDrawings.save(symbol, timeframe, d).catch(() => {});
-  }, [setDrawings, symbol, timeframe]);
+    queueSupabaseUpsert(d);
+  }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
   // The drawings POST endpoint upserts by drawingId, so edits reuse save().
   const applyUpdate = useCallback((d: DrawingLine) => {
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === d.id ? d : x)));
     setDrawings(drawingsRef.current);
     api.chartDrawings.save(symbol, timeframe, d).catch(() => {});
-  }, [setDrawings, symbol, timeframe]);
+    queueSupabaseUpsert(d);
+  }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
   const applyRemove = useCallback((id: string) => {
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
     api.chartDrawings.remove(id).catch(() => {});
-  }, [setDrawings]);
+    if (canSyncToSupabase()) {
+      dispatchSyncStatus("saving", "Saving…");
+      void supabaseDrawings.remove(symbol, id).then((ok) => {
+        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+      });
+    }
+  }, [setDrawings, symbol]);
 
   const pushHistory = useCallback((op: HistoryOp) => {
     undoStackRef.current.push(op);
@@ -126,6 +209,11 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     drawingsRef.current = [];
     setDrawings([]);
     api.chartDrawings.clear(symbol).catch(() => {});
+    if (canSyncToSupabase()) {
+      void supabaseDrawings.clear(symbol).then((ok) => {
+        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+      });
+    }
   }, [pushHistory, setDrawings, symbol]);
 
   // ── Undo / redo ──

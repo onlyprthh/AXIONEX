@@ -75,6 +75,27 @@ export function getMinMove(pipDigits: number): number {
   return Number((1 / Math.pow(10, pipDigits)).toFixed(pipDigits + 1));
 }
 
+/**
+ * TradingView's default price-scale zoom: the visible range spans 21 tick
+ * steps (21 labels), each step 20x minMove — 0.00020 for 5-digit forex, so
+ * the axis reads every 0.00020 with a bold label every 0.00100. The
+ * returned range is the *data* range: lightweight-charts adds the scale
+ * margins around it, so the margins are backed out here. Centred on the
+ * last price; applied once when data first loads, on symbol/interval
+ * change and on explicit Reset view — never on ticks, never over a manual
+ * zoom (a user pan/wheel replaces it with their own range).
+ */
+export function defaultPriceRange(
+  lastPrice: number,
+  minMove: number,
+  margins: { top: number; bottom: number },
+): { min: number; max: number } {
+  const step = 20 * minMove;
+  const visibleSpan = 21 * step;
+  const span = visibleSpan * (1 - margins.top - margins.bottom);
+  return { min: lastPrice - span / 2, max: lastPrice + span / 2 };
+}
+
 /** Parse timestamp to unix seconds */
 export function toUnixSeconds(ts: number | string | Date): number {
   if (typeof ts === "number") return ts > 1e12 ? Math.floor(ts / 1000) : ts;

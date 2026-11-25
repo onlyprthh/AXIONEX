@@ -13,8 +13,10 @@ import { PluginBase } from "./plugin-base";
  * lightweight-charts' own last-value label (that one follows the last
  * *visible* bar, so the current price vanished while viewing history):
  *
- * - the current value, filled in the newest bar's colour and always shown,
- *   with the "Countdown to bar close" as a second line when there is one;
+ * - the current value, in a black 58x31 pill at the scale's right edge and
+ *   always shown, with the "Countdown to bar close" as a grey second line
+ *   when there is one (a plain bar-coloured pill when no label colour is
+ *   set, as the volume label needs);
  * - while the newest bar is off screen, the last visible bar's value too,
  *   outlined (background fill, border and text in that bar's colour) and
  *   moved clear of the filled label when they would overlap.
@@ -23,11 +25,24 @@ export interface CountdownLabelState {
   text: string;
 }
 
+/** Real TradingView's last-price pill: 58 px wide, 31 px tall with countdown. */
+export const LAST_PRICE_PILL_WIDTH = 58;
+export const LAST_PRICE_PILL_HEIGHT = 31;
+/** The countdown's second line, grey on the black pill. */
+export const COUNTDOWN_TEXT_COLOR = "#A6A6A6";
+
 export interface SeriesLabelOptions {
   fontFamily: string;
   /** Bar colours for OHLC series; histogram bars carry their own. */
   upColor?: string;
   downColor?: string;
+  /**
+   * Fill of the last-price pill (and the dotted price line's colour, set by
+   * the caller): TradingView's Symbol-row "Value, line" colour — black by
+   * default. When unset the pill keeps the newest bar's colour, as the
+   * volume label does (its bars carry their own colours).
+   */
+  labelColor?: string;
   /** Chart background, the fill of the outlined label. */
   background: string;
   alignLabels?: boolean;
@@ -39,11 +54,13 @@ export interface SeriesLabelOptions {
 }
 
 // lightweight-charts' label: 12px text with 3px above and below; TradingView
-// adds a second 12px line for the countdown and keeps the 3px under it.
+// adds a second 12px line for the countdown and keeps the 3px under it, so
+// the pill is 31px tall (price centred 9px down, countdown 23px down).
 const FONT_SIZE = 12;
 const HALF_LINE = 9;
 const LINE_BOX = 18;
-const COUNTDOWN_BOX = 32;
+const COUNTDOWN_BOX = LAST_PRICE_PILL_HEIGHT;
+const COUNTDOWN_DY = 2 * HALF_LINE + 5;
 const TEXT_LEFT = 8;
 
 interface Bar {
@@ -154,6 +171,11 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           }
           const lastTop = lastBox.top;
           const lastH = lastBox.height;
+          // The pill is fixed-width and right-aligned at the scale's right
+          // edge — never full-width, whatever the scale width is.
+          const pillW = LAST_PRICE_PILL_WIDTH * h;
+          const pillLeft = bitmapSize.width - pillW;
+          const textX = Math.round(pillLeft + TEXT_LEFT * h);
 
           if (shown && shownBox) {
             const top = shownBox.top;
@@ -162,19 +184,26 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
             const boxH = Math.round(LINE_BOX * v);
             const lw = Math.max(1, Math.floor(h));
             ctx.fillStyle = src.opts.background;
-            ctx.fillRect(0, y0, bitmapSize.width, boxH);
+            ctx.fillRect(pillLeft, y0, pillW, boxH);
             ctx.strokeStyle = c;
             ctx.lineWidth = lw;
-            ctx.strokeRect(lw / 2, y0 + lw / 2, bitmapSize.width - lw, boxH - lw);
+            ctx.strokeRect(pillLeft + lw / 2, y0 + lw / 2, pillW - lw, boxH - lw);
             ctx.fillStyle = c;
-            ctx.fillText(format.format(value(shown)), Math.round(TEXT_LEFT * h), Math.round((top + HALF_LINE) * v));
+            ctx.fillText(format.format(value(shown)), textX, Math.round((top + HALF_LINE) * v));
           }
 
-          ctx.fillStyle = colorOf(last);
-          ctx.fillRect(0, Math.round(lastTop * v), bitmapSize.width, Math.round(lastH * v));
+          // The filled pill: the Symbol-row label colour (black by default),
+          // never the bar's up/down colour — a down bar must not paint the
+          // pill, or the row around it, red.
+          const labelColor = src.opts.labelColor;
+          ctx.fillStyle = labelColor ? solid(labelColor) : colorOf(last);
+          ctx.fillRect(pillLeft, Math.round(lastTop * v), pillW, Math.round(lastH * v));
           ctx.fillStyle = "#ffffff";
-          ctx.fillText(format.format(value(last)), Math.round(TEXT_LEFT * h), Math.round((lastTop + HALF_LINE) * v));
-          if (countdown) ctx.fillText(countdown, Math.round(TEXT_LEFT * h), Math.round((lastTop + 2 * HALF_LINE + 6) * v));
+          ctx.fillText(format.format(value(last)), textX, Math.round((lastTop + HALF_LINE) * v));
+          if (countdown) {
+            ctx.fillStyle = labelColor ? COUNTDOWN_TEXT_COLOR : "#ffffff";
+            ctx.fillText(countdown, textX, Math.round((lastTop + COUNTDOWN_DY) * v));
+          }
         });
       },
     };
@@ -207,7 +236,7 @@ export class CountdownLabel extends PluginBase {
   }
 
   /** A theme change recolours the labels in place. */
-  setColors(colors: Pick<SeriesLabelOptions, "upColor" | "downColor" | "background">): void {
+  setColors(colors: Partial<Pick<SeriesLabelOptions, "upColor" | "downColor" | "background" | "labelColor">>): void {
     Object.assign(this.opts, colors);
     this.requestUpdate();
   }

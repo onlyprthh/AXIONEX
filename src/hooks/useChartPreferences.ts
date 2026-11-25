@@ -32,6 +32,22 @@ export interface ChartPreferences {
   showCandleBody: boolean;
   colorByPreviousClose: boolean;
   pricePrecision: string;
+  /** IANA timezone for the chart ("", i.e. the viewer's zone, is TradingView's default). */
+  chartTimezone: string;
+  /** "12-hours" (Prtha's preset) or "24-hours", for the time-axis labels. */
+  timeHoursFormat: string;
+  /** "29 Sep '97" | "29 Sep 1997" | "1997-09-29", for the time-axis labels. */
+  dateFormat: string;
+  /** Show the weekday ("Mon") on time-axis labels. */
+  showDayOfWeek: boolean;
+  /** Status-line indicator legend: show the indicator title. */
+  showIndicatorTitles: boolean;
+  /** Status-line indicator legend: show the indicator inputs (parameters). */
+  showIndicatorInputs: boolean;
+  /** Status-line indicator legend: show the indicator values (parameters). */
+  showIndicatorValues: boolean;
+  /** Status-line indicator legend: shaded background behind each row. */
+  showIndicatorBackground: boolean;
   // ── Color overrides (Chart Settings → Colors; empty = theme default) ──
   colorBackground: string;
   colorGrid: string;
@@ -69,9 +85,137 @@ export interface ChartPreferences {
   showQuoteButtons: boolean;
   showBarChange: boolean;
   showLegendVolume: boolean;
+  /** Status line: show the change since the previous day's close. */
+  showLastDayChange: boolean;
+  /** Status line Title dropdown: "Name" | "Ticker" | "Description". */
+  titleMode: string;
+  /** Status line Indicators → Background slider (0–100 opacity). */
+  indicatorBackgroundOpacity: string;
   alignPriceLabels: boolean;
   showAlertToasts: boolean;
   playAlertSound: boolean;
+  // ── Scales and lines (TradingView Settings → Scales and lines) ──
+  /** Price scale: "Always visible" | "Visible on mouse over" | "Hidden". */
+  currencyUnitVisibility: string;
+  /** Scale modes (A and L): "Always visible" | "Visible on mouse over" | "Hidden". */
+  scaleModesVisibility: string;
+  /** Lock the price-to-bar ratio to the value below. */
+  lockPriceToBarRatio: boolean;
+  /** Price units per bar when the ratio is locked (e.g. "0.000299"). */
+  priceToBarRatio: string;
+  /** Scales placement: "Auto" | "Left" | "Right". */
+  scalesPlacement: string;
+  /** Show the + button on the price scale. */
+  showPlusButton: boolean;
+  /** Symbol price label: "Hidden" | "Value" | "Value, line" | "Line". */
+  symbolPriceLabelMode: string;
+  /** Symbol price label scale: "Value according to scale" | "Value". */
+  symbolPriceLabelScale: string;
+  /** Colour for the Symbol price label (empty = theme default). */
+  colorSymbolLabel: string;
+  /** Previous day close line: "Hidden" | "Value" | "Value, line" | "Line". */
+  prevDayCloseMode: string;
+  /** Colour for the previous-day-close line (empty = theme default). */
+  colorPrevDayClose: string;
+  /** Indicators and financials price label: "Hidden" | "Value" | "Value, line". */
+  indicatorsPriceLabelMode: string;
+  /** High and low lines: "Hidden" | "Value" | "Value, line" | "Line". */
+  highLowMode: string;
+  /** High line colour (empty = #089981). */
+  colorHighLowUp: string;
+  /** Low line colour (empty = #f23645). */
+  colorHighLowDown: string;
+  /** Bid and ask: "Hidden" | "Line". */
+  bidAskMode: string;
+  // ── Canvas (TradingView Settings → Canvas) ──
+  /** Chart background style: "Solid" | "Gradient". */
+  backgroundStyle: string;
+  /** Watermark colour (empty = theme default). */
+  colorWatermark: string;
+  /** Watermark content: "Ticker, Interval" | "Ticker" | "Hidden". */
+  watermarkMode: string;
+  /** Scale lines (axis border) colour (empty = theme default). */
+  colorScaleLines: string;
+  /** Bottom-bar navigation buttons: "Always visible" | "Visible on mouse over" | "Hidden". */
+  navigationButtons: string;
+  /** Bottom-bar pane buttons: "Always visible" | "Visible on mouse over" | "Hidden". */
+  paneButtons: string;
+  /** Cursor menu: show the values tooltip on a long press (touch). */
+  showLongPressValuesTooltip: boolean;
+  // ── Trading (TradingView Settings → Trading) ──
+  /** Trading → General: show buy/sell buttons on the chart. */
+  tradingBuySellButtons: boolean;
+  oneClickTrading: boolean;
+  executionSound: boolean;
+  /** Execution sound name: "Alarm Clock" | "Beep-beep" | … */
+  executionSoundName: string;
+  /** Execution sound volume (0–100). */
+  executionSoundVolume: string;
+  showOnlyRejectionNotifications: boolean;
+  /** Trading → Appearance: show positions and orders. */
+  showPositionsAndOrders: boolean;
+  reversePositionButton: boolean;
+  /** Trading controls: "Visible on mouse over" | "Always visible". */
+  tradingControlsVisibility: string;
+  projectOrderForMarketOrders: boolean;
+  profitLossValue: boolean;
+  /** Profit and loss value rows: show the value for positions / brackets. */
+  showProfitLossPositions: boolean;
+  showProfitLossBrackets: boolean;
+  /** Profit and loss value units: "Money" | "Ticks" | "%". */
+  positionsMode: string;
+  bracketsMode: string;
+  executionMarks: boolean;
+  executionLabels: boolean;
+  extendedPriceLines: boolean;
+  /** Order and position alignment: "Left" | "Center" | "Right". */
+  orderPositionAlignment: string;
+  /** Last Trading row: show trades in chart snapshots. */
+  snapshotTrades: boolean;
+  // ── Alerts (TradingView Settings → Alerts) ──
+  showAlertLines: boolean;
+  /** Alert line colour (empty = theme default). */
+  alertLineColor: string;
+  onlyActiveAlerts: boolean;
+  /** Alert volume checkbox (enables the volume slider). */
+  alertVolumeEnabled: boolean;
+  /** Alert volume (0–100). */
+  alertVolume: string;
+  autoHideToasts: boolean;
+  // ── Events (TradingView Settings → Events) ──
+  showIdeas: boolean;
+  /** Ideas filter: "All ideas" | "Ideas of followed users" | "My ideas only". */
+  ideasMode: string;
+  sessionBreaks: boolean;
+  sessionBreaksColor: string;
+  sessionBreaksLineWidth: string;
+  sessionBreaksLineStyle: string;
+  showEconomicEvents: boolean;
+  onlyFutureEvents: boolean;
+  eventsBreaks: boolean;
+  eventsBreaksColor: string;
+  eventsBreaksLineWidth: string;
+  eventsBreaksLineStyle: string;
+  showLatestNews: boolean;
+  newsNotification: boolean;
+  // ── Scales and lines, below the fold ──
+  /** Save chart left edge position when changing interval. */
+  saveLeftEdgePosition: boolean;
+  /** Allow extended zoom out. */
+  allowExtendedZoomOut: boolean;
+  // ── Line thickness / style (TradingView colour pickers) ──
+  symbolLabelLineWidth: string;
+  symbolLabelLineStyle: string;
+  prevDayCloseLineWidth: string;
+  prevDayCloseLineStyle: string;
+  highLowLineWidth: string;
+  highLowLineStyle: string;
+  bidAskLineWidth: string;
+  bidAskLineStyle: string;
+  gridLineWidth: string;
+  gridLineStyle: string;
+  crosshairLineWidth: string;
+  crosshairLineStyle: string;
   // ── Challenge-aware overlays ──
   /** Master switch for rule-derived price lines (daily loss / max DD / target). */
   challengeOverlay: boolean;
@@ -103,6 +247,16 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   showCandleBody: true,
   colorByPreviousClose: false,
   pricePrecision: "",
+  // TradingView's Settings screenshot for Prtha: Kolkata is the selected zone.
+  chartTimezone: "Asia/Kolkata",
+  timeHoursFormat: "12-hours",
+  dateFormat: "29 Sep '97",
+  showDayOfWeek: false,
+  showIndicatorTitles: true,
+  showIndicatorInputs: false,
+  showIndicatorValues: false,
+  showIndicatorBackground: false,
+  indicatorBackgroundOpacity: "0",
   colorBackground: "",
   colorGrid: "",
   colorScaleText: "",
@@ -125,21 +279,104 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   showAxisBorders: false,
   scaleFontSize: "12",
   topMargin: "10",
-  bottomMargin: "8",
-  rightMargin: "",
-  showWatermark: false,
+  bottomMargin: "10",
+  rightMargin: "10",
+  showWatermark: true,
   // TradingView's "Countdown to bar close" is on by default.
   showCountdown: true,
-  showOhlcLegend: true,
-  showSymbolTitle: true,
-  showSymbolLogo: true,
-  showMarketStatus: true,
-  showQuoteButtons: true,
-  showBarChange: true,
-  showLegendVolume: true,
+  // Status line: Prtha's TradingView screenshot has every instrument row
+  // unchecked except Indicators → Titles.
+  showOhlcLegend: false,
+  showSymbolTitle: false,
+  showSymbolLogo: false,
+  showMarketStatus: false,
+  showQuoteButtons: false,
+  showBarChange: false,
+  showLegendVolume: false,
+  showLastDayChange: false,
+  titleMode: "Name",
   alignPriceLabels: true,
   showAlertToasts: true,
   playAlertSound: true,
+  currencyUnitVisibility: "Always visible",
+  scaleModesVisibility: "Visible on mouse over",
+  lockPriceToBarRatio: false,
+  priceToBarRatio: "0.000299",
+  scalesPlacement: "Auto",
+  showPlusButton: false,
+  symbolPriceLabelMode: "Value, line",
+  symbolPriceLabelScale: "Value according to scale",
+  colorSymbolLabel: "",
+  prevDayCloseMode: "Hidden",
+  colorPrevDayClose: "",
+  indicatorsPriceLabelMode: "Value",
+  highLowMode: "Hidden",
+  colorHighLowUp: "",
+  colorHighLowDown: "",
+  bidAskMode: "Line",
+  backgroundStyle: "Solid",
+  colorWatermark: "",
+  watermarkMode: "Ticker, Interval",
+  colorScaleLines: "",
+  navigationButtons: "Visible on mouse over",
+  paneButtons: "Visible on mouse over",
+  showLongPressValuesTooltip: true,
+  // Trading defaults match Prtha's TradingView screenshots (all unchecked
+  // in General; Appearance rows as shown there).
+  tradingBuySellButtons: false,
+  oneClickTrading: false,
+  executionSound: false,
+  executionSoundName: "Alarm Clock",
+  executionSoundVolume: "50",
+  showOnlyRejectionNotifications: false,
+  showPositionsAndOrders: true,
+  reversePositionButton: true,
+  tradingControlsVisibility: "Visible on mouse over",
+  projectOrderForMarketOrders: true,
+  profitLossValue: true,
+  showProfitLossPositions: true,
+  showProfitLossBrackets: true,
+  positionsMode: "Money",
+  bracketsMode: "Money",
+  executionMarks: true,
+  executionLabels: false,
+  extendedPriceLines: true,
+  orderPositionAlignment: "Right",
+  snapshotTrades: false,
+  showAlertLines: false,
+  alertLineColor: "",
+  onlyActiveAlerts: false,
+  alertVolumeEnabled: false,
+  alertVolume: "50",
+  autoHideToasts: false,
+  showIdeas: false,
+  ideasMode: "All ideas",
+  sessionBreaks: false,
+  sessionBreaksColor: "",
+  sessionBreaksLineWidth: "1",
+  sessionBreaksLineStyle: "dashed",
+  showEconomicEvents: false,
+  onlyFutureEvents: false,
+  eventsBreaks: false,
+  eventsBreaksColor: "",
+  eventsBreaksLineWidth: "1",
+  eventsBreaksLineStyle: "dashed",
+  showLatestNews: false,
+  newsNotification: false,
+  saveLeftEdgePosition: false,
+  allowExtendedZoomOut: false,
+  symbolLabelLineWidth: "1",
+  symbolLabelLineStyle: "solid",
+  prevDayCloseLineWidth: "1",
+  prevDayCloseLineStyle: "solid",
+  highLowLineWidth: "1",
+  highLowLineStyle: "solid",
+  bidAskLineWidth: "1",
+  bidAskLineStyle: "solid",
+  gridLineWidth: "1",
+  gridLineStyle: "solid",
+  crosshairLineWidth: "1",
+  crosshairLineStyle: "solid",
   challengeOverlay: false,
   challengeDailyLossLine: false,
   challengeMaxDrawdownLine: false,
@@ -176,6 +413,42 @@ const BOOL_PREF_KEYS = [
   "challengeMaxDrawdownLine",
   "challengeProfitTargetLine",
   "chartTemplateAutosave",
+  "showDayOfWeek",
+  "showIndicatorTitles",
+  "showIndicatorInputs",
+  "showIndicatorValues",
+  "showIndicatorBackground",
+  "showLastDayChange",
+  "lockPriceToBarRatio",
+  "showPlusButton",
+  "showLongPressValuesTooltip",
+  "tradingBuySellButtons",
+  "oneClickTrading",
+  "executionSound",
+  "showOnlyRejectionNotifications",
+  "showPositionsAndOrders",
+  "reversePositionButton",
+  "projectOrderForMarketOrders",
+  "profitLossValue",
+  "showProfitLossPositions",
+  "showProfitLossBrackets",
+  "executionMarks",
+  "executionLabels",
+  "extendedPriceLines",
+  "snapshotTrades",
+  "showAlertLines",
+  "onlyActiveAlerts",
+  "alertVolumeEnabled",
+  "autoHideToasts",
+  "showIdeas",
+  "sessionBreaks",
+  "showEconomicEvents",
+  "onlyFutureEvents",
+  "eventsBreaks",
+  "showLatestNews",
+  "newsNotification",
+  "saveLeftEdgePosition",
+  "allowExtendedZoomOut",
 ] as const;
 
 /** String preference keys stored raw (empty string allowed). */
@@ -187,6 +460,9 @@ const STRING_PREF_KEYS = [
   "candleWickUpColor",
   "candleWickDownColor",
   "pricePrecision",
+  "chartTimezone",
+  "timeHoursFormat",
+  "dateFormat",
   "colorBackground",
   "colorGrid",
   "colorScaleText",
@@ -203,6 +479,55 @@ const STRING_PREF_KEYS = [
   "topMargin",
   "bottomMargin",
   "rightMargin",
+  "indicatorBackgroundOpacity",
+  "titleMode",
+  "currencyUnitVisibility",
+  "scaleModesVisibility",
+  "priceToBarRatio",
+  "scalesPlacement",
+  "symbolPriceLabelMode",
+  "symbolPriceLabelScale",
+  "colorSymbolLabel",
+  "prevDayCloseMode",
+  "colorPrevDayClose",
+  "indicatorsPriceLabelMode",
+  "highLowMode",
+  "colorHighLowUp",
+  "colorHighLowDown",
+  "bidAskMode",
+  "backgroundStyle",
+  "colorWatermark",
+  "watermarkMode",
+  "colorScaleLines",
+  "navigationButtons",
+  "paneButtons",
+  "executionSoundName",
+  "executionSoundVolume",
+  "tradingControlsVisibility",
+  "positionsMode",
+  "bracketsMode",
+  "orderPositionAlignment",
+  "alertVolume",
+  "alertLineColor",
+  "ideasMode",
+  "sessionBreaksColor",
+  "sessionBreaksLineWidth",
+  "sessionBreaksLineStyle",
+  "eventsBreaksColor",
+  "eventsBreaksLineWidth",
+  "eventsBreaksLineStyle",
+  "symbolLabelLineWidth",
+  "symbolLabelLineStyle",
+  "prevDayCloseLineWidth",
+  "prevDayCloseLineStyle",
+  "highLowLineWidth",
+  "highLowLineStyle",
+  "bidAskLineWidth",
+  "bidAskLineStyle",
+  "gridLineWidth",
+  "gridLineStyle",
+  "crosshairLineWidth",
+  "crosshairLineStyle",
 ] as const;
 
 /**
@@ -250,6 +575,94 @@ export const TEMPLATE_PREF_KEYS = [
   "candleWickUpColor",
   "candleWickDownColor",
   "pricePrecision",
+  "chartTimezone",
+  "timeHoursFormat",
+  "dateFormat",
+  "showDayOfWeek",
+  "showIndicatorTitles",
+  "showIndicatorInputs",
+  "showIndicatorValues",
+  "showIndicatorBackground",
+  "indicatorBackgroundOpacity",
+  "showLastDayChange",
+  "titleMode",
+  "currencyUnitVisibility",
+  "scaleModesVisibility",
+  "lockPriceToBarRatio",
+  "priceToBarRatio",
+  "scalesPlacement",
+  "showPlusButton",
+  "symbolPriceLabelMode",
+  "symbolPriceLabelScale",
+  "colorSymbolLabel",
+  "prevDayCloseMode",
+  "colorPrevDayClose",
+  "indicatorsPriceLabelMode",
+  "highLowMode",
+  "colorHighLowUp",
+  "colorHighLowDown",
+  "bidAskMode",
+  "backgroundStyle",
+  "colorWatermark",
+  "watermarkMode",
+  "colorScaleLines",
+  "navigationButtons",
+  "paneButtons",
+  "showLongPressValuesTooltip",
+  "tradingBuySellButtons",
+  "oneClickTrading",
+  "executionSound",
+  "executionSoundName",
+  "executionSoundVolume",
+  "showOnlyRejectionNotifications",
+  "showPositionsAndOrders",
+  "reversePositionButton",
+  "tradingControlsVisibility",
+  "projectOrderForMarketOrders",
+  "profitLossValue",
+  "showProfitLossPositions",
+  "showProfitLossBrackets",
+  "positionsMode",
+  "bracketsMode",
+  "executionMarks",
+  "executionLabels",
+  "extendedPriceLines",
+  "orderPositionAlignment",
+  "snapshotTrades",
+  "showAlertLines",
+  "alertLineColor",
+  "onlyActiveAlerts",
+  "alertVolumeEnabled",
+  "alertVolume",
+  "autoHideToasts",
+  "showIdeas",
+  "ideasMode",
+  "sessionBreaks",
+  "sessionBreaksColor",
+  "sessionBreaksLineWidth",
+  "sessionBreaksLineStyle",
+  "showEconomicEvents",
+  "onlyFutureEvents",
+  "eventsBreaks",
+  "eventsBreaksColor",
+  "eventsBreaksLineWidth",
+  "eventsBreaksLineStyle",
+  "showLatestNews",
+  "newsNotification",
+  "saveLeftEdgePosition",
+  "allowExtendedZoomOut",
+  "symbolLabelLineWidth",
+  "symbolLabelLineStyle",
+  "prevDayCloseLineWidth",
+  "prevDayCloseLineStyle",
+  "highLowLineWidth",
+  "highLowLineStyle",
+  "bidAskLineWidth",
+  "bidAskLineStyle",
+  "gridLineWidth",
+  "gridLineStyle",
+  "crosshairLineWidth",
+  "crosshairLineStyle",
   "colorBackground",
   "colorGrid",
   "colorScaleText",
@@ -266,12 +679,44 @@ export const TEMPLATE_PREF_KEYS = [
 export type TemplatePrefKey = (typeof TEMPLATE_PREF_KEYS)[number];
 
 export const CHART_NUMBER_LIMITS = {
-  scaleFontSize: { min: 8, max: 24 },
+  // Precision is not a plain number: "" (Default), "integer", "0"–"15" or a
+  // fraction ("1/2" … "1/320") — validated by isValidPrecision below.
+  scaleFontSize: { min: 8, max: 40 },
   topMargin: { min: 0, max: 45 },
   bottomMargin: { min: 0, max: 45 },
   rightMargin: { min: 0, max: 40 },
-  pricePrecision: { min: 0, max: 12 },
+  indicatorBackgroundOpacity: { min: 0, max: 100 },
 } as const;
+
+/** TradingView's 20 date formats (Settings → Scales and lines → Time scale). */
+export const DATE_FORMAT_OPTIONS = [
+  "Q3 '97",
+  "Q3 1997",
+  "29 Sep '97",
+  "Sep '97",
+  "Sep 29, 1997",
+  "Sep 29 1997",
+  "Sep 1997",
+  "Sep 29",
+  "29 Sep",
+  "1997-09-29",
+  "97-09-29",
+  "97/09/29",
+  "1997/09/29",
+  "29-09-1997",
+  "29-09-97",
+  "29/09/97",
+  "29/09/1997",
+  "09/29/97",
+  "09/29/1997",
+] as const;
+
+/** Precision values TradingView offers: Default, Integer, 0–15 decimals, fractions. */
+export function isValidPrecision(value: string): boolean {
+  if (value === "" || value === "integer") return true;
+  if (/^(0|[1-9]|1[0-5])$/.test(value)) return true;
+  return ["1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/128", "1/320"].includes(value);
+}
 
 function toMagnetMode(input: string | undefined): MagnetMode | undefined {
   return input === "weak" || input === "strong" || input === "none" ? input : undefined;
@@ -335,6 +780,11 @@ export function getChartPreferencesFromStorage(): ChartPreferences {
     toMagnetMode(prefs.magnetMode) ?? (toBool(prefs.drawingMagnet, false) ? "weak" : "none");
   const cursor = prefs.cursorMode;
   result.cursorMode = cursor === "dot" || cursor === "arrow" || cursor === "demonstration" ? cursor : "cross";
+  result.timeHoursFormat = result.timeHoursFormat === "24-hours" ? "24-hours" : "12-hours";
+  result.dateFormat = (DATE_FORMAT_OPTIONS as readonly string[]).includes(result.dateFormat)
+    ? result.dateFormat
+    : "29 Sep '97";
+  result.pricePrecision = isValidPrecision(result.pricePrecision) ? result.pricePrecision : "";
   result.activePlugins = toStringArray(prefs.activePlugins, DEFAULT_CHART_PREFS.activePlugins);
   return result;
 }

@@ -49,22 +49,35 @@ const NAVIGATION = [
 
 export type ChartNavigationAction = (typeof NAVIGATION)[number]["action"];
 
+/** Canvas → Buttons: "Always visible" | "Visible on mouse over" | "Hidden". */
+function visibilityClass(mode: string): string {
+  if (mode === "Hidden") return "hidden";
+  if (mode === "Visible on mouse over") return "opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100";
+  return "";
+}
+
 export function ChartControlsBar({
   onGoTo,
   canNavigate,
   onNavigate,
+  navigationButtons,
+  paneButtons,
 }: {
   onGoTo: (timeSec: number) => void;
   canNavigate: boolean;
   onNavigate: (action: ChartNavigationAction) => void;
+  /** Canvas → Buttons → Navigation. */
+  navigationButtons: string;
+  /** Canvas → Buttons → Pane. */
+  paneButtons: string;
 }) {
   const clock = useLocalClock();
   const [goToOpen, setGoToOpen] = useState(false);
   const [goTo, setGoTo] = useState("");
 
   return (
-    <div className="relative flex min-h-[39px] shrink-0 flex-wrap items-center gap-x-2 border-t border-background bg-card px-2 text-[14px]">
-      <div className="flex items-center gap-2">
+    <div className="group relative flex min-h-[39px] shrink-0 flex-wrap items-center gap-x-2 border-t border-background bg-card px-2 text-[14px]">
+      <div className={cn("flex items-center gap-2", visibilityClass(navigationButtons))}>
         <Popover
           open={goToOpen}
           onClose={() => setGoToOpen(false)}
@@ -119,7 +132,7 @@ export function ChartControlsBar({
       </div>
 
 
-      <div className="ml-auto flex items-center pr-1 text-[13px] tabular-nums">
+      <div className={cn("ml-auto flex items-center pr-1 text-[13px] tabular-nums", visibilityClass(paneButtons))}>
         <span className="px-2" title={`Time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`}>{clock}</span>
         <button type="button" title="Regular trading hours" onClick={() => notAvailable("Trading session settings")} className="h-[30px] rounded px-2 hover:bg-secondary">
           RTH

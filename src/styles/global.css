@@ -365,3 +365,159 @@
 .tv-scroll::-webkit-scrollbar-corner {
   display: none;
 }
+
+
+/* ── Settings dialog v4 (from-scratch rebuild) ──────────────────────────────
+ * TradingView's Settings, rebuilt from the live site: ONE single flat
+ * colour, semi-transparent — the chart shows faintly through the panel
+ * (gridlines, candles, watermark), blurred and saturated, with a hairline
+ * border and a soft shadow. ONE colour on the whole plate: the sidebar,
+ * header, footer and content pane all share the same background — no
+ * sidebar overlay, no divider lines, no active-tab fill. Inner rows stay
+ * flat so text stays crisp.
+ * White checkboxes with black checks, like the real one.
+ */
+.tv-settings-v4 {
+  background: rgba(39, 39, 42, 0.82);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  color: #d1d4dc;
+  animation: tv-settings-in 200ms ease-out;
+}
+@keyframes tv-settings-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-settings-v4 {
+    animation: none;
+  }
+}
+.tv-settings-v4 :focus {
+  outline: none;
+}
+/* White square with a black check when checked; dark square with a light
+ * border when unchecked — exactly like TradingView. */
+.tv-settings-v4 input[type="checkbox"].tv-check {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  display: inline-grid;
+  place-content: center;
+  border-radius: 4px;
+  border: 1.5px solid #8a8f9a;
+  background: rgba(38, 41, 50, 0.9);
+  cursor: pointer;
+}
+.tv-settings-v4 input[type="checkbox"].tv-check:checked {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+.tv-settings-v4 input[type="checkbox"].tv-check:checked::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  background: #000000;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+}
+.tv-settings-v4 input[type="checkbox"].tv-check:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* Dark checkerboard behind translucent colours (TradingView's "no colour"). */
+.tv-checker {
+  background-image: conic-gradient(#28282a 25%, #0a0a0c 0 50%, #28282a 0 75%, #0a0a0c 0);
+  background-size: 10px 10px;
+}
+/* Thin TradingView-style slider: 2px track, white-ring hollow thumb. */
+.tv-settings-v4 input[type="range"].tv-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 120px;
+  height: 2px;
+  border-radius: 2px;
+  background: #787b86;
+  cursor: pointer;
+  /* The global base rule pads every input (px-2.5 py-1.5); without this the
+     thumb would travel inside a 10px-inset content box and stop short of
+     the track ends at 0% / 100%. */
+  padding: 0;
+}
+.tv-settings-v4 input[type="range"].tv-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: transparent;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.tv-settings-v4 input[type="range"].tv-slider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: transparent;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.tv-settings-v4 input[type="range"].tv-slider:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/*
+ * Colour-picker Opacity slider (TradingView): full-width 10px track, 12px
+ * white-ring hollow thumb. Deliberately NOT .tv-slider — that rule forces
+ * width: 120px, which used to park the thumb at ~60% while reading 100%.
+ * The track visuals (checkerboard-to-solid gradient) live on the wrapper
+ * div; this input is transparent so the gradient shows through, and the
+ * thumb position IS the value (100% = far right edge of the track).
+ */
+.tv-settings-v4 input[type="range"].tv-opacity-slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 10px;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+  /* The global base rule pads every input (px-2.5 py-1.5); without this the
+     thumb travels inside a 10px-inset content box and stops ~12px short of
+     the track's right edge at 100% — the reported bug. */
+  padding: 0;
+}
+.tv-settings-v4 input[type="range"].tv-opacity-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: transparent;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.tv-settings-v4 input[type="range"].tv-opacity-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: transparent;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.tv-settings-v4 input[type="range"].tv-opacity-slider:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

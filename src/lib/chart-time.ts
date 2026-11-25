@@ -16,8 +16,58 @@ export function setChartTimeShift(intraday: boolean): void {
   shifting = intraday;
 }
 
+/**
+ * IANA timezone the chart renders in, or null for the viewer's own zone
+ * (TradingView's default, "local"). Set from the Symbol settings tab; an
+ * unknown zone falls back to local rather than throwing.
+ */
+let chartTimezone: string | null = null;
+
+/** Render the chart in `zone` (IANA name, "UTC") or the viewer's zone (null). */
+export function setChartTimezone(zone: string | null): void {
+  if (!zone) {
+    chartTimezone = null;
+    return;
+  }
+  try {
+    // Throws for unknown zones — fall back to local instead of breaking the chart.
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    chartTimezone = zone;
+  } catch {
+    chartTimezone = null;
+  }
+}
+
+/** The timezone the chart currently renders in, or null for the viewer's zone. */
+export function getChartTimezone(): string | null {
+  return chartTimezone;
+}
+
+/**
+ * UTC offset in seconds of `zone` at a UTC instant (DST-aware), via
+ * Intl.DateTimeFormat — the same parts-based computation browsers use.
+ */
+export function zoneOffsetSec(utcSec: number, zone: string): number {
+  const date = new Date(utcSec * 1000);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  // The wall-clock reading in the zone, interpreted as UTC, minus the instant.
+  const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) / 1000;
+  return asUtc - utcSec;
+}
+
 /** The viewer's UTC offset in seconds at a UTC instant (DST-aware). */
 export function localOffsetSec(utcSec: number): number {
+  if (chartTimezone) return zoneOffsetSec(utcSec, chartTimezone);
   return -new Date(utcSec * 1000).getTimezoneOffset() * 60;
 }
 

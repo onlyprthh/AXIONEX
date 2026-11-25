@@ -1,8 +1,17 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { safeStorage } from "../../lib/safe-storage.ts";
-import { DEFAULT_WATCHLIST, type WatchlistSection } from "../../market/index.ts";
+import type { WatchlistSection } from "../../market/index.ts";
 import { isTimeframe, parseTimeframe } from "../../market/timeframes.ts";
 import type { Timeframe } from "../trading/constants.ts";
+import {
+  activeList,
+  nextCopyName,
+  nextSectionName,
+  readCatalog,
+  writeCatalog,
+  type WatchlistCatalog,
+  type WatchlistList,
+} from "./watchlistCatalog.ts";
 
 /** Hooks and constants shared by the chart page's components. */
 
@@ -72,39 +81,95 @@ export type DateRange = (typeof DATE_RANGES)[number];
 
 const WATCHLIST_KEY = "tv_watchlist_v1";
 
-function readWatchlist(): WatchlistSection[] {
-  try {
-    const raw = safeStorage.getItem(WATCHLIST_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (Array.isArray(parsed) && parsed.every((s) => typeof s?.section === "string" && Array.isArray(s.symbols))) {
-      return parsed as WatchlistSection[];
-    }
-  } catch {
-    // Fall back to the default list.
-  }
-  return DEFAULT_WATCHLIST.map((s) => ({ ...s, symbols: [...s.symbols] }));
-}
-
-/** The user's watchlist, kept in this browser. */
+/** The user's watchlist catalogues (TradingView's "Watchlists" dialog), kept in this browser. */
 export function useWatchlist() {
-  const [sections, setSections] = useState<WatchlistSection[]>(readWatchlist);
-  const save = (next: WatchlistSection[]) => {
-    setSections(next);
-    safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+  const [catalog, setCatalog] = useState<WatchlistCatalog>(readCatalog);
+  const save = (next: WatchlistCatalog) => {
+    setCatalog(next);
+    writeCatalog(next);
+    // The legacy single-list key stays in sync so an older build still sees the active list.
+    safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(next).sections));
   };
+  const list = activeList(catalog);
+  const sections = list.sections;
   const symbols = useMemo(() => sections.flatMap((s) => s.symbols), [sections]);
+  const saveSections = (nextSections: WatchlistSection[]) => {
+    save({
+      ...catalog,
+      lists: catalog.lists.map((l) => (l.id === list.id ? { ...l, sections: nextSections } : l)),
+    });
+  };
   return {
     sections,
     symbols,
+    /** All lists (flagged, created, hotlists) and the active one. */
+    lists: catalog.lists,
+    activeList: list,
+    activeId: catalog.activeId,
+    setActive: (id: string) => {
+      if (catalog.lists.some((l) => l.id === id)) save({ ...catalog, activeId: id });
+    },
+    createList: (name: string): string | null => {
+      const trimmed = name.trim();
+      if (!trimmed || catalog.lists.some((l) => l.name.toLowerCase() === trimmed.toLowerCase())) return null;
+      const id = `list-${Date.now().toString(36)}`;
+      const created: WatchlistList = { id, name: trimmed, kind: "created", sections: [{ section: "SECTION 1", symbols: [] }] };
+      save({ lists: [...catalog.lists, created], activeId: id });
+      return id;
+    },
+    copyList: (id: string) => {
+      const src = catalog.lists.find((l) => l.id === id);
+      if (!src) return;
+      const copy: WatchlistList = {
+        id: `list-${Date.now().toString(36)}`,
+        name: nextCopyName(catalog, src.name),
+        kind: "created",
+        sections: src.sections.map((s) => ({ ...s, symbols: [...s.symbols] })),
+      };
+      save({ lists: [...catalog.lists, copy], activeId: copy.id });
+    },
+    renameList: (id: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      save({ ...catalog, lists: catalog.lists.map((l) => (l.id === id ? { ...l, name: trimmed } : l)) });
+    },
+    addSection: (id: string) => {
+      save({
+        ...catalog,
+        lists: catalog.lists.map((l) =>
+          l.id === id ? { ...l, sections: [...l.sections, { section: nextSectionName(l), symbols: [] }] } : l,
+        ),
+      });
+    },
+    clearList: (id: string) => {
+      save({
+        ...catalog,
+        lists: catalog.lists.map((l) =>
+          l.id === id ? { ...l, sections: [{ section: "SECTION 1", symbols: [] }] } : l,
+        ),
+      });
+    },
+    /** Append uploaded symbols the app knows to the active list's last section. Returns how many were added. */
+    uploadSymbols: (known: string[]): number => {
+      const fresh = known.filter((s) => !symbols.includes(s));
+      if (fresh.length === 0) return 0;
+      const next = sections.map((s) => ({ ...s, symbols: [...s.symbols] }));
+      if (next.length === 0) next.push({ section: "SECTION 1", symbols: [] });
+      next[next.length - 1]!.symbols.push(...fresh);
+      saveSections(next);
+      return fresh.length;
+    },
     add: (symbol: string) => {
       if (symbols.includes(symbol)) return;
       const next = sections.map((s) => ({ ...s, symbols: [...s.symbols] }));
       if (next.length === 0) next.push({ section: "SYMBOLS", symbols: [] });
       next[next.length - 1]!.symbols.push(symbol);
-      save(next);
+      saveSections(next);
     },
     remove: (symbol: string) =>
-      save(sections.map((s) => ({ ...s, symbols: s.symbols.filter((x) => x !== symbol) })).filter((s) => s.symbols.length > 0)),
+      saveSections(
+        sections.map((s) => ({ ...s, symbols: s.symbols.filter((x) => x !== symbol) })).filter((s) => s.symbols.length > 0),
+      ),
   };
 }
 
@@ -121,7 +186,7 @@ export function priceDigits(v: number, tickDigits?: number): number {
 
 const CUSTOM_INTERVALS_KEY = "tv_custom_intervals";
 const PINNED_INTERVALS_KEY = "opencharts_pinned_intervals";
-const DEFAULT_PINNED_INTERVALS: Timeframe[] = ["5m", "15m", "1h", "4h", "1d"];
+const DEFAULT_PINNED_INTERVALS: Timeframe[] = ["1m", "3m", "5m", "15m", "45m", "1h", "2h", "4h", "1d", "1w"];
 
 function readIntervals(key: string, fallback: Timeframe[]): Timeframe[] {
   try {
