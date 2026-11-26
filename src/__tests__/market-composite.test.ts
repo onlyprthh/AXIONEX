@@ -550,3 +550,46 @@ describe("market stream integrity", () => {
     unsub();
   });
 });
+
+
+describe("hybrid market routing", () => {
+  it("coalesces identical history loads without cancelling independent charts", async () => {
+    const getCandles = vi.fn(async (r: CandleRequest) => [candle(60, r.symbol === "FX:EURUSD" ? 1 : 2)]);
+    const md = createCompositeMarketData([fakeProvider("deriv", { getCandles })], { hybrid: true });
+    const a = req({ symbol: "FX:EURUSD" });
+    const b = req({ symbol: "FX:GBPUSD" });
+    const [first, second, other] = await Promise.all([md.getCandles(a), md.getCandles(a), md.getCandles(b)]);
+    expect(first).toEqual(second);
+    expect(other).toEqual([candle(60, 2)]);
+    expect(getCandles).toHaveBeenCalledTimes(2);
+    expect(await md.getCandles(a)).toEqual(first);
+    expect(getCandles).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not silently substitute a disabled explicitly selected venue", async () => {
+    const getCandles = vi.fn(async () => [candle(60)]);
+    const md = createCompositeMarketData([fakeProvider("deriv", { getCandles })], { hybrid: true });
+    expect(await md.getCandles(req({ symbol: "KRAKEN:XBTUSD" }))).toEqual([]);
+    expect(getCandles).not.toHaveBeenCalled();
+  });
+
+  it("does not mix a second venue into historical scrollback", async () => {
+    const a = fakeProvider("deriv", { getCandles: vi.fn(async (r: CandleRequest) => r.toMs == null ? [candle(60)] : Promise.reject(new Error("history unavailable"))) });
+    const b = fakeProvider("bybit", { getCandles: vi.fn(async () => [candle(30, 9)]) });
+    const md = createCompositeMarketData([a, b], { hybrid: true });
+    await md.getCandles(req({ symbol: "FX:EURUSD" }));
+    await expect(md.getCandles(req({ symbol: "FX:EURUSD", toMs: 60_000 }))).rejects.toThrow("history unavailable");
+    expect(b.getCandles).not.toHaveBeenCalled();
+    expect(md.getActiveProvider("FX:EURUSD")).toBe("deriv");
+  });
+
+  it("does not represent historical stats as a fresh executable quote", async () => {
+    const provider = fakeProvider("deriv", { getStats: vi.fn(async () => ({ symbol: "FX:EURUSD", last: 1.2, change: 0, changePct: 0, provider: "deriv" })) });
+    const md = createCompositeMarketData([provider], { hybrid: true });
+    expect(await md.getQuote!("FX:EURUSD")).toBeNull();
+    expect(provider.getStats).not.toHaveBeenCalled();
+    const [a, b] = await Promise.all([md.getQuoteStats("FX:EURUSD"), md.getQuoteStats("FX:EURUSD")]);
+    expect(a).toEqual(b);
+    expect(provider.getStats).toHaveBeenCalledTimes(1);
+  });
+});

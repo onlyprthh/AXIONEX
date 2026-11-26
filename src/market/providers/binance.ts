@@ -193,8 +193,10 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
      */
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
-        const info = await exchangeInfo();
-        return info.size > 0 ? { ok: true, msg: `${info.size} markets (spot)` } : { ok: false, msg: "no markets" };
+        // A cached catalogue cannot prove the provider remains reachable.
+        const data = await getJson<{ symbols: ExchangeSymbol[] }>(`${REST}/exchangeInfo?permissions=SPOT`);
+        const count = data.symbols.filter((s) => s.status === "TRADING").length;
+        return count > 0 ? { ok: true, msg: `${count} markets (spot)` } : { ok: false, msg: "no markets" };
       } catch (err) {
         return { ok: false, msg: (err as Error)?.message ?? "Binance is not answering from here" };
       }

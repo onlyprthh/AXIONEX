@@ -124,6 +124,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   let interest: string[] = [];
   const lastQuote = new Map<string, LiveTick>();
   const quoteSources = new Map<string, string>();
+  const statsCache = new Map<string, { at: number; value: QuoteStats }>();
+  const statsFlights = new Map<string, Promise<QuoteStats | null>>();
   let streamEnabled = true;
 
   const notify = (set: Set<() => void>) => {
@@ -218,7 +220,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     const provider = providers.find((p) => p.id === id);
     if (!provider) return;
     for (const symbol of interest) {
-      if (active.get(symbol) !== id && !provider.canHandle(symbol)) continue;
+      if (options.hybrid ? providerFor(symbol)?.id !== id : active.get(symbol) !== id && !provider.canHandle(symbol)) continue;
       const tf = lastTf.get(symbol);
       if (!tf) continue;
       const last = lastGapFill.get(symbol) ?? 0;
@@ -228,7 +230,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         try {
           const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 }, { background: true });
           const newest = bars[bars.length - 1];
-          if (!newest) return;
+          if (!newest || (options.hybrid && (!streamEnabled || !interest.includes(symbol) || providerFor(symbol)?.id !== id || lastTf.get(symbol) !== tf))) return;
           emitEvent({
             type: "candle",
             symbol,
@@ -482,7 +484,38 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     },
 
     async getQuoteStats(symbol: string): Promise<QuoteStats | null> {
-      const hit = await firstUsable(symbol, (p) => p.getStats(symbol), (s) => s != null, "a quote");
+      if (!options.hybrid) {
+        const hit = await firstUsable(symbol, (p) => p.getStats(symbol), (s) => s != null, "a quote");
+        return hit?.value ?? null;
+      }
+      // Stats must come from the same venue as the chart when one is known.
+      const pinned = active.get(symbol);
+      const candidates = pinned ? route(symbol).filter((p) => p.id === pinned) : route(symbol);
+      const hit = await firstUsable(symbol, (p) => {
+        const key = JSON.stringify([p.id, symbol]);
+        const cached = statsCache.get(key);
+        if (cached && Date.now() - cached.at < 5000) return Promise.resolve({ ...cached.value });
+        const pending = statsFlights.get(key);
+        if (pending) return pending;
+        const task = withTimeout(Promise.resolve().then(() => p.getStats(symbol)), FIRST_USABLE_TIMEOUT_MS, p.id + " stats").then((value) => {
+          if (value && Number.isFinite(value.last) && value.last > 0) {
+            statsCache.delete(key);
+            statsCache.set(key, { at: Date.now(), value: { ...value } });
+            while (statsCache.size > 128) {
+              const oldest = statsCache.keys().next().value;
+              if (oldest === undefined) break;
+              statsCache.delete(oldest);
+            }
+            return value;
+          }
+          return null;
+        }).finally(() => {
+          if (statsFlights.get(key) === task) statsFlights.delete(key);
+        });
+        statsFlights.set(key, task);
+        return task;
+      }, (s) => s != null, "a quote", candidates);
+      if (pinned && active.get(symbol) !== pinned) return null;
       return hit?.value ?? null;
     },
 
@@ -598,6 +631,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       lastQuote.clear();
       quoteSources.clear();
       history?.clear();
+      statsCache.clear();
       for (const p of providers) p.setInterest([], () => undefined);
     },
 
