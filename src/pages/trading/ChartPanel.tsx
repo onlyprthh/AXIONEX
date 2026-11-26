@@ -83,6 +83,7 @@ import { useSymbolSessions } from "../../market/index.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
+import { syncSeries } from "../../lib/series-sync.ts";
 
 const ChartSettingsDialog = lazy(() => import("./ChartSettingsDialog.tsx").then((m) => ({ default: m.ChartSettingsDialog })));
 
@@ -879,12 +880,14 @@ function reapplyLive(live: LiveCandleData | undefined, ctx: RtCtx): void {
   if (!live) return;
   const bar = liveBarFrom(live);
   if (!bar) return;
+  if (ctx.lastCandle.current && Number(bar.time) < Number(ctx.lastCandle.current.time)) return;
+  const previousClose = ctx.previousClose.current;
   try {
     ctx.series.update(liveCandleStyle(bar, ctx));
+    ctx.lastCandle.current = bar;
   } catch {
-    /* safe to ignore */
+    ctx.previousClose.current = previousClose;
   }
-  ctx.lastCandle.current = bar;
 }
 
 // Replay the buffered live candle immediately after history is painted so the
@@ -3263,13 +3266,13 @@ export function ChartPanel({
     const isNewTimeframe = lastLoadKeyRef.current !== loadKey;
     const followRight = showsLatest(chartRef.current, series.data().length);
 
-    series.setData(ctx.colorByPreviousClose
+    syncSeries(series, ctx.colorByPreviousClose
       ? chartData.map((bar, index) => colorCandle(bar, chartData[index - 1]?.close, ctx.colors.candles))
       : chartData);
-    volumeSeriesRef.current?.setData(volumeData);
+    if (volumeSeriesRef.current) syncSeries(volumeSeriesRef.current, volumeData);
     // The axis volume label shows N/A while the newest bar has no volume.
     volumeLabelRef.current?.setEmpty(lastVolume == null);
-    futureSeriesRef.current?.setData(
+    if (futureSeriesRef.current) syncSeries(futureSeriesRef.current,
       futureBarTimes(chartData.map((c) => c.time as number), timeframe, FUTURE_BARS).map((t) => ({ time: t as Time })),
     );
     sessionOffsetRef.current = sessionOpenOffset(chartData.map((c) => ({ time: fromChartTime(c.time as number) })));

@@ -373,8 +373,9 @@ export class DrawingToolsManager {
   private resolveAll(): ResolvedEntry[] {
     const ctx = this.ctx();
     // Hit tests see the selection state: some anchors exist only while selected.
+    const selected = new Set(this.selectedIds);
     return this.drawings.map((d) =>
-      resolveEntry(d, ctx, this.selectedIds.includes(d.id) ? "selected" : d.id === this.hoveredId ? "hovered" : "normal"),
+      resolveEntry(d, ctx, selected.has(d.id) ? "selected" : d.id === this.hoveredId ? "hovered" : "normal"),
     );
   }
 
