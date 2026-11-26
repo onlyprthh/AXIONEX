@@ -54,19 +54,13 @@ export class FeedStatusHub {
 
   report(id: string, state: FeedState, msg: string): void {
     const prev = this.statuses.get(id);
-    // "online" and "cached" are both serving states: a report of either
-    // refreshes lastTickAt, so the strip can show the source is live.
-    const serving = state === "online" || state === "cached";
+    // Connectivity probes must not masquerade as market ticks.
     const next: FeedStatus = {
       state,
       msg,
       updatedAt: Date.now(),
-      lastTickAt: serving ? Date.now() : prev?.lastTickAt,
+      lastTickAt: prev?.lastTickAt,
     };
-    // A tick refreshes lastTickAt without changing the state or message.
-    if (serving && prev?.state === state && prev.msg === msg) {
-      next.lastTickAt = Date.now();
-    }
     this.statuses.set(id, next);
     this.version++;
     for (const fn of [...this.listeners]) {
@@ -82,6 +76,7 @@ export class FeedStatusHub {
   tick(id: string, msg?: string): void {
     const prev = this.statuses.get(id);
     if (prev?.state !== "online") {
+      this.statuses.set(id, { ...(prev ?? INITIAL), lastTickAt: Date.now() });
       this.report(id, "online", msg ?? prev?.msg ?? "streaming");
       return;
     }

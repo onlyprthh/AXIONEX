@@ -120,6 +120,8 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
   const cooling = new Map<string, number>();
   let interest: string[] = [];
   const lastQuote = new Map<string, LiveTick>();
+  const quoteSources = new Map<string, string>();
+  let streamEnabled = true;
 
   const notify = (set: Set<() => void>) => {
     for (const fn of [...set]) {
@@ -131,7 +133,12 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     }
   };
 
-  const emit = (tick: LiveTick) => {
+  const emit = (tick: LiveTick, source: string) => {
+    if (!streamEnabled || !interest.includes(tick.symbol) || providerFor(tick.symbol)?.id !== source) return;
+    if (![tick.bid, tick.ask, tick.timestamp].every(Number.isFinite) || tick.bid <= 0 || tick.ask < tick.bid || tick.timestamp < 0) return;
+    const previous = lastQuote.get(tick.symbol);
+    if (previous && quoteSources.get(tick.symbol) === source && tick.timestamp < previous.timestamp) return;
+    quoteSources.set(tick.symbol, source);
     lastQuote.set(tick.symbol, tick);
     lastTickAt = Date.now();
     const event: MarketEvent = { type: "tick", ...tick };
@@ -261,6 +268,10 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
   const setActive = (id: string, provider: string) => {
     if (active.get(id) === provider) return;
     active.set(id, provider);
+    if (quoteSources.get(id) !== provider) {
+      lastQuote.delete(id);
+      quoteSources.delete(id);
+    }
     notify(providerListeners);
     // The strip must show the ACTUAL data source (Phase 4 issue 1). The
     // TradeX feeds report their own streaming state, but the poll-based
@@ -349,7 +360,8 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
       const p = providerFor(id);
       if (p) groups.get(p)!.push(id);
     }
-    for (const [p, ids] of groups) p.setInterest(ids, emit);
+    if (!streamEnabled) return;
+    for (const [p, ids] of groups) p.setInterest(ids, (tick) => emit(tick, p.id));
   }
 
   async function resolveSymbol(id: string): Promise<Symbol | null> {
@@ -570,10 +582,13 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
       applyInterest();
     },
 
-    connect: () => applyInterest(),
+    connect: () => { streamEnabled = true; applyInterest(); },
 
     disconnect() {
-      for (const p of providers) p.setInterest([], emit);
+      streamEnabled = false;
+      lastQuote.clear();
+      quoteSources.clear();
+      for (const p of providers) p.setInterest([], () => undefined);
     },
 
     startFeedHealth() {

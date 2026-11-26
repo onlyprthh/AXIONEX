@@ -107,7 +107,7 @@ describe("feed status hub", () => {
     feedStatus.report("yahoo", "cached", "serving FX:EURUSD via poll");
     const s = feedStatus.get("yahoo");
     expect(s.state).toBe("cached");
-    expect(s.lastTickAt).toBeGreaterThan(0);
+    expect(s.lastTickAt).toBeUndefined();
     expect(FEED_STATE_LABEL.cached).toBe("Cached");
     expect(FEED_STATE_LABEL.online).toBe("Online");
   });
@@ -226,17 +226,21 @@ describe("feed health (TradeX selftest)", () => {
   });
 
   it("a failed probe does not hide a live stream or an active retry, but an idle feed reads Offline", async () => {
-    feedStatus.report("kraken", "online", "streaming");
+    feedStatus.tick("kraken", "streaming");
     feedStatus.report("bybit", "reconnecting", "reconnecting");
+    feedStatus.report("binance", "online", "catalogue probe");
     const providers: MarketProvider[] = [
       { ...fakeProvider("kraken", []), selftest: async () => ({ ok: false, msg: "down" }) },
       { ...fakeProvider("bybit", []), selftest: async () => ({ ok: false, msg: "down" }) },
       { ...fakeProvider("okx", []), selftest: async () => ({ ok: false, msg: "down" }) },
+      { ...fakeProvider("binance", []), selftest: async () => ({ ok: false, msg: "down" }) },
     ];
     await runFeedHealthCheck(providers);
     expect(feedStatus.get("kraken").state).toBe("online");
     expect(feedStatus.get("bybit").state).toBe("reconnecting");
     expect(feedStatus.get("okx").state).toBe("offline");
+    expect(feedStatus.get("binance").state).toBe("offline");
+    expect(feedStatus.get("binance").lastTickAt).toBeUndefined();
   });
 });
 

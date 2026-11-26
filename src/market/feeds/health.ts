@@ -64,8 +64,9 @@ export async function runFeedHealthCheck(providers: readonly MarketProvider[]): 
       // Reconnecting/Connecting; do not let a failed probe hide those.
       // A feed that is neither streaming nor retrying reports Offline
       // honestly — it was probed and did not answer.
-      const cur = feedStatus.get(p.id).state;
-      if (cur === "online" || cur === "reconnecting" || cur === "connecting") return;
+      const current = feedStatus.get(p.id);
+      const hasFreshTick = current.lastTickAt != null && Date.now() - current.lastTickAt < HEALTH_INTERVAL_MS;
+      if ((current.state === "online" && hasFreshTick) || current.state === "reconnecting" || current.state === "connecting") return;
       feedStatus.report(p.id, "offline", result.msg);
     }),
   );

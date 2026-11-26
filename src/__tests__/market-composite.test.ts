@@ -531,3 +531,22 @@ describe("candle cancellation", () => {
     expect(await settled).toBe("AbortError");
   });
 });
+
+
+describe("market stream integrity", () => {
+  it("rejects malformed, older and unsubscribed ticks", () => {
+    let push: ((tick: { symbol: string; bid: number; ask: number; timestamp: number }) => void) | undefined;
+    const provider = fakeProvider("test", { setInterest: (_ids, callback) => { push = callback; } });
+    const md = createCompositeMarketData([provider]);
+    const received: unknown[] = [];
+    const unsub = md.subscribe((event) => received.push(event));
+    md.setSymbolInterest!(["FX:EURUSD"]);
+    push?.({ symbol: "FX:EURUSD", bid: 1.1, ask: 1.2, timestamp: 2000 });
+    push?.({ symbol: "FX:EURUSD", bid: 1.0, ask: 1.1, timestamp: 1000 });
+    push?.({ symbol: "FX:EURUSD", bid: 2, ask: 1, timestamp: 3000 });
+    push?.({ symbol: "FX:GBPUSD", bid: 1, ask: 2, timestamp: 3000 });
+    expect(received).toHaveLength(1);
+    md.disconnect?.();
+    unsub();
+  });
+});
