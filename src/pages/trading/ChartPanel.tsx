@@ -834,7 +834,7 @@ function scrollToLatest(chart: IChartApi | null, barCount: number, margin: numbe
   const ts = chart?.timeScale();
   if (!ts || barCount === 0) return null;
   const r = ts.getVisibleLogicalRange();
-  const span = bars ?? (r ? r.to - r.from : ts.width() / 4);
+  const span = bars ?? (r ? r.to - r.from : ts.width() / 6);
   const last = barCount - 1;
   const range = { from: last + margin - span, to: last + margin };
   ts.setVisibleLogicalRange(range);
@@ -851,10 +851,14 @@ function showsLatest(chart: IChartApi | null, barCount: number): boolean {
 function initialView(chart: IChartApi | null, barCount: number, margin: number): { from: number; to: number } | null {
   const ts = chart?.timeScale();
   if (!ts) return null;
-  // TradingView's default time zoom shows about a quarter of the pane width
-  // in bars (~360 at 1h on a 1920px screen, day labels ~99px apart); the old
-  // sixth showed ~240 bars and the day labels sat ~143px apart.
-  const fit = ts.width() / 4;
+  // TradingView's default time zoom is 6px bars (~240 at 1h on a 1920px
+  // screen, day labels ~144px apart — measured live 26 Nov 2026 from
+  // real TradingView EURUSD 1h: day-label centres 144px apart, 24 bars/day
+  // => 6px/bar). The quarter-pane zoom (~360 bars) widened the visible price
+  // range so far that the EURUSD axis step coarsened to 0.002 while real TV
+  // shows 0.001 (Phase 7 issue 1: Deriv EURUSD 1h range is 0.037 over 360
+  // bars but 0.022 over 240, matching real TV's 1.087–1.109 window).
+  const fit = ts.width() / 6;
   return scrollToLatest(chart, barCount, margin, barCount > fit ? fit : barCount + margin);
 }
 
@@ -1816,15 +1820,16 @@ export function ChartPanel({
   const priceOverrideRef = useRef<{ min: number; max: number } | null>(null);
   /**
    * The default fit applyDefaultRange last computed, and how many bars the
-   * series held when it was fitted. The first-paint fit runs while the chart
-   * has not reached its final width yet, so initialView's fit covers fewer
-   * bars (~250 instead of ~360) and the price window is fitted to that
-   * narrower view; when the deep history lands the view has widened and the
-   * window must be re-fitted — but only while the override is still this
-   * default fit (a pan/wheel/dbl-click replaces it, and then the range is
-   * the user's). See the load effect's deep-load branch.
+   * series held (and how wide the chart was) when it was fitted. The
+   * first-paint fit runs while the chart has not reached its final width
+   * yet, so initialView's fit covers a different bar count than the final
+   * view; when the deep history lands — or the layout settles to its
+   * final width — the window must be re-fitted, but only while the
+   * override is still this default fit (a pan/wheel/dbl-click replaces
+   * it, and then the range is the user's). See the load effect's
+   * deep-load branch.
    */
-  const fittedRangeRef = useRef<{ min: number; max: number; bars: number } | null>(null);
+  const fittedRangeRef = useRef<{ min: number; max: number; bars: number; width: number } | null>(null);
   const resetPriceOverrideRef = useRef<(() => void) | null>(null);
   /** TradingView's default price-scale zoom (21 labels), applied on load/reset. Takes an explicit range when the caller just set one (Reset). */
   const applyDefaultRangeRef = useRef<((range?: { from: number; to: number } | null) => void) | null>(null);
@@ -2551,6 +2556,25 @@ export function ChartPanel({
         });
       }
       setLegendWidth(Math.max(0, chart.timeScale().width() - 4));
+      // Layout settling after the first paint: the default price fit was
+      // computed while the chart had not reached its final width, so its
+      // bar window (width/6) differs from the final view and a plain
+      // Reset lands on a different, denser axis than the fresh load.
+      // Re-fit once when the width has moved >5% since the fit — but
+      // only while the override is still that default fit (a pan/wheel/
+      // dbl-click replaces it, and then the range is the user's).
+      const fitted = fittedRangeRef.current;
+      const curW = chart.timeScale().width();
+      if (
+        fitted &&
+        curW > 0 &&
+        Math.abs(curW - fitted.width) / Math.max(1, fitted.width) > 0.05 &&
+        priceOverrideRef.current?.min === fitted.min &&
+        priceOverrideRef.current?.max === fitted.max
+      ) {
+        const range = initialView(chart, candleSeries.data().length, rightMarginRef.current);
+        applyDefaultRangeRef.current?.(range);
+      }
     });
     ro.observe(containerRef.current);
 
@@ -2657,7 +2681,7 @@ export function ChartPanel({
         win.high - win.low,
         chart.paneSize().height,
       );
-      fittedRangeRef.current = { ...priceOverrideRef.current, bars: data.length };
+      fittedRangeRef.current = { ...priceOverrideRef.current, bars: data.length, width: chart.timeScale().width() };
       applyOverride();
     };
     applyDefaultRangeRef.current = applyDefaultRange;
@@ -3281,37 +3305,55 @@ export function ChartPanel({
         return scheduleStaleRefetch(chartData, ctx);
       }
       // Deep history landed after the first paint (400 bars -> the deep
-      // limit): the first-paint fit was computed from a narrower view —
-      // the chart had not reached its final width yet, so initialView's
-      // fit covered ~250 bars instead of ~360 — and the time view has
-      // since widened without the price window following it, so the
-      // candles sit small and off-centre in the pane. Re-fit once, but
-      // only while the view still follows the latest bar and the override
-      // is still the default fit (a pan/wheel/dbl-click replaces it, and
-      // then the range is the user's). A periodic refetch grows the series
-      // by at most a bar, so the >50-bar growth below only ever fires for
-      // the deep load, never for a live update.
+      // limit), or the layout settled to its final width: the first-paint
+      // fit was computed from a different view — the chart had not
+      // reached its final width yet, so initialView's fit covered a
+      // different bar count than the final view — and the time view has
+      // since changed without the price window following it, so the
+      // candles sit small and off-centre in the pane (and a plain Reset
+      // then lands on a different, denser axis than the fresh load).
+      // Re-fit once, but only while the view still follows the latest
+      // bar and the override is still the default fit (a pan/wheel/
+      // dbl-click replaces it, and then the range is the user's). A
+      // periodic refetch grows the series by at most a bar, so the
+      // >50-bar growth below only ever fires for the deep load, never
+      // for a live update. A width change re-runs initialView first so
+      // the time view itself follows the new width (6px bars).
       const fitted = fittedRangeRef.current;
       // Phase 6 issue 4: never re-fit right after a timeframe switch — the
       // axis carries. Cleared here so a later genuine deep load can re-fit.
       const carriedTf = carriedTfRef.current;
       carriedTfRef.current = false;
+      const curWidth = chartRef.current?.timeScale().width() ?? 0;
+      const widthChanged =
+        !!fitted && curWidth > 0 && Math.abs(curWidth - fitted.width) / Math.max(1, fitted.width) > 0.05;
+      // No followRight gate: prepending deep history shifts the logical
+      // indices, so the visible range no longer shows the latest bar and
+      // followRight reads false even though the user never panned away.
+      // The override check alone guards a real user pan/wheel (those
+      // replace the default fit), so re-anchor to the latest and re-fit.
       if (
-        followRight &&
         fitted &&
         !carriedTf &&
-        chartData.length - fitted.bars > 50 &&
+        (chartData.length - fitted.bars > 50 || widthChanged) &&
         priceOverrideRef.current?.min === fitted.min &&
         priceOverrideRef.current?.max === fitted.max
       ) {
-        applyDefaultRangeRef.current?.();
+        const range = initialView(chartRef.current, chartData.length, rightMarginRef.current);
+        applyDefaultRangeRef.current?.(range);
       }
       return;
     }
 
-    initialView(chartRef.current, chartData.length, rightMarginRef.current);
+    // Pass the range initialView just set explicitly: reading the time
+    // scale back in the same tick still reports the pre-load range (the
+    // full series), so a fresh load fitted the price to ALL loaded bars
+    // (~400, step 1000 on BTCUSD, 20 labels) while Reset fitted the
+    // visible ~240 (step ~400, 30 labels) — the same bug v15 fixed for
+    // Reset. Both now fit the visible bars, like real TradingView.
+    const range = initialView(chartRef.current, chartData.length, rightMarginRef.current);
     // TradingView's default price-scale zoom: fit the visible bars (21-label floor) for the new chart.
-    applyDefaultRangeRef.current?.();
+    applyDefaultRangeRef.current?.(range);
     lastLoadKeyRef.current = loadKey;
     lastSymbolRef.current = selectedSymbol;
     // eslint-disable-next-line react-hooks/immutability

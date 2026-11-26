@@ -454,7 +454,7 @@ describe("candle cancellation", () => {
   });
 
   it("an abort never fails over to the next provider", async () => {
-    const seen: Array<{ symbol: string; signal: AbortSignal | undefined }> = [];
+    const seen: Array<{ symbol: string; timeframe: string; signal: AbortSignal | undefined }> = [];
     const slow = hangingProvider("slow", "FX:EURUSD", seen);
     const fast = fakeProvider("fast", {
       getCandles: vi.fn(async () => [candle(60, 9)]),

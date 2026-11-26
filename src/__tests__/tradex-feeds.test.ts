@@ -949,7 +949,7 @@ describe("explicit provider prefix pins the venue", () => {
  */
 function hangingFetch(captured: Array<AbortSignal | undefined>): typeof fetch {
   return (async (_url: string, init?: RequestInit) => {
-    captured.push(init?.signal);
+    captured.push(init?.signal ?? undefined);
     await new Promise<void>((_, reject) => {
       const signal = init?.signal;
       if (!signal) return; // no signal: hang forever (tests always pass one)

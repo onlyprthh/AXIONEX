@@ -46,19 +46,28 @@ export function getChartTimezone(): string | null {
 /**
  * UTC offset in seconds of `zone` at a UTC instant (DST-aware), via
  * Intl.DateTimeFormat — the same parts-based computation browsers use.
+ * The formatter is cached per zone: constructing one per call showed up as
+ * a hotspot (creating it costs ~0.1ms, and time conversions run on every
+ * pointer move and tick), so it is built once and reused.
  */
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
 export function zoneOffsetSec(utcSec: number, zone: string): number {
+  let fmt = zoneFormatters.get(zone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    zoneFormatters.set(zone, fmt);
+  }
   const date = new Date(utcSec * 1000);
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
+  const parts = fmt.formatToParts(date);
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
   // The wall-clock reading in the zone, interpreted as UTC, minus the instant.
   const asUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) / 1000;

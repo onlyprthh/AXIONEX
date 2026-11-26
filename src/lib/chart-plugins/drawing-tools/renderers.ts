@@ -11,7 +11,13 @@ import { imageCorners, renderAnnotationTool } from "./annotationtools";
 import { renderIconTool } from "./icontools";
 import { renderPattern } from "./patterns";
 
-const HANDLE_RADIUS = 5;
+/**
+ * Drawing anchor/handle radius. Real TradingView's selected-drawing anchors
+ * measure 9px across (blue ring, white centre — measured live 26 Nov 2026
+ * from the anchor at (141..149, 252..260) on real TV EURUSD 1h); 4.5px
+ * radius reproduces that exactly. The old 5px radius read a touch heavy.
+ */
+const HANDLE_RADIUS = 4.5;
 const LINE_WIDTH = 2;
 // TradingView fills fib bands at transparency 80.
 const FIB_BAND_ALPHA = 0.2;

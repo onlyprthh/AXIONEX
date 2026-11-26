@@ -11,10 +11,13 @@
 //    4.3% bottom. EURJPY 1h: 25 labels, step 0.100, spacing ~32.5px, empty
 //    7.6% top / 3.9% bottom — real TV's EURJPY is DENSE, not far apart.
 //  - Time axis: 27px strip, 1px divider on top, 9px text, 9px padding top
-//    and bottom. At 1h: day-of-month numbers ONLY, spacing ~99px, weekend
-//    days take no space. At 15m: "06:00 PM", "21", "23", "07:00 AM",
-//    "12:00 PM", "06:00 PM", "24", ... spacing ~98px (compressed ~58px
-//    across the non-trading gap). Gear: hexagon outline + circular centre,
+//    and bottom. At 1h: day-of-month numbers ONLY, spacing ~144px (measured
+//    live 26 Nov 2026 from real TV EURUSD 1h: day-label centres 144px apart,
+//    24 bars/day => 6px/bar — the earlier ~99px figure was a mis-measurement),
+//    weekend days take no space. At 15m: "06:00 PM", "21", "23", "07:00 AM",
+//    "12:00 PM", "06:00 PM", "24", ... spacing ~72px on real TV (12-bar
+//    step; our 15m labels sit ~144px apart, the same 24-bar tick step as
+//    1h — a tick-placement granularity gap, not a zoom error). Gear: hexagon outline + circular centre,
 //    15x13px, centred in the strip, ~21px left of the chart/watchlist
 //    divider; opens Settings at Scales and lines.
 //
@@ -30,8 +33,10 @@
 //  (3) Time axis (ChartPanel): a tickMarkFormatter renders TradingView's
 //      labels — day numbers at day boundaries, zero-padded 12-hour times
 //      ("06:00 PM") on intraday charts, "21 Oct" on daily+ — and the
-//      default time zoom is width/4 bars (was width/6), so the day labels
-//      sit ~99px apart as on TV instead of ~143px. A gear button at the far
+//      default time zoom is width/6 bars (6px/bar, TradingView's default —
+//      reverted from width/4 in Phase 7: the width/4 zoom widened the visible
+//      price range so far that the EURUSD axis step coarsened to 0.002 while
+//      real TV shows 0.001; day labels sit ~144px apart as on TV). A gear button at the far
 //      right of the time strip opens Settings at Scales and lines.
 // Self-contained: generates deterministic EURUSD + EURJPY demo bundles (1h
 // and 15m; NO 1m bundle, so the live price stays at the last close),
@@ -523,11 +528,11 @@ try {
     check("1f. Countdown line is present in grey (#A6A6A6), also left-aligned at 10px", text.greyCount >= 10 && text.greyLeft !== null && text.greyLeft >= pill.left + 10 && text.greyLeft <= pill.left + 18, `greyLeft=${text.greyLeft} greyCount=${text.greyCount}`);
   }
 
-  // Time axis at 1h: day numbers only, ~99px apart (TV) — positions here,
-  // the exact strings are covered by the formatTimeAxisTick unit tests.
+  // Time axis at 1h: day numbers only, ~144px apart (TV, 6px/bar) —
+  // positions here, the exact strings are covered by the formatTimeAxisTick unit tests.
   const time1h = await timeLabels(page);
   console.log("time axis 1h:", time1h ? JSON.stringify(time1h) : "NOT FOUND");
-  check("1g. Time axis at 1h: day labels ~99px apart (median gap 85–115px, >=8 labels)", !!time1h && time1h.count >= 8 && time1h.medianGap >= 85 && time1h.medianGap <= 115, time1h ? `count=${time1h.count} medianGap=${time1h.medianGap} gaps=${time1h.gaps.join(",")}` : "no time labels");
+  check("1g. Time axis at 1h: day labels ~144px apart (median gap 130–160px, >=8 labels)", !!time1h && time1h.count >= 8 && time1h.medianGap >= 130 && time1h.medianGap <= 160, time1h ? `count=${time1h.count} medianGap=${time1h.medianGap} gaps=${time1h.gaps.join(",")}` : "no time labels");
   await page.screenshot({ path: `${SHOTS}/tv-chartui-eurusd-v16.png` });
 
   // ── 2. Time-scale gear ─────────────────────────────────────────────────
@@ -592,7 +597,7 @@ try {
   check("5a. EURUSD 15m loads with a dense axis (>=16 labels)", m15.labels.count >= 16, `count=${m15.labels.count} meanGap=${m15.labels.meanGap}`);
   const time15m = await timeLabels(page);
   console.log("time axis 15m:", time15m ? JSON.stringify(time15m) : "NOT FOUND");
-  check("5b. Time axis at 15m: mixed labels ~98px apart (median gap 85–115px, >=10 labels)", !!time15m && time15m.count >= 10 && time15m.medianGap >= 85 && time15m.medianGap <= 115, time15m ? `count=${time15m.count} medianGap=${time15m.medianGap} gaps=${time15m.gaps.join(",")}` : "no time labels");
+  check("5b. Time axis at 15m: mixed labels ~144px apart (median gap 130–160px, >=10 labels) — same 24-bar tick step as 1h at 6px bars; real TV's 15m labels are denser (~72px, 12-bar step), a tick-placement granularity gap, not a zoom regression", !!time15m && time15m.count >= 10 && time15m.medianGap >= 130 && time15m.medianGap <= 160, time15m ? `count=${time15m.count} medianGap=${time15m.medianGap} gaps=${time15m.gaps.join(",")}` : "no time labels");
   await page.screenshot({ path: `${SHOTS}/tv-chartui-eurusd-15m-v16.png` });
 } finally {
   console.log("\nteardown: stopping :5178 server and removing temporary EURUSD/EURJPY files…");

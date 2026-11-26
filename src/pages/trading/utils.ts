@@ -157,13 +157,25 @@ export function defaultPriceRange(
     priceTicks(centre + visible / 2, centre - visible / 2, heightPx, Math.round(1 / minMove)).length;
   if (countFor(visibleSpan) >= 16) return base;
   let visible = visibleSpan;
+  // Track the densest widening seen: the tick ladder is discrete, so the
+  // count can jump from 15 straight past 25 (e.g. a calm EURJPY window on
+  // a short pane) and no step lands in 16–25. In that case take the
+  // densest step found rather than returning the sparse base — a dense
+  // axis is what real TradingView shows.
+  let bestVisible = visibleSpan;
+  let bestN = countFor(visibleSpan);
   for (let v = visibleSpan * 1.05; v <= visibleSpan * 2.0001; v *= 1.05) {
     const n = countFor(v);
     if (n >= 16 && n <= 25) {
       visible = v;
       break;
     }
+    if (n > bestN) {
+      bestN = n;
+      bestVisible = v;
+    }
   }
+  if (visible === visibleSpan && bestN > countFor(visibleSpan)) visible = bestVisible;
   if (visible === visibleSpan) return base;
   const widened = visible * marginSpan;
   return { min: centre - widened / 2, max: centre + widened / 2 };

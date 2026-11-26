@@ -196,6 +196,13 @@ export class DrawingToolsManager {
   /** Pattern / wave being placed click by click: the points fixed so far. */
   private multi: { tool: DrawingType; pts: DataPoint[] } | null = null;
   private drag: DragState | null = null;
+  /** Pointer-move work is coalesced to one rAF per frame (Phase 7): a fast
+   * drag can fire several mousemoves per frame, and each one used to run a
+   * full setDrawings + repaint. The latest position is kept and applied once
+   * per frame; the drag state itself stays in refs, never React state,
+   * until pointer-up commits it (endDrag). */
+  private moveRaf = 0;
+  private pendingMove: { pos: Pt; shiftKey: boolean } | null = null;
   private selectedIds: string[] = [];
   private hoveredId: string | null = null;
   private magnetMode: MagnetMode = "none";
@@ -243,6 +250,11 @@ export class DrawingToolsManager {
 
   destroy(): void {
     this.clearLongPress();
+    if (this.moveRaf) {
+      cancelAnimationFrame(this.moveRaf);
+      this.moveRaf = 0;
+      this.pendingMove = null;
+    }
     this.container.removeEventListener("mousedown", this.handleMouseDown, true);
     this.container.removeEventListener("dblclick", this.handleDblClick);
     this.container.removeEventListener("contextmenu", this.handleContextMenu);
@@ -565,7 +577,7 @@ export class DrawingToolsManager {
     this.demo.setOrigin(pos);
     if (this.demo.isDrawing()) return;
     if (this.drag) {
-      if (pos) this.dragMove(pos, e.shiftKey);
+      if (pos) this.scheduleMove(pos, e.shiftKey);
       return;
     }
     if (!pos) {
@@ -573,11 +585,42 @@ export class DrawingToolsManager {
       return;
     }
     if (this.placing) {
-      this.placingMove(pos, e.shiftKey);
+      this.scheduleMove(pos, e.shiftKey);
       return;
     }
     if (this.tool === "none" || this.tool === "eraser") this.hoverHit(hitTest(this.resolveAll(), pos));
   };
+
+  /**
+   * Coalesce pointer-move work to one rAF per frame: keep the latest
+   * position, and apply it once on the next frame. Only one of drag /
+   * placing is active at a time, so one pending slot covers both.
+   */
+  private scheduleMove(pos: Pt, shiftKey: boolean): void {
+    this.pendingMove = { pos, shiftKey };
+    if (this.moveRaf) return;
+    this.moveRaf = requestAnimationFrame(() => {
+      this.moveRaf = 0;
+      const pending = this.pendingMove;
+      this.pendingMove = null;
+      if (!pending) return;
+      if (this.drag) this.dragMove(pending.pos, pending.shiftKey);
+      else if (this.placing) this.placingMove(pending.pos, pending.shiftKey);
+    });
+  }
+
+  /** Apply any pending coalesced move synchronously (pointer-up commit). */
+  private flushPendingMove(): void {
+    if (this.moveRaf) {
+      cancelAnimationFrame(this.moveRaf);
+      this.moveRaf = 0;
+    }
+    const pending = this.pendingMove;
+    this.pendingMove = null;
+    if (!pending) return;
+    if (this.drag) this.dragMove(pending.pos, pending.shiftKey);
+    else if (this.placing) this.placingMove(pending.pos, pending.shiftKey);
+  }
 
   private handleMouseUp = (e: MouseEvent): void => {
     this.resetMeasureIfRequired();
@@ -663,10 +706,10 @@ export class DrawingToolsManager {
     this.cancelLongPressIfMoved(pos);
     if (this.drag) {
       e.preventDefault(); // keep the page/chart from scrolling mid-drag
-      if (pos) this.dragMove(pos, false);
+      if (pos) this.scheduleMove(pos, false);
       return;
     }
-    if (this.placing && pos) this.placingMove(pos, false);
+    if (this.placing && pos) this.scheduleMove(pos, false);
   };
 
   private handleTouchEnd = (e: TouchEvent): void => {
@@ -1550,6 +1593,10 @@ export class DrawingToolsManager {
 
   private endDrag(): void {
     const drag = this.drag!;
+    // Apply the latest coalesced position before committing, so the
+    // pointer-up state matches where the pointer actually stopped.
+    // (Flush first: flushPendingMove reads this.drag.)
+    this.flushPendingMove();
     this.drag = null;
     this.applyCursor(null);
     if (!drag.moved) return;
