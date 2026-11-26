@@ -37,6 +37,8 @@ export interface Advance {
 
 export class ReplayEngine {
   index = 0;
+  private revealedThrough: number | null = null;
+  private lastObserved: ReplayBar | undefined;
 
   constructor(
     readonly symbol: string,
@@ -82,6 +84,8 @@ export class ReplayEngine {
   begin(index: number, reason: "session" | "rewind" = "session"): Advance {
     this.index = clamp(index, 0, this.total - 1);
     const bar = this.bar;
+    this.revealedThrough = bar ? barEnd(bar.time, this.timeframe) : null;
+    this.lastObserved = bar;
     const closed = bar ? this.account.beginSession(bar, this.contractSize, reason) : [];
     return { state: this.state(), bars: [], closed };
   }
@@ -100,6 +104,10 @@ export class ReplayEngine {
     const closed: ClosedTrade[] = [];
     for (const bar of bars) closed.push(...this.account.onBar(bar));
     this.index = to;
+    if (this.bar) {
+      this.revealedThrough = Math.max(this.revealedThrough ?? -Infinity, barEnd(this.bar.time, this.timeframe));
+      this.lastObserved = this.bar;
+    }
     return { state: this.state(), bars, closed };
   }
 
@@ -109,7 +117,7 @@ export class ReplayEngine {
 
   /** The replay is over: close what is still open at the price under the cursor. */
   end(): ClosedTrade[] {
-    const bar = this.bar;
+    const bar = this.lastObserved ?? this.bar;
     return bar ? this.account.settleAll(bar, "session") : [];
   }
 
@@ -119,21 +127,17 @@ export class ReplayEngine {
    * moment and nothing is replayed or settled.
    */
   rebase(bars: ReplayBar[], timeframe: string): ReplayEngine {
-    const cursor = this.bar?.time ?? 0;
+    const cutoff = this.revealedThrough ?? (this.bar ? barEnd(this.bar.time, this.timeframe) : -Infinity);
     const next = new ReplayEngine(this.symbol, timeframe, bars, this.account, this.contractSize);
-    if (timeframe === this.timeframe) {
-      next.index = lastIndexAtOrBefore(bars, cursor);
-    } else {
-      // The old cursor reveals a completed bar, not a whole future coarse bar.
-      const cutoff = barEnd(cursor, this.timeframe);
-      let lo = 0, hi = bars.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (barEnd(bars[mid]!.time, timeframe) <= cutoff) lo = mid + 1;
-        else hi = mid;
-      }
-      next.index = lo - 1; // -1 means no fully revealed bar, including the first bar.
+    let lo = 0, hi = bars.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (barEnd(bars[mid]!.time, timeframe) <= cutoff) lo = mid + 1;
+      else hi = mid;
     }
+    next.index = lo - 1;
+    next.revealedThrough = cutoff;
+    next.lastObserved = this.lastObserved ?? this.bar;
     return next;
   }
 

@@ -173,6 +173,9 @@ export interface DrawingToolsManagerOptions {
  * phase so the chart never pans underneath a drag.
  */
 export class DrawingToolsManager {
+  private static focused: DrawingToolsManager | null = null;
+  private hoverRaf = 0;
+  private hoverPosition: Pt | null = null;
   private readonly chart: IChartApi;
   private readonly series: ISeriesApi<SeriesType>;
   private readonly container: HTMLElement;
@@ -219,6 +222,7 @@ export class DrawingToolsManager {
   private styleDefaults: Record<string, Partial<DrawingLine>> = {};
 
   constructor(opts: DrawingToolsManagerOptions) {
+    DrawingToolsManager.focused ??= this;
     this.chart = opts.chart;
     this.series = opts.series;
     this.container = opts.container;
@@ -249,6 +253,10 @@ export class DrawingToolsManager {
   }
 
   destroy(): void {
+    if (DrawingToolsManager.focused === this) DrawingToolsManager.focused = null;
+    if (this.hoverRaf) cancelAnimationFrame(this.hoverRaf);
+    this.hoverRaf = 0;
+    this.hoverPosition = null;
     this.clearLongPress();
     if (this.moveRaf) {
       cancelAnimationFrame(this.moveRaf);
@@ -518,6 +526,7 @@ export class DrawingToolsManager {
     if (e.button !== 0) return;
     const pos = this.eventPos(e);
     if (!pos) return;
+    DrawingToolsManager.focused = this;
     // TradingView's pane mouse-down: a finished measure is cleared; Shift with
     // the cursor arms Measure; then start a measure, or finish the open one.
     if (this.measure.startPoint() && this.measure.endPoint()) this.clearMeasure();
@@ -567,6 +576,8 @@ export class DrawingToolsManager {
   };
 
   private handleMouseLeave = (): void => {
+    this.hoverPosition = null;
+    this.hoverHit(null);
     this.demo.setOrigin(null);
   };
 
@@ -582,6 +593,7 @@ export class DrawingToolsManager {
       return;
     }
     if (!pos) {
+      this.hoverPosition = null;
       this.hoverHit(null);
       return;
     }
@@ -589,7 +601,14 @@ export class DrawingToolsManager {
       this.scheduleMove(pos, e.shiftKey);
       return;
     }
-    if (this.tool === "none" || this.tool === "eraser") this.hoverHit(hitTest(this.resolveAll(), pos));
+    if (this.tool === "none" || this.tool === "eraser") {
+      this.hoverPosition = pos;
+      if (!this.hoverRaf) this.hoverRaf = requestAnimationFrame(() => {
+        this.hoverRaf = 0;
+        const point = this.hoverPosition;
+        if (point && !this.drag && !this.placing && (this.tool === "none" || this.tool === "eraser")) this.hoverHit(hitTest(this.resolveAll(), point));
+      });
+    }
   };
 
   /**
@@ -692,6 +711,7 @@ export class DrawingToolsManager {
     const t = e.touches[0]!;
     const pos = this.posFromClient(t.clientX, t.clientY);
     if (!pos) return;
+    DrawingToolsManager.focused = this;
     if (this.tool !== "none") {
       this.placementStart(pos, evtFromTouch(e));
       return;
@@ -749,7 +769,7 @@ export class DrawingToolsManager {
   // ── Keyboard ───────────────────────────────────────────────────────
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (isTextInputTarget(e.target)) return;
+    if (DrawingToolsManager.focused !== this || isTextInputTarget(e.target)) return;
     if (this.handleHistoryShortcut(e) || this.handleToolShortcut(e)) return;
     if (this.handleClipboardShortcut(e) || this.handleArrowNudge(e)) return;
     if (e.key === "Escape") {

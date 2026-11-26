@@ -83,11 +83,14 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
 
   // exchangeInfo is large; fetch it once per page load.
   let infoPromise: Promise<Map<string, ExchangeSymbol>> | null = null;
+  let infoExpires = 0;
   const exchangeInfo = () => {
+    if (infoPromise && infoExpires && Date.now() >= infoExpires) infoPromise = null;
     infoPromise ??= getJson<{ symbols: ExchangeSymbol[] }>(`${REST}/exchangeInfo?permissions=SPOT`)
-      .then((data) => new Map(data.symbols.filter((s) => s.status === "TRADING").map((s) => [s.symbol, s])))
+      .then((data) => { infoExpires = Date.now() + 3_600_000; return new Map(data.symbols.filter((s) => s.status === "TRADING").map((s) => [s.symbol, s])); })
       .catch((err: unknown) => {
         infoPromise = null;
+        infoExpires = 0;
         throw err;
       });
     return infoPromise;
@@ -137,7 +140,7 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
     ws.onmessage = (message: MessageEvent) => {
       try {
         const d = JSON.parse(String(message.data)) as { s?: string; b?: string; a?: string };
-        if (!d.s || d.b == null || d.a == null) return;
+        if (socket !== ws || !d.s || !wanted.has(d.s) || d.b == null || d.a == null) return;
         feedStatus.tick("binance", "streaming");
         const now = Date.now();
         if (now - (lastEmit.get(d.s) ?? 0) < TICK_THROTTLE_MS) return;
@@ -148,7 +151,8 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
       }
     };
     ws.onclose = () => {
-      if (socket === ws) socket = null;
+      if (socket !== ws) return;
+      socket = null;
       if (wanted.size === 0) return;
       feedStatus.report("binance", "reconnecting", "reconnecting");
       const delay = Math.min(30_000, 1_000 * 2 ** attempt++);

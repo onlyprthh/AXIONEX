@@ -452,3 +452,18 @@ describe("read models", () => {
    engine.mark(SYMBOL, 50_000, Date.now() - 60_000);
    expect(() => engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "MARKET", quantity: 1 })).toThrow(/price/i);
  });
+
+describe("paper margin reservations", () => {
+  it("checks margin even when a limit order is immediately marketable", () => {
+    engine.mark(SYMBOL, 50_000);
+    expect(() => engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "LIMIT", quantity: 300, price: 51_000 })).toThrow(/margin/i);
+    expect(engine.getPositions()).toHaveLength(0);
+  });
+  it("reserves margin before filling each subsequent triggered order", () => {
+    engine.mark(SYMBOL, 50_000);
+    for (let i = 0; i < 2; i++) engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "LIMIT", quantity: 150, price: 49_000 });
+    engine.mark(SYMBOL, 49_000);
+    expect(engine.getPositions()).toHaveLength(1);
+    expect(engine.getAccount().freeMargin).toBeGreaterThanOrEqual(0);
+  });
+});

@@ -545,6 +545,13 @@ export function placeOrder(input: PlaceOrderArgs): Order {
   if (limit != null && (side === "BUY" ? market <= limit : market >= limit)) {
     // Marketable on arrival — fill straight away at the better of the two.
     const fillPrice = side === "BUY" ? Math.min(market, limit) : Math.max(market, limit);
+    const required = marginFor(symbol.name, qty, fillPrice);
+    if (required > account.freeMargin) {
+      order.status = "REJECTED";
+      order.updatedAt = new Date().toISOString();
+      publishOrder("OrderRejected", order);
+      throw new EngineError("INSUFFICIENT_MARGIN", "Insufficient margin for marketable limit order");
+    }
     fillOrder(order, fillPrice);
     settle();
   }
@@ -642,6 +649,8 @@ function fillTriggered(symbolName: string, price: number): boolean {
           : Math.max(price, order.price)
         : price;
     fillOrder(order, fillPrice);
+    // Reserve this order's margin before checking the next triggered order.
+    recomputeEquity();
     filledAny = true;
   }
   return filledAny;
@@ -670,6 +679,7 @@ export function mark(symbol: string, price: number, timestamp = Date.now()): voi
   lastPrice.set(symbol, price);
   lastPriceAt.set(symbol, timestamp);
 
+  recomputeEquity();
   let changed = fillTriggered(symbol, price);
 
   // Iterate a snapshot: closing a position mutates `positions` mid-loop.

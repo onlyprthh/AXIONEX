@@ -195,3 +195,12 @@ describe("profiles", () => {
     expect(() => store.create("x", -5)).toThrow();
   });
 });
+
+it("preserves the exact revealed time through consecutive timeframe changes", () => {
+  const e = engineAt(5);
+  const coarse = e.rebase([bar(0,100,106,99,104),bar(300,104,110,103,109)],"5m");
+  expect(coarse.index).toBe(0);
+  const fine = coarse.rebase(series(),"1m");
+  expect(fine.index).toBe(5);
+  expect(fine.visibleBars()).toHaveLength(6);
+});
