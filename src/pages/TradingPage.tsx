@@ -14,7 +14,6 @@ import { useTerminal } from "../terminal/use-terminal.ts";
 import { ChartControlsBar, ReplayToolbarRow, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
-import { ObjectTreePage } from "./chart/ObjectTreePage.tsx";
 import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
 import { toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
 import {
@@ -32,6 +31,9 @@ import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
 import type { CursorMode } from "./trading/constants.ts";
 
 // Heavy dialogs and trading panels load only when explicitly opened.
+const ObjectTreePage = lazy(() => import("./chart/ObjectTreePage.tsx").then((m) => ({ default: m.ObjectTreePage })));
+const MarketOverviewPane = lazy(() => import("./trading/MarketOverviewPane.tsx").then((m) => ({ default: m.MarketOverviewPane })));
+const FX_OVERVIEW = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"];
 const IndicatorsDialog = lazy(() => import("./chart/IndicatorsDialog.tsx").then((m) => ({ default: m.IndicatorsDialog })));
 const SymbolSearchDialog = lazy(() => import("./chart/SymbolSearchDialog.tsx").then((m) => ({ default: m.SymbolSearchDialog })));
 const CreateAlertPanel = lazy(() => import("./chart/CreateAlertPanel.tsx").then((m) => ({ default: m.CreateAlertPanel })));
@@ -73,6 +75,7 @@ export function TradingPage() {
   const theme = useTheme();
 
   const [chartApi, setChartApi] = useState<IChartApi | null>(null);
+  const [overview, setOverview] = useState(() => safeStorage.getItem("nexus_fx_overview") === "1");
   const [search, setSearch] = useState<{ open: boolean; query: string; mode: "change" | "add"; source?: string }>({
     open: false,
     query: "",
@@ -102,6 +105,8 @@ export function TradingPage() {
 
   // The bottom panel shows Replay Trading while a replay is on.
   const replayOn = replay.mode !== "off";
+  const overviewOn = overview && !replayOn;
+  const companionSymbols = FX_OVERVIEW.filter((s) => s !== t.selectedSymbol).slice(0, 3);
   // TradingView shows "Replay Trading" as a collapsed bar under the chart;
   // it opens to full height from that bar.
   const [replayPanelOpen, setReplayPanelOpen] = useState(false);
@@ -422,7 +427,7 @@ export function TradingPage() {
         );
       case "objtree":
         return (
-          <ObjectTreePage
+          <Suspense fallback={null}><ObjectTreePage
             symbol={t.selectedSymbol}
             intervalLabel={intervalShort(t.timeframe).replace(/m$/, "")}
             indicators={t.activeIndicators}
@@ -435,7 +440,7 @@ export function TradingPage() {
             bar={crosshairBar}
             intraday={!["1d", "1w"].includes(t.timeframe)}
             dayChange={stats ? { change: stats.change, changePct: stats.changePct } : null}
-          />
+          /></Suspense>
         );
       default:
         return null;
@@ -473,6 +478,13 @@ export function TradingPage() {
           onRedo={t.redoDrawing}
           onOpenSettings={() => setSettingsRequest((n) => n + 1)}
           onFullscreen={fullscreen}
+          overviewOn={overviewOn}
+          onToggleOverview={() => {
+            if (replayOn) return;
+            const next = !overview;
+            setOverview(next);
+            safeStorage.setItem("nexus_fx_overview", next ? "1" : "0");
+          }}
           onSnapshot={snapshot}
           onDownloadChartData={downloadChartData}
           tradeOpen={bottomOpen}
@@ -513,7 +525,8 @@ export function TradingPage() {
 
         <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
           <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
-            <div className={`relative min-h-0 flex-1 ${replayPicking ? "cursor-crosshair" : ""}`}>
+            <div className={overviewOn ? "grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-[4px] overflow-hidden bg-background" : "flex min-h-0 flex-1 flex-col"}>
+            <div className={`relative min-h-0 min-w-0 flex-1 overflow-hidden bg-card ${replayPicking ? "cursor-crosshair" : ""}`}>
               <ChartPanel
                 showAttributionLogo={false}
                 candles={t.replayCandles ?? t.candles ?? []}
@@ -572,6 +585,8 @@ export function TradingPage() {
                 cursorMode={t.chartPrefs.cursorMode}
                 onCursorMode={selectCursor}
               />
+            </div>
+            {overviewOn && companionSymbols.map((symbol) => <Suspense key={symbol} fallback={<div className="bg-card" />}><MarketOverviewPane key={symbol + ":" + t.timeframe} symbol={symbol} timeframe={t.timeframe} dark={theme === "dark"} primary={chartApi} onFocus={() => t.setSelectedSymbol(symbol)} /></Suspense>)}
             </div>
             {replayOn && (
               <ReplayToolbarRow

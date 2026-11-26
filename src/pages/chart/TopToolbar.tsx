@@ -176,6 +176,8 @@ export interface TopToolbarProps {
   onRedo: () => void;
   onOpenSettings: () => void;
   onFullscreen: () => void;
+  overviewOn?: boolean;
+  onToggleOverview?: () => void;
   /** Take a snapshot's menu: download or copy the chart image. */
   onSnapshot: (action: "download" | "copy") => void;
   /** Layout menu: download the charted bars as a CSV file. */
@@ -452,7 +454,7 @@ export function TopToolbar(p: TopToolbarProps) {
         <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
       </div>
 
-      <HeaderButton title="Layout setup" onClick={() => notAvailable("Multiple chart layouts")}>
+      <HeaderButton title={p.overviewOn ? "Single chart layout" : "Four chart FX overview"} active={p.overviewOn} onClick={() => p.onToggleOverview ? p.onToggleOverview() : notAvailable("Multiple chart layouts")}>
         <Square className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
 
