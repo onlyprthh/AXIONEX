@@ -163,17 +163,21 @@ export class PaperAccount {
   }
 
   static fromJSON(s: PaperAccountState): PaperAccount {
-    const a = new PaperAccount(s.initialBalance);
-    a.balance = s.balance;
-    a.nextTicket = s.nextTicket;
-    for (const p of s.positions) a.positions.set(p.ticket, { ...p });
-    a.closed = s.closed.map((t) => ({ ...t }));
-    a.peak = s.peak;
-    a.maxDdValue = s.maxDdValue;
-    a.maxDdPct = s.maxDdPct;
-    a.retN = s.retN;
-    a.retMean = s.retMean;
-    a.retM2 = s.retM2;
+    // Defensive: a stored profile may be partial (an older write, a
+    // hand-edited row, a legacy import). A missing field must degrade to
+    // an empty account, never crash the whole app on load.
+    const initialBalance = s.initialBalance ?? 10_000;
+    const a = new PaperAccount(initialBalance);
+    a.balance = s.balance ?? initialBalance;
+    a.nextTicket = s.nextTicket ?? 1;
+    for (const p of s.positions ?? []) a.positions.set(p.ticket, { ...p });
+    a.closed = (s.closed ?? []).map((t) => ({ ...t }));
+    a.peak = s.peak ?? a.balance;
+    a.maxDdValue = s.maxDdValue ?? 0;
+    a.maxDdPct = s.maxDdPct ?? 0;
+    a.retN = s.retN ?? 0;
+    a.retMean = s.retMean ?? 0;
+    a.retM2 = s.retM2 ?? 0;
     return a;
   }
 

@@ -128,6 +128,18 @@ describe("paper account", () => {
     const copy = PaperAccount.fromJSON(JSON.parse(JSON.stringify(e.account.toJSON())));
     expect(copy.toJSON()).toEqual(e.account.toJSON());
   });
+
+  it("tolerates a partial stored state instead of crashing (Phase 7)", () => {
+    // A stored profile with only positions (e.g. a hand-written row or a
+    // legacy import) used to crash the whole app on load in fromJSON.
+    const partial = PaperAccount.fromJSON({ positions: [] } as never);
+    expect(partial.balance).toBe(10_000);
+    expect(partial.closed).toEqual([]);
+    expect(() => partial.toJSON()).not.toThrow();
+    const empty = PaperAccount.fromJSON({} as never);
+    expect(empty.balance).toBe(10_000);
+    expect(empty.closed).toEqual([]);
+  });
 });
 
 describe("replay engine", () => {
