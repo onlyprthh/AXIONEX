@@ -51,6 +51,7 @@ import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type 
 import { MEASURE_TOOLS, VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
 import { cn } from "../../lib/utils.ts";
 import { api } from "../../services/api.ts";
+import { recordAlertFired } from "../../services/persistence.ts";
 import { queryKeys } from "../../services/queries.ts";
 import type { Candle, Order, Position, Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
@@ -69,6 +70,15 @@ import type { ChartSettingsSection } from "./ChartSettingsDialog.tsx";
 import { createRafCoalescedSetter } from "../../lib/raf-coalesce.ts";
 import { useSupabasePrefsSync } from "../../hooks/useSupabasePrefsSync.ts";
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
+import { useDataMigration } from "../../hooks/useDataMigration.ts";
+// Lazy: the migration panel (and the migration engine it loads) is only
+// needed when the owner opens it, so it stays out of the first-load bundle.
+const MigrationPanel = lazy(() =>
+  import("../../components/MigrationPanel.tsx").then((m) => ({ default: m.MigrationPanel })),
+);
+const SyncDiagnosticsPanel = lazy(() =>
+  import("../../components/SyncDiagnosticsPanel.tsx").then((m) => ({ default: m.SyncDiagnosticsPanel })),
+);
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
@@ -1659,7 +1669,12 @@ export function ChartPanel({
   // Chart-preference autosave to Supabase (restores remote prefs on mount,
   // debounce-saves local changes). No-ops without a Supabase session.
   useSupabasePrefsSync();
+  // Phase 3 browser-data migration (anonymous drawings -> Supabase, with a
+  // backup first). Runs once on first sign-in; no-ops without a session.
+  useDataMigration();
   const syncStatus = useSyncStatus();
+  const [showMigration, setShowMigration] = useState(false);
+  const [showSync, setShowSync] = useState(false);
   const [volumeHidden, setVolumeHidden] = useState(false);
   const [volumeHeight, setVolumeHeight] = useState(25);
   const chartPrefs = useChartPreferences();
@@ -3420,6 +3435,11 @@ export function ChartPanel({
     const nowSec = Math.floor(tick.timestamp / 1000);
     const crossed = detectCrossings(drawingsRef.current, prev, mid, nowSec, alertFiredRef.current);
     for (const d of crossed) {
+      // Record the firing in the central persistence layer (Supabase
+      // `alerts` when signed in, local cache otherwise) — the alert
+      // definition is keyed by drawing id, so repeated crossings of the
+      // same line bump one row instead of creating duplicates.
+      recordAlertFired(d.id, selectedSymbol, mid, nowSec);
       if (chartPrefs.showAlertToasts) {
         toast.info(
           "Price alert",
@@ -3680,10 +3700,15 @@ export function ChartPanel({
         ))}
       </ChartLegendHeader>
 
-      {/* Autosave status — small, unobtrusive, never a popup. */}
-      <span
-        className="pointer-events-none absolute top-1.5 right-2 z-10 text-[10px] text-muted-foreground"
-        title={syncStatus.detail || "Autosave status"}
+      {/* Autosave status — small, unobtrusive, never a popup. Click it for
+          the data-migration summary, a re-run, and the backup download. */}
+      <button
+        type="button"
+        onClick={() => setShowMigration((v) => !v)}
+        aria-label="Autosave and data migration status"
+        aria-expanded={showMigration}
+        className="absolute top-1.5 right-2 z-10 text-[10px] text-muted-foreground hover:text-foreground"
+        title={syncStatus.detail || "Autosave status — click for data migration"}
       >
         {syncStatus.state === "saving"
           ? "● Saving…"
@@ -3691,8 +3716,34 @@ export function ChartPanel({
             ? "● Saved to Supabase"
             : syncStatus.state === "offline"
               ? "● Offline — saved locally"
-              : "● Saved locally"}
-      </span>
+              : syncStatus.state === "conflict"
+                ? "● Sync conflict — resolve"
+                : syncStatus.state === "stuck"
+                  ? "● Sync stuck — retry"
+                  : "● Saved locally"}
+      </button>
+      {/* Sync diagnostics (Phase 4) — per-table sync state, outbox, Realtime,
+          conflicts, and the migration summary. Opens the diagnostics panel. */}
+      <button
+        type="button"
+        onClick={() => setShowSync((v) => !v)}
+        aria-label="Sync diagnostics"
+        aria-expanded={showSync}
+        className="absolute top-1.5 right-[104px] z-10 text-[10px] text-muted-foreground hover:text-foreground"
+        title="Sync diagnostics — per-table sync state, outbox, conflicts"
+      >
+        Sync
+      </button>
+      {showMigration && (
+        <Suspense fallback={null}>
+          <MigrationPanel onClose={() => setShowMigration(false)} />
+        </Suspense>
+      )}
+      {showSync && (
+        <Suspense fallback={null}>
+          <SyncDiagnosticsPanel onClose={() => setShowSync(false)} />
+        </Suspense>
+      )}
 
       {indicatorEditor?.kind === "volume" && chartPrefs.showVolume && (
         <ChartIndicatorSettings

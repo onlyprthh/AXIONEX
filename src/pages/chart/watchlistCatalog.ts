@@ -3,6 +3,7 @@ import { safeStorage } from "../../lib/safe-storage.ts";
 import type { WatchlistSection } from "../../market/index.ts";
 import { parseId, toYahooTicker } from "../../market/symbols.ts";
 import { DEMO_SYMBOL_NAMES } from "../../services/demo/instruments.ts";
+import { ownerId, watchlistsCollection, type WatchlistRow } from "../../services/persistence.ts";
 
 /**
  * Watchlist catalogues (TradingView's "Watchlists" dialog): the user's own
@@ -127,6 +128,76 @@ export function writeCatalog(catalog: WatchlistCatalog): void {
 
 export function activeList(catalog: WatchlistCatalog): WatchlistList {
   return catalog.lists.find((l) => l.id === catalog.activeId) ?? catalog.lists[0]!;
+}
+
+// ── Cloud sync (Phase 4) ──────────────────────────────────────────────────
+// The user's own lists (flagged + created) sync to the `watchlists`
+// collection; the hotlists are static presets that regenerate from seeds
+// on every device and are never uploaded. The row's `is_default` carries
+// the active list (the list the user is viewing), so the active selection
+// syncs too. The row has no `kind` column: a list named "Red list" reads
+// back as the flagged list, everything else as created.
+
+function listToRow(list: WatchlistList, isDefault: boolean): WatchlistRow {
+  return {
+    id: list.id,
+    user_id: ownerId() ?? "",
+    name: list.name,
+    symbols: list.sections.flatMap((s) => s.symbols),
+    groups: list.sections.map((s) => ({ name: s.section, symbols: [...s.symbols] })),
+    is_default: isDefault,
+    created_at: new Date().toISOString(),
+    revision: 1,
+    deleted_at: null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function rowToList(row: WatchlistRow): WatchlistList {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.name === "Red list" ? "flagged" : "created",
+    sections:
+      row.groups.length > 0
+        ? row.groups.map((g) => ({ section: g.name, symbols: [...g.symbols] }))
+        : [{ section: "SECTION 1", symbols: [...row.symbols] }],
+  };
+}
+
+/** The user's own lists — the only ones that sync (hotlists regenerate). */
+export function syncableLists(catalog: WatchlistCatalog): WatchlistList[] {
+  return catalog.lists.filter((l) => l.kind !== "hotlist");
+}
+
+/** Upload the user's own lists to the synced watchlists collection. */
+export async function syncCatalogToCloud(catalog: WatchlistCatalog): Promise<boolean> {
+  if (!ownerId()) return false;
+  const lists = syncableLists(catalog);
+  if (!lists.length) return false;
+  return watchlistsCollection.saveMany(lists.map((l) => listToRow(l, l.id === catalog.activeId)));
+}
+
+/**
+ * Load the user's lists from the cloud and merge them into a local
+ * catalog. Cloud lists replace the local created/flagged lists of the
+ * same name (remote wins); local lists the cloud has never seen are
+ * preserved (they upload on the next sync); hotlists always regenerate
+ * from seeds. The active list is restored from the cloud's `is_default`
+ * flag when it names a list that exists.
+ */
+export async function loadCatalogFromCloud(local: WatchlistCatalog): Promise<WatchlistCatalog> {
+  if (!ownerId()) return local;
+  const rows = await watchlistsCollection.load();
+  if (!rows.length) return local;
+  const cloudLists = rows.map(rowToList);
+  const cloudNames = new Set(cloudLists.map((l) => l.name));
+  const hotlists = local.lists.filter((l) => l.kind === "hotlist");
+  const localOnly = local.lists.filter((l) => l.kind !== "hotlist" && !cloudNames.has(l.name));
+  const lists = [...cloudLists, ...localOnly, ...hotlists];
+  const defaultRow = rows.find((r) => r.is_default);
+  const activeId = defaultRow && lists.some((l) => l.id === defaultRow.id) ? defaultRow.id : local.activeId;
+  return { lists, activeId: lists.some((l) => l.id === activeId) ? activeId : (lists[0]?.id ?? local.activeId) };
 }
 
 /** Next free "SECTION n" name inside a list. */

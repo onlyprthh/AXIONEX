@@ -31,6 +31,8 @@ export interface SafeStorage {
   /** Parse a JSON value, falling back when it is missing or corrupt. */
   getJSON<T>(key: string, fallback: T): T;
   setJSON(key: string, value: unknown): boolean;
+  /** All keys currently in the store (empty when storage is unavailable). */
+  keys(): string[];
 }
 
 function makeStore(kind: StorageKind): SafeStorage {
@@ -84,6 +86,21 @@ function makeStore(kind: StorageKind): SafeStorage {
       } catch {
         // Circular structures throw inside stringify.
         return false;
+      }
+    },
+
+    keys(): string[] {
+      try {
+        const store = storage();
+        if (!store) return [];
+        const out: string[] = [];
+        for (let i = 0; i < store.length; i++) {
+          const k = store.key(i);
+          if (k != null) out.push(k);
+        }
+        return out;
+      } catch {
+        return [];
       }
     },
   };

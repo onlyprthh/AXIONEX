@@ -33,6 +33,68 @@ export class EngineError extends Error {
   }
 }
 
+// ── Paper persistence hooks (Phase 2) ─────────────────────────────────────
+// The engine is the source of truth for the demo account, but its state used
+// to be memory-only (a refresh started a fresh session). The central
+// persistence layer (`services/paperSync.ts`) subscribes here and snapshots
+// the state to Supabase. Only STRUCTURAL changes notify (orders placed /
+// filled / cancelled, positions opened / closed / modified) — per-tick
+// mark-to-market updates do not, because they are derived and recomputed
+// from the live feed on the next tick after a restore.
+
+export interface PaperEngineSnapshot {
+  account: Account;
+  positions: Position[];
+  orders: Order[];
+  closed: ClosedPosition[];
+}
+
+const paperListeners = new Set<() => void>();
+
+/** Subscribe to structural paper-state changes. Returns an unsubscribe. */
+export function subscribePaperChanges(listener: () => void): () => void {
+  paperListeners.add(listener);
+  return () => {
+    paperListeners.delete(listener);
+  };
+}
+
+function notifyPaperChanged(): void {
+  for (const listener of paperListeners) {
+    try {
+      listener();
+    } catch {
+      // A persistence listener must never break a trade.
+    }
+  }
+}
+
+/** A copy of the whole paper state (account + positions + orders + history). */
+export function snapshotPaperState(): PaperEngineSnapshot {
+  return {
+    account: { ...account },
+    positions: getPositions(),
+    orders: getOrders(),
+    closed: getClosedPositions(),
+  };
+}
+
+/**
+ * Replace the engine state from a snapshot (loaded from Supabase or the
+ * local cache at startup). The account id comes from the snapshot so
+ * positions/orders keep referencing the right account. Equity is
+ * recomputed from the restored positions (falls back to entry prices
+ * until the live feed marks them).
+ */
+export function restorePaperState(snap: PaperEngineSnapshot): void {
+  Object.assign(account, { ...snap.account });
+  positions.splice(0, positions.length, ...snap.positions.map((p) => ({ ...p })));
+  orders.splice(0, orders.length, ...snap.orders.map((o) => ({ ...o })));
+  closed.splice(0, closed.length, ...snap.closed.map((c) => ({ ...c })));
+  fills.length = 0;
+  settle();
+}
+
 const account: Account = {
   id: uid(),
   userId: "demo-user",
@@ -378,6 +440,7 @@ export function closePosition(positionId: string, quantity?: number): { success:
   const price = requireMarketPrice(pos.symbolName, exitSide(pos));
   closeAt(pos, qty, price);
   settle();
+  notifyPaperChanged();
   return { success: true };
 }
 
@@ -388,6 +451,7 @@ export function closeAllPositions(): { success: boolean } {
   }));
   for (const { position, price } of exits) closeAt(position, position.quantity, price);
   settle();
+  notifyPaperChanged();
   return { success: true };
 }
 
@@ -416,6 +480,7 @@ export function modifyPosition(
     quantity: pos.quantity,
     averagePrice: pos.entryPrice,
   });
+  notifyPaperChanged();
   return { ...pos };
 }
 
@@ -547,6 +612,7 @@ export function placeOrder(input: PlaceOrderArgs): Order {
     }
     fillOrder(order, market);
     settle();
+    notifyPaperChanged();
     return { ...order };
   }
 
@@ -565,6 +631,7 @@ export function placeOrder(input: PlaceOrderArgs): Order {
     fillOrder(order, fillPrice);
     settle();
   }
+  notifyPaperChanged();
   return { ...order };
 }
 
@@ -594,6 +661,7 @@ export function modifyOrder(orderId: string, mods: OrderModifications): Order {
 
   order.updatedAt = new Date().toISOString();
   publishOrder("OrderModified", order);
+  notifyPaperChanged();
   return { ...order };
 }
 
@@ -609,6 +677,7 @@ export function cancelOrder(orderId: string): { success: boolean } {
   order.status = "CANCELED";
   order.updatedAt = new Date().toISOString();
   publishOrder("OrderCanceled", order);
+  notifyPaperChanged();
   return { success: true };
 }
 
@@ -619,6 +688,7 @@ export function cancelAllOrders(): { success: boolean } {
     order.updatedAt = new Date().toISOString();
     publishOrder("OrderCanceled", order);
   }
+  notifyPaperChanged();
   return { success: true };
 }
 
@@ -699,7 +769,10 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
   else lastBidAsk.delete(symbol);
 
   recomputeEquity();
-  let changed = fillTriggered(symbol);
+  // Structural changes only (a fill, or an SL/TP close). Per-tick
+  // mark-to-market updates are derived and are NOT persisted.
+  let structural = fillTriggered(symbol);
+  let changed = structural;
 
   // Iterate a snapshot: closing a position mutates `positions` mid-loop.
   for (const pos of positions.filter((p) => p.symbolName === symbol)) {
@@ -707,6 +780,7 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
     const exit = stopExit(pos, liquidationPrice);
     if (exit != null) {
       closeAt(pos, pos.quantity, exit);
+      structural = true;
       changed = true;
       continue;
     }
@@ -724,6 +798,7 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
   }
 
   if (changed) settle();
+  if (structural) notifyPaperChanged();
 }
 
 /** Test seam: reset every engine mutable so suites start from a clean account. */

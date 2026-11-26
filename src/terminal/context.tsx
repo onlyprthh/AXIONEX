@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsFeedConnected } from "../components/ConnectionIndicator.tsx";
 import { TerminalContext, type TerminalContextValue } from "./use-terminal.ts";
 import { useChartDrawings } from "../hooks/useChartDrawings.ts";
@@ -13,6 +13,9 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/indicators.ts";
 import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api/journal.ts";
 import { api } from "../services/api.ts";
+import { loadIndicatorSettings, saveIndicatorSettings } from "../services/persistence.ts";
+import { bumpRevision, observeRevision, prefsScope } from "../services/revisions.ts";
+import { canSyncToSupabase, supabasePrefs } from "../services/supabase.ts";
 import {
   useCancelOrder,
   useCandles,
@@ -153,10 +156,47 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   );
   const timeframe: Timeframe =
     timeframeBySymbol[selectedSymbol] ?? readStoredTimeframe(selectedSymbol);
+  // Per-symbol timeframe sync (Phase 4): the `tf_<symbol>` key stays the
+  // offline cache; when signed in, the timeframe also syncs through the
+  // per-symbol `chart_preferences` row (prefs.timeframe), so it follows
+  // the owner across devices. The global prefs row (symbol "") is
+  // untouched. A symbol the cloud has never seen uploads the local
+  // timeframe on first sight; otherwise the cloud wins (remote wins).
+  const symbolTimeframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!canSyncToSupabase()) return;
+    let cancelled = false;
+    void supabasePrefs.load(selectedSymbol).then((row) => {
+      if (cancelled) return;
+      if (!row || row.deleted_at) {
+        // No cloud row yet: upload the local timeframe so it syncs.
+        const local = readStoredTimeframe(selectedSymbol);
+        void supabasePrefs.save(selectedSymbol, { timeframe: local }, bumpRevision(prefsScope(selectedSymbol)));
+        return;
+      }
+      observeRevision(prefsScope(selectedSymbol), row.revision);
+      const tf = typeof row.prefs?.timeframe === "string" ? row.prefs.timeframe : null;
+      if (!tf || !isTimeframe(tf)) return;
+      const local = readStoredTimeframe(selectedSymbol);
+      if (tf === local) return;
+      setTimeframeBySymbol((prev) => ({ ...prev, [selectedSymbol]: tf }));
+      safeStorage.setItem(`tf_${selectedSymbol}`, tf);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSymbol]);
   const setTimeframe = useCallback(
     (tf: Timeframe) => {
       setTimeframeBySymbol((prev) => ({ ...prev, [selectedSymbol]: tf }));
       safeStorage.setItem(`tf_${selectedSymbol}`, tf);
+      if (canSyncToSupabase()) {
+        if (symbolTimeframeTimerRef.current) clearTimeout(symbolTimeframeTimerRef.current);
+        const symbol = selectedSymbol;
+        symbolTimeframeTimerRef.current = setTimeout(() => {
+          void supabasePrefs.save(symbol, { timeframe: tf }, bumpRevision(prefsScope(symbol)));
+        }, 800);
+      }
     },
     [selectedSymbol],
   );
@@ -170,6 +210,60 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   const chartPrefs = useChartPreferences();
   const [indicators, setIndicators] = useState<ActiveIndicator[]>([]);
   const activeIndicators = useMemo(() => indicators.map(({ type }) => type), [indicators]);
+
+  // Indicator settings persist through the central persistence layer
+  // (Supabase `indicator_settings` when signed in, local cache otherwise),
+  // keyed per symbol. The initial list is restored once on mount; later
+  // changes are debounce-saved under the symbol being viewed. The loaded
+  // guard stops the empty initial list from overwriting saved settings
+  // before the load completes.
+  const indicatorsLoadedRef = useRef(false);
+  const selectedSymbolRef = useRef(selectedSymbol);
+  useEffect(() => {
+    selectedSymbolRef.current = selectedSymbol;
+  });
+  useEffect(() => {
+    let cancelled = false;
+    void loadIndicatorSettings(selectedSymbol).then((saved) => {
+      if (cancelled) return;
+      if (saved.length) {
+        setIndicators(
+          saved.map((s) => {
+            const params: Record<string, number> = {};
+            for (const [k, v] of Object.entries(s.settings)) {
+              if (typeof v === "number") params[k] = v;
+            }
+            return {
+              type: s.type as IndicatorType,
+              settings: { params, hidden: s.hidden } satisfies IndicatorSettings,
+            };
+          }),
+        );
+      }
+      indicatorsLoadedRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Mount only: the list is per-symbol in storage, but the session keeps
+    // one list across symbol switches (like TradingView).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!indicatorsLoadedRef.current) return;
+    const symbol = selectedSymbolRef.current;
+    const timer = setTimeout(() => {
+      void saveIndicatorSettings(
+        symbol,
+        indicators.map((ind) => ({
+          type: ind.type,
+          settings: { ...(ind.settings.params ?? {}), hidden: ind.settings.hidden },
+          hidden: ind.settings.hidden,
+        })),
+      );
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [indicators]);
   const toggleIndicator = useCallback((type: IndicatorType) => {
     setIndicators((prev) =>
       prev.some((indicator) => indicator.type === type)

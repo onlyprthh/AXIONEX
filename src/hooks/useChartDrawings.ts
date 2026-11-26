@@ -8,6 +8,9 @@ import {
   getSupabaseUserId,
   supabaseDrawings,
 } from "../services/supabase";
+import { bumpRevision, drawingScope, getWritten, observeRevision, recordWritten } from "../services/revisions";
+import { recordConflict } from "../services/persistence";
+import { drawingsEqual } from "../lib/drawing-equals.ts";
 
 // One reversible mutation for the undo/redo stacks.
 type HistoryOp =
@@ -29,6 +32,63 @@ function sortByZ(list: DrawingLine[]): DrawingLine[] {
 
 const NO_DRAWINGS: DrawingLine[] = [];
 
+/**
+ * Merge cloud drawing rows (with revision + deleted_at) with a local set.
+ * Rules:
+ *  - a tombstone (deleted on another device) drops the local drawing,
+ *    unless the local content differs from the tombstoned content — an
+ *    edit after the delete resurrects it on the next save;
+ *  - a live cloud row wins when the local drawing is unchanged since
+ *    this device last wrote it; when BOTH sides changed (local edit +
+ *    a higher cloud revision) with different content, it is a conflict
+ *    — recorded, cloud shown, local preserved for "Keep mine" — never
+ *    silently overwritten;
+ *  - a local-only drawing is preserved and NOT uploaded automatically
+ *    (do not push device-local data into whichever account happens to
+ *    sign in).
+ */
+function mergeRemoteDrawings(
+  local: DrawingLine[],
+  remote: Array<{ drawing_id: string; drawing: DrawingLine; revision: number; deleted_at: string | null }>,
+  symbol: string,
+  timeframe: string,
+): { merged: DrawingLine[]; localOnly: DrawingLine[]; conflicts: number } {
+  const byId = new Map<string, DrawingLine>();
+  for (const d of local) byId.set(d.id, d);
+  let conflicts = 0;
+  for (const row of remote) {
+    const scope = drawingScope(symbol, row.drawing_id);
+    observeRevision(scope, row.revision);
+    const localDrawing = byId.get(row.drawing_id);
+    if (row.deleted_at) {
+      if (!localDrawing) continue;
+      if (drawingsEqual(localDrawing, row.drawing)) byId.delete(row.drawing_id);
+      continue;
+    }
+    if (!localDrawing) {
+      byId.set(row.drawing_id, row.drawing);
+      continue;
+    }
+    if (drawingsEqual(localDrawing, row.drawing)) continue;
+    const written = getWritten(scope);
+    const localChanged = written ? JSON.stringify(localDrawing) !== written.hash : false;
+    const cloudChanged = written ? row.revision > written.revision : true;
+    if (localChanged && cloudChanged) {
+      recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, written?.revision ?? 0, row.revision, { symbol, timeframe });
+      conflicts += 1;
+      byId.set(row.drawing_id, row.drawing); // cloud shown, local preserved in the registry
+    } else if (cloudChanged) {
+      byId.set(row.drawing_id, row.drawing); // only the cloud changed: take it
+    }
+    // Otherwise only the local side changed: keep the local drawing — it
+    // will upload on the next save with a higher revision. (Overwriting
+    // it with the older cloud version here would silently revert the edit.)
+  }
+  const merged = sortByZ([...byId.values()]);
+  const localOnly = merged.filter((d) => !remote.some((r) => r.drawing_id === d.id && !r.deleted_at));
+  return { merged, localOnly, conflicts };
+}
+
 export function useChartDrawings(symbol: string, timeframe: string) {
   // State is tagged with the symbol it belongs to. Switching symbols therefore
   // needs no reset: drawings loaded for the previous symbol simply stop
@@ -39,6 +99,15 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     symbol,
     list: NO_DRAWINGS,
   });
+  // Bumped when the Phase 3 data migration finishes (it writes the merged
+  // drawings into the signed-in local key), so the load effect below
+  // re-reads and the rescued drawings appear without a symbol switch.
+  const [reloadToken, setReloadToken] = useState(0);
+  useEffect(() => {
+    const onMigrated = () => setReloadToken((t) => t + 1);
+    window.addEventListener("nexus-drawings-migrated", onMigrated);
+    return () => window.removeEventListener("nexus-drawings-migrated", onMigrated);
+  }, []);
   const drawings = loaded.symbol === symbol ? loaded.list : NO_DRAWINGS;
   const setDrawings = useCallback(
     (list: DrawingLine[]) => setLoaded({ symbol, list }),
@@ -50,6 +119,13 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const drawingsRef = useRef<DrawingLine[]>([]);
   const undoStackRef = useRef<HistoryOp[]>([]);
   const redoStackRef = useRef<HistoryOp[]>([]);
+  // The current timeframe, for the conflict meta only. Kept in a ref so
+  // the load effect below does not re-run (and reset undo/redo) when the
+  // timeframe changes — the merge does not depend on it.
+  const timeframeRef = useRef(timeframe);
+  useEffect(() => {
+    timeframeRef.current = timeframe;
+  }, [timeframe]);
   // Pending Supabase upserts, flushed on a debounce after the last mutation.
   const pendingSupabaseRef = useRef(new Map<string, DrawingLine>());
   const pendingOwnerRef = useRef<string | null>(null);
@@ -65,8 +141,16 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
     if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
+    // Each write carries a revision (optimistic concurrency). The revision
+    // is bumped immediately so two concurrent flushes never stamp the
+    // same one; the written content is recorded so the load merge can
+    // tell a local edit from a cloud edit (conflict detection).
+    const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
     dispatchSyncStatus("saving", `Saving ${pending.length} drawing${pending.length === 1 ? "" : "s"}…`);
-    void supabaseDrawings.upsertMany(symbol, timeframe, pending).then((saved) => {
+    void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
+      if (saved) {
+        for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
+      }
       dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
     });
   }, [symbol, timeframe]);
@@ -92,7 +176,12 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === getSupabaseUserId()) {
-      void supabaseDrawings.upsertMany(symbol, timeframe, pending);
+      const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
+      void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
+        if (saved) {
+          for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
+        }
+      });
     }
   }, [symbol, timeframe]);
 
@@ -127,19 +216,45 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         );
         return;
       }
-      const remoteIds = new Set(remote.map((d) => d.id));
-      const localOnly = sortedLocal.filter((d) => !remoteIds.has(d.id));
-      // Do not silently upload device-local data into whichever account
-      // happens to sign in, or resurrect a deletion made on another device.
-      const merged = sortByZ([...remote, ...localOnly]);
+      const { merged, localOnly, conflicts } = mergeRemoteDrawings(sortedLocal, remote, symbol, timeframeRef.current);
       drawingsRef.current = merged;
       setLoaded({ symbol, list: merged });
-      dispatchSyncStatus(localOnly.length ? "local" : "supabase", localOnly.length ? "Local-only drawings preserved; not uploaded automatically" : "Loaded from Supabase");
+      if (conflicts > 0) {
+        dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
+      } else {
+        dispatchSyncStatus(localOnly.length ? "local" : "supabase", localOnly.length ? "Local-only drawings preserved; not uploaded automatically" : "Loaded from Supabase");
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [symbol]);
+  }, [symbol, reloadToken]);
+
+  // Remote refresh (Realtime / poll): when a change arrives on another
+  // device, re-merge the cloud rows into the current set WITHOUT
+  // resetting the undo/redo stacks (the load effect above does that, and
+  // wiping undo history on every poll would be a regression). The
+  // drawings table is not in the Realtime subscription (it is loaded per
+  // symbol), so the poll tick dispatches the same event for it.
+  useEffect(() => {
+    const onRemote = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
+      if (detail?.table !== "drawings" && !detail?.poll) return;
+      if (!canSyncToSupabase()) return;
+      void supabaseDrawings.list(symbol).then((remote) => {
+        if (!remote) return;
+        const { merged, conflicts } = mergeRemoteDrawings(drawingsRef.current, remote, symbol, timeframe);
+        if (JSON.stringify(merged) === JSON.stringify(drawingsRef.current)) return;
+        drawingsRef.current = merged;
+        setLoaded({ symbol, list: merged });
+        if (conflicts > 0) {
+          dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
+        }
+      });
+    };
+    window.addEventListener("nexus-sync-remote", onRemote);
+    return () => window.removeEventListener("nexus-sync-remote", onRemote);
+  }, [symbol, timeframe]);
 
   // ── Primitive applies (state + ref mirror + server, no history) ──
 
@@ -164,16 +279,21 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     mutationRef.current++;
     // A queued drag-save must not recreate a deleted drawing.
     pendingSupabaseRef.current.delete(id);
+    const removed = drawingsRef.current.find((x) => x.id === id);
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
     api.chartDrawings.remove(id, symbol).catch(() => {});
     if (canSyncToSupabase()) {
       dispatchSyncStatus("saving", "Saving…");
-      void supabaseDrawings.remove(symbol, id).then((ok) => {
+      // A tombstone, not a hard delete: the row is upserted with
+      // deleted_at set and the revision bumped, so the deletion
+      // propagates to other devices and a stale queued save cannot
+      // resurrect the drawing.
+      void supabaseDrawings.remove(symbol, id, bumpRevision(drawingScope(symbol, id)), removed, timeframe).then((ok) => {
         dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
       });
     }
-  }, [setDrawings, symbol]);
+  }, [setDrawings, symbol, timeframe]);
 
   const pushHistory = useCallback((op: HistoryOp) => {
     undoStackRef.current.push(op);
@@ -212,18 +332,23 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const clearDrawings = useCallback(() => {
     mutationRef.current++;
     pendingSupabaseRef.current.clear();
-    if (drawingsRef.current.length > 0) {
-      pushHistory({ kind: "clear", drawings: drawingsRef.current });
+    const cleared = drawingsRef.current;
+    if (cleared.length > 0) {
+      pushHistory({ kind: "clear", drawings: cleared });
     }
     drawingsRef.current = [];
     setDrawings([]);
     api.chartDrawings.clear(symbol).catch(() => {});
     if (canSyncToSupabase()) {
-      void supabaseDrawings.clear(symbol).then((ok) => {
+      // Tombstone every drawing (one batch), each with a bumped revision,
+      // so the deletion propagates instead of resurrecting on another
+      // device. The drawings are captured before the clear above.
+      const rows = cleared.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
+      void supabaseDrawings.clear(symbol, rows, timeframe).then((ok) => {
         dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
       });
     }
-  }, [pushHistory, setDrawings, symbol]);
+  }, [pushHistory, setDrawings, symbol, timeframe]);
 
   // ── Undo / redo ──
 

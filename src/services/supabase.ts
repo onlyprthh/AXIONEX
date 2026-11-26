@@ -1,29 +1,44 @@
 /**
- * Supabase client for chart autosave (drawings + chart preferences).
+ * Supabase client for chart autosave (drawings + chart preferences) and the
+ * Nexus sync engine (Phase 4).
  *
  * Plain fetch against PostgREST — no @supabase/supabase-js dependency.
- * Tables (created 25 Nov 2026 in the "TradingView" project
- * sgnnvnvejarygpzydaqk, see supabase/migrations/20261125_drawings_preferences.sql):
- *   public.drawings          (user_id, symbol, timeframe, drawing_id, drawing jsonb)
- *   public.chart_preferences (user_id, symbol, prefs jsonb)
+ * Tables (project sgnnvnvejarygpzydaqk, see supabase/migrations/):
+ *   public.drawings          (user_id, symbol, timeframe, drawing_id, drawing jsonb, revision, deleted_at)
+ *   public.chart_preferences (user_id, symbol, prefs jsonb, revision, deleted_at)
+ *   + the 13 Phase 2 tables (watchlists, favorites, templates, journal,
+ *     paper_*, alerts, workspaces, indicator_settings, replay_*)
  *
- * Auth: this repo signs users in through its own backend (/api/auth/google),
- * not Supabase Auth, so there is no Supabase session by default. Sync
- * activates automatically when a Supabase Auth session exists in the browser
- * (localStorage key `sb-<project-ref>-auth-token`, e.g. after the Google
- * provider is enabled for this project in the Supabase dashboard and the
- * user signs in there). Until then every call is a safe no-op and the
- * local store stays the store of record — nothing is lost, nothing is
- * faked as synced. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
- * (never commit the key) to enable the client at all.
+ * Auth: sync activates when a Supabase Auth session exists in the browser
+ * (localStorage key `sb-<project-ref>-auth-token`). Until then every call
+ * is a safe no-op and the local store stays the store of record — nothing
+ * is lost, nothing is faked as synced. Set VITE_SUPABASE_URL and
+ * VITE_SUPABASE_ANON_KEY (never commit the key) to enable the client.
+ *
+ * Phase 4 sync engine (this file):
+ *  - EXPONENTIAL BACKOFF with jitter for the outbox retry (replaces the
+ *    fixed 30 s interval). After MAX_RETRY_ATTEMPTS consecutive failures
+ *    the outbox reports "stuck" and stops auto-retrying; a manual retry,
+ *    a new write, or the browser coming back online resets it.
+ *  - ACK LEDGER: per-table last acknowledged DB write, last local change,
+ *    and last error, persisted in localStorage so the diagnostics surface
+ *    can label a table "Synced" only when an acknowledged write exists.
+ *  - OUTBOX RECOVERY: a corrupt or oversized outbox is detected (not
+ *    silently stuck) and can be quarantined — the raw queue is preserved
+ *    under a quarantine key and the live queue is cleared so sync resumes.
+ *  - TOMBSTONES: deletes are soft-deletes (an upsert setting `deleted_at`
+ *    and bumping `revision`), never hard DELETEs, so a stale queued save
+ *    cannot resurrect a row deleted on another device.
  *
  * Never log secrets. The anon key is sent only to the configured Supabase
  * host, as PostgREST requires.
  */
 
 import type { DrawingLine } from "../pages/trading/constants.ts";
+import { safeStorage } from "../lib/safe-storage.ts";
 
-export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline";
+/** Sync states. "conflict" and "stuck" are Phase 4 additions. */
+export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline" | "conflict" | "stuck";
 
 export const SUPABASE_SYNC_EVENT = "supabase-sync-status";
 
@@ -128,17 +143,215 @@ async function postgrest<T>(path: string, init: RequestInit): Promise<PostgrestR
   return { ok: true, data };
 }
 
+// Tables the durable outbox may write to. Drawings + chart preferences are
+// the original two; the Phase 2 tables extend the same ordered, acked
+// outbox instead of a second mechanism. Keep this list in sync with the
+// tables that have the owner-only RLS policies.
+export const SYNC_TABLES = [
+  "drawings",
+  "chart_preferences",
+  "watchlists",
+  "watchlist_favorites",
+  "chart_templates",
+  "journal_entries",
+  "paper_accounts",
+  "paper_positions",
+  "paper_orders",
+  "paper_history",
+  "alerts",
+  "workspaces",
+  "indicator_settings",
+  "replay_configs",
+  "replay_profiles",
+] as const;
+export type SyncTable = (typeof SYNC_TABLES)[number];
+const SYNC_PATH_RE = new RegExp(`^/(${SYNC_TABLES.join("|")})\\?`);
+
+/** The table a PostgREST path writes to (`/drawings?...` -> "drawings"). */
+export function tableOfPath(path: string): SyncTable | null {
+  const m = /^\/([^?]+)\?/.exec(path);
+  if (!m) return null;
+  return (SYNC_TABLES as readonly string[]).includes(m[1]!) ? (m[1] as SyncTable) : null;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+// ── Ack ledger ────────────────────────────────────────────────────────────
+// Per-table: the last acknowledged DB write, the last local change, and the
+// last error. Persisted so the diagnostics surface survives a reload — and
+// so "Synced" is only ever claimed when an acknowledged write exists for
+// that table. A table with no ack is "Local only", never "Synced".
+
+export interface TableAck {
+  /** ISO time of the last write the database acknowledged for this table. */
+  lastAckAt: string | null;
+  /** ISO time of the last local change queued for this table. */
+  lastLocalChangeAt: string | null;
+  /** Last sync error for this table (null when the last attempt acked). */
+  lastError: string | null;
+  /** ISO time of that last error. */
+  lastErrorAt: string | null;
+  /** Total acknowledged writes / total failed attempts (this browser). */
+  acks: number;
+  errors: number;
+}
+
+export interface SyncLedger {
+  tables: Record<string, TableAck>;
+}
+
+const SYNC_ACK_KEY = "nexus:sync:ack:v1";
+
+/** The ack-ledger storage key (read by the lazy diagnostics module). */
+export const SYNC_ACK_STORAGE_KEY = SYNC_ACK_KEY;
+
+function emptyTableAck(): TableAck {
+  return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0 };
+}
+
+function readLedger(): SyncLedger {
+  try {
+    const raw = safeStorage.getItem(SYNC_ACK_KEY);
+    if (!raw) return { tables: {} };
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && (parsed as SyncLedger).tables && typeof (parsed as SyncLedger).tables === "object") {
+      return parsed as SyncLedger;
+    }
+    return { tables: {} };
+  } catch {
+    return { tables: {} };
+  }
+}
+
+function writeLedger(ledger: SyncLedger): void {
+  try {
+    safeStorage.setItem(SYNC_ACK_KEY, JSON.stringify(ledger));
+  } catch {
+    // The ledger is diagnostic; a full store must not break sync.
+  }
+}
+
+function updateLedger(table: SyncTable, patch: Partial<TableAck>): void {
+  const ledger = readLedger();
+  const prev = ledger.tables[table] ?? emptyTableAck();
+  ledger.tables[table] = { ...prev, ...patch };
+  writeLedger(ledger);
+}
+
+// ── Exponential backoff ───────────────────────────────────────────────────
+// Replaces the old fixed 30 s retry. Delay doubles per consecutive failure
+// (1s, 2s, 4s, …) with ±25% jitter, capped at 5 minutes. After
+// MAX_RETRY_ATTEMPTS consecutive failures the outbox is "stuck": automatic
+// retries stop (a manual retry, a new write, or the browser coming back
+// online resets it) instead of spinning forever.
+
+export const BACKOFF_BASE_MS = 1_000;
+export const BACKOFF_MAX_MS = 300_000;
+export const MAX_RETRY_ATTEMPTS = 10;
+
+/** Backoff delay for the Nth consecutive failure (0-based). Pure + testable. */
+export function backoffDelayMs(attempts: number, random: () => number = Math.random): number {
+  const exp = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, attempts));
+  return Math.round(exp * (0.75 + random() * 0.5));
+}
+
+export interface RetryState {
+  /** Consecutive failed drain attempts. */
+  attempts: number;
+  /** When the next automatic retry fires (epoch ms, 0 when none scheduled). */
+  nextRetryAtMs: number;
+  /** True when automatic retries stopped after MAX_RETRY_ATTEMPTS failures. */
+  stuck: boolean;
+  /** Last retry error (null when the last attempt acked). */
+  lastError: string | null;
+}
+
+let retryAttempts = 0;
+let nextRetryAtMs = 0;
+let retryStuck = false;
+let lastRetryError: string | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function getRetryState(): RetryState {
+  return { attempts: retryAttempts, nextRetryAtMs, stuck: retryStuck, lastError: lastRetryError };
+}
+
+function clearRetryTimer(): void {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  nextRetryAtMs = 0;
+}
+
+/** Reset the backoff (manual retry, new write, or the browser coming online). */
+export function resetRetryState(): void {
+  retryAttempts = 0;
+  retryStuck = false;
+  lastRetryError = null;
+  clearRetryTimer();
+}
+
+function scheduleBackoffRetry(): void {
+  clearRetryTimer();
+  if (retryStuck) return;
+  const delay = backoffDelayMs(retryAttempts);
+  nextRetryAtMs = Date.now() + delay;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    nextRetryAtMs = 0;
+    void retrySupabaseWrites();
+  }, delay);
+}
+
+/**
+ * Feed a drain outcome into the backoff. A success resets the backoff; a
+ * failure advances it and schedules the next attempt (or marks the outbox
+ * stuck after MAX_RETRY_ATTEMPTS consecutive failures).
+ */
+export function notifyDrainResult(ok: boolean, error?: string): void {
+  if (ok) {
+    resetRetryState();
+    return;
+  }
+  retryAttempts += 1;
+  lastRetryError = error ?? "sync failed";
+  if (retryAttempts >= MAX_RETRY_ATTEMPTS) {
+    retryStuck = true;
+    clearRetryTimer();
+    dispatchSyncStatus("stuck", `Sync paused after ${retryAttempts} failed attempts — retry from the sync panel`);
+    return;
+  }
+  scheduleBackoffRetry();
+}
+
+// ── Durable outbox ────────────────────────────────────────────────────────
 // A bounded browser-local recovery journal. No access tokens are persisted
 // here. Operations belong to one project and one account; they replay in
 // order, so a later delete cannot be overtaken by a retried save.
+
 interface PendingWrite { id: string; path: string; method: "POST" | "DELETE"; body?: string; prefer?: string }
 const writeTails = new Map<string, Promise<unknown>>();
-const MAX_WRITES = 256;
-const MAX_OUTBOX_BYTES = 1_500_000;
+/** Outbox bounds (shared with the lazy recovery module). */
+export const MAX_OUTBOX_WRITES = 256;
+export const MAX_OUTBOX_BYTES = 1_500_000;
+const MAX_WRITES = MAX_OUTBOX_WRITES;
 let operationSequence = 0;
+
 function outboxKey(userId: string): string {
   return "nexus-sync-v1:" + encodeURIComponent(supabaseUrl()) + ":" + encodeURIComponent(userId);
 }
+
+/** The outbox storage key for a user (used by the lazy recovery module). */
+export function outboxKeyFor(userId: string): string {
+  return outboxKey(userId);
+}
+
+/** The path pattern the outbox may write to (shared with the recovery module). */
+export const SYNC_PATH_PATTERN = SYNC_PATH_RE;
+
 function readOutbox(key: string): PendingWrite[] | null {
   try {
     const raw = localStorage.getItem(key);
@@ -146,11 +359,12 @@ function readOutbox(key: string): PendingWrite[] | null {
     const rows: unknown = JSON.parse(raw);
     if (!Array.isArray(rows) || rows.length > MAX_WRITES) return null;
     if (!rows.every((row) => row && typeof row.id === "string" && typeof row.path === "string"
-      && /^\/(drawings|chart_preferences)\?/.test(row.path) && (row.method === "POST" || row.method === "DELETE")
+      && SYNC_PATH_RE.test(row.path) && (row.method === "POST" || row.method === "DELETE")
       && (row.body === undefined || typeof row.body === "string") && (row.prefer === undefined || typeof row.prefer === "string"))) return null;
     return rows as PendingWrite[];
   } catch { return null; }
 }
+
 function persistOutbox(key: string, rows: PendingWrite[]): boolean {
   try {
     const serialized = JSON.stringify(rows);
@@ -160,9 +374,12 @@ function persistOutbox(key: string, rows: PendingWrite[]): boolean {
     return true;
   } catch { return false; }
 }
+
 async function withOutboxLock(name: string, work: () => boolean | Promise<boolean>): Promise<boolean> {
   return navigator.locks ? navigator.locks.request(name, work) : work();
 }
+
+// ── Drain / queue ─────────────────────────────────────────────────────────
 
 function scheduleWrite(userId: string): Promise<boolean> {
   const key = outboxKey(userId);
@@ -174,53 +391,126 @@ function scheduleWrite(userId: string): Promise<boolean> {
   void result.finally(() => { if (writeTails.get(key) === result) writeTails.delete(key); });
   return result;
 }
+
 async function drainOutbox(userId: string): Promise<boolean> {
   const key = outboxKey(userId);
   while (syncUserId() === userId) {
     const rows = readOutbox(key);
-    if (!rows) return false;
+    if (!rows) {
+      // Corrupt/oversized outbox: do not spin forever. Report it (the
+      // diagnostics panel offers the quarantine recovery) and stop.
+      notifyDrainResult(false, "outbox is corrupt or oversized — quarantine it from the sync panel");
+      return false;
+    }
     const op = rows[0];
-    if (!op) return true;
+    if (!op) {
+      notifyDrainResult(true);
+      return true;
+    }
+    const table = tableOfPath(op.path);
     const result = await postgrest<unknown>(op.path, {
       method: op.method, body: op.body,
       headers: op.prefer ? { Prefer: op.prefer } : undefined,
     });
-    if (!result.ok) return false;
+    if (!result.ok) {
+      if (table) updateLedger(table, { lastError: `sync failed (HTTP ${result.status || "offline"})`, lastErrorAt: nowIso(), errors: ((readLedger().tables[table]?.errors ?? 0) + 1) });
+      notifyDrainResult(false, result.status ? `HTTP ${result.status}` : "offline");
+      return false;
+    }
     const removed = await withOutboxLock(key, () => {
       const latest = readOutbox(key);
       return latest != null && persistOutbox(key, latest.filter((row) => row.id !== op.id));
     });
-    if (!removed) return false;
+    if (!removed) {
+      notifyDrainResult(false, "outbox could not be updated");
+      return false;
+    }
+    if (table) updateLedger(table, { lastAckAt: nowIso(), lastError: null, acks: ((readLedger().tables[table]?.acks ?? 0) + 1) });
   }
   return false;
 }
+
 async function queueWrite(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): Promise<boolean> {
   const key = outboxKey(userId);
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
+  const table = tableOfPath(path);
   try {
     const queued = await withOutboxLock(key, () => {
       if (syncUserId() !== userId) return false;
       const rows = readOutbox(key);
       return rows != null && persistOutbox(key, [...rows, { id, path, method: init.method, body: init.body, prefer: init.headers?.Prefer }]);
     });
-    return queued ? scheduleWrite(userId) : false;
+    if (!queued) return false;
+    // A new write is a reason to retry: reset a stuck backoff and drain now.
+    if (table) updateLedger(table, { lastLocalChangeAt: nowIso() });
+    resetRetryState();
+    return scheduleWrite(userId);
   } catch {
     return false;
   }
 }
+
 export function pendingSupabaseWrites(): number {
   const owner = syncUserId();
   return owner ? readOutbox(outboxKey(owner))?.length ?? 0 : 0;
 }
+
+/** Pending writes for one table (the diagnostics surface breaks it down). */
+export function pendingWritesByTable(): Record<string, number> {
+  const owner = syncUserId();
+  if (!owner) return {};
+  const rows = readOutbox(outboxKey(owner));
+  if (!rows) return {};
+  const out: Record<string, number> = {};
+  for (const row of rows) {
+    const table = tableOfPath(row.path);
+    if (!table) continue;
+    out[table] = (out[table] ?? 0) + 1;
+  }
+  return out;
+}
+
+/** Manual retry: resets the backoff and drains immediately. */
 export function retrySupabaseWrites(): Promise<boolean> {
   const owner = syncUserId();
   if (!owner || !isSupabaseConfigured()) return Promise.resolve(false);
+  resetRetryState();
   return scheduleWrite(owner);
 }
+
 function hasPending(userId: string): boolean {
   const rows = readOutbox(outboxKey(userId));
   return !rows || rows.length > 0;
 }
+
+/**
+ * Start the automatic retry loop: drains on start, retries with
+ * exponential backoff after failures, and drains immediately when the
+ * browser comes back online. Returns a stop function. The loop is cheap
+ * when idle (no timer while the outbox is empty and no backoff is armed).
+ * Call once per page load (the prefs-sync hook owns it).
+ */
+export function startSyncRetryLoop(): () => void {
+  let stopped = false;
+  const onOnline = () => {
+    if (stopped) return;
+    resetRetryState();
+    void retrySupabaseWrites();
+  };
+  const kick = () => {
+    if (stopped) return;
+    if (pendingSupabaseWrites() > 0) void retrySupabaseWrites();
+  };
+  kick();
+  if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+  return () => {
+    stopped = true;
+    clearRetryTimer();
+    if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+  };
+}
+
+// ── Drawings ──────────────────────────────────────────────────────────────
 
 export interface SupabaseDrawingRow {
   id: string;
@@ -229,87 +519,150 @@ export interface SupabaseDrawingRow {
   timeframe: string;
   drawing_id: string;
   drawing: DrawingLine;
+  revision: number;
+  deleted_at: string | null;
   updated_at: string;
 }
 
-async function saveDrawings(symbol: string, timeframe: string, drawings: DrawingLine[]): Promise<boolean> {
+/** One drawing to upsert, with its optimistic-concurrency revision. */
+export interface DrawingUpsert {
+  drawing: DrawingLine;
+  revision: number;
+}
+
+async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
   const userId = syncUserId();
   if (!userId) return false;
-  if (!drawings.length) return true;
+  if (!rows.length) return true;
   const updatedAt = new Date().toISOString();
   return queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify(drawings.map((drawing) => ({
+    body: JSON.stringify(rows.map(({ drawing, revision }) => ({
       user_id: userId,
       symbol,
       timeframe,
       drawing_id: drawing.id,
       drawing,
+      revision,
+      deleted_at: null,
       updated_at: updatedAt,
     }))),
   });
 }
 
 export const supabaseDrawings = {
-  /** Load all drawings for a symbol, or null when sync is unavailable. */
-  async list(symbol: string): Promise<DrawingLine[] | null> {
+  /**
+   * Load all drawings for a symbol, including tombstones (a tombstoned row
+   * means "deleted on another device" — the caller must drop the local
+   * copy, not treat it as a live drawing). Returns null when sync is
+   * unavailable. There is deliberately NO stale-load guard here: the
+   * caller merges by revision (see mergeRemoteDrawings), so a pending
+   * local write is preserved and a cloud change is detected as a
+   * conflict — a guard would hide exactly the changes that need merging.
+   */
+  async list(symbol: string): Promise<SupabaseDrawingRow[] | null> {
     const userId = syncUserId();
-    if (!userId || hasPending(userId)) return null;
+    if (!userId) return null;
     const result = await postgrest<SupabaseDrawingRow[]>(
-      `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=drawing&order=updated_at.asc`,
+      `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=id,user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at,updated_at&order=updated_at.asc`,
       { method: "GET" },
     );
-    if (!result.ok || syncUserId() !== userId || hasPending(userId)) return null;
-    const drawings = (result.data ?? []).map((row) => row.drawing).filter(Boolean);
-    return drawings;
+    if (!result.ok || syncUserId() !== userId) return null;
+    return result.data ?? [];
   },
 
   /** Upsert one drawing (insert or overwrite by user+symbol+drawing_id). */
-  upsert(symbol: string, timeframe: string, drawing: DrawingLine): Promise<boolean> {
-    return saveDrawings(symbol, timeframe, [drawing]);
+  upsert(symbol: string, timeframe: string, drawing: DrawingLine, revision = 1): Promise<boolean> {
+    return saveDrawings(symbol, timeframe, [{ drawing, revision }]);
   },
 
   /** Commit a batch of debounced edits in one database statement. */
-  upsertMany: saveDrawings,
-
-  /** Delete one drawing by id (symbol-scoped when known). */
-  async remove(symbol: string | null, drawingId: string): Promise<boolean> {
-    const userId = syncUserId();
-    if (!userId) return false;
-    const scope = symbol ? `&symbol=eq.${encodeURIComponent(symbol)}` : "";
-    return queueWrite(userId,
-      `/drawings?user_id=eq.${encodeURIComponent(userId)}&drawing_id=eq.${encodeURIComponent(drawingId)}${scope}`,
-      { method: "DELETE" },
-    );
+  upsertMany(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
+    return saveDrawings(symbol, timeframe, rows);
   },
 
-  /** Delete every drawing for a symbol. */
-  async clear(symbol: string): Promise<boolean> {
+  /**
+   * Delete one drawing by id (symbol-scoped when known). This is a
+   * TOMBSTONE, not a hard delete: the row is upserted with `deleted_at`
+   * set and the revision bumped, so the deletion propagates to other
+   * devices and a stale queued save cannot resurrect the drawing.
+   * `drawing` is the last-known content (the `drawing` column is NOT
+   * NULL); when unknown a minimal `{ id }` stub is stored — tombstoned
+   * rows are filtered out on load, so the stub is never rendered.
+   */
+  async remove(symbol: string | null, drawingId: string, revision: number, drawing?: DrawingLine, timeframe = ""): Promise<boolean> {
     const userId = syncUserId();
     if (!userId) return false;
-    return queueWrite(userId,
-      `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}`,
-      { method: "DELETE" },
-    );
+    const at = new Date().toISOString();
+    const scope = symbol ? `&symbol=eq.${encodeURIComponent(symbol)}` : "";
+    void scope;
+    return queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify([{
+        user_id: userId,
+        symbol: symbol ?? "",
+        timeframe,
+        drawing_id: drawingId,
+        drawing: drawing ?? { id: drawingId },
+        revision,
+        deleted_at: at,
+        updated_at: at,
+      }]),
+    });
+  },
+
+  /**
+   * Delete every drawing for a symbol (tombstone upsert, one batch).
+   * `rows` are the drawings to tombstone, each with its next revision.
+   */
+  async clear(symbol: string, rows: DrawingUpsert[], timeframe = ""): Promise<boolean> {
+    const userId = syncUserId();
+    if (!userId) return false;
+    if (!rows.length) return true;
+    const at = new Date().toISOString();
+    return queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify(rows.map(({ drawing, revision }) => ({
+        user_id: userId,
+        symbol,
+        timeframe,
+        drawing_id: drawing.id,
+        drawing,
+        revision,
+        deleted_at: at,
+        updated_at: at,
+      }))),
+    });
   },
 };
 
+// ── Chart preferences ─────────────────────────────────────────────────────
+
+export interface SupabasePrefsRow {
+  prefs: Record<string, unknown>;
+  revision: number;
+  deleted_at: string | null;
+}
+
 export const supabasePrefs = {
-  /** Load saved chart preferences for a symbol, or null when unavailable. */
-  async load(symbol: string): Promise<Record<string, unknown> | null> {
+  /** Load saved chart preferences for a symbol, with its revision. Null when unavailable. */
+  async load(symbol: string): Promise<SupabasePrefsRow | null> {
     const userId = syncUserId();
     if (!userId || hasPending(userId)) return null;
-    const result = await postgrest<{ prefs: Record<string, unknown> }[]>(
-      `/chart_preferences?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=prefs`,
+    const result = await postgrest<{ prefs: Record<string, unknown>; revision: number; deleted_at: string | null }[]>(
+      `/chart_preferences?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=prefs,revision,deleted_at`,
       { method: "GET" },
     );
     if (!result.ok || syncUserId() !== userId || hasPending(userId) || !result.data?.length) return null;
-    return result.data[0]?.prefs ?? null;
+    const row = result.data[0]!;
+    return { prefs: row.prefs ?? {}, revision: typeof row.revision === "number" ? row.revision : 1, deleted_at: row.deleted_at ?? null };
   },
 
-  /** Save chart preferences for a symbol (upsert by user+symbol). */
-  async save(symbol: string, prefs: Record<string, unknown>): Promise<boolean> {
+  /** Save chart preferences for a symbol (upsert by user+symbol), with its revision. */
+  async save(symbol: string, prefs: Record<string, unknown>, revision = 1): Promise<boolean> {
     const userId = syncUserId();
     if (!userId) return false;
     return queueWrite(userId,
@@ -321,9 +674,61 @@ export const supabasePrefs = {
           user_id: userId,
           symbol,
           prefs,
+          revision,
+          deleted_at: null,
           updated_at: new Date().toISOString(),
         }),
       },
     );
+  },
+};
+
+// ── Generic rows (Phase 2 tables) ─────────────────────────────────────
+// The same durable outbox, extended to every synced table. Callers in
+// `services/persistence.ts` own the row shapes, the local cache, and the
+// tombstone/revision discipline; this layer only moves rows through the
+// outbox. Rows are plain JSON objects; `user_id` is always the Supabase
+// user id (the RLS policies reject anything else).
+
+export const supabaseRows = {
+  /**
+   * List rows for a table. `query` is the PostgREST query string after the
+   * table name (e.g. `user_id=eq.…&select=*`). Returns null when sync is
+   * unavailable. There is deliberately NO stale-load guard here: the
+   * caller (SyncedCollection.load) merges by revision, so a pending
+   * local write is preserved and a cloud change surfaces as a conflict
+   * — a guard would hide exactly the changes that need merging. (The
+   * prefs loader keeps its guard: it applies a simple patch, not a
+   * revision-aware merge, so a stale read could revert a pending edit.)
+   */
+  async list<T extends Record<string, unknown>>(table: SyncTable, query: string): Promise<T[] | null> {
+    const userId = syncUserId();
+    if (!userId) return null;
+    const result = await postgrest<T[]>(`/${table}?${query}`, { method: "GET" });
+    if (!result.ok || syncUserId() !== userId) return null;
+    return result.data ?? [];
+  },
+
+  /**
+   * Upsert rows (insert or overwrite by the `on_conflict` key). The write
+   * goes through the durable outbox, so it is retried in order when offline
+   * and acked only after the database accepts it. Returns false when there
+   * is no signed-in owner.
+   */
+  async upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<boolean> {
+    const userId = syncUserId();
+    if (!userId || !rows.length) return false;
+    return queueWrite(userId, `/${table}?on_conflict=${onConflict}`, {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify(rows),
+    });
+  },
+
+  /** Hard-delete rows matching a PostgREST filter (e.g. `user_id=eq.…&id=eq.…`). */
+  async remove(table: SyncTable, filter: string): Promise<boolean> {
+    const userId = syncUserId();
+    if (!userId) return false;
+    return queueWrite(userId, `/${table}?${filter}`, { method: "DELETE" });
   },
 };

@@ -8,6 +8,12 @@ import type {
 } from "../adapter/types.ts";
 import { uid } from "../lib/uid.ts";
 import { getSupabaseUserId } from "./supabase.ts";
+import {
+  getJournalEntries,
+  journalCollection,
+  journalEntryToRow,
+  loadJournal,
+} from "./persistence.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import type { AccountMetricsResponse } from "./api/auth.ts";
 import type {
@@ -90,7 +96,6 @@ const DRAW_KEY = (symbol: string) => {
   const owner = getSupabaseUserId();
   return owner ? "oc_drawings_user_" + encodeURIComponent(owner) + "_" + symbol : "oc_drawings_" + symbol;
 };
-const JOURNAL_KEY = "oc_journal_entries";
 const drawingWrites = new Map<string, Promise<unknown>>();
 function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[]): Promise<void> {
   const prior = drawingWrites.get(key) ?? Promise.resolve();
@@ -117,6 +122,18 @@ const chartDrawings = {
     const keys = symbol ? [DRAW_KEY(symbol)] : (await api.getSymbols()).map((s) => DRAW_KEY(s.name));
     await Promise.all(keys.map((key) => mutateDrawingList(key, (rows) => rows.filter((d) => d.id !== drawingId))));
     return { deleted: true };
+  },
+  /**
+   * Replace the whole drawing list for a symbol in one serialized write.
+   * Used by the Phase 3 data migration after merging anonymous + signed-in
+   * + cloud drawings: the merged set becomes the signed-in local copy, so
+   * the app reads it from the signed-in key (never the anonymous key) from
+   * then on. Serialized through the same per-key queue as save/remove, so
+   * it cannot interleave with a drawing edit.
+   */
+  replaceAll: async (symbol: string, drawings: DrawingLine[]) => {
+    await mutateDrawingList(DRAW_KEY(symbol), () => [...drawings]);
+    return { saved: true };
   },
   clear: async (symbol: string) => {
     await mutateDrawingList(DRAW_KEY(symbol), () => []);
@@ -342,12 +359,15 @@ export const api = {
   savePreferences: (_prefs: Record<string, string>) => Promise.resolve({ success: true }),
 
   // ── Trade journal ──
+  // Persisted through the central persistence layer (Supabase
+  // `journal_entries` when signed in, local cache otherwise). The old
+  // localStorage key `oc_journal_entries` is imported once by the layer.
   getJournalEntries: async (
     accountId: string,
     opts?: { limit?: number; symbol?: string },
   ): Promise<JournalEntriesResponse> => {
-    const all = await readJSON<JournalEntry[]>(JOURNAL_KEY, []);
-    let entries = (Array.isArray(all) ? all : []).filter((e) => e.accountId === accountId);
+    await loadJournal();
+    let entries = getJournalEntries().filter((e) => e.accountId === accountId);
     if (opts?.symbol) entries = entries.filter((e) => e.symbolName === opts.symbol);
     const total = entries.length;
     if (opts?.limit != null && opts.limit > 0) entries = entries.slice(0, opts.limit);
@@ -370,36 +390,27 @@ export const api = {
       notes: data.notes ?? "",
       createdAt: new Date().toISOString(),
     };
-    const all = await readJSON<JournalEntry[]>(JOURNAL_KEY, []);
-    await writeJSON(JOURNAL_KEY, [entry, ...(Array.isArray(all) ? all : [])]);
+    await journalCollection.save(journalEntryToRow(entry));
     return entry;
   },
   updateJournalEntry: async (
     id: string,
     data: UpdateJournalEntryInput,
   ): Promise<JournalEntry | null> => {
-    const all = await readJSON<JournalEntry[]>(JOURNAL_KEY, []);
-    const list = Array.isArray(all) ? [...all] : [];
-    const idx = list.findIndex((e) => e.id === id);
-    if (idx < 0) return null;
+    const current = getJournalEntries().find((e) => e.id === id);
+    if (!current) return null;
     const updated: JournalEntry = {
-      ...list[idx]!,
+      ...current,
       ...(data.emotion !== undefined ? { emotion: data.emotion } : {}),
       ...(data.rating !== undefined ? { rating: data.rating } : {}),
       ...(data.tags !== undefined ? { tags: data.tags } : {}),
       ...(data.notes !== undefined ? { notes: data.notes } : {}),
     };
-    list[idx] = updated;
-    await writeJSON(JOURNAL_KEY, list);
+    await journalCollection.save(journalEntryToRow(updated));
     return updated;
   },
   deleteJournalEntry: async (id: string) => {
-    const all = await readJSON<JournalEntry[]>(JOURNAL_KEY, []);
-    const list = Array.isArray(all) ? all : [];
-    await writeJSON(
-      JOURNAL_KEY,
-      list.filter((e) => e.id !== id),
-    );
+    await journalCollection.remove(id);
     return { success: true };
   },
 

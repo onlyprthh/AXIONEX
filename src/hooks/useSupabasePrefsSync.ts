@@ -8,10 +8,11 @@ import {
   canSyncToSupabase,
   dispatchSyncStatus,
   getSupabaseUserId,
-  pendingSupabaseWrites,
-  retrySupabaseWrites,
+  startSyncRetryLoop,
   supabasePrefs,
 } from "../services/supabase.ts";
+import { bumpRevision, getWritten, observeRevision, prefsScope, recordWritten } from "../services/revisions.ts";
+import { recordConflict } from "../services/persistence.ts";
 
 /**
  * Chart-preference autosave to Supabase (table `chart_preferences`).
@@ -21,6 +22,13 @@ import {
  * session exists — win over the local copy; every later change is
  * debounce-saved (~800ms) after the local write. While there is no session
  * the local store stays the store of record and nothing is sent.
+ *
+ * Phase 4: the retry is the exponential-backoff loop in supabase.ts
+ * (replacing the fixed 30 s interval), every write carries a revision
+ * (optimistic concurrency), and a local-vs-cloud disagreement is
+ * recorded as a conflict instead of silently overwriting. This hook also
+ * starts the Realtime client (lazy-loaded, so it adds nothing to the
+ * first-load payload) once the owner is signed in.
  */
 const PREFS_DEBOUNCE_MS = 800;
 
@@ -28,24 +36,30 @@ export function useSupabasePrefsSync(): void {
   const applyingRemoteRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Retry durable queued mutations while this browser is open. Account
-  // changes are checked before every request; no background server is used.
+  // Retry durable queued mutations while this browser is open. The loop
+  // lives in supabase.ts: exponential backoff with jitter, capped, and a
+  // stuck state after 10 consecutive failures (a manual retry, a new
+  // write, or the browser coming back online resets it).
   useEffect(() => {
-    let running = false;
-    const retry = async () => {
-      if (running || !pendingSupabaseWrites()) return;
-      running = true;
-      try {
-        const owner = getSupabaseUserId();
-        const ok = await retrySupabaseWrites();
-        if (owner === getSupabaseUserId()) dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Pending changes synchronized" : "Saved locally — synchronization pending");
-      } finally { running = false; }
+    const stop = startSyncRetryLoop();
+    return stop;
+  }, []);
+
+  // Start the Realtime client (lazy) once the owner is signed in. It
+  // subscribes the 13 collections to postgres_changes and falls back to
+  // a 45 s poll when the socket cannot connect (see services/realtime.ts).
+  useEffect(() => {
+    if (!canSyncToSupabase()) return;
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void import("../services/realtime.ts").then((mod) => {
+      if (cancelled) return;
+      stop = mod.startRealtime();
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
     };
-    const run = () => { void retry(); };
-    run();
-    const timer = window.setInterval(run, 30_000);
-    window.addEventListener("online", run);
-    return () => { window.clearInterval(timer); window.removeEventListener("online",run); };
   }, []);
 
   // Restore remote prefs once, on mount.
@@ -56,14 +70,29 @@ export function useSupabasePrefsSync(): void {
     void (async () => {
       const remote = await supabasePrefs.load("");
       if (cancelled || !remote || owner !== getSupabaseUserId() || before !== JSON.stringify(getChartPreferencesFromStorage())) return;
+      // A tombstoned cloud row means the prefs were deleted on another
+      // device: keep the local copy (it re-uploads on the next change).
+      if (remote.deleted_at) return;
+      observeRevision(prefsScope(""), remote.revision);
       const local = getChartPreferencesFromStorage();
       const patch: Partial<ChartPreferences> = {};
-      for (const [key, value] of Object.entries(remote)) {
+      for (const [key, value] of Object.entries(remote.prefs)) {
         if (key in local && local[key as keyof ChartPreferences] !== value) {
           (patch as Record<string, unknown>)[key] = value;
         }
       }
       if (Object.keys(patch).length === 0) return;
+      // Conflict: the local prefs were edited since this device last
+      // wrote them AND the cloud moved past that write too. Record it
+      // (the local version is preserved for "Keep mine") and show the
+      // cloud version — never silently overwrite.
+      const written = getWritten(prefsScope(""));
+      const localChanged = written ? JSON.stringify(local) !== written.hash : false;
+      const cloudChanged = written ? remote.revision > written.revision : true;
+      if (written && localChanged && cloudChanged) {
+        recordConflict("chart_preferences", "global", local, remote.prefs, written.revision, remote.revision, { symbol: "" });
+        dispatchSyncStatus("conflict", "Chart preferences conflict — resolve in the sync panel");
+      }
       applyingRemoteRef.current = true;
       updateChartPreferences(patch);
       // The update above fires the same event this hook listens to; the
@@ -88,7 +117,9 @@ export function useSupabasePrefsSync(): void {
       dispatchSyncStatus("saving", "Saving…");
       timerRef.current = setTimeout(() => {
         if (owner !== getSupabaseUserId()) return;
-        void supabasePrefs.save("", prefs).then((ok) => {
+        const revision = bumpRevision(prefsScope(""));
+        void supabasePrefs.save("", prefs, revision).then((ok) => {
+          if (ok) recordWritten(prefsScope(""), revision, prefs);
           dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
         });
       }, PREFS_DEBOUNCE_MS);

@@ -1,5 +1,12 @@
-import { request } from "./request";
+import { uid } from "../../lib/uid.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import {
+  getJournalEntries as getPersistedEntries,
+  journalCollection,
+  journalEntryToRow,
+  loadJournal,
+} from "../persistence.ts";
+import { request } from "./request";
 
 export interface JournalEntry {
   id: string;
@@ -55,31 +62,63 @@ type AnalyticsSnapshotsParams = {
 type WindowWithApiBase = Window & { __API_BASE?: string };
 
 export const journalApi = {
-  // ── Trade Journal (#26) ──
-  getJournalEntries: (
+  // ── Trade Journal ──
+  // Persisted through the central persistence layer (Supabase
+  // `journal_entries` when signed in, local cache otherwise). The old
+  // `/trading/journal` backend never existed, so these methods used to
+  // fail; they now read and write the same store as `api` in
+  // services/api.ts.
+  getJournalEntries: async (
     accountId: string,
     opts?: { limit?: number; offset?: number; symbol?: string },
-  ) => {
-    const params = new URLSearchParams({ accountId });
-    if (opts?.limit) params.set("limit", String(opts.limit));
-    if (opts?.offset) params.set("offset", String(opts.offset));
-    if (opts?.symbol) params.set("symbol", opts.symbol);
-    return request<JournalEntriesResponse>(`/trading/journal?${params.toString()}`);
+  ): Promise<JournalEntriesResponse> => {
+    await loadJournal();
+    let entries = getPersistedEntries().filter((e) => e.accountId === accountId);
+    if (opts?.symbol) entries = entries.filter((e) => e.symbolName === opts.symbol);
+    const total = entries.length;
+    if (opts?.offset) entries = entries.slice(opts.offset);
+    if (opts?.limit) entries = entries.slice(0, opts.limit);
+    return { entries, total };
   },
 
-  createJournalEntry: (data: CreateJournalEntryInput) =>
-    request<JournalEntry>("/trading/journal", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
+  createJournalEntry: async (data: CreateJournalEntryInput): Promise<JournalEntry> => {
+    const entry: JournalEntry = {
+      id: uid(),
+      accountId: data.accountId,
+      positionId: data.positionId ?? null,
+      symbolName: data.symbolName ?? null,
+      side: data.side ?? null,
+      entryPrice: data.entryPrice ?? null,
+      exitPrice: data.exitPrice ?? null,
+      pnl: data.pnl ?? null,
+      emotion: data.emotion ?? null,
+      setupType: null,
+      rating: data.rating ?? null,
+      tags: data.tags ?? [],
+      notes: data.notes ?? "",
+      createdAt: new Date().toISOString(),
+    };
+    await journalCollection.save(journalEntryToRow(entry));
+    return entry;
+  },
 
-  updateJournalEntry: (id: string, data: UpdateJournalEntryInput) =>
-    request<JournalEntry>(`/trading/journal/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(data),
-    }),
+  updateJournalEntry: async (id: string, data: UpdateJournalEntryInput): Promise<JournalEntry> => {
+    const current = getPersistedEntries().find((e) => e.id === id);
+    if (!current) throw new Error("Journal entry not found");
+    const updated: JournalEntry = {
+      ...current,
+      ...(data.emotion !== undefined ? { emotion: data.emotion } : {}),
+      ...(data.rating !== undefined ? { rating: data.rating } : {}),
+      ...(data.tags !== undefined ? { tags: data.tags } : {}),
+      ...(data.notes !== undefined ? { notes: data.notes } : {}),
+    };
+    await journalCollection.save(journalEntryToRow(updated));
+    return updated;
+  },
 
-  deleteJournalEntry: (id: string) => request<void>(`/trading/journal/${id}`, { method: "DELETE" }),
+  deleteJournalEntry: async (id: string): Promise<void> => {
+    await journalCollection.remove(id);
+  },
 
   // ── Analytics ──
   getAnalyticsSnapshots: (params?: AnalyticsSnapshotsParams) => {

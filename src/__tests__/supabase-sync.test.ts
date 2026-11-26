@@ -55,10 +55,14 @@ describe("supabase autosave client", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const drawings = await supabaseDrawings.list("FX:EURUSD");
-    expect(drawings).toEqual([{ id: "d1", type: "trendline" }]);
+    // list returns the full rows (drawing + revision + deleted_at) so the
+    // caller can propagate tombstones and detect conflicts.
+    expect(drawings).toEqual([{ drawing: { id: "d1", type: "trendline" } }]);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toContain(`${REF}.supabase.co/rest/v1/drawings?`);
     expect(url).toContain("user_id=eq.user-123");
+    expect(url).toContain("revision");
+    expect(url).toContain("deleted_at");
     expect((init.headers as Record<string, string>).apikey).toBe("anon-key");
     expect((init.headers as Record<string, string>).Authorization).toContain("Bearer header.");
 
@@ -79,12 +83,13 @@ describe("Supabase ordered writes", () => {
     const fetchMock = vi.fn().mockReturnValueOnce(first).mockResolvedValue({ ok: true, json: async () => [] });
     vi.stubGlobal("fetch", fetchMock);
     const write = supabaseDrawings.upsert("FX:EURUSD", "1h", { id: "d1" } as never);
-    const remove = supabaseDrawings.remove("FX:EURUSD", "d1");
+    const remove = supabaseDrawings.remove("FX:EURUSD", "d1", 2);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     release({ ok: true, json: async () => [] });
     expect(await write).toBe(true);
     expect(await remove).toBe(true);
-    expect(fetchMock.mock.calls.map((call) => call[1].method)).toEqual(["POST", "DELETE"]);
+    expect(fetchMock.mock.calls.map((call) => call[1].method)).toEqual(["POST", "POST"]);
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)[0].deleted_at).toBeTruthy();
   });
   it("writes a batch with one authenticated database request", async () => {
     vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
@@ -93,11 +98,11 @@ describe("Supabase ordered writes", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [{ id: "d1" }, { id: "d2" }] as never)).toBe(true);
+    expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [{ drawing: { id: "d1" }, revision: 1 }, { drawing: { id: "d2" }, revision: 2 }] as never)).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual([
-      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d1" }),
-      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d2" }),
+      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d1", revision: 1, deleted_at: null }),
+      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d2", revision: 2, deleted_at: null }),
     ]);
   });
 
@@ -124,8 +129,8 @@ describe("durable sync recovery", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect(await supabaseDrawings.upsert("FX:EURUSD","1h",{id:"d1"} as never)).toBe(false);
     expect(pendingSupabaseWrites()).toBe(1);
-    expect(await supabaseDrawings.remove("FX:EURUSD","d1")).toBe(true);
-    expect(fetchMock.mock.calls.map(c=>c[1].method)).toEqual(["POST","POST","DELETE"]);
+    expect(await supabaseDrawings.remove("FX:EURUSD","d1", 2)).toBe(true);
+    expect(fetchMock.mock.calls.map(c=>c[1].method)).toEqual(["POST","POST","POST"]);
     expect(pendingSupabaseWrites()).toBe(0);
   });
   it("retries only the signed-in account's journal", async () => {
@@ -135,7 +140,7 @@ describe("durable sync recovery", () => {
     localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("first-user")}));
     const fetchMock=vi.fn().mockResolvedValueOnce({ok:false,status:503}).mockResolvedValue({ok:true,json:async()=>[]});
     vi.stubGlobal("fetch",fetchMock);
-    await supabaseDrawings.remove("FX:EURUSD","d1");
+    await supabaseDrawings.remove("FX:EURUSD","d1", 2);
     localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("second-user")}));
     expect(pendingSupabaseWrites()).toBe(0);
     expect(await retrySupabaseWrites()).toBe(true);

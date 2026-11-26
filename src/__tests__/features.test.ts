@@ -9,6 +9,9 @@ const ACCOUNT = "demo-account";
 beforeEach(() => {
   engine.__resetForTests();
   __resetBus();
+  // The journal now lives in the central persistence layer (nexus:journal:v1);
+  // the legacy oc_journal_entries key is only read once on first load.
+  safeStorage.removeItem("nexus:journal:v1");
   safeStorage.removeItem("oc_journal_entries");
 });
 
@@ -43,7 +46,7 @@ describe("trade journal persistence", () => {
 
   it("survives a reload — entries live in storage, not memory", async () => {
     await api.createJournalEntry({ accountId: ACCOUNT, notes: "persisted" });
-    const raw = safeStorage.getItem("oc_journal_entries");
+    const raw = safeStorage.getItem("nexus:journal:v1");
     expect(raw).toContain("persisted");
   });
 

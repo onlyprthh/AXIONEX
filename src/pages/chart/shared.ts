@@ -4,14 +4,25 @@ import type { WatchlistSection } from "../../market/index.ts";
 import { isTimeframe, parseTimeframe } from "../../market/timeframes.ts";
 import type { Timeframe } from "../trading/constants.ts";
 import {
+  getChartPreferencesFromStorage,
+  updateChartPreferences,
+} from "../../hooks/useChartPreferences.ts";
+import {
   activeList,
+  loadCatalogFromCloud,
   nextCopyName,
   nextSectionName,
   readCatalog,
+  syncCatalogToCloud,
   writeCatalog,
   type WatchlistCatalog,
   type WatchlistList,
 } from "./watchlistCatalog.ts";
+import { SYNC_REMOTE_EVENT } from "../../services/persistence.ts";
+import { isPersistenceActive } from "../../services/persistence.ts";
+
+/** Debounce for watchlist-catalog cloud writes (list edits come in bursts). */
+const CATALOG_SYNC_DEBOUNCE_MS = 800;
 
 /** Hooks and constants shared by the chart page's components. */
 
@@ -84,12 +95,62 @@ const WATCHLIST_KEY = "tv_watchlist_v1";
 /** The user's watchlist catalogues (TradingView's "Watchlists" dialog), kept in this browser. */
 export function useWatchlist() {
   const [catalog, setCatalog] = useState<WatchlistCatalog>(readCatalog);
+  const catalogRef = useRef(catalog);
+  // Keep the ref in step after render (async callbacks read it); writing
+  // it during render would break React's render guarantees.
+  useEffect(() => {
+    catalogRef.current = catalog;
+  });
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const save = (next: WatchlistCatalog) => {
     setCatalog(next);
     writeCatalog(next);
     // The legacy single-list key stays in sync so an older build still sees the active list.
     safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(next).sections));
+    // Sync the user's own lists to the cloud (debounced; hotlists never upload).
+    if (isPersistenceActive()) {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = setTimeout(() => {
+        void syncCatalogToCloud(next);
+      }, CATALOG_SYNC_DEBOUNCE_MS);
+    }
   };
+  // On mount, merge the cloud lists in (signed in only). Local-only lists
+  // are preserved and uploaded, so nothing is lost by signing in.
+  useEffect(() => {
+    if (!isPersistenceActive()) return;
+    let cancelled = false;
+    void (async () => {
+      const merged = await loadCatalogFromCloud(catalogRef.current);
+      if (cancelled) return;
+      if (JSON.stringify(merged) !== JSON.stringify(catalogRef.current)) {
+        setCatalog(merged);
+        writeCatalog(merged);
+        safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(merged).sections));
+      }
+      void syncCatalogToCloud(merged);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Once, on mount — the remote listener below handles later changes.
+  }, []);
+  // A change on another device re-merges the cloud lists in.
+  useEffect(() => {
+    const onRemote = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
+      if (detail?.table !== "watchlists" && !detail?.poll) return;
+      if (!isPersistenceActive()) return;
+      void loadCatalogFromCloud(catalogRef.current).then((merged) => {
+        if (JSON.stringify(merged) === JSON.stringify(catalogRef.current)) return;
+        setCatalog(merged);
+        writeCatalog(merged);
+        safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(merged).sections));
+      });
+    };
+    window.addEventListener(SYNC_REMOTE_EVENT, onRemote);
+    return () => window.removeEventListener(SYNC_REMOTE_EVENT, onRemote);
+  }, []);
   const list = activeList(catalog);
   const sections = list.sections;
   const symbols = useMemo(() => sections.flatMap((s) => s.symbols), [sections]);
@@ -197,21 +258,36 @@ function readIntervals(key: string, fallback: Timeframe[]): Timeframe[] {
   }
 }
 
-/** Intervals added with "Add custom interval…", kept across sessions. */
+/**
+ * Intervals added with "Add custom interval…", kept across sessions.
+ * Phase 4: stored in the synced chart preferences (`customIntervals`),
+ * so they follow the owner across devices. The legacy
+ * `tv_custom_intervals` key is imported once and then ignored.
+ */
 export function useCustomIntervals(): [Timeframe[], (next: Timeframe[]) => void] {
-  const [list, setList] = useState(() => readIntervals(CUSTOM_INTERVALS_KEY, []));
+  const [list, setList] = useState(() => {
+    const fromPrefs = getChartPreferencesFromStorage().customIntervals.filter(isTimeframe);
+    if (fromPrefs.length > 0) return fromPrefs;
+    return readIntervals(CUSTOM_INTERVALS_KEY, []);
+  });
   const update = (next: Timeframe[]) => {
     setList(next);
+    updateChartPreferences({ customIntervals: next });
     safeStorage.setItem(CUSTOM_INTERVALS_KEY, JSON.stringify(next));
   };
   return [list, update];
 }
 
 export function usePinnedIntervals() {
-  const [intervals, setIntervals] = useState(() => readIntervals(PINNED_INTERVALS_KEY, DEFAULT_PINNED_INTERVALS));
+  const [intervals, setIntervals] = useState(() => {
+    const fromPrefs = getChartPreferencesFromStorage().pinnedIntervals.filter(isTimeframe);
+    if (fromPrefs.length > 0) return fromPrefs;
+    return readIntervals(PINNED_INTERVALS_KEY, DEFAULT_PINNED_INTERVALS);
+  });
   const toggle = (tf: Timeframe) => {
     const next = intervals.includes(tf) ? intervals.filter((item) => item !== tf) : [...intervals, tf];
     setIntervals(next);
+    updateChartPreferences({ pinnedIntervals: next });
     safeStorage.setItem(PINNED_INTERVALS_KEY, JSON.stringify(next));
   };
   return { intervals, toggle };

@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { safeSession } from "./lib/safe-storage.ts";
 import { Root } from "./Root.tsx";
 import { ensureChartPath } from "./routing.ts";
+import { initPaperPersistence } from "./services/paperSync.ts";
 import "./hooks/useTheme.ts";
 import "./styles/global.css";
 import "./styles/app.css";
@@ -48,6 +49,11 @@ window.addEventListener("unhandledrejection", handleChunkLoadError);
 
 // The app lives at /chart/?symbol=…&interval=…, like TradingView.
 ensureChartPath();
+
+// Paper trading used to be memory-only (a refresh started a fresh session).
+// Restore the saved paper state before the first render so the account,
+// positions, orders and history survive a reload.
+initPaperPersistence();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

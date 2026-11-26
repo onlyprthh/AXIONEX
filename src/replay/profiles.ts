@@ -1,6 +1,10 @@
-import { safeStorage } from "../lib/safe-storage.ts";
 import { uid } from "../lib/uid.ts";
 import { PaperAccount, type PaperAccountState } from "./paper.ts";
+import {
+  ownerId,
+  replayProfilesCollection,
+  type ReplayProfileRow,
+} from "../services/persistence.ts";
 
 /**
  * Paper-trading profiles: named paper accounts that outlive a replay and a
@@ -17,8 +21,9 @@ export const NAME_MAX = 40;
 const BALANCE_MIN = 1;
 const BALANCE_MAX = 1_000_000_000;
 
-const PROFILES_KEY = "replay_profiles_v1";
-const ACTIVE_KEY = "replay_profile_active";
+// Supabase sync is debounced: a replay saves after every move, and each
+// save would otherwise queue its own outbox write.
+const SYNC_DEBOUNCE_MS = 2_000;
 
 export interface ProfileSummary {
   id: string;
@@ -61,11 +66,22 @@ export class ProfileStore {
   private profiles: StoredProfile[] = [];
   private accounts = new Map<string, PaperAccount>();
   activeId = "";
+  private dirty = false;
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.load();
     if (this.profiles.length === 0) this.create(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
     if (!this.profiles.some((p) => p.id === this.activeId)) this.activeId = this.profiles[0]!.id;
+    // Merge the remote profiles (authoritative) once. Only rebuild when
+    // the user has not changed anything since construction, so a remote
+    // load never discards in-progress replay state.
+    void replayProfilesCollection.load().then(() => {
+      if (this.dirty) return;
+      this.load();
+      if (this.profiles.length === 0) this.create(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
+      if (!this.profiles.some((p) => p.id === this.activeId)) this.activeId = this.profiles[0]!.id;
+    });
   }
 
   list(): ProfileSummary[] {
@@ -142,31 +158,55 @@ export class ProfileStore {
   }
 
   save(): void {
+    this.dirty = true;
     for (const p of this.profiles) {
       const live = this.accounts.get(p.id);
       if (live) p.account = live.toJSON();
     }
-    try {
-      safeStorage.setItem(PROFILES_KEY, JSON.stringify(this.profiles));
-      safeStorage.setItem(ACTIVE_KEY, this.activeId);
-    } catch {
-      // A full or blocked storage must not stop the replay.
+    // Persist through the central persistence layer (local cache now,
+    // Supabase on a debounce — a replay saves after every move). Rows
+    // whose name is no longer in the list (removed / renamed) are
+    // tombstoned so they do not come back on the next remote load.
+    const at = new Date().toISOString();
+    const rows: ReplayProfileRow[] = this.profiles.map((p) => ({
+      id: p.id,
+      user_id: ownerId() ?? "",
+      name: p.name,
+      initial_balance: p.account.initialBalance,
+      state: p.account as unknown as Record<string, unknown>,
+      is_active: p.id === this.activeId,
+      revision: 1,
+      deleted_at: null,
+      created_at: new Date(p.createdAt).toISOString(),
+      updated_at: at,
+    }));
+    const names = new Set(this.profiles.map((p) => p.name));
+    for (const row of replayProfilesCollection.getAll()) {
+      if (!names.has(row.name)) {
+        void replayProfilesCollection.remove(`name:${row.name}`);
+      }
     }
+    replayProfilesCollection.saveLocal(rows);
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = null;
+      void replayProfilesCollection.flush();
+    }, SYNC_DEBOUNCE_MS);
   }
 
   private load(): void {
-    try {
-      const raw = safeStorage.getItem(PROFILES_KEY);
-      const parsed: unknown = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) {
-        this.profiles = parsed.filter(
-          (p): p is StoredProfile =>
-            typeof p === "object" && p !== null && typeof p.id === "string" && typeof p.account === "object",
-        );
-      }
-      this.activeId = safeStorage.getItem(ACTIVE_KEY) ?? "";
-    } catch {
-      this.profiles = [];
-    }
+    // The collection imports the legacy `replay_profiles_v1` key once, so
+    // existing local profiles carry over without a separate migration.
+    const rows = replayProfilesCollection.getAll();
+    this.accounts.clear();
+    this.profiles = rows
+      .filter((r) => r.state && typeof r.state === "object")
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        createdAt: Date.parse(r.created_at) || Date.now(),
+        account: r.state as unknown as PaperAccountState,
+      }));
+    this.activeId = rows.find((r) => r.is_active)?.id ?? "";
   }
 }

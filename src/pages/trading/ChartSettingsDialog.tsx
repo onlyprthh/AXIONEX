@@ -40,6 +40,13 @@ import { safeStorage } from "../../lib/safe-storage.ts";
 import { cn } from "../../lib/utils.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { CHART_COLORS } from "./constants.ts";
+import {
+  isPersistenceActive,
+  loadDialogPresets,
+  removeDialogPreset,
+  saveDialogPreset,
+  type DialogPresetMap,
+} from "../../services/persistence.ts";
 
 /**
  * Settings — from-scratch rebuild as TradingView's Settings dialog.
@@ -1682,6 +1689,28 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
   const [templates, setTemplates] = useState<SavedTemplates>(readTemplates);
   const btnRef = useRef<HTMLButtonElement>(null);
 
+  // Phase 4: dialog presets sync to the `chart_templates` table
+  // (layout_type "SETTINGS") when signed in. The local key stays the
+  // offline cache; the cloud wins for names in both places, and
+  // local-only presets are preserved (and uploaded on the next save).
+  useEffect(() => {
+    if (!isPersistenceActive()) return;
+    let cancelled = false;
+    void loadDialogPresets().then((cloud) => {
+      if (cancelled) return;
+      const local = readTemplates();
+      const merged: DialogPresetMap = { ...local };
+      for (const [n, prefs] of Object.entries(cloud)) merged[n] = prefs as Partial<ChartPreferences>;
+      if (JSON.stringify(merged) !== JSON.stringify(local)) {
+        safeStorage.setJSON(TEMPLATES_KEY, merged);
+        setTemplates(merged as SavedTemplates);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const applyDefaults = () => {
     set(Object.fromEntries(TEMPLATE_PREF_KEYS.map((key) => [key, DEFAULT_CHART_PREFS[key]])) as Patch);
     setOpen(false);
@@ -1689,12 +1718,14 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
   const saveTemplate = () => {
     const n = name.trim();
     if (!n) return;
+    const patch = Object.fromEntries(TEMPLATE_PREF_KEYS.map((key) => [key, settings[key]]));
     const next = {
       ...templates,
-      [n]: Object.fromEntries(TEMPLATE_PREF_KEYS.map((key) => [key, settings[key]])),
+      [n]: patch,
     };
     safeStorage.setJSON(TEMPLATES_KEY, next);
     setTemplates(next);
+    if (isPersistenceActive()) void saveDialogPreset(n, patch);
     setSaving(false);
     setName("");
     setOpen(false);
@@ -1704,6 +1735,7 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
     delete next[n];
     safeStorage.setJSON(TEMPLATES_KEY, next);
     setTemplates(next);
+    if (isPersistenceActive()) void removeDialogPreset(n);
   };
   const names = Object.keys(templates);
 

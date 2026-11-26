@@ -1,0 +1,245 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  favoritesCollection,
+  getFavoriteSymbols,
+  isOwnerSession,
+  isPersistenceActive,
+  journalCollection,
+  journalEntryToRow,
+  journalRowToEntry,
+  loadPaperSnapshot,
+  ownerId,
+  savePaperSnapshot,
+  setFavorite,
+  templatesCollection,
+  type JournalEntryShape,
+} from "../services/persistence.ts";
+import { getSupabaseUserId } from "../services/supabase.ts";
+
+const REF = "sgnnvnvejarygpzydaqk";
+
+function fakeJwt(sub: string, nexusOwner?: boolean): string {
+  const payload = btoa(
+    JSON.stringify({
+      sub,
+      app_metadata: nexusOwner === undefined ? {} : { nexus_owner: nexusOwner },
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    }),
+  )
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  return `header.${payload}.signature`;
+}
+
+function signIn(sub = "user-123", nexusOwner = true): void {
+  localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(sub, nexusOwner) }));
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+describe("persistence identity (canonical: Supabase user id)", () => {
+  it("is inactive and owner-less with no session", () => {
+    expect(ownerId()).toBeNull();
+    expect(getSupabaseUserId()).toBeNull();
+    expect(isPersistenceActive()).toBe(false);
+    expect(isOwnerSession()).toBe(false);
+  });
+
+  it("uses the Supabase user id (not the demo auth store) once signed in", () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    signIn("owner-1", true);
+    expect(ownerId()).toBe("owner-1");
+    expect(isPersistenceActive()).toBe(true);
+    expect(isOwnerSession()).toBe(true);
+  });
+
+  it("is not an owner session without the nexus_owner claim", () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    signIn("user-2", false);
+    expect(ownerId()).toBe("user-2");
+    expect(isOwnerSession()).toBe(false);
+  });
+});
+
+describe("SyncedCollection local cache (offline-first)", () => {
+  it("saves to the local cache immediately even with no session", async () => {
+    const entry: JournalEntryShape = {
+      id: "j1",
+      accountId: "acc-1",
+      tags: ["test"],
+      notes: "hello",
+      createdAt: "2026-11-27T00:00:00.000Z",
+    };
+    expect(await journalCollection.save(journalEntryToRow(entry))).toBe(false); // no session
+    const cached = journalCollection.getAll();
+    expect(cached).toHaveLength(1);
+    expect(cached[0]!.id).toBe("j1");
+    expect(cached[0]!.notes).toBe("hello");
+    expect(cached[0]!.revision).toBe(1);
+  });
+
+  it("tombstones on remove so a stale save cannot resurrect the row", async () => {
+    const entry: JournalEntryShape = {
+      id: "j2",
+      accountId: "acc-1",
+      tags: [],
+      notes: "bye",
+      createdAt: "2026-11-27T00:00:00.000Z",
+    };
+    await journalCollection.save(journalEntryToRow(entry));
+    expect(journalCollection.getAll()).toHaveLength(1);
+    await journalCollection.remove("j2");
+    expect(journalCollection.getAll()).toHaveLength(0);
+    // The tombstone is still in the cache state (it syncs as a delete).
+    const raw = JSON.parse(localStorage.getItem("nexus:journal:v1") ?? "{}") as {
+      tombstones?: Record<string, string>;
+    };
+    expect(raw.tombstones?.["j2"]).toBeTruthy();
+  });
+
+  it("imports legacy localStorage data once (old oc_journal_entries key)", async () => {
+    // The legacy import runs once per module load, so isolate it with a
+    // fresh module (the earlier tests already touched the collection).
+    localStorage.setItem(
+      "oc_journal_entries",
+      JSON.stringify([
+        { id: "legacy-1", accountId: "acc-1", tags: [], notes: "old", createdAt: "2026-11-01T00:00:00.000Z" },
+      ]),
+    );
+    vi.resetModules();
+    const fresh = await import("../services/persistence.ts");
+    const rows = fresh.journalCollection.getAll();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.id).toBe("legacy-1");
+    expect(rows[0]!.revision).toBe(1);
+  });
+
+  it("imports legacy favorites once (old watchlist_favorites key)", () => {
+    localStorage.setItem("watchlist_favorites", JSON.stringify(["EURUSD", "XAUUSD"]));
+    expect(getFavoriteSymbols()).toEqual(new Set(["EURUSD", "XAUUSD"]));
+  });
+
+  it("toggles favorites through the central layer", async () => {
+    await setFavorite("GBPUSD", true);
+    expect(getFavoriteSymbols().has("GBPUSD")).toBe(true);
+    await setFavorite("GBPUSD", false);
+    expect(getFavoriteSymbols().has("GBPUSD")).toBe(false);
+    expect(favoritesCollection.getAll()).toHaveLength(0);
+  });
+
+  it("journal rows round-trip through the app shape", () => {
+    const entry: JournalEntryShape = {
+      id: "j3",
+      accountId: "acc-9",
+      positionId: "p1",
+      symbolName: "EURUSD",
+      side: "BUY",
+      entryPrice: 1.1,
+      exitPrice: 1.12,
+      pnl: 20,
+      emotion: "calm",
+      setupType: "breakout",
+      rating: 5,
+      tags: ["a"],
+      notes: "n",
+      createdAt: "2026-11-27T00:00:00.000Z",
+    };
+    const roundTripped = journalRowToEntry(journalEntryToRow(entry));
+    expect(roundTripped).toEqual(entry);
+  });
+});
+
+describe("templates collection (upsert by name)", () => {
+  it("reuses the same row id when saving a template with an existing name", async () => {
+    await templatesCollection.save({
+      id: "t-1",
+      user_id: "",
+      name: "My layout",
+      layout_type: "SINGLE",
+      content: [],
+      is_default: false,
+      revision: 1,
+      deleted_at: null,
+      created_at: "2026-11-27T00:00:00.000Z",
+      updated_at: "2026-11-27T00:00:00.000Z",
+    });
+    await templatesCollection.save({
+      id: "t-2",
+      user_id: "",
+      name: "My layout",
+      layout_type: "SINGLE",
+      content: [{ version: 1 }],
+      is_default: false,
+      revision: 1,
+      deleted_at: null,
+      created_at: "2026-11-27T00:00:00.000Z",
+      updated_at: "2026-11-27T00:00:00.000Z",
+    });
+    const rows = templatesCollection.getAll();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.id).toBe("t-1"); // same row, not a duplicate
+    expect(rows[0]!.revision).toBe(2);
+  });
+});
+
+describe("paper snapshot (local cache)", () => {
+  it("saves and loads a snapshot from the local cache with no session", async () => {
+    const ok = await savePaperSnapshot({
+      account: {
+        id: "pa-1",
+        user_id: "",
+        label: "Demo Account",
+        balance: 100000,
+        equity: 100000,
+        margin: 0,
+        free_margin: 100000,
+        starting_balance: 100000,
+        leverage: 100,
+        status: "ACTIVE",
+        phase: "LIVE",
+        revision: 1,
+        deleted_at: null,
+        created_at: "2026-11-27T00:00:00.000Z",
+        updated_at: "2026-11-27T00:00:00.000Z",
+      },
+      positions: [],
+      orders: [],
+      history: [],
+    });
+    expect(ok).toBe(false); // no session, so nothing reached Supabase
+    const snap = await loadPaperSnapshot();
+    expect(snap.account?.id).toBe("pa-1");
+    expect(snap.account?.label).toBe("Demo Account");
+    expect(snap.account?.balance).toBe(100000);
+  });
+});
+
+describe("outbox accepts the Phase 2 tables", () => {
+  it("queues a journal write to /journal_entries when signed in", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    signIn("owner-1", true);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    const entry: JournalEntryShape = {
+      id: "j9",
+      accountId: "acc-1",
+      tags: [],
+      notes: "sync me",
+      createdAt: "2026-11-27T00:00:00.000Z",
+    };
+    expect(await journalCollection.save(journalEntryToRow(entry))).toBe(true);
+    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+    expect(calls.length).toBeGreaterThan(0);
+    const post = calls.find(([url, init]) => url.includes("/journal_entries?") && init.method === "POST");
+    expect(post).toBeTruthy();
+    expect(post![0]).toContain("on_conflict=id");
+  });
+});

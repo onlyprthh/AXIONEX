@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CursorMode, MagnetMode } from "../pages/trading/constants.ts";
+import { isTimeframe } from "../market/timeframes.ts";
 import { useAuthStore } from "../services/store.tsx";
 import {
   readTraderPrefs as readScopedTraderPrefs,
@@ -20,6 +21,11 @@ export interface ChartPreferences {
   stayInDrawingMode: boolean;
   /** Plugin IDs that are currently active (persisted across page loads). */
   activePlugins: string[];
+  // ── Intervals (Phase 4: synced via the global prefs row) ──
+  /** Intervals added with "Add custom interval…" (was `tv_custom_intervals`). */
+  customIntervals: string[];
+  /** Intervals pinned to the toolbar (was `opencharts_pinned_intervals`). */
+  pinnedIntervals: string[];
   // ── Appearance (Chart Settings dialog) ──
   /** Hex override for up candles; empty string = theme default. */
   candleUpColor: string;
@@ -250,6 +256,8 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   cursorMode: "cross",
   stayInDrawingMode: false,
   activePlugins: [],
+  customIntervals: [],
+  pinnedIntervals: ["1m", "3m", "5m", "15m", "45m", "1h", "2h", "4h", "1d", "1w"],
   candleUpColor: "",
   candleDownColor: "",
   candleBorderUpColor: "",
@@ -813,6 +821,11 @@ export function getChartPreferencesFromStorage(): ChartPreferences {
     : "29 Sep '97";
   result.pricePrecision = isValidPrecision(result.pricePrecision) ? result.pricePrecision : "";
   result.activePlugins = toStringArray(prefs.activePlugins, DEFAULT_CHART_PREFS.activePlugins);
+  // Intervals (Phase 4): stored as JSON arrays in the prefs row, so they
+  // sync with everything else. Only valid timeframes survive.
+  result.customIntervals = toStringArray(prefs.customIntervals, DEFAULT_CHART_PREFS.customIntervals).filter(isTimeframe);
+  result.pinnedIntervals = toStringArray(prefs.pinnedIntervals, DEFAULT_CHART_PREFS.pinnedIntervals).filter(isTimeframe);
+  if (result.pinnedIntervals.length === 0) result.pinnedIntervals = [...DEFAULT_CHART_PREFS.pinnedIntervals];
   return result;
 }
 

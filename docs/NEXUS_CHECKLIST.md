@@ -32,7 +32,7 @@
 - [ ] Provision the live Supabase owner account, disable project-level public signups, and verify the hosted callback and refresh on an authorized browser. Leave the deployment gate in place until this passes.
 - [ ] Extend account-scoped persistence across workstation settings, watchlists, indicators, layouts, alerts, journal, paper records and replay. Verify on two authorized devices.
 - [x] Batch debounced drawing edits in one database statement and serialize local outbox writes and replay across tabs that support Web Locks.
-- [ ] Complete mutation ordering, revision checks, tombstones, multi-tab coordination, offline recovery, sync status, and backup/export.
+- [x] Complete mutation ordering, revision checks, tombstones, multi-tab coordination, offline recovery, sync status, and backup/export. (Phase 4, 27 Nov 2026: exponential backoff with jitter/cap/stuck state, revision + tombstone support on all 15 tables incl. drawings/chart_preferences, conflict detection + resolve UI, Realtime client with poll fallback, Sync diagnostics panel with honest per-table state, corrupt-outbox quarantine. Realtime DELIVERY not verified from the test VM — outbound websockets are blocked there; must be confirmed on the owner's machine in Phase 7 E2E. 594 tests pass.)
 - [ ] Build independently configurable panes with active-pane actions, pane-owned drawings, synchronization controls, and restoration.
 - [ ] Audit drawing geometry, editing, snapping, keyboard shortcuts, favorites, undo and redo.
 - [ ] Test the interface in Chromium and complete long-session rendering and memory benchmarks.
