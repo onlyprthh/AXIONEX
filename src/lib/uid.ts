@@ -6,6 +6,13 @@
  * `undefined`, which used to throw at module load and blank the whole app, so
  * fall back to `getRandomValues` and finally to `Math.random`.
  */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** True when `value` is a UUID string. Local ids ("red", "forex", legacy ids) are not. */
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
 export function uid(): string {
   const c: Crypto | undefined = typeof globalThis === "undefined" ? undefined : globalThis.crypto;
 

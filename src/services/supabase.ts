@@ -36,6 +36,7 @@
 
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
+import { isUuid } from "../lib/uid.ts";
 
 /** Sync states. "conflict" and "stuck" are Phase 4 additions. */
 export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline" | "conflict" | "stuck";
@@ -332,7 +333,15 @@ export function notifyDrainResult(ok: boolean, error?: string): void {
 // here. Operations belong to one project and one account; they replay in
 // order, so a later delete cannot be overtaken by a retried save.
 
-interface PendingWrite { id: string; path: string; method: "POST" | "DELETE"; body?: string; prefer?: string }
+interface PendingWrite {
+  id: string;
+  path: string;
+  method: "POST" | "DELETE";
+  body?: string;
+  prefer?: string;
+  /** Consecutive permanent-failure attempts for this entry (dead-lettered at the threshold). */
+  failures?: number;
+}
 const writeTails = new Map<string, Promise<unknown>>();
 /** Outbox bounds (shared with the lazy recovery module). */
 export const MAX_OUTBOX_WRITES = 256;
@@ -360,7 +369,8 @@ function readOutbox(key: string): PendingWrite[] | null {
     if (!Array.isArray(rows) || rows.length > MAX_WRITES) return null;
     if (!rows.every((row) => row && typeof row.id === "string" && typeof row.path === "string"
       && SYNC_PATH_RE.test(row.path) && (row.method === "POST" || row.method === "DELETE")
-      && (row.body === undefined || typeof row.body === "string") && (row.prefer === undefined || typeof row.prefer === "string"))) return null;
+      && (row.body === undefined || typeof row.body === "string") && (row.prefer === undefined || typeof row.prefer === "string")
+      && (row.failures === undefined || (typeof row.failures === "number" && row.failures >= 0)))) return null;
     return rows as PendingWrite[];
   } catch { return null; }
 }
@@ -377,6 +387,228 @@ function persistOutbox(key: string, rows: PendingWrite[]): boolean {
 
 async function withOutboxLock(name: string, work: () => boolean | Promise<boolean>): Promise<boolean> {
   return navigator.locks ? navigator.locks.request(name, work) : work();
+}
+
+// ── Dead letters ──────────────────────────────────────────────────────────
+// An outbox entry the server permanently rejects (400/404/409/422 — a
+// malformed or unprocessable payload, not a transient failure) must not
+// spin the queue forever. After DEAD_LETTER_AFTER_FAILURES consecutive
+// permanent failures the entry is moved out of the live queue into a
+// dead-letter store — KEPT, never silently dropped — and the queue moves
+// on. Retryable failures (offline, 429, 5xx) never dead-letter: they keep
+// the exponential backoff. The diagnostics panel lists dead letters with
+// a retry (re-queue) and discard action.
+
+export const DEAD_LETTER_AFTER_FAILURES = 5;
+/** HTTP statuses that mean "this payload will never succeed". */
+const PERMANENT_SYNC_STATUSES = new Set([400, 404, 409, 422]);
+
+/** A write the server permanently rejected, kept for inspection/retry. */
+export interface DeadLetterEntry {
+  /** The outbox entry id (stable across retry/discard). */
+  id: string;
+  table: SyncTable | null;
+  path: string;
+  method: "POST" | "DELETE";
+  body?: string;
+  prefer?: string;
+  /** The HTTP status that rejected it. */
+  status: number;
+  /** Human-readable cause, e.g. "sync failed (HTTP 400)". */
+  error: string;
+  /** Consecutive permanent failures when it was moved aside. */
+  attempts: number;
+  /** ISO time it was moved to the dead-letter store. */
+  quarantinedAt: string;
+}
+
+/** The dead-letter event (the diagnostics panel refreshes on it). */
+export const SYNC_DEAD_LETTER_EVENT = "nexus-sync-dead-letter";
+
+function deadLetterKey(userId: string): string {
+  return "nexus-sync-v1:dead-letter:" + encodeURIComponent(supabaseUrl()) + ":" + encodeURIComponent(userId);
+}
+
+/** The dead-letter storage key for a user (used by tests). */
+export function deadLetterKeyFor(userId: string): string {
+  return deadLetterKey(userId);
+}
+
+function readDeadLetters(userId: string): DeadLetterEntry[] {
+  try {
+    const raw = safeStorage.getItem(deadLetterKey(userId));
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e): e is DeadLetterEntry =>
+        !!e && typeof (e as DeadLetterEntry).id === "string" && typeof (e as DeadLetterEntry).path === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeDeadLetters(userId: string, entries: DeadLetterEntry[]): void {
+  try {
+    if (entries.length) safeStorage.setItem(deadLetterKey(userId), JSON.stringify(entries));
+    else safeStorage.removeItem(deadLetterKey(userId));
+  } catch {
+    // The dead-letter store is diagnostic; a full store must not break sync.
+  }
+}
+
+/** Dead-lettered writes for the signed-in owner, newest first. */
+export function listDeadLetters(): DeadLetterEntry[] {
+  const userId = syncUserId();
+  if (!userId) return [];
+  return readDeadLetters(userId).sort((a, b) => b.quarantinedAt.localeCompare(a.quarantinedAt));
+}
+
+function dispatchDeadLetterEvent(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_DEAD_LETTER_EVENT));
+}
+
+function deadLetterEntry(userId: string, op: PendingWrite, status: number, attempts: number): void {
+  const entries = readDeadLetters(userId);
+  entries.push({
+    id: op.id,
+    table: tableOfPath(op.path),
+    path: op.path,
+    method: op.method,
+    body: op.body,
+    prefer: op.prefer,
+    status,
+    error: `sync failed (HTTP ${status})`,
+    attempts,
+    quarantinedAt: nowIso(),
+  });
+  writeDeadLetters(userId, entries);
+  dispatchDeadLetterEvent();
+}
+
+/** Re-queue a dead-lettered write at the tail of the live outbox (fresh attempt count) and drain. */
+export async function retryDeadLetter(id: string): Promise<boolean> {
+  const userId = syncUserId();
+  if (!userId) return false;
+  const entries = readDeadLetters(userId);
+  const entry = entries.find((e) => e.id === id);
+  if (!entry || !SYNC_PATH_RE.test(entry.path) || (entry.method !== "POST" && entry.method !== "DELETE")) return false;
+  const key = outboxKey(userId);
+  const queued = await withOutboxLock(key, () => {
+    if (syncUserId() !== userId) return false;
+    const rows = readOutbox(key);
+    if (rows == null) return false;
+    const op: PendingWrite = { id: entry.id, path: entry.path, method: entry.method, body: entry.body, prefer: entry.prefer, failures: 0 };
+    return persistOutbox(key, [...rows, op]);
+  });
+  if (!queued) return false;
+  writeDeadLetters(userId, entries.filter((e) => e.id !== id));
+  dispatchDeadLetterEvent();
+  resetRetryState();
+  return scheduleWrite(userId);
+}
+
+/** Discard a dead-lettered write. Explicit user action — the entry is removed from the store. */
+export function discardDeadLetter(id: string): boolean {
+  const userId = syncUserId();
+  if (!userId) return false;
+  const entries = readDeadLetters(userId);
+  if (!entries.some((e) => e.id === id)) return false;
+  writeDeadLetters(userId, entries.filter((e) => e.id !== id));
+  dispatchDeadLetterEvent();
+  return true;
+}
+
+// ── Outbox healing ────────────────────────────────────────────────────────
+// Writes queued before the non-UUID-id fix carry a local string id
+// ("red", "forex", a legacy id) into a uuid column. On drain, strip a
+// non-UUID id from a name-keyed upsert (the upsert merges by name, so
+// the database generates the id) instead of letting the entry 400
+// forever. The repair is recorded — never silent — and the diagnostics
+// panel shows it.
+
+/** Tables whose upsert merges by name/label (never id-keyed tables, where the id IS the merge identity). */
+const SANITIZE_ID_TABLES: ReadonlySet<SyncTable> = new Set([
+  "watchlists",
+  "chart_templates",
+  "replay_configs",
+  "replay_profiles",
+  "workspaces",
+  "paper_accounts",
+]);
+
+export interface SanitizedEntry {
+  entry: PendingWrite;
+  table: SyncTable;
+  /** The non-UUID ids that were removed. */
+  removedIds: string[];
+}
+
+/**
+ * Strip non-UUID ids from a queued name-keyed upsert body. Returns the
+ * rewritten entry plus what was removed, or null when nothing needed
+ * changing. Pure — the caller persists the rewrite and records it.
+ */
+export function sanitizeOutboxEntry(op: PendingWrite): SanitizedEntry | null {
+  const table = tableOfPath(op.path);
+  if (!table || op.method !== "POST" || !SANITIZE_ID_TABLES.has(table) || typeof op.body !== "string") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(op.body);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const removedIds: string[] = [];
+  const rows = parsed.map((row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+    const r = row as Record<string, unknown>;
+    if (typeof r.id === "string" && r.id !== "" && !isUuid(r.id)) {
+      removedIds.push(r.id);
+      const { id: _id, ...rest } = r;
+      void _id;
+      return rest;
+    }
+    return r;
+  });
+  if (!removedIds.length) return null;
+  return { entry: { ...op, body: JSON.stringify(rows) }, table, removedIds };
+}
+
+/** A queued write the drain repaired (kept visible in diagnostics). */
+export interface OutboxRepair {
+  table: SyncTable;
+  path: string;
+  /** What was fixed, e.g. 'removed non-UUID id(s): "red", "forex"'. */
+  reason: string;
+  at: string;
+}
+
+const OUTBOX_REPAIRS_KEY = "nexus:sync:repairs:v1";
+const MAX_REPAIRS = 20;
+
+function recordOutboxRepair(table: SyncTable, path: string, reason: string): void {
+  try {
+    const raw = safeStorage.getItem(OUTBOX_REPAIRS_KEY);
+    const list: OutboxRepair[] = raw ? (JSON.parse(raw) as OutboxRepair[]) : [];
+    const next = [{ table, path, reason, at: nowIso() }, ...list].slice(0, MAX_REPAIRS);
+    safeStorage.setItem(OUTBOX_REPAIRS_KEY, JSON.stringify(next));
+  } catch {
+    // Diagnostic only — a full store must not break sync.
+  }
+}
+
+/** Queued-write repairs this browser has made (newest first). */
+export function listOutboxRepairs(): OutboxRepair[] {
+  try {
+    const raw = safeStorage.getItem(OUTBOX_REPAIRS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OutboxRepair[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 // ── Drain / queue ─────────────────────────────────────────────────────────
@@ -402,10 +634,32 @@ async function drainOutbox(userId: string): Promise<boolean> {
       notifyDrainResult(false, "outbox is corrupt or oversized — quarantine it from the sync panel");
       return false;
     }
-    const op = rows[0];
+    let op = rows[0];
     if (!op) {
       notifyDrainResult(true);
       return true;
+    }
+    // Heal entries queued before the non-UUID-id fix: strip a local
+    // string id from a name-keyed upsert (the database generates the
+    // id) and record the repair — never silently rewrite a write.
+    const healed = sanitizeOutboxEntry(op);
+    if (healed) {
+      const opId = op.id;
+      const rewritten = await withOutboxLock(key, () => {
+        const latest = readOutbox(key);
+        if (!latest) return false;
+        return persistOutbox(key, latest.map((row) => (row.id === opId ? { ...healed.entry, failures: 0 } : row)));
+      });
+      if (!rewritten) {
+        notifyDrainResult(false, "outbox could not be updated");
+        return false;
+      }
+      recordOutboxRepair(
+        healed.table,
+        op.path,
+        `removed non-UUID id(s): ${healed.removedIds.map((id) => `"${id}"`).join(", ")}`,
+      );
+      op = healed.entry;
     }
     const table = tableOfPath(op.path);
     const result = await postgrest<unknown>(op.path, {
@@ -413,8 +667,37 @@ async function drainOutbox(userId: string): Promise<boolean> {
       headers: op.prefer ? { Prefer: op.prefer } : undefined,
     });
     if (!result.ok) {
-      if (table) updateLedger(table, { lastError: `sync failed (HTTP ${result.status || "offline"})`, lastErrorAt: nowIso(), errors: ((readLedger().tables[table]?.errors ?? 0) + 1) });
-      notifyDrainResult(false, result.status ? `HTTP ${result.status}` : "offline");
+      const status = result.status;
+      if (table) updateLedger(table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readLedger().tables[table]?.errors ?? 0) + 1) });
+      if (status && PERMANENT_SYNC_STATUSES.has(status)) {
+        const failures = (op.failures ?? 0) + 1;
+        if (failures >= DEAD_LETTER_AFTER_FAILURES) {
+          // Permanently rejected: move it aside (kept in the
+          // dead-letter store) and let the queue move on.
+          const removed = await withOutboxLock(key, () => {
+            const latest = readOutbox(key);
+            return latest != null && persistOutbox(key, latest.filter((row) => row.id !== op.id));
+          });
+          if (!removed) {
+            notifyDrainResult(false, "outbox could not be updated");
+            return false;
+          }
+          deadLetterEntry(userId, op, status, failures);
+          // Progress: the queue moved. Reset the consecutive-failure
+          // counter so several poisoned entries cannot trip "stuck"
+          // before they are all moved aside.
+          retryAttempts = 0;
+          lastRetryError = null;
+          continue;
+        }
+        // Remember the failure count on the entry and back off.
+        await withOutboxLock(key, () => {
+          const latest = readOutbox(key);
+          if (!latest) return false;
+          return persistOutbox(key, latest.map((row) => (row.id === op.id ? { ...row, failures } : row)));
+        });
+      }
+      notifyDrainResult(false, status ? `HTTP ${status}` : "offline");
       return false;
     }
     const removed = await withOutboxLock(key, () => {

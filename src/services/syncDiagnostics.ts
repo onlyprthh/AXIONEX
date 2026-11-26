@@ -17,7 +17,11 @@ import {
   SYNC_ACK_STORAGE_KEY,
   SYNC_TABLES,
   getRetryState,
+  listDeadLetters,
+  listOutboxRepairs,
   pendingWritesByTable,
+  type DeadLetterEntry,
+  type OutboxRepair,
   type RetryState,
   type SyncTable,
 } from "./supabase.ts";
@@ -166,6 +170,10 @@ export interface SyncDiagnostics {
   realtime: RealtimeState;
   conflicts: SyncConflict[];
   migration: MigrationSummary | null;
+  /** Writes the server permanently rejected, set aside (kept) with retry/discard. */
+  deadLetters: DeadLetterEntry[];
+  /** Queued writes the drain repaired (e.g. a non-UUID id removed), newest first. */
+  repairs: OutboxRepair[];
   /** Total queued writes across all tables. */
   pendingTotal: number;
 }
@@ -204,6 +212,8 @@ export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED):
     realtime,
     conflicts,
     migration: getLastMigrationSummary(),
+    deadLetters: listDeadLetters(),
+    repairs: listOutboxRepairs(),
     pendingTotal,
   };
 }

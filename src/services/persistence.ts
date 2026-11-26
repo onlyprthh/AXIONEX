@@ -25,7 +25,7 @@
  * Supabase host, as PostgREST requires (see services/supabase.ts).
  */
 
-import { uid } from "../lib/uid.ts";
+import { isUuid, uid } from "../lib/uid.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import {
   canSyncToSupabase,
@@ -235,6 +235,13 @@ export interface CollectionConfig<T extends SyncRowBase> {
   legacyKey?: string;
   /** Convert legacy app-shaped items into rows (revision 1, no tombstones). */
   legacyToRows?: (legacy: unknown) => T[];
+  /**
+   * PostgREST order column for load() (default `updated_at.asc`).
+   * paper_history is the one table without `updated_at` — it orders by
+   * `created_at.asc` instead (ordering by a missing column 400s every
+   * load).
+   */
+  orderBy?: string;
 }
 
 interface CacheState<T> {
@@ -252,6 +259,7 @@ export class SyncedCollection<T extends SyncRowBase> {
   private readonly fromRow: (row: DbRow) => T | null;
   private readonly legacyKey?: string;
   private readonly legacyToRows?: (legacy: unknown) => T[];
+  private readonly orderBy: string;
   private legacyImported = false;
 
   constructor(config: CollectionConfig<T>) {
@@ -263,6 +271,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     this.fromRow = config.fromRow;
     this.legacyKey = config.legacyKey;
     this.legacyToRows = config.legacyToRows;
+    this.orderBy = config.orderBy ?? "updated_at.asc";
   }
 
   // ── Local cache ──
@@ -352,7 +361,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     if (!user) return this.getAll();
     const remote = await supabaseRows.list<DbRow>(
       this.table,
-      `user_id=eq.${encodeURIComponent(user)}&select=*&order=updated_at.asc`,
+      `user_id=eq.${encodeURIComponent(user)}&select=*&order=${this.orderBy}`,
     );
     if (!remote) return this.getAll();
     const byKey = new Map<string, T>();
@@ -570,6 +579,19 @@ function rowOut(row: SyncRowBase): DbRow {
   };
 }
 
+/**
+ * The wire form for a NAME-keyed row (watchlists, templates, replay,
+ * workspaces, paper accounts): the upsert merges by name/label, so a
+ * local string id ("red", "forex", a legacy id) must never reach the
+ * uuid `id` column — omit it and the database generates one. Id-keyed
+ * tables keep `rowOut`: the id IS the merge identity there.
+ */
+function rowOutNamed(row: SyncRowBase): DbRow {
+  const out = rowOut(row);
+  if (!isUuid(row.id)) delete out.id;
+  return out;
+}
+
 // ── Watchlists ────────────────────────────────────────────────────────────
 
 export interface WatchlistRow extends SyncRowBase {
@@ -599,7 +621,7 @@ function watchlistFromRow(row: DbRow): WatchlistRow | null {
 }
 
 function watchlistToRow(row: WatchlistRow): DbRow {
-  return { ...rowOut(row), name: row.name, symbols: row.symbols, groups: row.groups, is_default: row.is_default, created_at: row.created_at };
+  return { ...rowOutNamed(row), name: row.name, symbols: row.symbols, groups: row.groups, is_default: row.is_default, created_at: row.created_at };
 }
 
 export const watchlistsCollection = new SyncedCollection<WatchlistRow>({
@@ -708,7 +730,7 @@ function templateFromRow(row: DbRow): ChartTemplateRow | null {
 }
 
 function templateToRow(row: ChartTemplateRow): DbRow {
-  return { ...rowOut(row), name: row.name, layout_type: row.layout_type, content: row.content, is_default: row.is_default, created_at: row.created_at };
+  return { ...rowOutNamed(row), name: row.name, layout_type: row.layout_type, content: row.content, is_default: row.is_default, created_at: row.created_at };
 }
 
 export const templatesCollection = new SyncedCollection<ChartTemplateRow>({
@@ -1061,7 +1083,7 @@ function paperAccountFromRow(row: DbRow): PaperAccountRow | null {
 
 function paperAccountToRow(row: PaperAccountRow): DbRow {
   return {
-    ...rowOut(row),
+    ...rowOutNamed(row),
     label: row.label,
     balance: row.balance,
     equity: row.equity,
@@ -1231,6 +1253,9 @@ export const paperHistoryCollection = new SyncedCollection<PaperHistoryRow>({
   keyOf: (r) => r.id,
   toRow: paperHistoryToRow,
   fromRow: paperHistoryFromRow,
+  // paper_history has no `updated_at` column (created_at is the newest
+  // timestamp it carries) — ordering by updated_at 400s every load.
+  orderBy: "created_at.asc",
 });
 
 /**
@@ -1379,7 +1404,7 @@ function workspaceFromRow(row: DbRow): WorkspaceRow | null {
 }
 
 function workspaceToRow(row: WorkspaceRow): DbRow {
-  return { ...rowOut(row), name: row.name, layout: row.layout, is_default: row.is_default, created_at: row.created_at };
+  return { ...rowOutNamed(row), name: row.name, layout: row.layout, is_default: row.is_default, created_at: row.created_at };
 }
 
 export const workspacesCollection = new SyncedCollection<WorkspaceRow>({
@@ -1491,7 +1516,7 @@ function replayConfigFromRow(row: DbRow): ReplayConfigRow | null {
 }
 
 function replayConfigToRow(row: ReplayConfigRow): DbRow {
-  return { ...rowOut(row), name: row.name, config: row.config, created_at: row.created_at };
+  return { ...rowOutNamed(row), name: row.name, config: row.config, created_at: row.created_at };
 }
 
 export const replayConfigsCollection = new SyncedCollection<ReplayConfigRow>({
@@ -1527,7 +1552,7 @@ function replayProfileFromRow(row: DbRow): ReplayProfileRow | null {
 
 function replayProfileToRow(row: ReplayProfileRow): DbRow {
   return {
-    ...rowOut(row),
+    ...rowOutNamed(row),
     name: row.name,
     initial_balance: row.initial_balance,
     state: row.state,

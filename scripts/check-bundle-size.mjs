@@ -21,9 +21,18 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = join(ROOT, "dist");
 
-/** Raise these deliberately, in a commit that explains why. */
+/**
+ * Raise these deliberately, in a commit that explains why.
+ *
+ * Raised 27 Nov 2026 (Prtha's call: "raise the budget deliberately"):
+ * raw 1250 -> 1300 KB. The Phase 4 sync engine (durable outbox, revision
+ * conflicts, Realtime client, diagnostics) must load at startup — it cannot
+ * be lazy — and it pushed first-load raw to ~1272 KB. The heavy panels
+ * (Sync diagnostics, Migration panel) are already lazy chunks. Gzip — what
+ * users actually download — stays at 380 KB and is still under it.
+ */
 const BUDGET = {
-  rawKB: 1250,
+  rawKB: 1300,
   gzipKB: 380,
 };
 

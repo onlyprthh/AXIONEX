@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT } from "../services/persistence.ts";
-import { SUPABASE_SYNC_EVENT } from "../services/supabase.ts";
+import { SUPABASE_SYNC_EVENT, SYNC_DEAD_LETTER_EVENT } from "../services/supabase.ts";
 import type { SyncDiagnostics, TableDiagnostic } from "../services/syncDiagnostics.ts";
 
 /**
@@ -53,6 +53,7 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
   const [retrying, setRetrying] = useState(false);
   const [quarantined, setQuarantined] = useState<string | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
+  const [deadLetterBusy, setDeadLetterBusy] = useState<string | null>(null);
 
   const refresh = async () => {
     const [diagMod, rtMod] = await Promise.all([
@@ -74,6 +75,7 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
     window.addEventListener(SUPABASE_SYNC_EVENT, onChange);
     window.addEventListener(SYNC_CONFLICT_EVENT, onChange);
     window.addEventListener(SYNC_REMOTE_EVENT, onChange);
+    window.addEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
     // The realtime status is picked up by the 5 s refresh below (which
     // re-imports the realtime module dynamically). There is deliberately
     // no static import of realtime.ts here — a static import would let
@@ -84,6 +86,7 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
       window.removeEventListener(SUPABASE_SYNC_EVENT, onChange);
       window.removeEventListener(SYNC_CONFLICT_EVENT, onChange);
       window.removeEventListener(SYNC_REMOTE_EVENT, onChange);
+      window.removeEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
       window.clearInterval(timer);
     };
   }, []);
@@ -104,6 +107,28 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
     const result = quarantineOutbox();
     if (result.quarantined) setQuarantined(result.quarantineKey ?? "quarantined");
     void refresh();
+  };
+
+  const retryDeadLetter = async (id: string) => {
+    setDeadLetterBusy(`retry:${id}`);
+    try {
+      const { retryDeadLetter: retry } = await import("../services/supabase.ts");
+      await retry(id);
+    } finally {
+      setDeadLetterBusy(null);
+      void refresh();
+    }
+  };
+
+  const discardDeadLetter = async (id: string) => {
+    setDeadLetterBusy(`discard:${id}`);
+    try {
+      const { discardDeadLetter: discard } = await import("../services/supabase.ts");
+      discard(id);
+    } finally {
+      setDeadLetterBusy(null);
+      void refresh();
+    }
   };
 
   const resolve = async (table: string, key: string, choice: "mine" | "cloud") => {
@@ -146,7 +171,9 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
         <div className="mt-2 space-y-3">
           {/* Summary */}
           <p className="text-muted-foreground">
-            {diag.conflicts.length > 0
+            {diag.deadLetters.length > 0
+              ? `${diag.deadLetters.length} write${diag.deadLetters.length === 1 ? "" : "s"} could not be delivered and ${diag.deadLetters.length === 1 ? "was" : "were"} set aside — retry or discard ${diag.deadLetters.length === 1 ? "it" : "them"} below.`
+              : diag.conflicts.length > 0
               ? `${diag.conflicts.length} conflict${diag.conflicts.length === 1 ? "" : "s"} need${diag.conflicts.length === 1 ? "s" : ""} a decision.`
               : diag.pendingTotal > 0
                 ? `${diag.pendingTotal} write${diag.pendingTotal === 1 ? "" : "s"} waiting for the database.`
@@ -225,7 +252,53 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
                 browser&apos;s storage.
               </p>
             )}
+            {diag.repairs.length > 0 && (
+              <p className="mt-1 text-muted-foreground">
+                Repaired {diag.repairs.length} queued write{diag.repairs.length === 1 ? "" : "s"} so {diag.repairs.length === 1 ? "it" : "they"}{" "}
+                could send ({diag.repairs[0]!.reason}).
+              </p>
+            )}
           </div>
+
+          {/* Dead letters — permanently rejected writes, kept (never silently dropped) */}
+          {diag.deadLetters.length > 0 && (
+            <div>
+              <p className="font-semibold">Writes that could not be delivered</p>
+              <p className="mt-1 text-muted-foreground">
+                The database permanently rejected these — they were set aside so the queue could move on. Nothing here was deleted.
+              </p>
+              <div className="mt-1 space-y-1.5">
+                {diag.deadLetters.map((d) => (
+                  <div key={d.id} className="rounded border border-red-500/40 px-2 py-1.5">
+                    <p className="font-mono text-[11px]">
+                      {d.method} {d.path}
+                    </p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      {d.error} after {d.attempts} attempt{d.attempts === 1 ? "" : "s"} · set aside {formatTime(d.quarantinedAt)}
+                    </p>
+                    <div className="mt-1.5 flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void retryDeadLetter(d.id)}
+                        disabled={deadLetterBusy === `retry:${d.id}`}
+                        className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void discardDeadLetter(d.id)}
+                        disabled={deadLetterBusy === `discard:${d.id}`}
+                        className="rounded-full border border-red-500/50 px-2.5 py-1 text-[11px] text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                      >
+                        Discard
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Realtime */}
           <div>

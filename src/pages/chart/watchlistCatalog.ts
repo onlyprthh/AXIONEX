@@ -138,6 +138,11 @@ export function activeList(catalog: WatchlistCatalog): WatchlistList {
 // syncs too. The row has no `kind` column: a list named "Red list" reads
 // back as the flagged list, everything else as created.
 
+// NOTE: the local list ids are NOT UUIDs ("red", "forex", "hotlist-n").
+// They are the local identity only — the send boundary
+// (`watchlistToRow` in services/persistence.ts) strips a non-UUID id
+// before the upsert, so the database generates one and the row merges
+// by (user_id, name). Never send a local id verbatim to the uuid column.
 function listToRow(list: WatchlistList, isDefault: boolean): WatchlistRow {
   return {
     id: list.id,

@@ -2,9 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BACKOFF_MAX_MS,
   backoffDelayMs,
+  deadLetterKeyFor,
+  discardDeadLetter,
   getRetryState,
+  listDeadLetters,
+  listOutboxRepairs,
   notifyDrainResult,
+  pendingSupabaseWrites,
   resetRetryState,
+  retryDeadLetter,
+  retrySupabaseWrites,
 } from "../services/supabase.ts";
 import {
   getSyncLedger,
@@ -19,11 +26,21 @@ import {
 import {
   favoritesCollection,
   getConflicts,
+  journalCollection,
+  journalEntryToRow,
+  paperAccountsCollection,
+  paperHistoryCollection,
   reloadCollection,
   resolveConflict,
+  templatesCollection,
   type FavoriteRow,
 } from "../services/persistence.ts";
 import { getSyncDiagnostics } from "../services/syncDiagnostics.ts";
+import {
+  defaultCatalog,
+  loadCatalogFromCloud,
+  syncCatalogToCloud,
+} from "../pages/chart/watchlistCatalog.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
@@ -351,5 +368,213 @@ describe("diagnostics honesty", () => {
     vi.stubGlobal("fetch", fetchMock);
     await reloadCollection("watchlist_favorites");
     expect(getSyncLedger().tables["watchlist_favorites"]).toBeUndefined();
+  });
+});
+
+describe("non-UUID ids are never sent", () => {
+  it("omits the local list ids (red/forex) from the watchlists upsert", async () => {
+    signIn();
+    const bodies: Array<Record<string, unknown>[]> = [];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && url.includes("/watchlists?")) {
+        bodies.push(JSON.parse(init?.body as string) as Record<string, unknown>[]);
+      }
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await syncCatalogToCloud(defaultCatalog())).toBe(true);
+    expect(bodies).toHaveLength(1);
+    const rows = bodies[0]!;
+    expect(rows).toHaveLength(2); // Red list + forex; hotlists never upload
+    expect(rows.map((r) => r.name).sort()).toEqual(["Red list", "forex"]);
+    for (const row of rows) expect(row.id).toBeUndefined();
+  });
+
+  it("replaces the local red/forex lists with the cloud rows by name on load", async () => {
+    signIn();
+    const redId = "11111111-1111-4111-8111-111111111111";
+    const forexId = "22222222-2222-4222-8222-222222222222";
+    const cloudRows = [
+      { id: redId, user_id: "user-123", name: "Red list", symbols: ["NASDAQ:MSFT"], groups: [], is_default: false, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" },
+      { id: forexId, user_id: "user-123", name: "forex", symbols: ["FX:GBPUSD"], groups: [], is_default: true, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" },
+    ];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlists?")) {
+        return Promise.resolve({ ok: true, json: async () => cloudRows });
+      }
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const merged = await loadCatalogFromCloud(defaultCatalog());
+    const red = merged.lists.find((l) => l.name === "Red list")!;
+    expect(red.id).toBe(redId);
+    expect(red.kind).toBe("flagged");
+    expect(red.sections[0]!.symbols).toEqual(["NASDAQ:MSFT"]);
+    expect(merged.activeId).toBe(forexId);
+    expect(merged.lists.filter((l) => l.kind === "hotlist")).toHaveLength(9);
+  });
+
+  it("omits non-UUID ids for name-keyed rows but keeps the id for id-keyed rows", async () => {
+    signIn();
+    const bodies: Record<string, Array<Record<string, unknown>>> = {};
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      const m = /\/rest\/v1\/([^?]+)\?/.exec(url);
+      if ((init?.method ?? "GET") === "POST" && m) bodies[m[1]!] = JSON.parse(init?.body as string) as Array<Record<string, unknown>>;
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const stamp = "2026-11-27T00:00:00.000Z";
+    await templatesCollection.save({ id: "legacy-template-1", user_id: "user-123", name: "T", layout_type: "SINGLE", content: [], is_default: false, revision: 1, deleted_at: null, created_at: stamp, updated_at: stamp });
+    expect(bodies["chart_templates"]![0]!.id).toBeUndefined();
+    await paperAccountsCollection.save({ id: "demo", user_id: "user-123", label: "Demo Account", balance: 10000, equity: 10000, margin: 0, free_margin: 10000, starting_balance: 10000, leverage: 100, status: "ACTIVE", phase: "LIVE", revision: 1, deleted_at: null, created_at: stamp, updated_at: stamp });
+    expect(bodies["paper_accounts"]![0]!.id).toBeUndefined();
+    const entryId = "33333333-3333-4333-8333-333333333333";
+    await journalCollection.save(journalEntryToRow({ id: entryId, accountId: "a", tags: [], notes: "", createdAt: stamp }));
+    expect(bodies["journal_entries"]![0]!.id).toBe(entryId);
+  });
+});
+
+describe("paper_history load ordering", () => {
+  it("orders by created_at, not updated_at (the table has no updated_at)", async () => {
+    signIn();
+    const urls: string[] = [];
+    const fetchMock = vi.fn((url: string) => {
+      urls.push(url);
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await paperHistoryCollection.load();
+    const historyUrl = urls.find((u) => u.includes("/paper_history?"));
+    expect(historyUrl).toBeTruthy();
+    expect(historyUrl).not.toContain("order=updated_at");
+    expect(historyUrl).toContain("order=created_at.asc");
+    await favoritesCollection.load();
+    expect(urls.find((u) => u.includes("/watchlist_favorites?"))).toContain("order=updated_at.asc");
+  });
+});
+
+describe("dead letters", () => {
+  function seedPoisonedJournalEntry(): void {
+    localStorage.setItem(outboxKey(), JSON.stringify([
+      { id: "op-poison", path: "/journal_entries?on_conflict=id", method: "POST", body: JSON.stringify([{ id: "44444444-4444-4444-8444-444444444444", user_id: "user-123", revision: 1, deleted_at: null, updated_at: "2026-11-27T00:00:00.000Z", account_id: "a", notes: "poison" }]), prefer: "resolution=merge-duplicates,return=minimal" },
+    ]));
+  }
+
+  it("dead-letters a permanently-400ing entry after 5 attempts and lets the queue advance", async () => {
+    signIn();
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && url.includes("/journal_entries?")) {
+        return Promise.resolve({ ok: false, status: 400, json: async () => [] });
+      }
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    seedPoisonedJournalEntry();
+    for (let i = 0; i < 5; i++) {
+      await retrySupabaseWrites();
+    }
+    const dead = listDeadLetters();
+    expect(dead).toHaveLength(1);
+    expect(dead[0]!.status).toBe(400);
+    expect(dead[0]!.attempts).toBe(5);
+    expect(dead[0]!.table).toBe("journal_entries");
+    expect(pendingSupabaseWrites()).toBe(0);
+    // The queue moved on: a later good write drains.
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
+    expect(getTableAck("watchlist_favorites").acks).toBeGreaterThan(0);
+    // The dead letter is visible in diagnostics.
+    expect(getSyncDiagnostics().deadLetters).toHaveLength(1);
+  });
+
+  it("does not dead-letter retryable failures (503)", async () => {
+    signIn();
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: false, status: 503, json: async () => [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    seedPoisonedJournalEntry();
+    for (let i = 0; i < 5; i++) {
+      await retrySupabaseWrites();
+    }
+    expect(listDeadLetters()).toHaveLength(0);
+    expect(pendingSupabaseWrites()).toBe(1);
+  });
+
+  it("retries a dead letter (re-queues and drains it) and discards one on demand", async () => {
+    signIn();
+    const entry = { id: "op-poison", table: "journal_entries", path: "/journal_entries?on_conflict=id", method: "POST", body: "[]", status: 400, error: "sync failed (HTTP 400)", attempts: 5, quarantinedAt: "2026-11-27T02:00:00.000Z" };
+    localStorage.setItem(deadLetterKeyFor("user-123"), JSON.stringify([entry]));
+    expect(listDeadLetters()).toHaveLength(1);
+    // Discard removes it.
+    expect(discardDeadLetter("op-poison")).toBe(true);
+    expect(listDeadLetters()).toHaveLength(0);
+    expect(discardDeadLetter("op-poison")).toBe(false);
+    // Retry re-queues and drains it (fetch now OK).
+    localStorage.setItem(deadLetterKeyFor("user-123"), JSON.stringify([entry]));
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await retryDeadLetter("op-poison")).toBe(true);
+    expect(listDeadLetters()).toHaveLength(0);
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+});
+
+describe("outbox healing", () => {
+  it("repairs an already-queued watchlists write with a non-UUID id and records the repair", async () => {
+    signIn();
+    const sentBodies: Array<Record<string, unknown>[]> = [];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && url.includes("/watchlists?")) {
+        const body = JSON.parse(init?.body as string) as Record<string, unknown>[];
+        sentBodies.push(body);
+        // The old payload 400s; the healed one (no id) succeeds.
+        if (body.some((r) => r.id === "red")) {
+          return Promise.resolve({ ok: false, status: 400, json: async () => [] });
+        }
+      }
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem(outboxKey(), JSON.stringify([
+      { id: "op-old", path: "/watchlists?on_conflict=user_id,name", method: "POST", body: JSON.stringify([{ id: "red", user_id: "user-123", name: "Red list", symbols: ["NASDAQ:AAPL"], groups: [], is_default: false, created_at: "2026-11-27T00:00:00.000Z", revision: 1, deleted_at: null, updated_at: "2026-11-27T00:00:00.000Z" }]), prefer: "resolution=merge-duplicates,return=minimal" },
+    ]));
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(sentBodies).toHaveLength(1);
+    expect(sentBodies[0]![0]!.id).toBeUndefined();
+    expect(sentBodies[0]![0]!.name).toBe("Red list");
+    expect(pendingSupabaseWrites()).toBe(0);
+    const repairs = listOutboxRepairs();
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]!.reason).toContain('"red"');
+    expect(getSyncDiagnostics().repairs).toHaveLength(1);
+  });
+
+  it("does not rewrite id-keyed entries (the id is the merge identity there)", async () => {
+    signIn();
+    const sentBodies: Array<Record<string, unknown>[]> = [];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "POST" && url.includes("/journal_entries?")) {
+        sentBodies.push(JSON.parse(init?.body as string) as Record<string, unknown>[]);
+      }
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem(outboxKey(), JSON.stringify([
+      { id: "op-j", path: "/journal_entries?on_conflict=id", method: "POST", body: JSON.stringify([{ id: "55555555-5555-4555-8555-555555555555", user_id: "user-123", revision: 1, deleted_at: null, updated_at: "2026-11-27T00:00:00.000Z", account_id: "a", notes: "x" }]), prefer: "resolution=merge-duplicates,return=minimal" },
+    ]));
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(sentBodies[0]![0]!.id).toBe("55555555-5555-4555-8555-555555555555");
+    expect(listOutboxRepairs()).toHaveLength(0);
+  });
+});
+
+describe("diagnostics with a poisoned outbox", () => {
+  it("returns a snapshot (pending counted, no hang) while a bad entry sits in the queue", () => {
+    signIn();
+    localStorage.setItem(outboxKey(), JSON.stringify([
+      { id: "op-poison", path: "/watchlists?on_conflict=id", method: "POST", body: "[]", prefer: "resolution=merge-duplicates,return=minimal" },
+    ]));
+    const diag = getSyncDiagnostics();
+    expect(diag.pendingTotal).toBe(1);
+    expect(diag.tables.find((t) => t.table === "watchlists")?.pending).toBe(1);
+    expect(diag.outbox.status).toBe("ok");
   });
 });
