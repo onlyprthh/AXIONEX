@@ -450,5 +450,5 @@ describe("read models", () => {
 
  it("rejects new paper orders when only a stale quote was received", () => {
    engine.mark(SYMBOL, 50_000, Date.now() - 60_000);
-   expect(() => engine.placeOrder({ symbol: SYMBOL, side: "BUY", type: "MARKET", quantity: 1 })).toThrow(/price/i);
+   expect(() => engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "MARKET", quantity: 1 })).toThrow(/price/i);
  });
