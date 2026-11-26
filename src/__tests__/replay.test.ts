@@ -154,9 +154,19 @@ describe("replay engine", () => {
     e.place({ side: "BUY", volume: 1 });
     const fiveMin = [bar(0, 100, 106, 99, 104), bar(300, 104, 110, 103, 109)];
     const next = e.rebase(fiveMin, "5m");
-    expect(next.index).toBe(1);
+    expect(next.index).toBe(0);
+    expect(next.visibleBars()).toEqual([fiveMin[0]]);
     expect(next.account.positions.size).toBe(1);
     expect(lastIndexAtOrBefore(fiveMin, 299)).toBe(0);
+  });
+
+  it("does not reveal the first higher timeframe candle before its close", () => {
+    const e = engineAt(1);
+    const next = e.rebase([bar(0, 100, 106, 99, 104)], "5m");
+    expect(next.index).toBe(-1);
+    expect(next.visibleBars()).toEqual([]);
+    expect(next.bar).toBeUndefined();
+    expect(next.place({ side: "BUY", volume: 1 }).ok).toBe(false);
   });
 });
 

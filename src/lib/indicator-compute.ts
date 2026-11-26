@@ -1,4 +1,4 @@
-import { sma, ema, rsi, macd, bollingerBands, atr, stochastic, vwap, INDICATOR_REGISTRY, type ActiveIndicator, type CandleData, type IndicatorPoint } from "./indicators.ts";
+import { sma, ema, rsi, macd, bollingerBands, atr, stochastic, INDICATOR_REGISTRY, type ActiveIndicator, type CandleData, type IndicatorPoint } from "./indicators.ts";
 
 export type IndicatorResults = Record<string, IndicatorPoint[]>;
 
@@ -38,8 +38,7 @@ export function computeIndicators(candles: CandleData[], indicators: ActiveIndic
       case "VWAP":
         // No invented volume. Incomplete volume coverage cannot produce a
         // meaningful cumulative VWAP for the requested history.
-        out.VWAP = candles.every((c) => c.volume != null && Number.isFinite(c.volume) && c.volume >= 0)
-          && candles.some((c) => (c.volume ?? 0) > 0) ? vwap(candles) : [];
+        out.VWAP = dailyVwap(candles);
         break;
     }
   }
@@ -47,3 +46,21 @@ export function computeIndicators(candles: CandleData[], indicators: ActiveIndic
 }
 
 export interface IndicatorJob { candles: CandleData[]; indicators: ActiveIndicator[] }
+
+/** Daily VWAP in the chart's displayed time basis. This is not an exchange
+ * calendar: session-specific anchoring requires venue-provided session data. */
+export function dailyVwap(candles: CandleData[]): IndicatorPoint[] {
+  const points: IndicatorPoint[] = [];
+  let day = -Infinity, sum = 0, volume = 0, incomplete = false;
+  for (const c of candles) {
+    const key = Math.floor(c.time / 86400);
+    if (key !== day) { day = key; sum = 0; volume = 0; incomplete = false; }
+    if (c.volume == null || !Number.isFinite(c.volume) || c.volume < 0) incomplete = true;
+    if (incomplete) continue;
+    const v = c.volume!;
+    sum += (c.high + c.low + c.close) / 3 * v;
+    volume += v;
+    if (volume > 0) points.push({ time: c.time, value: sum / volume });
+  }
+  return points;
+}

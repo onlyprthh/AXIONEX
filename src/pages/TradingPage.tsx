@@ -16,13 +16,7 @@ import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
 import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
 import { toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
-import {
-  composeSnapshot,
-  copySnapshotImage,
-  downloadSnapshot,
-  snapshotFileName,
-  type LegendLine,
-} from "../lib/chart-snapshot.ts";
+import type { LegendLine } from "../lib/chart-snapshot.ts";
 import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
@@ -180,7 +174,7 @@ export function TradingPage() {
 
   // ── Chart snapshot (TradingView's client snapshot: download / copy the image)
   const snapshotLegendRef = useRef<(() => LegendLine[]) | null>(null);
-  const snapshotCanvas = (): HTMLCanvasElement | null => {
+  const snapshotCanvas = (composeSnapshot: typeof import("../lib/chart-snapshot.ts").composeSnapshot): HTMLCanvasElement | null => {
     if (!chartApi) return null;
     const bg = chartApi.options().layout.background;
     const background = (bg.type === "solid" ? bg.color : bg.topColor) ?? "#ffffff";
@@ -198,10 +192,12 @@ export function TradingPage() {
     });
   };
   const snapshot = (action: "download" | "copy") => {
-    const canvas = snapshotCanvas();
-    if (!canvas) return;
-    if (action === "download") downloadSnapshot(canvas, snapshotFileName(t.selectedSymbol));
-    else void copySnapshotImage(canvas).then((ok) => ok && toast.info("Chart image copied to clipboard 👍", ""));
+    void import("../lib/chart-snapshot.ts").then(({ composeSnapshot, downloadSnapshot, snapshotFileName, copySnapshotImage }) => {
+      const canvas = snapshotCanvas(composeSnapshot);
+      if (!canvas) return;
+      if (action === "download") downloadSnapshot(canvas, snapshotFileName(t.selectedSymbol));
+      else void copySnapshotImage(canvas).then((ok) => ok && toast.info("Chart image copied to clipboard 👍", ""));
+    }).catch(() => toast.info("Chart snapshot unavailable", ""));
   };
   // Layout menu: the charted bars as CSV (time, open, high, low, close, volume).
   const downloadChartData = () => {

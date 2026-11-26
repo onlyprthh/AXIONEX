@@ -14,3 +14,8 @@ describe("shared indicator calculation", () => {
     expect(computeIndicators(bars, indicators).VWAP?.length).toBe(bars.length);
   });
 });
+
+ it("resets VWAP at the daily boundary and refuses incomplete volume", () => {
+   const result = computeIndicators([{time: 1, open: 1, high: 1, low: 1, close: 1, volume: 10}, {time: 86401, open: 3, high: 3, low: 3, close: 3, volume: 1}, {time: 86402, open: 4, high: 4, low: 4, close: 4}], [{type:"VWAP", settings:{}}]);
+   expect(result.VWAP).toEqual([{time:1,value:1},{time:86401,value:3}]);
+ });

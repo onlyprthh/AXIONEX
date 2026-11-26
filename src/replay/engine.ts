@@ -1,3 +1,4 @@
+import { parseTimeframe, timeframeSeconds } from "../market/timeframes.ts";
 import {
   type ClosedTrade,
   type OrderRequest,
@@ -120,7 +121,19 @@ export class ReplayEngine {
   rebase(bars: ReplayBar[], timeframe: string): ReplayEngine {
     const cursor = this.bar?.time ?? 0;
     const next = new ReplayEngine(this.symbol, timeframe, bars, this.account, this.contractSize);
-    next.index = lastIndexAtOrBefore(bars, cursor);
+    if (timeframe === this.timeframe) {
+      next.index = lastIndexAtOrBefore(bars, cursor);
+    } else {
+      // The old cursor reveals a completed bar, not a whole future coarse bar.
+      const cutoff = barEnd(cursor, this.timeframe);
+      let lo = 0, hi = bars.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (barEnd(bars[mid]!.time, timeframe) <= cutoff) lo = mid + 1;
+        else hi = mid;
+      }
+      next.index = lo - 1; // -1 means no fully revealed bar, including the first bar.
+    }
     return next;
   }
 
@@ -154,6 +167,16 @@ export class ReplayEngine {
     if (i >= this.total) return this.total - 1;
     return time - this.bars[i - 1]!.time <= this.bars[i]!.time - time ? i - 1 : i;
   }
+}
+
+function barEnd(time: number, timeframe: string): number {
+  const parsed = parseTimeframe(timeframe);
+  if (parsed?.unit === "M") {
+    const date = new Date(time * 1000);
+    date.setUTCMonth(date.getUTCMonth() + parsed.n);
+    return date.getTime() / 1000;
+  }
+  return time + timeframeSeconds(timeframe);
 }
 
 function clamp(v: number, lo: number, hi: number): number {

@@ -194,13 +194,27 @@ function notional(symbol: string, qty: number, price: number): number {
 }
 
 function marginFor(symbol: string, qty: number, price: number): number {
-  return notional(symbol, qty, price) / DEFAULT_LEVERAGE;
+  const spec = getDemoSymbol(symbol);
+  const leverage = spec?.maxLeverage && spec.maxLeverage > 0 ? spec.maxLeverage : DEFAULT_LEVERAGE;
+  const rate = spec?.marginPercent && spec.marginPercent > 0 ? spec.marginPercent / 100 : 0;
+  const amount = notional(symbol, qty, price) * Math.max(1 / leverage, rate);
+  return isUsdBaseFx(symbol) ? amount / price : amount;
+}
+
+/** The paper account is USD-denominated. USD-base FX has a direct conversion
+ * from its quoted currency at the execution/valuation price. Other cross FX
+ * requires a separate conversion feed and is not solved by this helper.
+ */
+function isUsdBaseFx(symbol: string): boolean {
+  const ticker = symbol.split(":").at(-1)?.replace(/^frx/i, "").replace(/[-/]/g, "").toUpperCase() ?? "";
+  return getDemoSymbol(symbol)?.category === "FOREX" && /^USD[A-Z]{3}$/.test(ticker) && ticker !== "USDUSD";
 }
 
 function pnlOf(pos: Position, price: number): number {
   const contractSize = getDemoSymbol(pos.symbolName)?.contractSize ?? 1;
   const dir = pos.side === "LONG" ? 1 : -1;
-  return (price - pos.entryPrice) * pos.quantity * contractSize * dir;
+  const pnl = (price - pos.entryPrice) * pos.quantity * contractSize * dir;
+  return isUsdBaseFx(pos.symbolName) ? pnl / price : pnl;
 }
 
 function recomputeEquity(): void {

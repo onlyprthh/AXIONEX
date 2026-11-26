@@ -24,14 +24,14 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { getAdapter, hasAdapter } from "../../adapter/registry.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import type { IndicatorType } from "../../lib/indicators.ts";
 import { cn } from "../../lib/utils.ts";
 import { TIMEFRAMES, type Timeframe, timeframeMs } from "../trading/constants.ts";
 import { CustomIntervalDialog } from "./CustomIntervalDialog.tsx";
-import { ChartTemplatesMenu } from "../trading/ChartTemplatesMenu.tsx";
+const ChartTemplatesMenu = lazy(() => import("../trading/ChartTemplatesMenu.tsx").then((m) => ({ default: m.ChartTemplatesMenu })));
 import { FeedStatusStrip } from "../../components/FeedStatusStrip.tsx";
 import { notAvailable } from "./notAvailable.ts";
 import { type DateRange, intervalLong, intervalShort, useCustomIntervals, useFavorites } from "./shared.ts";
@@ -458,7 +458,7 @@ export function TopToolbar(p: TopToolbarProps) {
         <Square className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
 
-      <ChartTemplatesMenu
+      <Suspense fallback={null}><ChartTemplatesMenu
         activeIndicators={p.activeIndicators}
         onSetIndicators={p.onSetIndicators}
         activePlugins={p.activePlugins}
@@ -466,7 +466,7 @@ export function TopToolbar(p: TopToolbarProps) {
         symbol={p.symbol}
         timeframe={p.timeframe}
         onDownloadChartData={p.onDownloadChartData}
-      />
+      /></Suspense>
 
       <ToolbarSeparator />
 
