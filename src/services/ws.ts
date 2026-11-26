@@ -69,6 +69,7 @@ class AdapterWsClient {
   private stateListeners = new Set<(s: ConnectionState) => void>();
   private teardown: Unsubscribe[] = [];
   private connected = false;
+  private attachedMarket: ReturnType<typeof getAdapter>["marketData"] | undefined;
 
   constructor() {
     // Swapping the adapter mid-session reconnects the streams.
@@ -98,6 +99,7 @@ class AdapterWsClient {
   private attach(): void {
     if (!hasAdapter()) return;
     const adapter = getAdapter();
+    this.attachedMarket = adapter.marketData;
 
     this.teardown.push(
       adapter.marketData.subscribe((event: MarketEvent) => {
@@ -147,6 +149,8 @@ class AdapterWsClient {
   }
 
   private detach(): void {
+    this.attachedMarket?.disconnect?.();
+    this.attachedMarket = undefined;
     for (const off of this.teardown.splice(0)) {
       try {
         off();
@@ -167,7 +171,6 @@ class AdapterWsClient {
     if (!this.connected) return;
     this.connected = false;
     this.detach();
-    if (hasAdapter()) getAdapter().marketData.disconnect?.();
     this.setState("disconnected");
   }
 

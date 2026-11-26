@@ -56,6 +56,7 @@ const orders: Order[] = [];
 const closed: ClosedPosition[] = [];
 const fills: Fill[] = [];
 const lastPrice = new Map<string, number>();
+const lastPriceAt = new Map<string, number>();
 
 // ── Numeric helpers ───────────────────────────────────────────────────────
 
@@ -141,7 +142,7 @@ function requirePrice(price: number | undefined, label: string): number {
 
 function requireMarketPrice(symbolName: string): number {
   const price = lastPrice.get(symbolName);
-  if (price == null || !Number.isFinite(price) || price <= 0) {
+  if (price == null || !Number.isFinite(price) || price <= 0 || Date.now() - (lastPriceAt.get(symbolName) ?? 0) > 30_000) {
     throw new EngineError(
       "NO_MARKET_PRICE",
       `No price for ${symbolName} yet — wait for the feed to connect`,
@@ -663,9 +664,11 @@ function stopExit(pos: Position, price: number): number | null {
 }
 
 /** Called by the feed on every replayed tick: fills pending orders, marks positions, fires SL/TP. */
-export function mark(symbol: string, price: number): void {
+export function mark(symbol: string, price: number, timestamp = Date.now()): void {
+  if (!Number.isFinite(timestamp) || timestamp <= 0 || timestamp > Date.now() + 5000 || Date.now() - timestamp > 30_000 || timestamp < (lastPriceAt.get(symbol) ?? 0)) return;
   if (!Number.isFinite(price) || price <= 0) return;
   lastPrice.set(symbol, price);
+  lastPriceAt.set(symbol, timestamp);
 
   let changed = fillTriggered(symbol, price);
 
@@ -700,6 +703,7 @@ export function __resetForTests(): void {
   closed.length = 0;
   fills.length = 0;
   lastPrice.clear();
+  lastPriceAt.clear();
   account.balance = STARTING_BALANCE;
   account.equity = STARTING_BALANCE;
   account.margin = 0;

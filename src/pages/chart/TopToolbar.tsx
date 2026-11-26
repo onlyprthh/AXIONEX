@@ -31,6 +31,7 @@ import type { IndicatorType } from "../../lib/indicators.ts";
 import { cn } from "../../lib/utils.ts";
 import { TIMEFRAMES, type Timeframe, timeframeMs } from "../trading/constants.ts";
 import { CustomIntervalDialog } from "./CustomIntervalDialog.tsx";
+const SymbolComparison = lazy(() => import("./SymbolComparison.tsx").then((m) => ({ default: m.SymbolComparison })));
 const ChartTemplatesMenu = lazy(() => import("../trading/ChartTemplatesMenu.tsx").then((m) => ({ default: m.ChartTemplatesMenu })));
 import { FeedStatusStrip } from "../../components/FeedStatusStrip.tsx";
 import { notAvailable } from "./notAvailable.ts";
@@ -202,6 +203,7 @@ const SNAPSHOT_KEYS = IS_MAC
 export function TopToolbar(p: TopToolbarProps) {
   const [menu, setMenu] = useState<"interval" | "type" | "layout" | "snapshot" | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [customInitial, setCustomInitial] = useState("");
   const [customIntervals, setCustomIntervals] = useCustomIntervals();
   const chartStyles = useFavorites("opencharts_favorite_chart_styles");
@@ -251,9 +253,10 @@ export function TopToolbar(p: TopToolbarProps) {
         </span>
       </button>
 
-      <HeaderButton className="ml-1" title="Compare symbols" onClick={() => notAvailable("Compare symbols")}>
+      <HeaderButton className="ml-1" title="Compare symbols" onClick={() => setCompareOpen(true)}>
         <CirclePlus className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
+      {compareOpen && <Suspense fallback={null}><SymbolComparison symbol={p.symbol} timeframe={p.timeframe} onClose={() => setCompareOpen(false)} /></Suspense>}
 
       <ToolbarSeparator />
 

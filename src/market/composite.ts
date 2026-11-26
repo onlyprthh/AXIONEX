@@ -227,7 +227,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   // closes instead of leaving a hole. Only on a real reconnect (from
   // reconnecting/offline), never on first connect.
   const prevFeedState = new Map<string, FeedState>();
-  feedStatus.subscribe((id, status) => {
+  const onFeedState = (id: string, status: ReturnType<typeof feedStatus.get>) => {
     const prev = prevFeedState.get(id);
     prevFeedState.set(id, status.state);
     refreshConnState();
@@ -262,7 +262,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         }
       })();
     }
-  });
+  };
+  let unsubscribeFeed: (() => void) | undefined = feedStatus.subscribe(onFeedState);
 
   /** Providers for an id, preferred order first, cooling-down ones last. */
   const route = (id: string): MarketProvider[] => {
@@ -289,6 +290,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   const setActive = (id: string, provider: string) => {
     if (active.get(id) === provider) return;
     active.set(id, provider);
+    if (options.hybrid) { resolved.delete(id); resolvedAt.delete(id); }
     if (quoteSources.get(id) !== provider) {
       lastQuote.delete(id);
       quoteSources.delete(id);
@@ -660,17 +662,18 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       refreshConnState();
     },
 
-    connect: () => { streamEnabled = true; applyInterest(); if (options.hybrid && !freshnessTimer) freshnessTimer = setInterval(refreshConnState, 1000); refreshConnState(); },
+    connect: () => { streamEnabled = true; unsubscribeFeed ??= feedStatus.subscribe(onFeedState); applyInterest(); if (options.hybrid && !freshnessTimer) freshnessTimer = setInterval(refreshConnState, 1000); refreshConnState(); },
 
     disconnect() {
       streamEnabled = false;
+      unsubscribeFeed?.(); unsubscribeFeed = undefined;
       if (freshnessTimer) clearInterval(freshnessTimer);
       freshnessTimer = undefined;
       lastQuote.clear();
       quoteSources.clear();
       history?.clear();
       statsCache.clear();
-      for (const p of providers) p.setInterest([], () => undefined);
+      for (const p of providers) { p.setInterest([], () => undefined); p.dispose?.(); }
       refreshConnState();
     },
 

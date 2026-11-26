@@ -364,6 +364,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   loadSymbols: async () => {
+    _symbolDecimals.clear();
     const symbols = await api.getSymbols();
     set({ symbols });
   },
