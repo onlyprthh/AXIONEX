@@ -134,7 +134,15 @@ describe("createBinanceMarketData", () => {
       data: JSON.stringify({ stream: "btcusdt@bookTicker", data: { s: "BTCUSDT", b: "100.5", a: "100.7" } }),
     });
     expect(seen).toEqual([
-      { type: "tick", symbol: "BTCUSD", bid: 100.5, ask: 100.7, timestamp: expect.any(Number) },
+      {
+        type: "tick",
+        symbol: "BTCUSD",
+        bid: 100.5,
+        ask: 100.7,
+        timestamp: expect.any(Number),
+        priceBasis: "bid-ask",
+        source: "binance",
+      },
     ]);
 
     unsubscribe();

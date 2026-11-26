@@ -9,39 +9,41 @@ import { TopToolbar } from "../pages/chart/TopToolbar.tsx";
 vi.mock("../pages/trading/ChartTemplatesMenu.tsx", () => ({ ChartTemplatesMenu: () => null }));
 
 describe("chart navigation", () => {
-  it("shows starred intervals in the top toolbar (no Range button, as on TradingView)", () => {
+  it("shows starred intervals in the top toolbar (no Range button, as on TradingView)", async () => {
     const onRange = vi.fn();
     const onTimeframe = vi.fn();
     const onTogglePinnedInterval = vi.fn();
     const noop = () => {};
-    render(
-      <TopToolbar
-        symbol="BTCUSD"
-        timeframe="15m"
-        onTimeframe={onTimeframe}
-        pinnedIntervals={["15m", "5m", "3m"]}
-        onTogglePinnedInterval={onTogglePinnedInterval}
-        onRange={onRange}
-        onOpenSymbolSearch={noop}
-        onOpenIndicators={noop}
-        activeIndicators={[]}
-        onSetIndicators={noop}
-        activePlugins={[]}
-        onTogglePlugin={noop}
-        onSetPlugins={noop}
-        onAddAlert={noop}
-        replayOn={false}
-        onToggleReplay={noop}
-        onUndo={noop}
-        onRedo={noop}
-        onOpenSettings={noop}
-        onFullscreen={noop}
-        onSnapshot={noop}
-        onDownloadChartData={noop}
-        tradeOpen={false}
-        onToggleTrade={noop}
-      />,
-    );
+    await act(async () => {
+      render(
+        <TopToolbar
+          symbol="BTCUSD"
+          timeframe="15m"
+          onTimeframe={onTimeframe}
+          pinnedIntervals={["15m", "5m", "3m"]}
+          onTogglePinnedInterval={onTogglePinnedInterval}
+          onRange={onRange}
+          onOpenSymbolSearch={noop}
+          onOpenIndicators={noop}
+          activeIndicators={[]}
+          onSetIndicators={noop}
+          activePlugins={[]}
+          onTogglePlugin={noop}
+          onSetPlugins={noop}
+          onAddAlert={noop}
+          replayOn={false}
+          onToggleReplay={noop}
+          onUndo={noop}
+          onRedo={noop}
+          onOpenSettings={noop}
+          onFullscreen={noop}
+          onSnapshot={noop}
+          onDownloadChartData={noop}
+          tradeOpen={false}
+          onToggleTrade={noop}
+        />,
+      );
+    });
     const toolbar = within(screen.getByRole("toolbar", { name: "Chart toolbar" }));
     const pinned = within(toolbar.getByRole("group", { name: "Starred intervals" }));
     expect(pinned.getAllByRole("button").map((button) => button.textContent)).toEqual(["3m", "5m", "15m"]);
