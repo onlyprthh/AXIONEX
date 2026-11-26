@@ -1070,7 +1070,7 @@ describe("candle abort signals", () => {
     const klines = {
       retCode: 0,
       retMsg: "OK",
-      result: { list: [["1760000000000", "67000", "68000", "67500", "67800", "12"]] },
+      result: { list: [["1760000000000", "67000", "68000", "66500", "67800", "12"]] },
     };
     const p = createBybitProvider({ fetchImpl: mockFetch([["/v5/market/kline", klines]]) });
     try {
@@ -1080,7 +1080,7 @@ describe("candle abort signals", () => {
         limit: 1,
         signal: new AbortController().signal,
       });
-      expect(bars).toEqual([{ time: 1760000000, open: 67000, high: 68000, low: 67500, close: 67800, volume: 12 }]);
+      expect(bars).toEqual([{ time: 1760000000, open: 67000, high: 68000, low: 66500, close: 67800, volume: 12 }]);
     } finally {
       p.dispose?.();
     }

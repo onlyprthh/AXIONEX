@@ -593,7 +593,9 @@ function paintServerVolume(live: LiveCandleData, barTime: Time, ctx: RtCtx): voi
 // Primary: server-aggregated CandleUpdate (authoritative OHLCV).
 function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
   const ts = toUnixSeconds(live.timestamp);
-  if (Number.isNaN(ts) || ts <= 0 || !ctx.lastCandle.current) return;
+  if (!Number.isFinite(ts) || ts <= 0 || !ctx.lastCandle.current) return;
+  if (ts < fromChartTime(ctx.lastCandle.current.time as number)) return;
+  if (![live.open, live.high, live.low, live.close].every(Number.isFinite) || live.low > Math.min(live.open, live.close) || live.high < Math.max(live.open, live.close)) return;
   if (ts - fromChartTime(ctx.lastCandle.current.time as number) > intervalSecOf(ctx.timeframe) * 1.5) {
     requestGapRefetch(ctx.gapAt, ctx.qc, ctx.symbol, ctx.timeframe);
   }
@@ -604,12 +606,14 @@ function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
     low: live.low,
     close: live.close,
   };
-  ctx.liveCandleTs.current = toUnixMs(live.timestamp);
+  const previousClose = ctx.previousClose.current;
   try {
     ctx.series.update(liveCandleStyle(bar, ctx));
   } catch {
-    /* timestamp older than series — safe to ignore */
+    ctx.previousClose.current = previousClose;
+    return;
   }
+  ctx.liveCandleTs.current = toUnixMs(live.timestamp);
   ctx.lastCandle.current = bar;
   paintServerVolume(live, bar.time, ctx);
   ctx.setLegend(candleToLegend(bar, live.volume ?? null));
@@ -639,7 +643,8 @@ function buildTickBar(
     requestGapRefetch(ctx.gapAt, ctx.qc, ctx.symbol, ctx.timeframe);
     return null;
   }
-  const seedOpen = prev.close;
+  // First observed quote is the open of this provisional candle.
+  const seedOpen = mid;
   return {
     time: bucketTime,
     open: seedOpen,
@@ -680,22 +685,24 @@ function paintTickVolume(
 
 // Secondary: tick smoothing between server CandleUpdate pulses.
 function applyTick(tick: TickData, ctx: RtCtx): void {
-  if (!tick.timestamp) return;
+  if (!Number.isFinite(tick.timestamp) || tick.timestamp <= 0) return;
   const tickMs = toUnixMs(tick.timestamp);
   if (ctx.liveCandleTs.current && tickMs <= ctx.liveCandleTs.current) return;
   const prev = ctx.lastCandle.current;
   if (!prev) return;
   // A quote with no price (0 / 0, or not a number) is no trade: never paint it.
-  if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || (tick.bid === 0 && tick.ask === 0)) return;
+  if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
   const mid = (tick.bid + tick.ask) / 2;
   const bucketTime = toChartTime(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current)) as Time;
   const isContinuation = prev.time === bucketTime;
   const bar = buildTickBar(prev, isContinuation, bucketTime, mid, ctx);
   if (!bar) return;
+  const previousClose = ctx.previousClose.current;
   try {
     ctx.series.update(liveCandleStyle(bar, ctx));
   } catch {
-    /* safe to ignore */
+    ctx.previousClose.current = previousClose;
+    return;
   }
   ctx.lastCandle.current = bar;
   paintTickVolume(bar, isContinuation, bucketTime, ctx);
@@ -3395,7 +3402,11 @@ export function ChartPanel({
   const alertMidRef = useRef<number | null>(null);
   const alertFiredRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
-    if (!tick) return;
+    alertMidRef.current = null;
+    alertFiredRef.current.clear();
+  }, [selectedSymbol, isReplaying]);
+  useEffect(() => {
+    if (!tick || isReplaying || !Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
     const mid = (tick.bid + tick.ask) / 2;
     const prev = alertMidRef.current;
     alertMidRef.current = mid;
@@ -3411,7 +3422,7 @@ export function ChartPanel({
       }
       if (chartPrefs.playAlertSound) playAlertBeep();
     }
-  }, [tick, selectedSymbol, pipDigits, chartPrefs.showAlertToasts, chartPrefs.playAlertSound]);
+  }, [tick, selectedSymbol, pipDigits, isReplaying, chartPrefs.showAlertToasts, chartPrefs.playAlertSound]);
 
   // ── Staleness watchdog ────────────────────────────────────────
   // Guards against the case where CandleUpdates stop arriving entirely
