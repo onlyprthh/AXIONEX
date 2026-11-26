@@ -1,12 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useIsFeedConnected } from "../components/ConnectionIndicator.tsx";
 import { TerminalContext, type TerminalContextValue } from "./use-terminal.ts";
-import {
-  OrderConfirmDialog,
-  OrderModifyDialog,
-  PositionModifyDialog,
-} from "../components/TradingDialogs.tsx";
 import { useChartDrawings } from "../hooks/useChartDrawings.ts";
 import {
   getChartPreferencesFromStorage,
@@ -45,6 +40,10 @@ import type { ClosedTrade } from "../replay/paper.ts";
 import { useReplay } from "../replay/useReplay.ts";
 import { readChartUrl, writeLastSymbol } from "../routing.ts";
 import type { ReplayTradeEvent } from "./use-terminal.ts";
+
+const OrderConfirmDialog = lazy(() => import("../components/trading-dialogs/OrderConfirmDialog.tsx").then((m) => ({ default: m.OrderConfirmDialog })));
+const OrderModifyDialog = lazy(() => import("../components/trading-dialogs/OrderModifyDialog.tsx").then((m) => ({ default: m.OrderModifyDialog })));
+const PositionModifyDialog = lazy(() => import("../components/trading-dialogs/PositionModifyDialog.tsx").then((m) => ({ default: m.PositionModifyDialog })));
 
 /**
  * Shared terminal state.
@@ -610,44 +609,52 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
       {children}
 
       {/* Dialogs live with the state so any composition of panels gets them. */}
-      <PositionModifyDialog
-        key={modifyingPosition?.id ?? "no-position"}
-        position={modifyingPosition}
-        onClose={() => setModifyingPosition(null)}
-        onSaved={() => setModifyingPosition(null)}
-        tick={tick}
-        isFeedConnected={isFeedConnected}
-      />
-      <OrderModifyDialog
-        key={modifyingOrder?.id ?? "no-order"}
-        order={modifyingOrder}
-        onClose={() => setModifyingOrder(null)}
-        onSaved={() => setModifyingOrder(null)}
-        tick={tick}
-      />
-      <OrderConfirmDialog
-        isOpen={!!confirmOrder}
-        order={confirmOrder}
-        onConfirm={() => {
-          if (!confirmOrder?._submit) return;
-          setConfirmLoading(true);
-          confirmOrder
-            ._submit()
-            .then(() => onOrderSuccess())
-            .catch(() => {
-              // Submit paths toast their own reason; swallow so the rejection
-              // never escapes as an unhandled promise.
-            })
-            .finally(() => {
-              setConfirmLoading(false);
-              setConfirmOrder(null);
-            });
-        }}
-        onCancel={() => setConfirmOrder(null)}
-        loading={confirmLoading}
-        tick={tick}
-        symbolInfo={symbolInfo}
-      />
+      <Suspense fallback={null}>
+        {modifyingPosition && (
+          <PositionModifyDialog
+            key={modifyingPosition.id}
+            position={modifyingPosition}
+            onClose={() => setModifyingPosition(null)}
+            onSaved={() => setModifyingPosition(null)}
+            tick={tick}
+            isFeedConnected={isFeedConnected}
+          />
+        )}
+        {modifyingOrder && (
+          <OrderModifyDialog
+            key={modifyingOrder.id}
+            order={modifyingOrder}
+            onClose={() => setModifyingOrder(null)}
+            onSaved={() => setModifyingOrder(null)}
+            tick={tick}
+          />
+        )}
+        {confirmOrder && (
+          <OrderConfirmDialog
+            isOpen
+            order={confirmOrder}
+            onConfirm={() => {
+              if (!confirmOrder._submit) return;
+              setConfirmLoading(true);
+              confirmOrder
+                ._submit()
+                .then(() => onOrderSuccess())
+                .catch(() => {
+                  // Submit paths toast their own reason; swallow so the rejection
+                  // never escapes as an unhandled promise.
+                })
+                .finally(() => {
+                  setConfirmLoading(false);
+                  setConfirmOrder(null);
+                });
+            }}
+            onCancel={() => setConfirmOrder(null)}
+            loading={confirmLoading}
+            tick={tick}
+            symbolInfo={symbolInfo}
+          />
+        )}
+      </Suspense>
     </TerminalContext.Provider>
   );
 }

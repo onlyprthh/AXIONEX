@@ -1,6 +1,6 @@
 import { GripVertical, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { cn } from "../../lib/utils.ts";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
@@ -122,9 +122,10 @@ import {
   FlagMarkIcon,
   ImageIcon,
 } from "./icons.tsx";
-import { IconsPicker } from "./IconsPicker.tsx";
 import { FavoriteButton, MenuDivider, MenuItem, MenuTitle, Popover, Switch } from "./ui.tsx";
 import { notAvailable } from "./notAvailable.ts";
+
+const IconsPicker = lazy(() => import("./IconsPicker.tsx").then((m) => ({ default: m.IconsPicker })));
 
 type Icon = ComponentType<{ className?: string; strokeWidth?: number }>;
 
@@ -610,12 +611,16 @@ export function LeftToolbar(p: LeftToolbarProps) {
               />
             ))}
             <MenuDivider />
-            <IconsPicker
-              onPick={(kind) => {
-                p.onDrawingTool(kind);
-                setOpen(null);
-              }}
-            />
+            {open === "icons" && (
+              <Suspense fallback={<div role="status" className="px-3 py-2 text-xs">Loading icons…</div>}>
+                <IconsPicker
+                  onPick={(kind) => {
+                    p.onDrawingTool(kind);
+                    setOpen(null);
+                  }}
+                />
+              </Suspense>
+            )}
           </ToolCell>,
         ];
       })}

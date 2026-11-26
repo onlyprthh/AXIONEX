@@ -9,8 +9,9 @@
  * integrator's install.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -23,19 +24,38 @@ for (const [subpath, target] of Object.entries(pkg.exports)) {
   }
 }
 
-const core = readFileSync(join(ROOT, "dist-lib/index.js"), "utf8");
+// Rollup can emit a small entry facade that re-exports from shared chunks.
+const modules = new Map();
+const externals = new Set();
+function inspectModule(file) {
+  if (modules.has(file)) return;
+  const code = readFileSync(file, "utf8");
+  modules.set(file, code);
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+    const specifier = statement.moduleSpecifier;
+    if (!specifier || !ts.isStringLiteral(specifier)) continue;
+    const path = specifier.text;
+    if (path.startsWith(".")) inspectModule(resolve(dirname(file), path));
+    else externals.add(path);
+  }
+}
+inspectModule(join(ROOT, "dist-lib/index.js"));
+
+const core = [...modules.values()].join("\n");
 if (/USD_(1m|5m|15m|30m|1h|4h|1d|1w)/.test(core)) {
-  failures.push("dist-lib/index.js references bundled candle data; it belongs in the demo entry");
+  failures.push("The core entry or a shared chunk references bundled demo candle data");
 }
 
-// A dependency bundled into the library ships a second copy into every host.
 for (const dep of [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.peerDependencies ?? {})]) {
   if (dep === "vitest") continue;
-  const imported = new RegExp(`from ["']${dep.replace("/", "\/")}(["']|/)`).test(core);
-  const bundledMarker = new RegExp(`node_modules[\\/]${dep.replace("/", "[\\/]")}[\\/]`).test(core);
-  if (bundledMarker) failures.push(`${dep} appears to be bundled into dist-lib/index.js`);
+  const imported = [...externals].some((path) => path === dep || path.startsWith(dep + "/"));
+  if (core.replaceAll("\\", "/").includes("node_modules/" + dep + "/")) {
+    failures.push(`${dep} appears to be bundled into the core entry graph`);
+  }
   if (!imported && ["react", "lightweight-charts", "@tanstack/react-query", "zustand"].includes(dep)) {
-    failures.push(`${dep} is not imported externally from dist-lib/index.js`);
+    failures.push(`${dep} is not imported externally from the core entry graph`);
   }
 }
 
