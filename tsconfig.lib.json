@@ -8,5 +8,5 @@
     "rewriteRelativeImportExtensions": true
   },
   "include": ["src", "vite-env.d.ts"],
-  "exclude": ["src/__tests__", "src/main.tsx", "src/Root.tsx"]
+  "exclude": ["src/__tests__", "src/main.tsx", "src/Root.tsx", "src/owner"]
 }

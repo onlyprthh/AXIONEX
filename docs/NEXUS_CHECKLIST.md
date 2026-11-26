@@ -25,7 +25,8 @@
 ## Workspace and persistence
 
 - [x] Inspect the live RLS policies and the `ensure_rls` event trigger. Revoke direct API-role execution of its SECURITY DEFINER function. Verify the trigger with a rolled-back table creation and rerun Supabase security advisors.
-- [ ] Provision and verify persistent single-owner authorization with safe session recovery.
+- [x] Implement persistent one-owner magic-link authorization and enforce the Supabase owner claim alongside per-user RLS. Verify read/write isolation with transaction-scoped role probes and run security advisors.
+- [ ] Provision the live Supabase owner account, disable project-level public signups, and verify the hosted callback and refresh on an authorized browser. Leave the deployment gate in place until this passes.
 - [ ] Extend account-scoped persistence across workstation settings, watchlists, indicators, layouts, alerts, journal, paper records and replay. Verify on two authorized devices.
 - [x] Batch debounced drawing edits in one database statement and serialize local outbox writes and replay across tabs that support Web Locks.
 - [ ] Complete mutation ordering, revision checks, tombstones, multi-tab coordination, offline recovery, sync status, and backup/export.
@@ -36,7 +37,8 @@
 ## Infrastructure and dependencies
 
 - [ ] Verify owner-only production access and publish the tested deployment on the free Vercel project linked to main.
-- [ ] Review dependency advisories, browser security headers, request limits, cleanup, and cloud calls that depend on Vite middleware.
+- [x] Update Vite, Vitest, Zod and affected transitive dependencies. Verify zero audit findings with the updated lockfile.
+- [ ] Review browser security headers, request limits, cleanup, and all cloud calls that could depend on Vite middleware.
 - [ ] Review reference projects and their licenses. Benchmark candidate changes before adopting code or dependencies.
 
 

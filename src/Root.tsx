@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { createDemoAdapter } from "./adapter/demo.ts";
 import { createLiveAdapter } from "./adapter/live.ts";
 import { OpenChartsProvider } from "./adapter/provider.tsx";
@@ -18,15 +18,27 @@ import { Terminal } from "./terminal/Terminal.tsx";
  * offline history.
  */
 
+const OwnerAccess = lazy(() => import("./owner/OwnerAccess.tsx").then((m) => ({ default: m.OwnerAccess })));
+
 function createAdapter(): OpenChartsAdapter {
   return isDemoMode() ? createDemoAdapter() : createLiveAdapter();
 }
 
-export function Root() {
+function Workstation() {
   const [adapter] = useState<OpenChartsAdapter>(createAdapter);
   return (
     <OpenChartsProvider adapter={adapter}>
       <Terminal />
     </OpenChartsProvider>
+  );
+}
+
+
+export function Root() {
+  if (import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1") return <Workstation />;
+  return (
+    <Suspense fallback={<main role="status" className="grid min-h-dvh place-items-center text-sm">Checking workstation access…</main>}>
+      <OwnerAccess><Workstation /></OwnerAccess>
+    </Suspense>
   );
 }

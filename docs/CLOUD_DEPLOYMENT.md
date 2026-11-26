@@ -30,3 +30,13 @@ The optional FX overview shows one editable primary chart and three read-only li
 
 ## Durable account recovery
 The browser queues Supabase drawing/preference mutations in account- and project-scoped localStorage before sending. An offline or rejected request remains queued in original order; a later delete cannot overtake it. While the workstation is open, the active account's queue retries on network recovery and every 30 seconds. The journal is bounded to 256 operations and 1.5 million serialized characters; storage exhaustion is reported as unsuccessful sync. Reads defer to local data while writes remain pending. Signed-in drawing caches use account-specific keys rather than the anonymous drawing cache. This is not a multi-tab/multi-device conflict-resolution protocol, and it does not install an authentication SDK or enable Google OAuth. No production database changes are included.
+
+## Owner-only access
+
+The Vercel project uses protected previews. Its production deployment is held while the hosted route, live feeds and owner session are verified. Public client configuration is set with the project URL and publishable key.
+
+For an owner-authorized environment, disable public signups in Supabase Auth and provision the existing owner email through its Auth admin interface. Set the owner's server-managed app metadata to `{"nexus_owner":true}`, keeping any existing app metadata. The application requests magic links only for existing accounts. Existing verified sessions open the workstation directly. New browsers need a link opened in the same browser that requested it.
+
+Configure the canonical site URL and allow the exact chart callback URL. Enable `VITE_NEXUS_OWNER_ACCESS=1` after the account and callback are in place. The restrictive policies on `drawings` and `chart_preferences` require both the signed owner claim and the original matching user ID. Manage the claim through the Auth admin interface. Frontend checks control the experience, and RLS enforces database access.
+
+Run `npm run build:cloud` and `npm run test:browser` for the local Chromium smoke test. For a hosted build set `NEXUS_BROWSER_URL` to its origin and use an authenticated browser session or authorized short-lived access. The smoke test verifies the chart route, reload, icon picker and absence of Vite-only bridge requests. Live provider verification is a separate run during trading hours.
