@@ -183,7 +183,6 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   let openPromise: Promise<void> | null = null;
   let reqId = 0;
   const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
-  const tickHandlers = new Map<string, (quote: number, epoch: number) => void>();
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let wanted = new Map<string, string>(); // app id -> deriv symbol
@@ -217,13 +216,12 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       socket = ws;
       const openTimer = setTimeout(() => {
         if (socket === ws) {
+          onGone();
           try { ws.close(); } catch { /* already closing */ }
-          socket = null;
-          openPromise = null;
-          reject(new ProviderError("deriv", "connect timed out"));
         }
       }, OPEN_TIMEOUT_MS);
       ws.onopen = () => {
+        if (socket !== ws) return;
         clearTimeout(openTimer);
         everConnected = true;
         status("online", "streaming");
@@ -233,12 +231,13 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           }
         }, PING_MS);
         // Re-subscribe after a reconnect, like TradeX's stream loops.
-        for (const sym of wanted.values()) {
+        for (const sym of new Set(wanted.values())) {
           send({ ticks: sym, subscribe: 1 });
         }
         resolve();
       };
       ws.onmessage = (message: MessageEvent) => {
+        if (socket !== ws) return;
         let m: Record<string, unknown>;
         try {
           m = JSON.parse(String(message.data)) as Record<string, unknown>;
@@ -256,14 +255,24 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         if (m.msg_type === "tick") {
           const tick = m.tick as { quote?: number | string; epoch?: number; symbol?: string } | undefined;
           if (!tick || tick.quote == null || tick.epoch == null || !tick.symbol) return;
-          const handler = tickHandlers.get(tick.symbol);
-          if (handler) handler(Number(tick.quote), Number(tick.epoch));
+          const quote = Number(tick.quote);
+          const epoch = Number(tick.epoch);
+          if (!Number.isFinite(quote) || quote <= 0 || !Number.isFinite(epoch) || epoch <= 0) return;
+          for (const [id, underlying] of wanted) {
+            if (underlying !== tick.symbol) continue;
+            feedStatus.tick("deriv", "streaming");
+            emitTick?.({ symbol: id, bid: quote, ask: quote, timestamp: epoch * 1000 });
+          }
         }
       };
       const onGone = () => {
         clearTimeout(openTimer);
+        if (socket !== ws) {
+          reject(new ProviderError("deriv", "connection replaced"));
+          return;
+        }
         clearPing();
-        if (socket === ws) socket = null;
+        socket = null;
         openPromise = null;
         failPending(new ProviderError("deriv", "connection lost"));
         // The opener must settle too: without this reject, a socket that
@@ -288,7 +297,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       ws.onclose = onGone;
       ws.onerror = () => {
         // onclose follows an error; the state change happens there.
-        if (wanted.size === 0) status("offline", "Deriv is not answering from here");
+        if (socket === ws && wanted.size === 0) status("offline", "Deriv is not answering from here");
       };
     });
     return openPromise;
@@ -378,7 +387,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         // its id directly; it is just not in the browse/search index, as
         // in TradeX. Phase 4 issue 2.
         const mapped: DerivStatic[] = rows
-          .filter((s) => s.symbol && s.exchange_is_open !== false && s.market != null && s.market in DERIV_MARKETS)
+          .filter((s) => s.symbol && s.market != null && s.market in DERIV_MARKETS)
           .map((s) => ({
             symbol: s.symbol,
             display: s.display_name ?? s.symbol,
@@ -482,7 +491,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       try {
         const r = await rpc({ active_symbols: "brief" });
         const rows = (r.active_symbols as ActiveSymbolRow[] | undefined) ?? [];
-        const n = rows.filter((s) => s.symbol && s.exchange_is_open !== false && s.market != null && s.market in DERIV_MARKETS).length;
+        const n = rows.filter((s) => s.symbol && s.market != null && s.market in DERIV_MARKETS).length;
         return n > 0 ? { ok: true, msg: `${n} symbols` } : { ok: false, msg: "no symbols" };
       } catch (err) {
         return { ok: false, msg: (err as Error)?.message ?? "Deriv is not answering from here" };
@@ -587,25 +596,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         const sym = toDerivSymbol(id);
         if (sym) next.set(id, sym);
       }
-      const added = [...next.entries()].filter(([id]) => !wanted.has(id));
-      const removed = [...wanted.entries()].filter(([id]) => !next.has(id));
+      const previous = new Set(wanted.values());
+      const desired = new Set(next.values());
+      const added = [...desired].filter((sym) => !previous.has(sym));
+      const removed = [...previous].filter((sym) => !desired.has(sym));
       wanted = next;
-      tickHandlers.clear();
-      for (const [appIdKey, sym] of wanted) {
-        tickHandlers.set(sym, (quote, epoch) => {
-          feedStatus.tick("deriv", "streaming");
-          emitTick?.({ symbol: appIdKey, bid: quote, ask: quote, timestamp: epoch * 1000 });
-        });
-      }
       if (wanted.size === 0) {
         close();
         // Phase 6 issue 2: no symbols in interest is a subscription state,
         // not a connectivity state — do not report Disconnected here.
         // Its connectivity stays as the health runner last probed it.
         return;
-      }
-      if (removed.length > 0 && socket?.readyState === 1) {
-        try { socket.send(JSON.stringify({ forget_all: ["ticks"] })); } catch { /* closing */ }
       }
       if (!socket || socket.readyState !== 1) {
         void connect().then(() => {
@@ -615,8 +616,13 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           if (reconnectTimer) clearTimeout(reconnectTimer);
           reconnectTimer = setTimeout(() => void connect().catch(() => undefined), RECONNECT_MS);
         });
-      } else if (added.length > 0) {
-        for (const [, sym] of added) {
+      } else {
+        // forget_all cancels retained subscriptions too. Re-establish every
+        // desired upstream subscription when removing an underlying symbol.
+        if (removed.length > 0) {
+          try { send({ forget_all: ["ticks"] }); } catch { /* reconnecting */ }
+        }
+        for (const sym of removed.length > 0 ? desired : added) {
           try { send({ ticks: sym, subscribe: 1 }); } catch { /* reconnecting */ }
         }
       }
@@ -624,7 +630,6 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
 
     dispose() {
       wanted = new Map();
-      tickHandlers.clear();
       close();
     },
   };

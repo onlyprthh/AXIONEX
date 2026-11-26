@@ -24,8 +24,18 @@ export function parseProviders(raw: string | undefined | null): ProviderId[] {
   return seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
 }
 
+/** Static cloud mode has no Vite middleware. Never call the local-only bridges. */
+export const BROWSER_PROVIDERS: readonly ProviderId[] = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx"];
+
+export function providersForMode(raw: string | undefined, mode: string): ProviderId[] {
+  const configured = parseProviders(raw);
+  if (mode !== "cloud") return configured;
+  const direct = configured.filter((id) => BROWSER_PROVIDERS.includes(id));
+  return direct.length > 0 ? direct : [...BROWSER_PROVIDERS];
+}
+
 export function getConfiguredProviders(): string[] {
-  return parseProviders(import.meta.env.VITE_DATA_PROVIDERS as string | undefined);
+  return providersForMode(import.meta.env.VITE_DATA_PROVIDERS as string | undefined, import.meta.env.MODE);
 }
 
 /** Demo mode: the bundled offline instruments, no live provider. */
@@ -37,6 +47,11 @@ export function getDefaultSymbol(providers: readonly string[] = getConfiguredPro
   if (isDemoMode(providers)) return DEMO_SYMBOL_NAMES[0] ?? "BTCUSD";
   if (providers.includes("deriv")) return "FX:EURUSD";
   if (providers.includes("yahoo") || providers.includes("tradingview")) return "NASDAQ:AAPL";
+  if (providers.includes("binance")) return "BINANCE:BTCUSDT";
+  if (providers.includes("bybit")) return "BYBIT:BTCUSDT";
+  if (providers.includes("coinbase")) return "COINBASE:BTC-USD";
+  if (providers.includes("kraken")) return "KRAKEN:BTCUSD";
+  if (providers.includes("okx")) return "OKX:BTC-USDT";
   return "BINANCE:BTCUSDT";
 }
 
@@ -62,7 +77,18 @@ const BINANCE_ONLY_WATCHLIST: WatchlistSection[] = [
 
 function watchlistFor(providers: readonly string[]): WatchlistSection[] {
   if (isDemoMode(providers)) return [{ section: "CRYPTO", symbols: [...DEMO_SYMBOL_NAMES] }];
-  if (!providers.includes("yahoo") && !providers.includes("tradingview")) return BINANCE_ONLY_WATCHLIST;
+  if (!providers.includes("yahoo") && !providers.includes("tradingview")) {
+    const sections: WatchlistSection[] = [];
+    if (providers.includes("deriv")) sections.push(
+      { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
+      { section: "METALS", symbols: ["FX:XAUUSD"] },
+    );
+    if (providers.includes("binance")) sections.push(...BINANCE_ONLY_WATCHLIST);
+    else if (providers.includes("bybit") || providers.includes("coinbase") || providers.includes("kraken") || providers.includes("okx")) {
+      sections.push({ section: "CRYPTO", symbols: [getDefaultSymbol(providers.filter((id) => id !== "deriv"))] });
+    }
+    return sections;
+  }
   return LIVE_WATCHLIST;
 }
 

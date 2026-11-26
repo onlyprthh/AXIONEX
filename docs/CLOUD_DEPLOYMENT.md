@@ -1,0 +1,20 @@
+# Zero-paid-backend cloud deployment
+
+The static cloud build uses the existing browser-native Deriv, Bybit, Binance, Coinbase, Kraken and OKX adapters. Vercel serves the compiled UI; the browser opens HTTPS/WSS connections directly with providers. Supabase is optional for authentication and user persistence, not the market stream. No running laptop or paid backend is required while a user has the page open.
+
+- Vercel: Vite preset, npm ci, npm run build:cloud, output dist. The checked-in vercel.json supplies the build and chart deep-link rewrite.
+- Local development: npm run dev. Local Yahoo/TradingView bridge behavior is preserved. Cloud mode excludes these Vite-only endpoints rather than retrying nonexistent routes.
+- Optional VITE_DATA_PROVIDERS selects a subset of supported direct providers. VITE_DERIV_APP_ID should be an appropriately registered public application ID. Do not put secrets in VITE_* values.
+- VITE_SUPABASE_URL and the public anon/publishable key can be configured on Vercel for the existing optional sync. Configure the exact deployed OAuth redirect URL in Supabase; do not use a service-role key.
+- A free plan has quotas and is not an SLA. Respect each provider's regional availability, terms, request limits and data-storage/redistribution restrictions. Do not proxy around blocked access.
+- Live market prices may vary by source. Deriv forex/metals are source-specific quotes, not a universal FX exchange price. Stock/futures coverage that depended on Yahoo/TradingView is unavailable in this cloud profile.
+- Browser-direct connections run only while the page is active; background tabs can be throttled. Continuous alerts with the browser closed require separately provisioned infrastructure. No paid infrastructure is enabled here.
+
+## Release checks
+1. Run npm ci, npm run typecheck, npm run lint, npm test, npm run build:cloud.
+2. Open a Vercel preview at /chart/?symbol=FX%3AEURUSD&interval=5, reload the deep link.
+3. Test live history and ticks for EURUSD, GBPUSD, USDJPY and XAUUSD from the intended browser/network during market hours.
+4. Switch symbols repeatedly, change timeframes, remove a watched symbol, disconnect/reconnect and check timestamps and provider health.
+5. Confirm no request to /api/market/* is made by cloud-selected providers; test unsupported symbols gracefully.
+6. Test Supabase login and drawings separately, without exposing server secrets.
+7. Only promote after all checks pass. Free API access and actual deployed browser connectivity are not guaranteed by a successful build.

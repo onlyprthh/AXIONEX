@@ -639,6 +639,30 @@ describe("deriv provider over a fake socket", () => {
     }
   });
 
+  it("keeps retained subscriptions alive after removing a symbol and fans out aliases", async () => {
+    const provider = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    const seen: string[] = [];
+    const emit = (tick: { symbol: string }) => seen.push(tick.symbol);
+    try {
+      provider.setInterest(["FX:EURUSD", "DERIV:frxEURUSD", "FX:GBPUSD"], emit);
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      expect(ws.sent.map((s) => JSON.parse(s)).filter((s) => s.ticks === "frxEURUSD")).toHaveLength(1);
+      ws.receive({ msg_type: "tick", tick: { symbol: "frxEURUSD", quote: 1.1, epoch: 1760000000 } });
+      expect(seen).toEqual(["FX:EURUSD", "DERIV:frxEURUSD"]);
+      ws.sent.length = 0;
+      provider.setInterest(["FX:EURUSD", "DERIV:frxEURUSD"], emit);
+      expect(ws.sent.map((s) => JSON.parse(s))).toEqual([
+        { forget_all: ["ticks"] }, { ticks: "frxEURUSD", subscribe: 1 },
+      ]);
+      ws.receive({ msg_type: "tick", tick: { symbol: "frxGBPUSD", quote: 1.3, epoch: 1760000000 } });
+      expect(seen).toHaveLength(2);
+    } finally {
+      provider.dispose?.();
+    }
+  });
+
   it("searches the active-symbols list", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {

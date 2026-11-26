@@ -9,7 +9,7 @@ function enabledProviders(raw: string | undefined): string[] {
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return list.length > 0 ? list : ["yahoo", "binance", "tradingview"];
+  return list.length > 0 ? list : ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"];
 }
 
 export default defineConfig(({ mode }) => {
@@ -23,11 +23,11 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       // Yahoo Finance and TradingView-API under /api/market (dev and preview).
-      marketBridge({
+      ...(mode === "cloud" ? [] : [marketBridge({
         providers: enabledProviders(env.VITE_DATA_PROVIDERS),
         tvSession: env.TV_SESSIONID || undefined,
         tvSignature: env.TV_SESSIONID_SIGN || undefined,
-      }),
+      })]),
     ],
     resolve: {
       alias: {

@@ -246,7 +246,8 @@ export function cleanCandles(rows: Candle[]): Candle[] {
   const byTime = new Map<number, Candle>();
   for (const c of rows) {
     if (![c.time, c.open, c.high, c.low, c.close].every(Number.isFinite)) continue;
-    byTime.set(c.time, { ...c, volume: Number.isFinite(c.volume) ? c.volume : undefined });
+    if (c.high < Math.max(c.open, c.close, c.low) || c.low > Math.min(c.open, c.close)) continue;
+    byTime.set(c.time, { ...c, volume: Number.isFinite(c.volume) && c.volume! >= 0 ? c.volume : undefined });
   }
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }

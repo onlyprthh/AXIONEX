@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseProviders } from "../market/config.ts";
+import { parseProviders, providersForMode, BROWSER_PROVIDERS } from "../market/config.ts";
 import {
   aggregateCandles,
   barsWanted,
@@ -155,5 +155,15 @@ describe("bars", () => {
     expect(barsWanted({ timeframe: "1h", limit: 300 })).toBe(300);
     expect(barsWanted({ timeframe: "1h", fromMs: 0, toMs: 10 * 3_600_000 })).toBe(11);
     expect(barsWanted({ timeframe: "1h" })).toBe(500);
+  });
+});
+
+
+describe("static cloud provider selection", () => {
+  it("uses only browser-native providers by default and preserves local bridges", () => {
+    expect(providersForMode(undefined, "cloud")).toEqual(BROWSER_PROVIDERS);
+    expect(providersForMode("deriv,yahoo,tradingview", "cloud")).toEqual(["deriv"]);
+    expect(providersForMode("yahoo,tradingview", "development")).toEqual(["yahoo", "tradingview"]);
+    expect(providersForMode("yahoo,tradingview", "cloud")).toEqual(BROWSER_PROVIDERS);
   });
 });
