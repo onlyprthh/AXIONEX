@@ -157,6 +157,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
   const applyRemove = useCallback((id: string) => {
+    // A queued drag-save must not recreate a deleted drawing.
+    pendingSupabaseRef.current.delete(id);
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
     api.chartDrawings.remove(id).catch(() => {});
@@ -203,6 +205,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   );
 
   const clearDrawings = useCallback(() => {
+    pendingSupabaseRef.current.clear();
     if (drawingsRef.current.length > 0) {
       pushHistory({ kind: "clear", drawings: drawingsRef.current });
     }

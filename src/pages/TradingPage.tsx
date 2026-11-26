@@ -1,6 +1,6 @@
 import type { IChartApi, Time } from "lightweight-charts";
 import { ChevronDown, ChevronUp, Maximize2, Menu, Rewind } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
@@ -12,10 +12,8 @@ import { toast } from "../services/toast.ts";
 import { notAvailable } from "./chart/notAvailable.ts";
 import { useTerminal } from "../terminal/use-terminal.ts";
 import { ChartControlsBar, ReplayToolbarRow, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
-import { IndicatorsDialog } from "./chart/IndicatorsDialog.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
-import { ReplayTradingPanel } from "./chart/ReplayTradingPanel.tsx";
 import { ObjectTreePage } from "./chart/ObjectTreePage.tsx";
 import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
 import { toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
@@ -27,15 +25,19 @@ import {
   type LegendLine,
 } from "../lib/chart-snapshot.ts";
 import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
-import { SymbolSearchDialog } from "./chart/SymbolSearchDialog.tsx";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
-import { OrderTicketPanel } from "./chart/OrderTicketPanel.tsx";
-import { CreateAlertPanel } from "./chart/CreateAlertPanel.tsx";
-import { PaperTradingPanel } from "./chart/PaperTradingPanel.tsx";
 import { ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
 import type { CursorMode } from "./trading/constants.ts";
+
+// Heavy dialogs and trading panels load only when explicitly opened.
+const IndicatorsDialog = lazy(() => import("./chart/IndicatorsDialog.tsx").then((m) => ({ default: m.IndicatorsDialog })));
+const SymbolSearchDialog = lazy(() => import("./chart/SymbolSearchDialog.tsx").then((m) => ({ default: m.SymbolSearchDialog })));
+const CreateAlertPanel = lazy(() => import("./chart/CreateAlertPanel.tsx").then((m) => ({ default: m.CreateAlertPanel })));
+const PaperTradingPanel = lazy(() => import("./chart/PaperTradingPanel.tsx").then((m) => ({ default: m.PaperTradingPanel })));
+const ReplayTradingPanel = lazy(() => import("./chart/ReplayTradingPanel.tsx").then((m) => ({ default: m.ReplayTradingPanel })));
+const OrderTicketPanel = lazy(() => import("./chart/OrderTicketPanel.tsx").then((m) => ({ default: m.OrderTicketPanel })));
 
 /**
  * The chart page, laid out like tradingview.com/chart: a 38px header row,
@@ -601,7 +603,7 @@ export function TradingPage() {
                 className="absolute -top-[4px] left-0 right-0 z-10 h-[4px] cursor-ns-resize"
                 aria-label="Resize panel"
               />
-              {replayOn ? (
+              <Suspense fallback={null}>{replayOn ? (
                 <ReplayTradingPanel replay={replay} digits={t.pipDigits} onCollapse={() => setReplayPanelOpen(false)} />
               ) : (
                 <PaperTradingPanel
@@ -618,14 +620,14 @@ export function TradingPage() {
                   onMinimize={() => setPaperCollapsed(true)}
                   onMaximize={() => setBottomHeight(Math.round(window.innerHeight * 0.6))}
                 />
-              )}
+              )}</Suspense>
             </div>
           )}
         </div>
 
         {tradeOpen && !replayOn && (
           <div className="hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
-            <OrderTicketPanel
+            <Suspense fallback={null}><OrderTicketPanel
               symbol={t.selectedSymbol}
               tick={t.tick}
               tickSize={t.symbolInfo?.tickSize || 0.01}
@@ -634,7 +636,7 @@ export function TradingPage() {
                 void t.submitOrderDirect(input).then(t.onOrderSuccess).catch(() => undefined);
               }}
               onClose={() => setTradeOpen(false)}
-            />
+            /></Suspense>
           </div>
         )}
 
@@ -658,8 +660,9 @@ export function TradingPage() {
         </div>
       </div>
 
-      <CreateAlertPanel open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} />
-      <SymbolSearchDialog
+      <Suspense fallback={null}>
+      {alertPanelOpen && <CreateAlertPanel open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} />}
+      {search.open && <SymbolSearchDialog
         open={search.open}
         initialQuery={search.query}
         initialSource={search.source}
@@ -667,8 +670,8 @@ export function TradingPage() {
         title={search.mode === "add" ? "Add symbol" : "Symbol Search"}
         onClose={() => setSearch((s) => ({ ...s, open: false }))}
         onPick={(s) => (search.mode === "add" ? watchlist.add(s) : t.setSelectedSymbol(s))}
-      />
-      <IndicatorsDialog
+      />}
+      {indicatorsOpen && <IndicatorsDialog
         open={indicatorsOpen}
         active={t.activeIndicators}
         onToggle={t.toggleIndicator}
@@ -677,7 +680,8 @@ export function TradingPage() {
           setIndicatorsOpen(false);
         }}
         onClose={() => setIndicatorsOpen(false)}
-      />
+      />}
+      </Suspense>
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <NotAvailableDialog />
     </div>

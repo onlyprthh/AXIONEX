@@ -24,6 +24,8 @@ import {
 import { Scissors } from "lucide-react";
 import {
   Children,
+  lazy,
+  Suspense,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
@@ -63,7 +65,7 @@ import {
   type Timeframe,
 } from "./constants.ts";
 import { ChartContextMenu } from "./ChartContextMenu.tsx";
-import { ChartSettingsDialog, type ChartSettingsSection } from "./ChartSettingsDialog.tsx";
+import type { ChartSettingsSection } from "./ChartSettingsDialog.tsx";
 import { createRafCoalescedSetter } from "../../lib/raf-coalesce.ts";
 import { useSupabasePrefsSync } from "../../hooks/useSupabasePrefsSync.ts";
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
@@ -81,6 +83,8 @@ import { useSymbolSessions } from "../../market/index.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
+
+const ChartSettingsDialog = lazy(() => import("./ChartSettingsDialog.tsx").then((m) => ({ default: m.ChartSettingsDialog })));
 
 /**
  * Settings "Line style" strings ("solid"/"dashed"/"dotted") to
@@ -3798,7 +3802,7 @@ export function ChartPanel({
         />
       )}
 
-      <ChartSettingsDialog
+      {showChartSettings && <Suspense fallback={null}><ChartSettingsDialog
         open={showChartSettings}
         onClose={() => {
           setShowChartSettings(false);
@@ -3811,7 +3815,7 @@ export function ChartPanel({
         onOpenNewsConfig={() => setShowNewsConfigDialog(true)}
         hasAccount={!!accountId}
         initialSection={settingsInitialSection}
-      />
+      /></Suspense>}
 
       {/* Chart container — cursor is managed imperatively by DrawingToolsManager */}
       <div ref={containerRef} className="w-full h-full" onContextMenu={handleChartContextMenu} onDoubleClick={handleCandleDoubleClick} />
