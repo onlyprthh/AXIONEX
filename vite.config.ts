@@ -39,7 +39,16 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (id.includes("/src/lib/chart-plugins/") && !id.endsWith("/icon-data.ts")) {
+              return "chart-plugins";
+            }
+            if (id.includes("/src/market/providers/") || id.includes("/src/market/feeds/")) {
+              return "market-feeds";
+            }
             if (id.includes("node_modules")) {
+              if (id.includes("/lightweight-charts/") || id.includes("/fancy-canvas/")) {
+                return "vendor-chart";
+              }
               if (
                 id.includes("/react/") ||
                 id.includes("/react-dom/") ||

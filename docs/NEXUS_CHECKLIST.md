@@ -4,12 +4,15 @@
 
 - [x] Confirm the remote main branch and reproduce the CI payload failure at `ea767204`.
 - [x] Move the drawing icon picker and paper order dialogs out of startup. Keep the 1,250 KB raw and 380 KB gzip limits. The standard build moved from 1,261.0 KB raw and 373.4 KB gzip to 1,227.5 KB raw and 362.8 KB gzip.
-- [x] Identify the skipped test. The Binance conformance suite remains opt-in because it depends on external market access. An opt-in run timed out on four history checks and the streaming check in this environment.
+- [x] Identify the skipped test. The Binance conformance suite remains opt-in because it depends on external market access. The strict opt-in conformance run verified Binance historical REST and live book ticker events over the native Node WebSocket.
 - [x] Complete typecheck, zero-warning lint, unit tests, standard and cloud payload checks, library declarations, and package shape in GitHub Actions for `a5ca4ed` (run 45874736110).
 - [x] Link the Vite project `nexus-trading-workstation` to `onlyprthh/TradingView`, branch `main`. Configure public Supabase client values and keep automatic production deployment on hold.
-- [ ] Verify a protected Vercel preview from its actual origin before establishing a production entry point. The first built preview served the root page but returned 404 on the chart deep link.
-- [ ] Verify history, live ticks, symbol switches, CORS, disconnection and recovery on EURUSD, GBPUSD, USDJPY and XAUUSD from the deployed origin.
-- [ ] Check the app against target hardware and run a 72-hour soak test.
+- [x] Verify deep links and refresh from the protected preview built from `94cafd8`. Both `/chart` and `/chart/` responded with HTTP 200, and the workstation opened without a page exception.
+- [ ] Verify the latest protected preview with the live owner session before establishing a production entry point.
+- [x] Verify history on all four priority instruments and live EURUSD, GBPUSD and USDJPY ticks from the actual protected Vercel origin. The chart received XAUUSD history, and Deriv reported `MarketIsClosed` during the run.
+- [ ] Verify live XAUUSD quotes during its open session and exercise network interruption, provider recovery, and long-running behavior from the deployed origin.
+- [x] Add the opt-in Chromium soak configuration and verify the harness with a short run.
+- [ ] Check the app against target hardware and run the full 72-hour soak.
 
 ## Market data and analytics
 

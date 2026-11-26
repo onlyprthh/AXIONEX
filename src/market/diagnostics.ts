@@ -7,6 +7,7 @@ export interface ProviderMetrics {
 export interface InstrumentMetrics { provider: string; receivedAt: number; eventAt: number }
 const providers = new Map<string, ProviderMetrics>();
 const instruments = new Map<string, InstrumentMetrics>();
+const closedMarkets = new Map<string, { provider: string; detail: string }>();
 function metric(id: string): ProviderMetrics {
   let m = providers.get(id);
   if (!m) {
@@ -16,6 +17,16 @@ function metric(id: string): ProviderMetrics {
   return m;
 }
 export const diagnostics = {
+  marketClosed(id: string, symbol: string, detail: string) {
+    closedMarkets.set(symbol, { provider: id, detail });
+  },
+  clearMarketClosed(id: string, symbol: string) {
+    if (closedMarkets.get(symbol)?.provider === id) closedMarkets.delete(symbol);
+  },
+  getMarketClosed(symbol: string, source: string | null) {
+    const notice = closedMarkets.get(symbol);
+    return notice?.provider === source ? notice.detail : null;
+  },
   tick(id: string, symbol: string, eventAt: number, accepted: boolean, reason?: string) {
     const m = metric(id);
     m.received++;

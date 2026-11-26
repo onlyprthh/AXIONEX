@@ -1,11 +1,19 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("cloud chart opens from a deep link and requests icons when opened", async ({ page, baseURL }) => {
+async function openPreview(page: Page, baseURL: string | undefined) {
   const access = process.env.NEXUS_BROWSER_ACCESS_URL;
   if (access) {
     if (new URL(access).origin !== new URL(baseURL!).origin) throw new Error("Preview access URL must match the test origin");
-    await page.goto(access);
+    try {
+      await page.goto(access);
+    } catch {
+      throw new Error("Could not establish authorized preview access");
+    }
   }
+}
+
+test("cloud chart opens from a deep link and requests icons when opened", async ({ page, baseURL }) => {
+  await openPreview(page, baseURL);
 
   const pageErrors: string[] = [];
   const bridgeRequests: string[] = [];
@@ -34,4 +42,37 @@ test("cloud chart opens from a deep link and requests icons when opened", async 
   await expect(page).toHaveTitle(/^EURUSD/);
   expect(bridgeRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
+});
+
+test("cloud chart remains responsive during the configured soak", async ({ page, context, baseURL }) => {
+  test.skip(process.env.NEXUS_BROWSER_SOAK !== "1", "Enable the dedicated long-running run");
+  const hours = Number(process.env.NEXUS_BROWSER_SOAK_HOURS ?? 72);
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 72) throw new Error("Soak duration must be between zero and 72 hours");
+  const duration = hours * 60 * 60 * 1000;
+  test.setTimeout(duration + 60_000);
+
+  await openPreview(page, baseURL);
+
+  const errors: string[] = [];
+  page.on("pageerror", (error) => { errors.push(error.message); });
+  await page.goto("/chart/?symbol=FX%3AEURUSD&interval=5");
+  const chart = page.locator("canvas").first();
+  const cdp = await context.newCDPSession(page);
+  const deadline = Date.now() + duration;
+  let firstBytes = 0;
+  let peakBytes = 0;
+  let samples = 0;
+  do {
+    await expect(chart).toBeVisible();
+    expect(errors).toEqual([]);
+    const { usedSize } = await cdp.send("Runtime.getHeapUsage");
+    if (samples === 0) firstBytes = usedSize;
+    peakBytes = Math.max(peakBytes, usedSize);
+    samples++;
+    const delay = Math.min(5 * 60_000, deadline - Date.now());
+    if (delay <= 0) break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  } while (true);
+
+  console.log(JSON.stringify({ hours, samples, firstBytes, peakBytes }));
 });

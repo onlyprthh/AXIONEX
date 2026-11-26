@@ -16,6 +16,7 @@ import {
   type SymbolSearchResult,
 } from "../types.ts";
 import { abortError, raceWithSignal } from "../abort.ts";
+import { diagnostics } from "../diagnostics.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
 
@@ -43,6 +44,7 @@ const WS_URL = "wss://ws.derivws.com/websockets/v3";
 const PUBLIC_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
 const PING_MS = 20_000;
 const RECONNECT_MS = 2_500;
+const CLOSED_RETRY_MS = 60_000;
 const OPEN_TIMEOUT_MS = 8_000;
 const RPC_TIMEOUT_MS = 12_000;
 /** Deriv answers at most this many candles per `ticks_history` reply. */
@@ -182,6 +184,8 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  const subscriptions = new Map<number, string>();
+  const closedRetries = new Map<string, ReturnType<typeof setTimeout>>();
   let wanted = new Map<string, string>(); // app id -> deriv symbol
   let emitTick: ((tick: LiveTick) => void) | null = null;
   let symbolsCache: { at: number; rows: DerivStatic[] } | null = null;
@@ -193,6 +197,12 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   const clearPing = () => {
     if (pingTimer) clearInterval(pingTimer);
     pingTimer = null;
+  };
+
+  const clearSubscriptions = () => {
+    subscriptions.clear();
+    for (const timer of closedRetries.values()) clearTimeout(timer);
+    closedRetries.clear();
   };
 
   const failPending = (err: Error) => {
@@ -236,7 +246,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         }, PING_MS);
         // Re-subscribe after a reconnect, like TradeX's stream loops.
         for (const sym of new Set(wanted.values())) {
-          send({ ticks: sym, subscribe: 1 });
+          subscribeSymbol(sym);
         }
         resolve();
       };
@@ -256,6 +266,21 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           p.resolve(m);
           return;
         }
+        const upstream = rid == null ? undefined : subscriptions.get(rid);
+        if (rid != null && upstream) {
+          subscriptions.delete(rid);
+          const error = m.error as { code?: string; message?: string } | undefined;
+          if (error?.code === "MarketIsClosed") {
+            const aliases = [...wanted].filter(([, symbol]) => symbol === upstream).map(([id]) => id);
+            for (const id of aliases) diagnostics.marketClosed("deriv", id, error.message || "Market closed");
+            if (aliases.length) {
+              closedRetries.set(upstream, setTimeout(() => {
+                closedRetries.delete(upstream);
+                if (socket === ws && [...wanted.values()].includes(upstream)) subscribeSymbol(upstream);
+              }, CLOSED_RETRY_MS));
+            }
+          }
+        }
         if (m.msg_type === "tick") {
           const tick = m.tick as { quote?: number | string; epoch?: number; symbol?: string } | undefined;
           if (!tick || tick.quote == null || tick.epoch == null || !tick.symbol) return;
@@ -264,6 +289,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           if (!Number.isFinite(quote) || quote <= 0 || !Number.isFinite(epoch) || epoch <= 0) return;
           for (const [id, underlying] of wanted) {
             if (underlying !== tick.symbol) continue;
+            diagnostics.clearMarketClosed("deriv", id);
             feedStatus.tick("deriv", "streaming");
             emitTick?.({ symbol: id, bid: quote, ask: quote, timestamp: epoch * 1000, priceBasis: "indicative" });
           }
@@ -276,6 +302,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           return;
         }
         clearPing();
+        clearSubscriptions();
         socket = null;
         openPromise = null;
         failPending(new ProviderError("deriv", "connection lost"));
@@ -311,6 +338,16 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     if (!socket || socket.readyState !== 1) throw new ProviderError("deriv", "not connected");
     socket.send(JSON.stringify(req));
   };
+
+  function subscribeSymbol(symbol: string): void {
+    const id = ++reqId;
+    try {
+      send({ ticks: symbol, subscribe: 1, req_id: id });
+      subscriptions.set(id, symbol);
+    } catch {
+      // The reconnect handler re-establishes the current subscriptions.
+    }
+  }
 
   function rpc(req: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     // The shared socket may still be connecting: race the connect so an
@@ -451,6 +488,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;
     clearPing();
+    clearSubscriptions();
     const ws = socket;
     socket = null;
     openPromise = null;
@@ -595,6 +633,9 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         if (sym) next.set(id, sym);
       }
       const previous = new Set(wanted.values());
+      for (const id of wanted.keys()) {
+        if (!next.has(id)) diagnostics.clearMarketClosed("deriv", id);
+      }
       const desired = new Set(next.values());
       const added = [...desired].filter((sym) => !previous.has(sym));
       const removed = [...previous].filter((sym) => !desired.has(sym));
@@ -619,16 +660,16 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         // forget_all cancels retained subscriptions too. Re-establish every
         // desired upstream subscription when removing an underlying symbol.
         if (removed.length > 0) {
+          clearSubscriptions();
           try { send({ forget_all: ["ticks"] }); } catch { /* reconnecting */ }
         }
-        for (const sym of removed.length > 0 ? desired : added) {
-          try { send({ ticks: sym, subscribe: 1 }); } catch { /* reconnecting */ }
-        }
+        for (const sym of removed.length > 0 ? desired : added) subscribeSymbol(sym);
       }
     },
 
     dispose() {
-      wanted = new Map();
+      for (const id of wanted.keys()) diagnostics.clearMarketClosed("deriv", id);
+      wanted.clear();
       close();
     },
   };

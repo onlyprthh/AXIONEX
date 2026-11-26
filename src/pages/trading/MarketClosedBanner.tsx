@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Clock } from "lucide-react";
 import type { Symbol } from "../../services/schemas";
 import { useTradingStore } from "../../services/store.tsx";
+import { diagnostics } from "../../market/diagnostics.ts";
 
 /**
  * How long after the last tick we consider the feed still live.
@@ -110,18 +111,30 @@ function formatCountdown(ms: number): string {
 }
 
 interface Props {
+  symbol: string;
+  source: string | null;
   symbolInfo: Symbol | undefined;
 }
 
-export function MarketClosedBanner({ symbolInfo }: Props) {
+export function MarketClosedBanner({ symbol, source, symbolInfo }: Props) {
   const [now, setNow] = useState(() => new Date());
   const [mountedAt] = useState(() => Date.now());
-  const ticks = useTradingStore((s) => s.ticks);
+  const symbolTick = useTradingStore((s) => s.ticks[symbol]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  const closedNotice = diagnostics.getMarketClosed(symbol, source);
+  if (closedNotice) {
+    return (
+      <div role="status" className="flex items-center justify-center gap-2 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+        <Clock className="h-3 w-3 shrink-0" />
+        <span>{closedNotice}</span>
+      </div>
+    );
+  }
 
   if (!symbolInfo) return null;
 
@@ -133,7 +146,6 @@ export function MarketClosedBanner({ symbolInfo }: Props) {
   // render) keeps the component pure and makes every check below agree on one
   // instant.
   const nowMs = now.getTime();
-  const symbolTick = ticks[symbolInfo.name ?? ""];
   if (symbolTick && nowMs - symbolTick.timestamp < LIVE_TICK_GRACE_MS) return null;
 
   // No tick yet — give the WebSocket connection time to deliver the first tick

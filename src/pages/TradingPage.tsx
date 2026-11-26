@@ -492,7 +492,7 @@ export function TradingPage() {
 
       {/* The feed-status lights live in the top toolbar's right area
           (Phase 4 issue 1, revised) — no separate strip row. */}
-      <MarketClosedBanner symbolInfo={t.symbolInfo} />
+      <MarketClosedBanner symbol={t.selectedSymbol} source={activeProvider} symbolInfo={t.symbolInfo} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
       <div className="mt-[4px] flex min-h-0 flex-1 gap-[4px]">

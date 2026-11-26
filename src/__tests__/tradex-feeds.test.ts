@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { diagnostics } from "../market/diagnostics.ts";
 import { abortError } from "../market/abort.ts";
 import { createCompositeMarketData } from "../market/composite.ts";
 import { resampleBars } from "../market/feeds/bars.ts";
@@ -656,6 +657,32 @@ describe("deriv provider over a fake socket", () => {
     }
   });
 
+  it("reports a provider-closed market and resumes quotes after the retry", () => {
+    vi.useFakeTimers();
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const emit = vi.fn();
+      p.setInterest(["FX:XAUUSD"], emit);
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      const initial = lastSent(ws);
+      ws.receive({ req_id: initial.req_id, error: { code: "MarketIsClosed", message: "Gold market is closed" } });
+      expect(diagnostics.getMarketClosed("FX:XAUUSD", "deriv")).toBe("Gold market is closed");
+      expect(emit).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(60_000);
+      const retry = lastSent(ws);
+      expect(retry).toMatchObject({ ticks: "frxXAUUSD", subscribe: 1 });
+      expect(retry.req_id).not.toBe(initial.req_id);
+      ws.receive({ req_id: retry.req_id, msg_type: "tick", tick: { quote: 2700, epoch: 1760000000, symbol: "frxXAUUSD" } });
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(diagnostics.getMarketClosed("FX:XAUUSD", "deriv")).toBeNull();
+    } finally {
+      p.dispose?.();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps retained subscriptions alive after removing a symbol and fans out aliases", async () => {
     const provider = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     const seen: string[] = [];
@@ -671,7 +698,7 @@ describe("deriv provider over a fake socket", () => {
       ws.sent.length = 0;
       provider.setInterest(["FX:EURUSD", "DERIV:frxEURUSD"], emit);
       expect(ws.sent.map((s) => JSON.parse(s))).toEqual([
-        { forget_all: ["ticks"] }, { ticks: "frxEURUSD", subscribe: 1 },
+        { forget_all: ["ticks"] }, expect.objectContaining({ ticks: "frxEURUSD", subscribe: 1 }),
       ]);
       ws.receive({ msg_type: "tick", tick: { symbol: "frxGBPUSD", quote: 1.3, epoch: 1760000000 } });
       expect(seen).toHaveLength(2);

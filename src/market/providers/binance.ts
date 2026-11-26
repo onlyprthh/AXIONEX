@@ -20,7 +20,7 @@ import { instrumentKeyOf } from "../feeds/instrumentSearch.ts";
  */
 
 const REST = "https://api.binance.com/api/v3";
-const WS = "wss://stream.binance.com:9443/ws";
+const WS = "wss://stream.binance.com/ws";
 /** Binance serves at most this many klines per call. */
 const PAGE = 1000;
 /**

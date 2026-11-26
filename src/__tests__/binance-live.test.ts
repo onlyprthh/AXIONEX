@@ -1,6 +1,7 @@
+// @vitest-environment node
 import { describe, it } from "vitest";
 import { runAdapterConformance } from "@/adapter/conformance";
-import { createBinancePaperAdapter } from "../../examples/binance-adapter/binance-adapter";
+import { createBinanceMarketData } from "../../examples/binance-adapter/binance-adapter";
 
 /**
  * Runs the conformance suite against the real Binance API.
@@ -9,14 +10,15 @@ import { createBinancePaperAdapter } from "../../examples/binance-adapter/binanc
  * pull request fails because an exchange was slow, rate-limited the runner, or
  * is unavailable in its region.
  *
- * Trading checks stay off: the example pairs the live feed with the local
- * paper engine, and the engine is already covered elsewhere.
+ * Use the native Node WebSocket for network verification. Browser-local
+ * storage and paper trading are covered by their own tests.
  */
 if (import.meta.env?.OC_LIVE_TESTS === "1" || import.meta.env?.VITE_LIVE_TESTS === "1") {
-  runAdapterConformance("binance (live)", () => createBinancePaperAdapter({ symbols: ["BTCUSD"] }), {
+  runAdapterConformance("binance (live)", () => ({ marketData: createBinanceMarketData({ symbols: ["BTCUSD"] }) }), {
     symbol: "BTCUSD",
     timeframe: "1m",
     tickTimeoutMs: 15_000,
+    requireMarketEvents: true,
     allowTrading: false,
   });
 } else {

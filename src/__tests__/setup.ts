@@ -31,8 +31,9 @@ class MemoryStorage implements Storage {
   }
 }
 
+const storageHost = typeof window === "undefined" ? globalThis : window;
 for (const name of ["localStorage", "sessionStorage"] as const) {
-  Object.defineProperty(window, name, {
+  Object.defineProperty(storageHost, name, {
     value: new MemoryStorage(),
     configurable: true,
     writable: true,

@@ -27,8 +27,10 @@ export interface ConformanceOptions {
   symbol?: string;
   /** Timeframe used for candle checks. */
   timeframe?: string;
-  /** How long to wait for a live tick before skipping the streaming checks. */
+  /** How long to wait for a live tick. */
   tickTimeoutMs?: number;
+  /** Fail on a quiet feed when an active market is expected. */
+  requireMarketEvents?: boolean;
   /**
    * Run trading checks, which SUBMIT AND CLOSE ORDERS. Paper/sandbox only.
    */
@@ -43,15 +45,17 @@ function waitForEvent<T>(
 ): Promise<T | null> {
   return new Promise((resolve) => {
     let settled = false;
+    const cleanup: { unsubscribe?: () => void } = {};
     const finish = (value: T | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      unsubscribe();
+      cleanup.unsubscribe?.();
       resolve(value);
     };
-    const unsubscribe = subscribe((event) => finish(event));
     const timer = setTimeout(() => finish(null), timeoutMs);
+    cleanup.unsubscribe = subscribe((event) => finish(event));
+    if (settled) cleanup.unsubscribe();
   });
 }
 
@@ -150,7 +154,7 @@ export function runAdapterConformance(
         unsubscribe();
       });
 
-      it("streams ticks with a bid, an ask and a symbol", async () => {
+      it("streams ticks with a bid, an ask and a symbol", { timeout: tickTimeoutMs + 5000 }, async () => {
         await setup();
         await adapter.marketData.connect?.();
         const event = await waitForEvent<MarketEvent>(
@@ -159,6 +163,7 @@ export function runAdapterConformance(
         );
 
         if (!event) {
+          if (options.requireMarketEvents) throw new Error(`No market event received within ${tickTimeoutMs}ms`);
           console.warn(
             `[conformance] ${name}: no market event within ${tickTimeoutMs}ms — ` +
               "skipping stream shape checks (quiet feed or closed market?)",

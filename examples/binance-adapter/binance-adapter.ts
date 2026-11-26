@@ -28,7 +28,7 @@ import type { Candle, Symbol } from "../../src/services/schemas.ts";
  */
 
 const REST_BASE = "https://api.binance.com/api/v3";
-const WS_BASE = "wss://stream.binance.com:9443/stream";
+const WS_BASE = "wss://stream.binance.com/stream";
 
 /** Display name → Binance pair. USD here means USDT on Binance. */
 const SYMBOL_MAP: Record<string, { pair: string; label: string; tickSize: number }> = {
@@ -197,6 +197,8 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
           bid: Number(data.b),
           ask: Number(data.a),
           timestamp: Date.now(),
+          priceBasis: "bid-ask",
+          source: "binance",
         });
       } catch {
         // A malformed frame is not worth tearing the stream down for.
@@ -255,6 +257,8 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
         bid: Number(data.bidPrice),
         ask: Number(data.askPrice),
         timestamp: Date.now(),
+        priceBasis: "bid-ask",
+        source: "binance",
       };
     },
 
@@ -309,7 +313,7 @@ export async function createBinancePaperAdapter(
 
   marketData.subscribe((event) => {
     if (event.type !== "tick") return;
-    engine.mark(event.symbol, (event.bid + event.ask) / 2);
+    engine.markBidAsk(event.symbol, event.bid, event.ask, event.timestamp);
   });
 
   return {
