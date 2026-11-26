@@ -1,5 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Activity } from "lucide-react";
+const MarketMonitor = lazy(() => import("./MarketMonitor.tsx").then((m) => ({ default: m.MarketMonitor })));
 import { useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { cn } from "../lib/utils.ts";
@@ -55,6 +57,7 @@ export function FeedStatusStrip({
   onSourceClick?: (source: string) => void;
 }) {
   const statuses = useFeedStatus();
+  const [monitor, setMonitor] = useState(false);
   // Start the per-feed health checks on mount (live adapter only; the
   // demo adapter has no startFeedHealth, so this is a no-op there).
   // Stopped on unmount. The runner is idempotent, so a StrictMode
@@ -75,6 +78,8 @@ export function FeedStatusStrip({
       role="status"
       aria-label="Market data source status"
     >
+      <button type="button" title="Market infrastructure monitor" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={15} /></button>
+      {monitor && <Suspense fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></Suspense>}
       {sources.map((m) => {
         const s = statuses[m.id] ?? { state: "idle" as FeedState, msg: "not contacted yet", updatedAt: 0 };
         const label = FEED_STATE_LABEL[s.state];

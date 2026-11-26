@@ -15,6 +15,7 @@ import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abor
 import { feedStatus, type FeedState } from "./feeds/status.ts";
 import { startFeedHealth } from "./feeds/health.ts";
 import { HistoryCache } from "./historyCache.ts";
+import { diagnostics } from "./diagnostics.ts";
 import { KNOWN_PROVIDERS } from "./config.ts";
 import {
   filterByCategory,
@@ -141,10 +142,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   };
 
   const emit = (tick: LiveTick, source: string) => {
-    if (!streamEnabled || !interest.includes(tick.symbol) || providerFor(tick.symbol)?.id !== source) return;
-    if (![tick.bid, tick.ask, tick.timestamp].every(Number.isFinite) || tick.bid <= 0 || tick.ask < tick.bid || tick.timestamp < 0) return;
+    const reject = (reason: string) => diagnostics.tick(source, tick.symbol, tick.timestamp, false, reason);
+    if (!streamEnabled || !interest.includes(tick.symbol) || providerFor(tick.symbol)?.id !== source) { reject("inactive source or subscription"); return; }
+    if (![tick.bid, tick.ask, tick.timestamp].every(Number.isFinite) || tick.bid <= 0 || tick.ask < tick.bid || tick.timestamp < 0 || (options.hybrid && (tick.timestamp <= 0 || tick.timestamp > Date.now() + 5000))) { reject("invalid or future quote"); return; }
     const previous = lastQuote.get(tick.symbol);
-    if (previous && quoteSources.get(tick.symbol) === source && tick.timestamp < previous.timestamp) return;
+    if (previous && quoteSources.get(tick.symbol) === source && (tick.timestamp < previous.timestamp || (tick.timestamp === previous.timestamp && tick.bid === previous.bid && tick.ask === previous.ask))) { reject("duplicate or out-of-order tick"); return; }
+    diagnostics.tick(source, tick.symbol, tick.timestamp, true);
     quoteSources.set(tick.symbol, source);
     lastQuote.set(tick.symbol, tick);
     lastTickAt = Date.now();
@@ -329,12 +332,14 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const signal = callerSignal ? combineSignals(callerSignal, attempt.signal) : attempt.signal;
       try {
         const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, 6000) : FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`), callerSignal);
+        if (what === "history") diagnostics.history(p.id, true);
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
       } catch (err) {
         // An aborted load is not a provider failure: never fail over to
         // the next provider — the caller asked for this load to stop.
         if (isAbortError(err)) throw err;
+        if (what === "history") diagnostics.history(p.id, false, (err as Error).message);
         noteFailure(p.id, err);
         errors.push((err as Error).message);
       } finally { attempt.abort(); }

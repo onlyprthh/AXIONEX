@@ -1,0 +1,39 @@
+/** Browser-session measurements; no synthetic latency or price data. */
+export interface ProviderMetrics {
+  received: number; accepted: number; rejected: number; historyOk: number;
+  historyFailed: number; lastTickAt?: number; lastProbeMs?: number;
+  lastProbeOk?: boolean; lastError?: string; probeSamples: number[];
+}
+export interface InstrumentMetrics { provider: string; receivedAt: number; eventAt: number }
+const providers = new Map<string, ProviderMetrics>();
+const instruments = new Map<string, InstrumentMetrics>();
+function metric(id: string): ProviderMetrics {
+  let m = providers.get(id);
+  if (!m) {
+    m = { received: 0, accepted: 0, rejected: 0, historyOk: 0, historyFailed: 0, probeSamples: [] };
+    providers.set(id, m);
+  }
+  return m;
+}
+export const diagnostics = {
+  tick(id: string, symbol: string, eventAt: number, accepted: boolean, reason?: string) {
+    const m = metric(id);
+    m.received++;
+    if (!accepted) { m.rejected++; m.lastError = reason; return; }
+    m.accepted++; m.lastTickAt = Date.now();
+    instruments.delete(symbol);
+    instruments.set(symbol, { provider: id, receivedAt: m.lastTickAt, eventAt });
+    while (instruments.size > 512) { const key = instruments.keys().next().value; if (key === undefined) break; instruments.delete(key); }
+  },
+  history(id: string, ok: boolean, error?: string) {
+    const m = metric(id); if (ok) m.historyOk++; else { m.historyFailed++; m.lastError = error; }
+  },
+  probe(id: string, elapsed: number, ok: boolean, error?: string) {
+    const m = metric(id); m.lastProbeMs = elapsed; m.lastProbeOk = ok;
+    if (!ok) m.lastError = error;
+    else { m.probeSamples.push(elapsed); if (m.probeSamples.length > 60) m.probeSamples.shift(); }
+  },
+  snapshot() {
+    return { providers: Object.fromEntries([...providers].map(([id,m]) => [id,{ ...m, probeSamples: [...m.probeSamples] }])), instruments: Object.fromEntries(instruments) };
+  },
+};

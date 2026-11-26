@@ -22,6 +22,7 @@
  */
 import type { MarketProvider } from "../types.ts";
 import { feedStatus } from "./status.ts";
+import { diagnostics } from "../diagnostics.ts";
 
 /** One probe may not stall the whole cycle (Deriv's connect timeout is 8 s). */
 export const HEALTH_PROBE_TIMEOUT_MS = 10_000;
@@ -50,12 +51,14 @@ export async function runFeedHealthCheck(providers: readonly MarketProvider[]): 
   await Promise.allSettled(
     providers.map(async (p) => {
       if (!p.selftest) return;
+      const started = Date.now();
       let result: { ok: boolean; msg: string };
       try {
         result = await withTimeout(p.selftest(), HEALTH_PROBE_TIMEOUT_MS);
       } catch (err) {
         result = { ok: false, msg: (err as Error)?.message ?? "health probe failed" };
       }
+      diagnostics.probe(p.id, Date.now() - started, result.ok, result.ok ? undefined : result.msg);
       if (result.ok) {
         feedStatus.report(p.id, "online", result.msg);
         return;
