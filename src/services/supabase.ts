@@ -69,7 +69,7 @@ export function getSupabaseAccessToken(): string | null {
 
 /** True only when the browser can actually sync (configured + signed in). */
 export function canSyncToSupabase(): boolean {
-  return isSupabaseConfigured() && getSupabaseAccessToken() !== null;
+  return isSupabaseConfigured() && getSupabaseUserId() !== null;
 }
 
 /** The Supabase Auth user id (the JWT `sub`), or null when not signed in. */
@@ -79,7 +79,8 @@ export function getSupabaseUserId(): string | null {
   try {
     const payload = token.split(".")[1];
     if (!payload) return null;
-    const parsed = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown };
+    const parsed = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown; exp?: unknown };
+    if (typeof parsed.exp === "number" && parsed.exp * 1000 <= Date.now()) return null;
     return typeof parsed.sub === "string" && parsed.sub ? parsed.sub : null;
   } catch {
     return null;
@@ -124,6 +125,18 @@ async function postgrest<T>(path: string, init: RequestInit): Promise<PostgrestR
   return { ok: true, data };
 }
 
+// Serialize mutations per authenticated user. A delete/clear must execute
+// after preceding upserts, and queued requests must not inherit a new login.
+const writeTails = new Map<string, Promise<unknown>>();
+function queueWrite(userId: string, work: () => Promise<boolean>): Promise<boolean> {
+  const key = JSON.stringify([supabaseUrl(), userId]);
+  const previous = writeTails.get(key) ?? Promise.resolve();
+  const result = previous.catch(() => undefined).then(() => syncUserId() === userId ? work() : false).catch(() => false);
+  writeTails.set(key, result);
+  void result.finally(() => { if (writeTails.get(key) === result) writeTails.delete(key); });
+  return result;
+}
+
 export interface SupabaseDrawingRow {
   id: string;
   user_id: string;
@@ -143,7 +156,7 @@ export const supabaseDrawings = {
       `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=drawing&order=updated_at.asc`,
       { method: "GET" },
     );
-    if (!result.ok) return null;
+    if (!result.ok || syncUserId() !== userId) return null;
     const drawings = (result.data ?? []).map((row) => row.drawing).filter(Boolean);
     return drawings;
   },
@@ -152,6 +165,7 @@ export const supabaseDrawings = {
   async upsert(symbol: string, timeframe: string, drawing: DrawingLine): Promise<boolean> {
     const userId = syncUserId();
     if (!userId) return false;
+    return queueWrite(userId, async () => {
     const result = await postgrest<SupabaseDrawingRow[]>(
       "/drawings?on_conflict=user_id,symbol,drawing_id",
       {
@@ -168,6 +182,7 @@ export const supabaseDrawings = {
       },
     );
     return result.ok;
+    });
   },
 
   /** Delete one drawing by id (symbol-scoped when known). */
@@ -175,22 +190,26 @@ export const supabaseDrawings = {
     const userId = syncUserId();
     if (!userId) return false;
     const scope = symbol ? `&symbol=eq.${encodeURIComponent(symbol)}` : "";
+    return queueWrite(userId, async () => {
     const result = await postgrest<unknown>(
       `/drawings?user_id=eq.${encodeURIComponent(userId)}&drawing_id=eq.${encodeURIComponent(drawingId)}${scope}`,
       { method: "DELETE" },
     );
     return result.ok;
+    });
   },
 
   /** Delete every drawing for a symbol. */
   async clear(symbol: string): Promise<boolean> {
     const userId = syncUserId();
     if (!userId) return false;
+    return queueWrite(userId, async () => {
     const result = await postgrest<unknown>(
       `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}`,
       { method: "DELETE" },
     );
     return result.ok;
+    });
   },
 };
 
@@ -203,7 +222,7 @@ export const supabasePrefs = {
       `/chart_preferences?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=prefs`,
       { method: "GET" },
     );
-    if (!result.ok || !result.data?.length) return null;
+    if (!result.ok || syncUserId() !== userId || !result.data?.length) return null;
     return result.data[0]?.prefs ?? null;
   },
 
@@ -211,6 +230,7 @@ export const supabasePrefs = {
   async save(symbol: string, prefs: Record<string, unknown>): Promise<boolean> {
     const userId = syncUserId();
     if (!userId) return false;
+    return queueWrite(userId, async () => {
     const result = await postgrest<unknown>(
       "/chart_preferences?on_conflict=user_id,symbol",
       {
@@ -225,5 +245,6 @@ export const supabasePrefs = {
       },
     );
     return result.ok;
+    });
   },
 };

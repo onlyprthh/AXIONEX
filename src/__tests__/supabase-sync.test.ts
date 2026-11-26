@@ -65,3 +65,37 @@ describe("supabase autosave client", () => {
     expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", { id: "d1" } as never)).toBe(false);
   });
 });
+
+
+describe("Supabase ordered writes", () => {
+  it("does not let a late upsert recreate a deleted drawing", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
+    let release!: (value: unknown) => void;
+    const first = new Promise((resolve) => { release = resolve; });
+    const fetchMock = vi.fn().mockReturnValueOnce(first).mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    const write = supabaseDrawings.upsert("FX:EURUSD", "1h", { id: "d1" } as never);
+    const remove = supabaseDrawings.remove("FX:EURUSD", "d1");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    release({ ok: true, json: async () => [] });
+    expect(await write).toBe(true);
+    expect(await remove).toBe(true);
+    expect(fetchMock.mock.calls.map((call) => call[1].method)).toEqual(["POST", "DELETE"]);
+  });
+  it("drops queued work if the account changes", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    const key = "sb-" + REF + "-auth-token";
+    localStorage.setItem(key, JSON.stringify({ access_token: fakeJwt("old-user") }));
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    const write = supabaseDrawings.upsert("FX:EURUSD", "1h", { id: "d1" } as never);
+    localStorage.setItem(key, JSON.stringify({ access_token: fakeJwt("new-user") }));
+    expect(await write).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

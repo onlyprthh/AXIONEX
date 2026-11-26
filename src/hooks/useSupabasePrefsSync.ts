@@ -7,6 +7,7 @@ import {
 import {
   canSyncToSupabase,
   dispatchSyncStatus,
+  getSupabaseUserId,
   supabasePrefs,
 } from "../services/supabase.ts";
 
@@ -28,9 +29,11 @@ export function useSupabasePrefsSync(): void {
   // Restore remote prefs once, on mount.
   useEffect(() => {
     let cancelled = false;
+    const owner = getSupabaseUserId();
+    const before = JSON.stringify(getChartPreferencesFromStorage());
     void (async () => {
       const remote = await supabasePrefs.load("");
-      if (cancelled || !remote) return;
+      if (cancelled || !remote || owner !== getSupabaseUserId() || before !== JSON.stringify(getChartPreferencesFromStorage())) return;
       const local = getChartPreferencesFromStorage();
       const patch: Partial<ChartPreferences> = {};
       for (const [key, value] of Object.entries(remote)) {
@@ -58,9 +61,11 @@ export function useSupabasePrefsSync(): void {
       if (applyingRemoteRef.current) return;
       if (!canSyncToSupabase()) return;
       if (timerRef.current) clearTimeout(timerRef.current);
+      const owner = getSupabaseUserId();
+      const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
       dispatchSyncStatus("saving", "Saving…");
       timerRef.current = setTimeout(() => {
-        const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
+        if (owner !== getSupabaseUserId()) return;
         void supabasePrefs.save("", prefs).then((ok) => {
           dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
         });
