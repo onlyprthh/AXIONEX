@@ -125,7 +125,8 @@ function toHeikinAshi(bars: CandlestickData<Time>[]): CandlestickData<Time>[] {
 const FUTURE_BARS = 1000;
 
 const CHART_FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
-import { DrawingContextMenu, DrawingSettingsDialog } from "./DrawingToolsOverlay.tsx";
+const DrawingContextMenu = lazy(() => import("./DrawingToolsOverlay.tsx").then((m) => ({ default: m.DrawingContextMenu })));
+const DrawingSettingsDialog = lazy(() => import("./DrawingToolsOverlay.tsx").then((m) => ({ default: m.DrawingSettingsDialog })));
 import { DRAWING_STYLES_EVENT, getStyleDefaults } from "./drawingStyles.ts";
 import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
@@ -1513,13 +1514,13 @@ function DrawingOverlays({
   if (!drawing) return null;
   if (showSettings) {
     return (
-      <DrawingSettingsDialog
+      <Suspense fallback={null}><DrawingSettingsDialog
         drawing={drawing}
         currentTf={currentTf}
         onUpdate={onUpdate}
         onRemove={onRemove}
         onClose={onCloseSettings}
-      />
+      /></Suspense>
     );
   }
   return (
@@ -2216,7 +2217,7 @@ export function ChartPanel({
     [onAddDrawing, pipDigits, timeframe, selectedSymbol],
   );
 
-  useIndicators(chartRef, candleSeriesRef, chartData, indicators, isDark, chartEpoch, chartPrefs.indicatorsPriceLabelMode);
+  useIndicators(chartRef, candleSeriesRef, chartData, indicators, isDark, chartEpoch, chartPrefs.indicatorsPriceLabelMode, volumeData);
 
   // ── Replay trade event markers ─────────────────────────────
   useEffect(() => {
@@ -3757,7 +3758,7 @@ export function ChartPanel({
       />
 
       {contextMenu && selectedDrawing && (
-        <DrawingContextMenu
+        <Suspense fallback={null}><DrawingContextMenu
           drawing={selectedDrawing}
           x={contextMenu.x}
           y={contextMenu.y}
@@ -3772,7 +3773,7 @@ export function ChartPanel({
             onUpdateDrawing?.({ ...selectedDrawing, alertEnabled: !selectedDrawing.alertEnabled })
           }
           onRemove={() => onRemoveDrawing?.(selectedDrawing.id)}
-        />
+        /></Suspense>
       )}
 
       {/* Object tree: toggle button + panel listing every drawing on the symbol */}

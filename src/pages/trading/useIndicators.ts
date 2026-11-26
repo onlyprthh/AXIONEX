@@ -1,18 +1,9 @@
 import { useEffect, useRef } from "react";
 import type { IChartApi, ISeriesApi, CandlestickData, Time } from "lightweight-charts";
 import { LineStyle } from "lightweight-charts";
-import {
-  sma,
-  ema,
-  rsi,
-  macd,
-  bollingerBands,
-  atr,
-  stochastic,
-  vwap,
-  INDICATOR_REGISTRY,
-  type ActiveIndicator,
-} from "../../lib/indicators.ts";
+import { INDICATOR_REGISTRY, type ActiveIndicator } from "../../lib/indicators.ts";
+import { computeIndicators, type IndicatorResults } from "../../lib/indicator-compute.ts";
+import type { HistogramData } from "lightweight-charts";
 import { toIndicatorCandles } from "./utils.ts";
 import { CHART_COLORS } from "./constants.ts";
 
@@ -25,6 +16,7 @@ export function useIndicators(
   chartEpoch: number,
   /** Status-line setting: "Hidden" | "Value" | "Value, line". */
   priceLabelMode: string = "Value",
+  volumeData?: readonly HistogramData<Time>[],
 ): void {
   const indicatorSeriesRef = useRef<Map<string, ISeriesApi<"Line"> | ISeriesApi<"Histogram">>>(
     new Map(),
@@ -36,7 +28,10 @@ export function useIndicators(
     if (!chartRef.current || !candleSeriesRef.current) return;
 
     const chart = chartRef.current;
-    const indCandles = toIndicatorCandles(chartData);
+    const indCandles = toIndicatorCandles(chartData, volumeData);
+    let cancelled = false;
+    const paint = (computed: IndicatorResults) => {
+    if (cancelled || chartRef.current !== chart) return;
 
     // Reuse existing handles on refresh; new charts own new series.
     const seriesMap = indicatorSeriesRef.current;
@@ -82,7 +77,7 @@ export function useIndicators(
 
       switch (type) {
         case "SMA": {
-          const data = sma(indCandles, params.period!);
+          const data = computed.SMA ?? [];
           const s = line("SMA", {
             ...labelOptions,
             color: config.color,
@@ -93,7 +88,7 @@ export function useIndicators(
           break;
         }
         case "EMA": {
-          const data = ema(indCandles, params.period!);
+          const data = computed.EMA ?? [];
           const s = line("EMA", {
             ...labelOptions,
             color: config.color,
@@ -104,7 +99,7 @@ export function useIndicators(
           break;
         }
         case "RSI": {
-          const data = rsi(indCandles, params.period);
+          const data = computed.RSI ?? [];
           const s = line("RSI", {
             ...labelOptions, color: config.color, lineWidth: 1, priceScaleId: "rsi" });
           s.setData(data.map((p) => ({ time: p.time as Time, value: p.value })));
@@ -127,12 +122,7 @@ export function useIndicators(
           break;
         }
         case "MACD": {
-          const data = macd(
-            indCandles,
-            params.fast,
-            params.slow,
-            params.signal,
-          );
+          const data = { macd: computed["MACD-line"] ?? [], signal: computed["MACD-signal"] ?? [], histogram: computed["MACD-hist"] ?? [] };
           const mLine = line("MACD-line", {
             ...labelOptions,
             color: "#2196f3",
@@ -158,11 +148,7 @@ export function useIndicators(
           break;
         }
         case "BOLL": {
-          const data = bollingerBands(
-            indCandles,
-            params.period,
-            params.stdDev,
-          );
+          const data = { upper: computed["BOLL-upper"] ?? [], middle: computed["BOLL-mid"] ?? [], lower: computed["BOLL-lower"] ?? [] };
           const upper = line("BOLL-upper", {
             ...labelOptions,
             color: config.color + "80",
@@ -187,18 +173,14 @@ export function useIndicators(
           break;
         }
         case "ATR": {
-          const data = atr(indCandles, params.period);
+          const data = computed.ATR ?? [];
           const s = line("ATR", {
             ...labelOptions, color: config.color, lineWidth: 1, priceScaleId: "atr" });
           s.setData(data.map((p) => ({ time: p.time as Time, value: p.value })));
           break;
         }
         case "STOCH": {
-          const data = stochastic(
-            indCandles,
-            params.kPeriod,
-            params.dPeriod,
-          );
+          const data = { k: computed["STOCH-K"] ?? [], d: computed["STOCH-D"] ?? [] };
           const kLine = line("STOCH-K", {
             ...labelOptions,
             color: "#ab47bc",
@@ -216,7 +198,7 @@ export function useIndicators(
           break;
         }
         case "VWAP": {
-          const data = vwap(indCandles);
+          const data = computed.VWAP ?? [];
           const s = line("VWAP", {
             ...labelOptions,
             color: config.color,
@@ -234,7 +216,39 @@ export function useIndicators(
       chart.removeSeries(series);
       seriesMap.delete(key);
     }
+    };
+    // Short series are faster synchronously. Large histories are calculated
+    // off the main thread; stale jobs are terminated on a chart change.
+    if (chartData.length < 1000 || !indicators.some((i) => !i.settings.hidden) || typeof Worker === "undefined") {
+      paint(computeIndicators(indCandles, indicators));
+      return;
+    }
+    let worker: Worker | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let finished = false;
+    const finish = (results?: IndicatorResults) => {
+      if (finished || cancelled) return;
+      finished = true;
+      if (deadline !== undefined) clearTimeout(deadline);
+      worker?.terminate();
+      paint(results ?? computeIndicators(indCandles, indicators));
+    };
+    try {
+      worker = new Worker(new URL("../../lib/indicator.worker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = (event: MessageEvent<{ ok: boolean; results?: IndicatorResults }>) => finish(event.data.ok ? event.data.results : undefined);
+      worker.onerror = () => finish();
+      worker.onmessageerror = () => finish();
+      deadline = setTimeout(() => finish(), 5000);
+      worker.postMessage({ candles: indCandles, indicators });
+    } catch {
+      finish();
+    }
+    return () => {
+      cancelled = true;
+      if (deadline !== undefined) clearTimeout(deadline);
+      worker?.terminate();
+    };
     // chartRef/candleSeriesRef are stable refs; colors derived from isDark dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [indicators, chartData, isDark, chartEpoch, priceLabelMode]);
+  }, [indicators, chartData, volumeData, isDark, chartEpoch, priceLabelMode]);
 }
