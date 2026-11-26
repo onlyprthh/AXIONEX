@@ -1,0 +1,734 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createCompositeMarketData } from "../market/composite.ts";
+import { resampleBars } from "../market/feeds/bars.ts";
+import { parseBybitTicker } from "../market/feeds/bybit.ts";
+import { createCoinbaseProvider, toCoinbaseProduct } from "../market/feeds/coinbase.ts";
+import {
+  createDerivProvider,
+  instrumentKeyOfSymbol,
+  lastFridayCloseEpoch,
+  toDerivSymbol,
+} from "../market/feeds/deriv.ts";
+import {
+  filterByCategory,
+  filterBySource,
+  groupSearchResults,
+  instrumentKeyOf,
+  pickIdForGroup,
+  providerIdOfSymbolId,
+  rankGroups,
+} from "../market/feeds/instrumentSearch.ts";
+import { createKrakenProvider, toKrakenPair } from "../market/feeds/kraken.ts";
+import { FEED_MANIFESTS } from "../market/feeds/manifest.ts";
+import { createOkxProvider, toOkxInstId } from "../market/feeds/okx.ts";
+import { loadRecentSymbols, saveRecentSymbol } from "../market/feeds/recentSymbols.ts";
+import { feedStatus } from "../market/feeds/status.ts";
+import { createBinanceProvider } from "../market/providers/binance.ts";
+import { makeSymbol } from "../market/symbols.ts";
+import type { Candle } from "../services/schemas.ts";
+import type { MarketEvent } from "../adapter/types.ts";
+import type { MarketProvider } from "../market/types.ts";
+
+beforeEach(() => {
+  feedStatus.reset();
+  localStorage.clear();
+});
+
+// ── Manifests ─────────────────────────────────────────────────
+
+describe("feed manifests", () => {
+  it("lists all six sources, Deriv first, with unique 3-letter codes", () => {
+    expect(FEED_MANIFESTS.map((m) => m.id)).toEqual([
+      "deriv",
+      "bybit",
+      "binance",
+      "coinbase",
+      "kraken",
+      "okx",
+    ]);
+    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["DER", "BYB", "BIN", "CB", "KRK", "OKX"]);
+    for (const m of FEED_MANIFESTS) {
+      expect(m.needs).toBe("none");
+      expect(m.official).toBe(true);
+      expect(m.name.length).toBeGreaterThan(0);
+      expect(m.markets.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ── Status hub ────────────────────────────────────────────────
+
+describe("feed status hub", () => {
+  it("starts disconnected, never green, until a provider reports", () => {
+    expect(feedStatus.get("deriv").state).toBe("idle");
+  });
+
+  it("notifies listeners on a state change", () => {
+    const seen: string[] = [];
+    feedStatus.subscribe((id, s) => seen.push(`${id}:${s.state}`));
+    feedStatus.report("deriv", "connecting", "connecting");
+    feedStatus.report("deriv", "online", "streaming");
+    expect(seen).toEqual(["deriv:connecting", "deriv:online"]);
+  });
+
+  it("a tick marks the provider online, then refreshes silently", () => {
+    const seen: string[] = [];
+    feedStatus.subscribe((id, s) => seen.push(`${id}:${s.state}`));
+    feedStatus.tick("kraken", "streaming");
+    expect(feedStatus.get("kraken").state).toBe("online");
+    const count = seen.length;
+    feedStatus.tick("kraken", "streaming");
+    expect(seen.length).toBe(count);
+    expect(feedStatus.get("kraken").lastTickAt).toBeGreaterThan(0);
+  });
+});
+
+// ── Bar resampling (TradeX base.resample) ─────────────────────
+
+describe("resampleBars", () => {
+  it("joins 15m bars into 30m buckets aligned to the epoch", () => {
+    const bars: Candle[] = [
+      { time: 0, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 },
+      { time: 900, open: 1.5, high: 1.8, low: 1.2, close: 1.7, volume: 5 },
+      { time: 1800, open: 1.7, high: 1.9, low: 1.6, close: 1.8, volume: 7 },
+      { time: 2700, open: 1.8, high: 2.0, low: 1.7, close: 1.9, volume: 3 },
+    ];
+    expect(resampleBars(bars, "30m")).toEqual([
+      { time: 0, open: 1, high: 2, low: 0.5, close: 1.7, volume: 15 },
+      { time: 1800, open: 1.7, high: 2.0, low: 1.6, close: 1.9, volume: 10 },
+    ]);
+  });
+
+  it("keeps volume missing when no bar in the bucket has one", () => {
+    const bars: Candle[] = [
+      { time: 0, open: 1, high: 1, low: 1, close: 1 },
+      { time: 900, open: 1, high: 1, low: 1, close: 1 },
+    ];
+    const out = resampleBars(bars, "30m");
+    expect(out).toHaveLength(1);
+    expect(out[0]!.volume).toBeUndefined();
+  });
+});
+
+// ── Instrument keys and grouping ──────────────────────────────
+
+describe("instrumentKeyOf", () => {
+  it("normalises every source's spelling to one key", () => {
+    expect(instrumentKeyOf("BTCUSDT")).toBe("BTCUSD");
+    expect(instrumentKeyOf("BTC-USD")).toBe("BTCUSD");
+    expect(instrumentKeyOf("BTC-USDT")).toBe("BTCUSD");
+    expect(instrumentKeyOf("XBTUSD")).toBe("BTCUSD");
+    expect(instrumentKeyOf("XDGUSD")).toBe("DOGEUSD");
+    expect(instrumentKeyOf("frxEURUSD")).toBe("EURUSD");
+    expect(instrumentKeyOf("R_100")).toBe("R_100");
+  });
+
+  it("keeps cross pairs intact — a non-USD quote is the pair, not a suffix", () => {
+    // Regression: EURGBP lost its GBP and came out as EURUSD, so the
+    // EURUSD row in Symbol Search described EUR/GBP and opened frxEURGBP.
+    expect(instrumentKeyOf("frxEURGBP")).toBe("EURGBP");
+    expect(instrumentKeyOf("EURGBP")).toBe("EURGBP");
+    expect(instrumentKeyOf("EUR/GBP")).toBe("EURGBP");
+    expect(instrumentKeyOf("GBPEUR")).toBe("GBPEUR");
+    expect(instrumentKeyOf("EURJPY")).toBe("EURJPY");
+    expect(instrumentKeyOf("XAUUSD")).toBe("XAUUSD");
+  });
+});
+
+describe("groupSearchResults", () => {
+  const results = [
+    { id: "BINANCE:BTCUSDT", symbol: "BTCUSDT", exchange: "BINANCE", description: "Bitcoin / Tether", type: "crypto", provider: "binance" },
+    { id: "BYBIT:BTCUSDT", symbol: "BTCUSDT", exchange: "BYBIT", description: "Bybit Perp - BTC/USDT", type: "crypto", provider: "bybit" },
+    { id: "COINBASE:BTC-USD", symbol: "BTC-USD", exchange: "COINBASE", description: "Bitcoin / US Dollar", type: "crypto", provider: "coinbase" },
+    { id: "KRAKEN:XBTUSD", symbol: "XBTUSD", exchange: "KRAKEN", description: "Bitcoin / US Dollar", type: "crypto", provider: "kraken" },
+    { id: "OKX:BTC-USDT", symbol: "BTC-USDT", exchange: "OKX", description: "Bitcoin / Tether", type: "crypto", provider: "okx" },
+    { id: "DERIV:frxEURUSD", symbol: "frxEURUSD", exchange: "DERIV", description: "EUR/USD (Deriv)", type: "forex", provider: "deriv" },
+  ];
+
+  it("folds one instrument offered by five sources into one row, Deriv first", () => {
+    const groups = groupSearchResults(results);
+    expect(groups).toHaveLength(2);
+    const btc = groups.find((g) => g.key === "BTCUSD")!;
+    expect(btc.sources.map((s) => s.short)).toEqual(["BYB", "BIN", "CB", "KRK", "OKX"]);
+    expect(btc.category).toBe("CRYPTO");
+    expect(groups.find((g) => g.key === "EURUSD")!.sources.map((s) => s.short)).toEqual(["DER"]);
+  });
+
+  it("keeps cross pairs on separate rows (EURUSD vs EURGBP)", () => {
+    const groups = groupSearchResults([
+      { id: "DERIV:frxEURUSD", symbol: "frxEURUSD", exchange: "DERIV", description: "EUR/USD (Deriv)", type: "forex", provider: "deriv" },
+      { id: "DERIV:frxEURGBP", symbol: "frxEURGBP", exchange: "DERIV", description: "EUR/GBP (Deriv)", type: "forex", provider: "deriv" },
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups.find((g) => g.key === "EURUSD")!.name).toBe("EUR/USD (Deriv)");
+    expect(groups.find((g) => g.key === "EURUSD")!.sources[0]!.id).toBe("DERIV:frxEURUSD");
+    expect(groups.find((g) => g.key === "EURGBP")!.name).toBe("EUR/GBP (Deriv)");
+    expect(groups.find((g) => g.key === "EURGBP")!.sources[0]!.id).toBe("DERIV:frxEURGBP");
+  });
+
+  it("picks the current source when it offers the instrument", () => {
+    const groups = groupSearchResults(results);
+    const btc = groups.find((g) => g.key === "BTCUSD")!;
+    expect(pickIdForGroup(btc, "kraken")).toBe("KRAKEN:XBTUSD");
+    // A source that does not offer it falls back to the first badge (Bybit).
+    expect(pickIdForGroup(btc, "deriv")).toBe("BYBIT:BTCUSDT");
+    expect(pickIdForGroup(btc)).toBe("BYBIT:BTCUSDT");
+  });
+
+  it("filters by source and category, and ranks exact matches first", () => {
+    const groups = groupSearchResults(results);
+    expect(filterBySource(groups, "kraken")).toHaveLength(1);
+    expect(filterByCategory(groups, "forex")).toHaveLength(1);
+    expect(filterByCategory(groups, "crypto")).toHaveLength(1);
+    expect(rankGroups(groups, "EURUSD")[0]!.key).toBe("EURUSD");
+    expect(rankGroups(groups, "")[0]!.key).toBe("EURUSD"); // forex sorts before crypto
+  });
+
+  it("maps a symbol id back to its provider", () => {
+    expect(providerIdOfSymbolId("DERIV:frxEURUSD")).toBe("deriv");
+    expect(providerIdOfSymbolId("BYBIT:S_BTCUSDT")).toBe("bybit");
+    expect(providerIdOfSymbolId("KRAKEN:XBTUSD")).toBe("kraken");
+    expect(providerIdOfSymbolId("OKX:BTC-USDT")).toBe("okx");
+  });
+});
+
+// ── Deriv mapping ─────────────────────────────────────────────
+
+describe("deriv symbol mapping", () => {
+  it("maps app ids to Deriv underlying symbols", () => {
+    expect(toDerivSymbol("DERIV:frxEURUSD")).toBe("frxEURUSD");
+    expect(toDerivSymbol("FX:EURUSD")).toBe("frxEURUSD");
+    expect(toDerivSymbol("EURUSD")).toBe("frxEURUSD");
+    expect(toDerivSymbol("FX:XAUUSD")).toBe("frxXAUUSD");
+    expect(toDerivSymbol("DERIV:cryBTCUSD")).toBe("cryBTCUSD");
+    expect(toDerivSymbol("BTCUSD")).toBe("cryBTCUSD");
+    expect(toDerivSymbol("DERIV:R_100")).toBe("R_100");
+    expect(toDerivSymbol("NASDAQ:AAPL")).toBeNull();
+    expect(toDerivSymbol("BINANCE:BTCUSDT")).toBeNull();
+  });
+
+  it("derives instrument keys from underlying symbols", () => {
+    expect(instrumentKeyOfSymbol("frxEURUSD")).toBe("EURUSD");
+    expect(instrumentKeyOfSymbol("cryBTCUSD")).toBe("BTCUSD");
+    expect(instrumentKeyOfSymbol("R_100")).toBe("R_100");
+  });
+
+  it("finds the most recent Friday 22:00 UTC close", () => {
+    // Thursday 26 Nov 2026 → Friday 20 Nov 2026, 22:00 UTC.
+    expect(lastFridayCloseEpoch(Date.UTC(2026, 10, 26, 12, 0, 0))).toBe(
+      Math.floor(Date.UTC(2026, 10, 20, 22, 0, 0) / 1000),
+    );
+  });
+});
+
+// ── Bybit / Coinbase / Kraken / OKX mappings ──────────────────
+
+describe("bybit ticker parsing", () => {
+  it("parses linear, spot, inverse, mark and index tickers", () => {
+    expect(parseBybitTicker("BYBIT:BTCUSDT")).toEqual({ category: "linear", symbol: "BTCUSDT", kind: "trade" });
+    expect(parseBybitTicker("BYBIT:S_BTCUSDT")).toEqual({ category: "spot", symbol: "BTCUSDT", kind: "trade" });
+    expect(parseBybitTicker("BYBIT:I_BTCUSDT")).toEqual({ category: "inverse", symbol: "BTCUSDT", kind: "trade" });
+    expect(parseBybitTicker("BYBIT:BTCUSDT.MARK")).toEqual({ category: "linear", symbol: "BTCUSDT", kind: "mark" });
+    expect(parseBybitTicker("BYBIT:S_BTCUSDT.INDEX")).toEqual({ category: "spot", symbol: "BTCUSDT", kind: "index" });
+    expect(parseBybitTicker("BINANCE:BTCUSDT")).toBeNull();
+    expect(parseBybitTicker("BYBIT:")).toBeNull();
+  });
+});
+
+describe("exchange product mappings", () => {
+  it("coinbase normalises USDT pairs to USD products", () => {
+    expect(toCoinbaseProduct("COINBASE:BTC-USD")).toBe("BTC-USD");
+    expect(toCoinbaseProduct("COINBASE:BTCUSD")).toBe("BTC-USD");
+    expect(toCoinbaseProduct("COINBASE:BTCUSDT")).toBe("BTC-USD");
+    expect(toCoinbaseProduct("BINANCE:BTCUSDT")).toBeNull();
+  });
+
+  it("kraken maps BTC/DOGE spellings to XBT/XDG", () => {
+    expect(toKrakenPair("KRAKEN:XBTUSD")).toBe("XBTUSD");
+    expect(toKrakenPair("KRAKEN:BTCUSD")).toBe("XBTUSD");
+    expect(toKrakenPair("KRAKEN:DOGEUSD")).toBe("XDGUSD");
+    expect(toKrakenPair("KRAKEN:ETHUSD")).toBe("ETHUSD");
+    expect(toKrakenPair("COINBASE:BTC-USD")).toBeNull();
+  });
+
+  it("okx normalises to dash USDT instrument ids", () => {
+    expect(toOkxInstId("OKX:BTC-USDT")).toBe("BTC-USDT");
+    expect(toOkxInstId("OKX:BTCUSDT")).toBe("BTC-USDT");
+    expect(toOkxInstId("BINANCE:BTCUSDT")).toBeNull();
+  });
+});
+
+// ── Mocked REST history ───────────────────────────────────────
+
+function mockFetch(routes: Array<[string, unknown]>): typeof fetch {
+  return (async (url: string) => {
+    for (const [needle, data] of routes) {
+      if (url.includes(needle)) {
+        return { ok: true, status: 200, json: async () => data } as unknown as Response;
+      }
+    }
+    return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
+  }) as unknown as typeof fetch;
+}
+
+describe("coinbase history", () => {
+  it("returns oldest-first candles from newest-first rows", async () => {
+    const rows: Array<[number, number, number, number, number, number]> = [
+      [2700, 1.0, 1.3, 1.1, 1.2, 4],
+      [1800, 1.0, 1.2, 1.05, 1.1, 3],
+      [900, 0.9, 1.1, 1.0, 1.05, 2],
+      [0, 0.8, 1.0, 0.9, 1.0, 1],
+    ];
+    const p = createCoinbaseProvider({ fetchImpl: mockFetch([["/candles?granularity=60", rows]]) });
+    const bars = await p.getCandles({ symbol: "COINBASE:BTC-USD", timeframe: "1m", limit: 4 });
+    expect(bars.map((b) => b.time)).toEqual([0, 900, 1800, 2700]);
+    expect(bars[0]).toEqual({ time: 0, open: 0.9, high: 1.0, low: 0.8, close: 1.0, volume: 1 });
+  });
+
+  it("builds 30m candles from 15m ones, like TradeX", async () => {
+    const rows: Array<[number, number, number, number, number, number]> = [
+      [2700, 1.7, 2.0, 1.8, 1.9, 3],
+      [1800, 1.6, 1.9, 1.7, 1.8, 7],
+      [900, 1.2, 1.8, 1.5, 1.7, 5],
+      [0, 0.5, 2.0, 1.0, 1.5, 10],
+    ];
+    const p = createCoinbaseProvider({ fetchImpl: mockFetch([["/candles?granularity=900", rows]]) });
+    const bars = await p.getCandles({ symbol: "COINBASE:BTC-USD", timeframe: "30m", limit: 2 });
+    expect(bars).toEqual([
+      { time: 0, open: 1.0, high: 2.0, low: 0.5, close: 1.7, volume: 15 },
+      { time: 1800, open: 1.7, high: 2.0, low: 1.6, close: 1.9, volume: 10 },
+    ]);
+  });
+});
+
+describe("kraken history", () => {
+  it("reads OHLC rows and caps at the newest 720", async () => {
+    const ohlc = {
+      error: [],
+      result: {
+        XBTUSD: [
+          [1000, "1.0", "1.2", "0.9", "1.1", "1.05", "10", 5],
+          [1060, "1.1", "1.3", "1.0", "1.2", "1.15", "20", 6],
+        ],
+        last: 9999,
+      },
+    };
+    const p = createKrakenProvider({ fetchImpl: mockFetch([["/OHLC?pair=XBTUSD", ohlc]]) });
+    const bars = await p.getCandles({ symbol: "KRAKEN:XBTUSD", timeframe: "1m", limit: 10 });
+    expect(bars).toEqual([
+      { time: 1000, open: 1.0, high: 1.2, low: 0.9, close: 1.1, volume: 10 },
+      { time: 1060, open: 1.1, high: 1.3, low: 1.0, close: 1.2, volume: 20 },
+    ]);
+  });
+});
+
+describe("okx history", () => {
+  it("returns oldest-first candles from newest-first rows", async () => {
+    const rows = [
+      ["2700000", "1.2", "1.3", "1.1", "1.25", "4"],
+      ["1800000", "1.1", "1.2", "1.0", "1.15", "3"],
+      ["900000", "1.0", "1.1", "0.9", "1.05", "2"],
+    ];
+    const p = createOkxProvider({ fetchImpl: mockFetch([["/candles?instId=BTC-USDT", { code: "0", data: rows }]]) });
+    const bars = await p.getCandles({ symbol: "OKX:BTC-USDT", timeframe: "1m", limit: 3 });
+    expect(bars.map((b) => b.time)).toEqual([900, 1800, 2700]);
+    expect(bars[0]!.close).toBe(1.05);
+  });
+});
+
+describe("binance listSymbols", () => {
+  it("derives the spot universe from the cached exchangeInfo", async () => {
+    const info = {
+      symbols: [
+        { symbol: "BTCUSDT", status: "TRADING", baseAsset: "BTC", quoteAsset: "USDT", filters: [] },
+        { symbol: "PAXGUSDT", status: "TRADING", baseAsset: "PAXG", quoteAsset: "USDT", filters: [] },
+        { symbol: "OLDUSDT", status: "BREAK", baseAsset: "OLD", quoteAsset: "USDT", filters: [] },
+      ],
+    };
+    const p = createBinanceProvider({ fetchImpl: mockFetch([["/exchangeInfo", info]]) });
+    const list = await p.listSymbols!();
+    expect(list.map((s) => s.ticker)).toEqual(["BINANCE:BTCUSDT", "BINANCE:PAXGUSDT"]);
+    expect(list[0]!.key).toBe("BTCUSD");
+    expect(list[0]!.category).toBe("crypto");
+    expect(list[1]!.category).toBe("commodity");
+  });
+});
+
+// ── Deriv over a fake WebSocket ───────────────────────────────
+
+class FakeWS {
+  static instances: FakeWS[] = [];
+  url: string;
+  readyState = 0;
+  onopen: ((e: unknown) => void) | null = null;
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  onclose: ((e: unknown) => void) | null = null;
+  onerror: ((e: unknown) => void) | null = null;
+  sent: string[] = [];
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWS.instances.push(this);
+  }
+
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.({});
+  }
+
+  receive(data: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    this.readyState = 3;
+    this.onclose?.({});
+  }
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+function lastSent(ws: FakeWS): Record<string, unknown> {
+  return JSON.parse(ws.sent[ws.sent.length - 1]!) as Record<string, unknown>;
+}
+
+describe("deriv provider over a fake socket", () => {
+  beforeEach(() => {
+    FakeWS.instances = [];
+  });
+
+  it("loads candles from ticks_history, volume stays missing", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const promise = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1 });
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      expect(ws.url).toContain("app_id=1089");
+      ws.open();
+      await flush();
+      const req = lastSent(ws);
+      expect(req.ticks_history).toBe("frxEURUSD");
+      expect(req.granularity).toBe(3600);
+      ws.receive({
+        req_id: req.req_id,
+        candles: [{ epoch: 1760000000, open: "1.10", high: "1.11", low: "1.09", close: "1.105" }],
+      });
+      await expect(promise).resolves.toEqual([
+        { time: 1760000000, open: 1.1, high: 1.11, low: 1.09, close: 1.105, volume: undefined },
+      ]);
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("falls back to the frozen Friday candles when the market is closed", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const promise = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1 });
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const first = lastSent(ws);
+      ws.receive({ req_id: first.req_id, error: { code: "MarketIsClosed", message: "Market is closed" } });
+      await flush();
+      await flush();
+      const retry = lastSent(ws);
+      expect(retry.end).toBe(lastFridayCloseEpoch());
+      ws.receive({
+        req_id: retry.req_id,
+        candles: [{ epoch: 1760000000, open: "1.10", high: "1.11", low: "1.09", close: "1.105" }],
+      });
+      await expect(promise).resolves.toHaveLength(1);
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("streams ticks for the watched symbols", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const ticks: Array<{ symbol: string; bid: number; ask: number; timestamp: number }> = [];
+      p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      expect(lastSent(ws)).toMatchObject({ ticks: "frxEURUSD", subscribe: 1 });
+      ws.receive({ msg_type: "tick", tick: { quote: 1.0976, epoch: 1760000000, symbol: "frxEURUSD" } });
+      expect(ticks).toEqual([{ symbol: "FX:EURUSD", bid: 1.0976, ask: 1.0976, timestamp: 1760000000000 }]);
+      expect(feedStatus.get("deriv").state).toBe("online");
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("searches the active-symbols list", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const promise = p.search("EUR");
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const req = lastSent(ws);
+      expect(req.active_symbols).toBe("brief");
+      ws.receive({
+        req_id: req.req_id,
+        active_symbols: [
+          { symbol: "frxEURUSD", display_name: "EUR/USD", market: "forex", exchange_is_open: true, pip_size: 0.00001 },
+          { symbol: "frxGBPUSD", display_name: "GBP/USD", market: "forex", exchange_is_open: true, pip_size: 0.00001 },
+        ],
+      });
+      const results = await promise;
+      expect(results.map((r) => r.id)).toEqual(["DERIV:frxEURUSD"]);
+      expect(results[0]!.provider).toBe("deriv");
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("caches the static universe when active_symbols cannot be reached, so a second search opens no new socket", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      // The socket dies before opening (blocked network): connect rejects,
+      // loadSymbols falls back to the static universe, which includes the
+      // core forex pairs (EURUSD, GBPUSD, USDJPY, XAUUSD).
+      const first = p.search("EUR");
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.close();
+      const results = await first;
+      expect(results.map((r) => r.id)).toContain("DERIV:frxEURUSD");
+      // A second search must answer from the cached static universe —
+      // re-paying the connect-failure latency on every search can time
+      // the search out even though the fallback is ready.
+      const second = await p.search("EUR");
+      expect(second.map((r) => r.id)).toContain("DERIV:frxEURUSD");
+      expect(FakeWS.instances).toHaveLength(1);
+    } finally {
+      p.dispose?.();
+    }
+  });
+});
+
+// ── Poll streams ──────────────────────────────────────────────
+
+describe("coinbase poll stream", () => {
+  it("emits the latest close as a tick every 2 s", async () => {
+    vi.useFakeTimers();
+    try {
+      const rows: Array<[number, number, number, number, number, number]> = [
+        [1760000000, 1.0, 1.3, 1.1, 1.2, 4],
+      ];
+      const p = createCoinbaseProvider({ fetchImpl: mockFetch([["/candles?granularity=60", rows]]) });
+      const ticks: Array<{ symbol: string; bid: number }> = [];
+      p.setInterest(["COINBASE:BTC-USD"], (t) => ticks.push(t));
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(ticks).toHaveLength(1);
+      expect(ticks[0]).toMatchObject({ symbol: "COINBASE:BTC-USD", bid: 1.2 });
+      expect(feedStatus.get("coinbase").state).toBe("online");
+      p.dispose?.();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ── Composite: instrument search, connection state, gap-fill ──
+
+function fakeProvider(id: string, bars: Candle[]): MarketProvider {
+  return {
+    id,
+    canHandle: () => true,
+    search: async () => [],
+    resolve: async (sid) => makeSymbol({ id: sid, description: sid, type: "crypto" }),
+    getCandles: async () => bars,
+    getStats: async () => null,
+    setInterest: () => undefined,
+  };
+}
+
+describe("composite searchInstruments", () => {
+  it("browses the feed index grouped by instrument with per-source badges", async () => {
+    const md = createCompositeMarketData([createCoinbaseProvider(), createKrakenProvider()]);
+    const res = await md.searchInstruments("", undefined, undefined);
+    expect(res.total).toBe(10);
+    const btc = res.groups.find((g) => g.key === "BTCUSD")!;
+    expect(btc.sources.map((s) => s.source)).toEqual(["coinbase", "kraken"]);
+    expect(res.errors).toEqual([]);
+  });
+
+  it("searches every provider and filters by source and category", async () => {
+    const md = createCompositeMarketData([createCoinbaseProvider(), createKrakenProvider()]);
+    const eth = await md.searchInstruments("ETH");
+    expect(eth.total).toBe(1);
+    expect(eth.groups[0]!.key).toBe("ETHUSD");
+    expect(eth.groups[0]!.sources).toHaveLength(2);
+    const bybitOnly = await md.searchInstruments("", undefined, "bybit");
+    expect(bybitOnly.total).toBe(0);
+    const forex = await md.searchInstruments("", "forex");
+    expect(forex.total).toBe(0);
+    const crypto = await md.searchInstruments("", "crypto");
+    expect(crypto.total).toBe(10);
+  });
+});
+
+describe("composite connection state and gap-fill", () => {
+  it("reports connected when a feed comes online", async () => {
+    const md = createCompositeMarketData([fakeProvider("connfeed", [])]);
+    const seen: string[] = [];
+    md.onConnectionChange?.((s) => seen.push(s));
+    feedStatus.report("connfeed", "online", "streaming");
+    expect(md.getConnectionState?.()).toBe("connected");
+    expect(seen).toContain("connected");
+  });
+
+  it("recovers the newest bar as a candle event after a reconnect", async () => {
+    const bars: Candle[] = [
+      { time: 1000, open: 1, high: 2, low: 1, close: 1.5 },
+      { time: 1060, open: 1.5, high: 1.6, low: 1.4, close: 1.55 },
+    ];
+    const md = createCompositeMarketData([fakeProvider("testfeed", bars)]);
+    const events: MarketEvent[] = [];
+    md.subscribe((e) => events.push(e));
+    md.setSymbolInterest?.(["TEST:X"]);
+    await md.getCandles({ symbol: "TEST:X", timeframe: "1h", limit: 10 });
+    feedStatus.report("testfeed", "reconnecting", "dropped");
+    feedStatus.report("testfeed", "online", "back");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "candle", symbol: "TEST:X", timeframe: "1h", close: 1.55, timestamp: 1060000 }),
+    );
+  });
+
+  it("does not gap-fill on first connect", async () => {
+    const bars: Candle[] = [{ time: 1000, open: 1, high: 2, low: 1, close: 1.5 }];
+    const md = createCompositeMarketData([fakeProvider("freshfeed", bars)]);
+    const events: MarketEvent[] = [];
+    md.subscribe((e) => events.push(e));
+    md.setSymbolInterest?.(["TEST:Y"]);
+    await md.getCandles({ symbol: "TEST:Y", timeframe: "1h", limit: 10 });
+    feedStatus.report("freshfeed", "online", "first connect");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(events.filter((e) => e.type === "candle")).toHaveLength(0);
+  });
+});
+
+// ── Recent symbols ────────────────────────────────────────────
+
+describe("recent symbols", () => {
+  it("keeps the most recent first, deduped, at most eight", () => {
+    saveRecentSymbol("EURUSD", "DERIV:frxEURUSD");
+    saveRecentSymbol("BTCUSD", "BINANCE:BTCUSDT");
+    saveRecentSymbol("EURUSD", "FX:EURUSD");
+    const recent = loadRecentSymbols();
+    expect(recent).toHaveLength(2);
+    expect(recent[0]).toEqual({ key: "EURUSD", id: "FX:EURUSD" });
+    for (let i = 0; i < 10; i++) saveRecentSymbol(`SYM${i}`, `X:SYM${i}`);
+    expect(loadRecentSymbols()).toHaveLength(8);
+    expect(loadRecentSymbols()[0]!.key).toBe("SYM9");
+  });
+});
+
+// ── A blocked socket must fail, never hang ─────────────────────────
+
+describe("deriv connect failure", () => {
+  beforeEach(() => {
+    FakeWS.instances = [];
+  });
+
+  it("rejects candles promptly when the socket dies before opening", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const promise = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1 });
+      // The VM blocks Deriv: the socket errors and closes without opening.
+      await flush();
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.onerror?.({});
+      ws.close();
+      // Must reject, not hang: race against a 3 s fuse.
+      const outcome = await Promise.race([
+        promise.then(() => "resolved" as const, () => "rejected" as const),
+        new Promise((r) => setTimeout(() => r("hung" as const), 3000)),
+      ]);
+      expect(outcome).toBe("rejected");
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("search falls back to the static universe when the socket is blocked", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    // Kill every socket the provider opens before it can connect.
+    const killer = setInterval(() => {
+      for (const ws of FakeWS.instances) if (ws.readyState === 0) ws.close();
+    }, 10);
+    try {
+      const results = await p.search("EUR");
+      expect(results.map((r) => r.id)).toContain("DERIV:frxEURUSD");
+    } finally {
+      clearInterval(killer);
+      p.dispose?.();
+    }
+  });
+});
+
+describe("composite never hangs on a dead provider", () => {
+  it("a search that never settles times out and the other feeds still answer", async () => {
+    const hanging: MarketProvider = {
+      ...fakeProvider("hang", []),
+      search: () => new Promise<never>(() => undefined),
+    };
+    const md = createCompositeMarketData([hanging, createCoinbaseProvider()]);
+    const res = await md.searchInstruments("BTC");
+    expect(res.groups.find((g) => g.key === "BTCUSD")).toBeDefined();
+    expect(res.errors.some((e) => e.includes("hang"))).toBe(true);
+  }, 15000);
+
+  it("a candle load that never settles fails over to the next provider", async () => {
+    const hanging: MarketProvider = {
+      ...fakeProvider("hangc", []),
+      getCandles: () => new Promise<never>(() => undefined),
+    };
+    const good = fakeProvider("good", [{ time: 1000, open: 1, high: 2, low: 1, close: 1.5 }]);
+    const md = createCompositeMarketData([hanging, good]);
+    const bars = await md.getCandles({ symbol: "TEST:Z", timeframe: "1h", limit: 10 });
+    expect(bars).toHaveLength(1);
+    expect(bars[0]!.close).toBe(1.5);
+  }, 25000);
+});
+
+// ── An explicit provider prefix pins the venue ──────────────────────
+
+describe("explicit provider prefix pins the venue", () => {
+  const krakenBars: Candle[] = [{ time: 1000, open: 1, high: 2, low: 1, close: 1.5 }];
+  const yahooBars: Candle[] = [{ time: 1000, open: 9, high: 10, low: 9, close: 9.5 }];
+
+  it("a KRAKEN: pick is served by Kraken, never by Yahoo", async () => {
+    const md = createCompositeMarketData([fakeProvider("yahoo", yahooBars), fakeProvider("kraken", krakenBars)]);
+    const bars = await md.getCandles({ symbol: "KRAKEN:XBTUSD", timeframe: "1h", limit: 10 });
+    expect(bars[0]!.close).toBe(1.5);
+    expect(md.getActiveProvider?.("KRAKEN:XBTUSD")).toBe("kraken");
+  });
+
+  it("an unprefixed symbol keeps full failover order", async () => {
+    const md = createCompositeMarketData([fakeProvider("yahoo", yahooBars), fakeProvider("kraken", krakenBars)]);
+    const bars = await md.getCandles({ symbol: "XBTUSD", timeframe: "1h", limit: 10 });
+    expect(bars[0]!.close).toBe(9.5);
+  });
+
+  it("a pinned provider that fails errors honestly — no silent substitution", async () => {
+    const failing: MarketProvider = {
+      ...fakeProvider("kraken", []),
+      getCandles: async () => {
+        throw new Error("kraken is down");
+      },
+    };
+    const md = createCompositeMarketData([failing, fakeProvider("yahoo", yahooBars)]);
+    // The load throws with Kraken's error; Yahoo's bars (close 9.5) are
+    // never substituted under the KRAKEN: name.
+    await expect(md.getCandles({ symbol: "KRAKEN:XBTUSD", timeframe: "1h", limit: 10 })).rejects.toThrow(
+      /kraken is down/,
+    );
+  });
+});

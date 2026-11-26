@@ -767,9 +767,10 @@ function ToolCell({
   );
   if (!onChevron || !children) return cell;
   return (
-    // The flyout opens in the middle of the screen, like Settings — not
-    // anchored beside the toolbar cell. The shell is the Settings plate.
-    <Popover open={!!menuOpen} onClose={onChevron} side="right" trigger={cell} centered className="min-w-[248px] border border-border">
+    // The flyout anchors immediately right of its toolbar cell (side="right"),
+    // like TradingView — the chart stays visible and unobstructed. The shell
+    // is the Settings plate.
+    <Popover open={!!menuOpen} onClose={onChevron} side="right" trigger={cell} className="min-w-[248px] border border-border">
       {children}
     </Popover>
   );

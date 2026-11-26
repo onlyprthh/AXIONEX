@@ -65,6 +65,8 @@ export interface ChartSettingsDialogProps {
   onTogglePlugin?: (id: string) => void;
   onOpenNewsConfig: () => void;
   hasAccount: boolean;
+  /** Section to open on (the time-scale gear opens at "scales"). */
+  initialSection?: ChartSettingsSection;
 }
 
 const SECTIONS = [
@@ -77,6 +79,7 @@ const SECTIONS = [
   { id: "events", label: "Events", Icon: CalendarDays },
 ] as const;
 type Section = (typeof SECTIONS)[number]["id"];
+export type ChartSettingsSection = Section;
 type BooleanPreference = { [K in keyof ChartPreferences]: ChartPreferences[K] extends boolean ? K : never }[keyof ChartPreferences];
 type Patch = Partial<ChartPreferences>;
 type SettingsFields = { prefs: ChartPreferences; set: (patch: Patch) => void; setLocal: (patch: Patch) => void };
@@ -1788,8 +1791,8 @@ export function ChartSettingsDialog(props: ChartSettingsDialogProps) {
   return props.open ? <SettingsEditor {...props} /> : null;
 }
 
-function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose }: ChartSettingsDialogProps) {
-  const [section, setSection] = useState<Section>("symbol");
+function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose, initialSection }: ChartSettingsDialogProps) {
+  const [section, setSection] = useState<Section>(initialSection ?? "symbol");
   const [draft, setDraft] = useState<Patch>({});
   const [pluginChanges, setPluginChanges] = useState<string[]>([]);
   const [error, setError] = useState("");

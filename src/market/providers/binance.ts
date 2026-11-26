@@ -8,6 +8,9 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
+import { feedStatus } from "../feeds/status.ts";
+import type { FeedSymbol } from "../feeds/manifest.ts";
+import { instrumentKeyOf } from "../feeds/instrumentSearch.ts";
 
 /**
  * Binance spot, straight from the browser (its public REST and websocket
@@ -115,6 +118,7 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
 
   const open = () => {
     if (socket || wanted.size === 0 || !SocketImpl) return;
+    feedStatus.report("binance", "connecting", "connecting");
     const ws = new SocketImpl(WS);
     socket = ws;
     subscribed = new Set();
@@ -126,6 +130,7 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
       try {
         const d = JSON.parse(String(message.data)) as { s?: string; b?: string; a?: string };
         if (!d.s || d.b == null || d.a == null) return;
+        feedStatus.tick("binance", "streaming");
         const now = Date.now();
         if (now - (lastEmit.get(d.s) ?? 0) < TICK_THROTTLE_MS) return;
         lastEmit.set(d.s, now);
@@ -137,6 +142,7 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
     ws.onclose = () => {
       if (socket === ws) socket = null;
       if (wanted.size === 0) return;
+      feedStatus.report("binance", "reconnecting", "reconnecting");
       const delay = Math.min(30_000, 1_000 * 2 ** attempt++);
       reconnectTimer = setTimeout(open, delay);
     };
@@ -156,6 +162,21 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
     timeframes: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"],
 
     canHandle: (id) => toBinancePair(id) !== null,
+
+    /** The spot universe, from the cached exchangeInfo (no extra fetch). */
+    async listSymbols(): Promise<FeedSymbol[]> {
+      const info = await exchangeInfo();
+      return [...info.values()].map((s): FeedSymbol => {
+        const metal = s.baseAsset === "PAXG";
+        return {
+          ticker: `BINANCE:${s.symbol}`,
+          name: `${s.baseAsset} / ${s.quoteAsset} (Binance spot)`,
+          group: metal ? "metal" : "crypto",
+          key: instrumentKeyOf(s.symbol),
+          category: metal ? "commodity" : "crypto",
+        };
+      });
+    },
 
     async search(query) {
       const q = query.trim().toUpperCase().replace(/^BINANCE:/, "").replace(/[^A-Z0-9]/g, "");
@@ -248,6 +269,7 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
       wanted = new Set(ids.map(toBinancePair).filter((p): p is string => p !== null));
       if (wanted.size === 0) {
         close();
+        feedStatus.report("binance", "disconnected", "no symbols in interest");
         return;
       }
       if (!socket) open();

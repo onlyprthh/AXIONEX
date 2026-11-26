@@ -13,12 +13,13 @@ export {
 } from "./config.ts";
 export {
   useActiveProvider,
+  useInstrumentSearch,
   useMarketInterest,
   useQuoteStats,
   useResolvedSymbol,
-  useSymbolSearch,
   useSymbolSessions,
 } from "./hooks.ts";
+export type { InstrumentGroup } from "./feeds/instrumentSearch.ts";
 export {
   countdownText,
   daySegments,

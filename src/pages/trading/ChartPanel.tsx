@@ -63,14 +63,14 @@ import {
   type Timeframe,
 } from "./constants.ts";
 import { ChartContextMenu } from "./ChartContextMenu.tsx";
-import { ChartSettingsDialog } from "./ChartSettingsDialog.tsx";
+import { ChartSettingsDialog, type ChartSettingsSection } from "./ChartSettingsDialog.tsx";
 import { createRafCoalescedSetter } from "../../lib/raf-coalesce.ts";
 import { useSupabasePrefsSync } from "../../hooks/useSupabasePrefsSync.ts";
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
-import { formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
+import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, timeframeSeconds } from "../../market/timeframes.ts";
 import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
@@ -133,6 +133,7 @@ import { useSlTpDrag } from "./useSlTpDrag.ts";
 import {
   carriedVisibleRange,
   defaultPriceRange,
+  formatTimeAxisTick,
   getMinMove,
   hitsCandlestick,
   toUnixMs,
@@ -829,13 +830,15 @@ function rightMarginBars(tf: string, override: string): number {
 }
 
 /** Put the newest bar `margin` bars from the right edge, keeping the zoom (or `bars` wide). */
-function scrollToLatest(chart: IChartApi | null, barCount: number, margin: number, bars?: number): void {
+function scrollToLatest(chart: IChartApi | null, barCount: number, margin: number, bars?: number): { from: number; to: number } | null {
   const ts = chart?.timeScale();
-  if (!ts || barCount === 0) return;
+  if (!ts || barCount === 0) return null;
   const r = ts.getVisibleLogicalRange();
-  const span = bars ?? (r ? r.to - r.from : ts.width() / 6);
+  const span = bars ?? (r ? r.to - r.from : ts.width() / 4);
   const last = barCount - 1;
-  ts.setVisibleLogicalRange({ from: last + margin - span, to: last + margin });
+  const range = { from: last + margin - span, to: last + margin };
+  ts.setVisibleLogicalRange(range);
+  return range;
 }
 
 /** Whether the newest bar is on screen (the view follows new bars). */
@@ -844,12 +847,15 @@ function showsLatest(chart: IChartApi | null, barCount: number): boolean {
   return !r || r.to >= barCount - 1.5;
 }
 
-/** A new chart: TradingView's default 6px bars, or every bar when there are few. */
-function initialView(chart: IChartApi | null, barCount: number, margin: number): void {
+/** A new chart: TradingView's default 6px bars, or every bar when there are few. Returns the range it set. */
+function initialView(chart: IChartApi | null, barCount: number, margin: number): { from: number; to: number } | null {
   const ts = chart?.timeScale();
-  if (!ts) return;
-  const fit = ts.width() / 6;
-  scrollToLatest(chart, barCount, margin, barCount > fit ? fit : barCount + margin);
+  if (!ts) return null;
+  // TradingView's default time zoom shows about a quarter of the pane width
+  // in bars (~360 at 1h on a 1920px screen, day labels ~99px apart); the old
+  // sixth showed ~240 bars and the day labels sat ~143px apart.
+  const fit = ts.width() / 4;
+  return scrollToLatest(chart, barCount, margin, barCount > fit ? fit : barCount + margin);
 }
 
 // Re-apply the latest live bar after a periodic refetch (viewport preserved).
@@ -1694,6 +1700,8 @@ export function ChartPanel({
     null,
   );
   const [showChartSettings, setShowChartSettings] = useState(false);
+  /** Section the settings dialog opens on; the time-scale gear sets "scales". */
+  const [settingsInitialSection, setSettingsInitialSection] = useState<ChartSettingsSection | undefined>(undefined);
   const [legendWidth, setLegendWidth] = useState(1000);
   /** The drawing whose text is being typed in place, and the table cell. */
   const [textEdit, setTextEdit] = useState<{ id: string; cell?: [number, number] } | null>(null);
@@ -1806,9 +1814,20 @@ export function ChartPanel({
   const onChartApiRef = useRef(onChartApi);
   /** Manually panned price range (TradingView's auto-scale off), or null. */
   const priceOverrideRef = useRef<{ min: number; max: number } | null>(null);
+  /**
+   * The default fit applyDefaultRange last computed, and how many bars the
+   * series held when it was fitted. The first-paint fit runs while the chart
+   * has not reached its final width yet, so initialView's fit covers fewer
+   * bars (~250 instead of ~360) and the price window is fitted to that
+   * narrower view; when the deep history lands the view has widened and the
+   * window must be re-fitted — but only while the override is still this
+   * default fit (a pan/wheel/dbl-click replaces it, and then the range is
+   * the user's). See the load effect's deep-load branch.
+   */
+  const fittedRangeRef = useRef<{ min: number; max: number; bars: number } | null>(null);
   const resetPriceOverrideRef = useRef<(() => void) | null>(null);
-  /** TradingView's default price-scale zoom (21 labels), applied on load/reset. */
-  const applyDefaultRangeRef = useRef<(() => void) | null>(null);
+  /** TradingView's default price-scale zoom (21 labels), applied on load/reset. Takes an explicit range when the caller just set one (Reset). */
+  const applyDefaultRangeRef = useRef<((range?: { from: number; to: number } | null) => void) | null>(null);
   useEffect(() => {
     drawingToolRef.current = drawingTool;
     drawingManagerRef.current?.setTool(drawingTool);
@@ -2084,9 +2103,14 @@ export function ChartPanel({
     if (!chart) return;
     chart.priceScale("right").applyOptions({ autoScale: true });
     resetPriceOverrideRef.current?.();
-    initialView(chart, candleSeriesRef.current?.data().length ?? 0, rightMarginRef.current);
-    // Back to TradingView's default price-scale zoom (21 labels).
-    applyDefaultRangeRef.current?.();
+    const range = initialView(chart, candleSeriesRef.current?.data().length ?? 0, rightMarginRef.current);
+    // Back to TradingView's default price-scale zoom (21 labels). Fit the
+    // range initialView just set: reading the time scale back in the same
+    // tick still reports the pre-reset (panned) range, so a single Reset
+    // after a drag centred the price window on the old bars — candles
+    // squashed to the bottom of the pane (44.8% empty top) — and only a
+    // second Reset restored the fresh view.
+    applyDefaultRangeRef.current?.(range);
   }, []);
 
   // The Object tree selects drawings on the chart through a window event.
@@ -2279,8 +2303,9 @@ export function ChartPanel({
       rightPriceScale: {
         // TradingView draws no scale border (its lineColor is transparent).
         borderVisible: false,
-        // Measured on TradingView: 10 % above the highs, 8 % below the lows.
-        scaleMargins: { top: 0.1, bottom: 0.08 },
+        // Measured on TradingView (26 Nov 2026): 7% empty above the highs,
+        // 4% below the lows.
+        scaleMargins: { top: 0.07, bottom: 0.04 },
         autoScale: true,
         alignLabels: true,
         entireTextOnly: false,
@@ -2293,6 +2318,19 @@ export function ChartPanel({
         secondsVisible: false,
         rightOffset: rightMarginRef.current,
         minBarSpacing: 0.5,
+        // TradingView's time-axis labels: day-of-month numbers at day
+        // boundaries and 12-hour times on intraday charts ("21", "06:00 PM"),
+        // "21 Oct" on daily and longer charts — not lightweight-charts'
+        // default "21 Nov" / 24-hour times. Reads the live timeframe and
+        // the 12-hour preference on every call, so a timeframe or format
+        // switch re-labels without recreating the chart.
+        tickMarkFormatter: (time: Time, tickMarkType: number) =>
+          formatTimeAxisTick(
+            time as number,
+            tickMarkType,
+            (timeframeMs(timeframeRef.current) || 60_000) < 86_400_000,
+            axisTimeOptions.hour12,
+          ),
         // TradingView's time scale keeps the newest bar in place while the
         // wheel zooms (its rightBarStaysOnScroll default).
         rightBarStaysOnScroll: true,
@@ -2382,7 +2420,7 @@ export function ChartPanel({
     volumeSeriesRef.current = volumeSeries;
     // Volume gets the same current / last-visible labels as TradingView's.
     // emptyText: a feed with no volume shows N/A on the axis, never 0.
-    const volumeLabel = new CountdownLabel({ fontFamily: CHART_FONT, background: colors.background, dataSeries: volumeSeries, emptyText: "N/A" });
+    const volumeLabel = new CountdownLabel({ fontFamily: CHART_FONT, background: colors.background, dataSeries: volumeSeries, emptyText: "N/A", onlyEmpty: true });
     candleSeries.attachPrimitive(volumeLabel);
     volumeLabelRef.current = volumeLabel;
 
@@ -2578,7 +2616,7 @@ export function ChartPanel({
     // candles into the middle third of the pane with wide empty bands
     // above and below, and the native tick calculator then picked a coarse
     // step, so the axis showed only a few labels far apart.
-    const applyDefaultRange = () => {
+    const applyDefaultRange = (range?: { from: number; to: number } | null) => {
       const last = lastCandleRef.current;
       const data = candleSeries.data() as CandlestickData<Time>[];
       const close = last?.close ?? data[data.length - 1]?.close;
@@ -2588,7 +2626,9 @@ export function ChartPanel({
       // (BTCUSD, gold) moves further than 20x minMove — otherwise the
       // window is so narrow the live price falls outside it on fresh load.
       // Forex visible ranges stay under 21 steps, so the axis is unchanged.
-      const vis = chart.timeScale().getVisibleLogicalRange();
+      // An explicit range (Reset) wins over a live read: the time scale can
+      // still report the pre-reset range in the same tick it was set.
+      const vis = range ?? chart.timeScale().getVisibleLogicalRange();
       let win = vis ? visibleBarsRange(data, vis.from, vis.to) : null;
       if (!win) {
         // No bars in the view (empty chart) — fall back to all loaded bars.
@@ -2603,8 +2643,17 @@ export function ChartPanel({
       if (!win) return;
       // The last price is inside the visible bars by definition (the view
       // is scrolled to latest), so centring on the visible midpoint keeps
-      // it and the previous-day close in the window.
-      priceOverrideRef.current = defaultPriceRange((win.low + win.high) / 2, minMove, margins, win.high - win.low);
+      // it and the previous-day close in the window. The pane height lets
+      // the range widen until the axis draws at least 16 labels (see
+      // defaultPriceRange) instead of landing on a coarse tick step.
+      priceOverrideRef.current = defaultPriceRange(
+        (win.low + win.high) / 2,
+        minMove,
+        margins,
+        win.high - win.low,
+        chart.paneSize().height,
+      );
+      fittedRangeRef.current = { ...priceOverrideRef.current, bars: data.length };
       applyOverride();
     };
     applyDefaultRangeRef.current = applyDefaultRange;
@@ -3198,6 +3247,27 @@ export function ChartPanel({
         lastLoadKeyRef.current = loadKey;
         return scheduleStaleRefetch(chartData, ctx);
       }
+      // Deep history landed after the first paint (400 bars -> the deep
+      // limit): the first-paint fit was computed from a narrower view —
+      // the chart had not reached its final width yet, so initialView's
+      // fit covered ~250 bars instead of ~360 — and the time view has
+      // since widened without the price window following it, so the
+      // candles sit small and off-centre in the pane. Re-fit once, but
+      // only while the view still follows the latest bar and the override
+      // is still the default fit (a pan/wheel/dbl-click replaces it, and
+      // then the range is the user's). A periodic refetch grows the series
+      // by at most a bar, so the >50-bar growth below only ever fires for
+      // the deep load, never for a live update.
+      const fitted = fittedRangeRef.current;
+      if (
+        followRight &&
+        fitted &&
+        chartData.length - fitted.bars > 50 &&
+        priceOverrideRef.current?.min === fitted.min &&
+        priceOverrideRef.current?.max === fitted.max
+      ) {
+        applyDefaultRangeRef.current?.();
+      }
       return;
     }
 
@@ -3650,17 +3720,41 @@ export function ChartPanel({
 
       <ChartSettingsDialog
         open={showChartSettings}
-        onClose={() => setShowChartSettings(false)}
+        onClose={() => {
+          setShowChartSettings(false);
+          setSettingsInitialSection(undefined);
+        }}
         prefs={chartPrefs}
         isDark={isDark}
         activePlugins={activePlugins}
         onTogglePlugin={onTogglePlugin}
         onOpenNewsConfig={() => setShowNewsConfigDialog(true)}
         hasAccount={!!accountId}
+        initialSection={settingsInitialSection}
       />
 
       {/* Chart container — cursor is managed imperatively by DrawingToolsManager */}
       <div ref={containerRef} className="w-full h-full" onContextMenu={handleChartContextMenu} onDoubleClick={handleCandleDoubleClick} />
+
+      {/* TradingView's time-scale settings gear: a hexagon outline with a
+          circular centre, at the far right of the time axis (15x13px,
+          vertically centred in the 27px strip, ~21px left of the
+          chart/watchlist divider). Opens Settings at Scales and lines. */}
+      <button
+        type="button"
+        aria-label="Time scale settings"
+        title="Time scale settings"
+        onClick={() => {
+          setSettingsInitialSection("scales");
+          setShowChartSettings(true);
+        }}
+        className="absolute right-[14px] bottom-[7px] z-10 flex h-[15px] w-[15px] items-center justify-center text-[#787b86] hover:text-white"
+      >
+        <svg width="15" height="13" viewBox="0 0 15 13" fill="none" aria-hidden="true">
+          <path d="M7.5 1 13 4v5l-5.5 3L2 9V4l5.5-3Z" stroke="currentColor" strokeWidth="1.2" />
+          <circle cx="7.5" cy="6.5" r="2.2" stroke="currentColor" strokeWidth="1.2" />
+        </svg>
+      </button>
       <input
         ref={imageInputRef}
         type="file"

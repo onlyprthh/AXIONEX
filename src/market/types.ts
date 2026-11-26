@@ -1,4 +1,5 @@
 import type { CandleRequest, QuoteStats, SymbolSearchResult } from "../adapter/types.ts";
+import type { FeedSymbol } from "./feeds/manifest.ts";
 
 export type { QuoteStats, SymbolSearchResponse, SymbolSearchResult } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
@@ -22,6 +23,12 @@ export interface MarketProvider {
   canHandle(id: string): boolean;
   search(query: string, type?: string, signal?: AbortSignal): Promise<SymbolSearchResult[]>;
   resolve(id: string): Promise<Symbol | null>;
+  /**
+   * The provider's known instruments, in TradeX's `symbols()` shape — the
+   * browse index for Symbol Search. Omitted for search-only sources (Yahoo,
+   * TradingView); their instruments still appear through `search`.
+   */
+  listSymbols?(): Promise<FeedSymbol[]>;
   getCandles(request: CandleRequest): Promise<Candle[]>;
   getStats(id: string): Promise<QuoteStats | null>;
   /**

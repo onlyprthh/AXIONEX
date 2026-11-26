@@ -5,8 +5,11 @@ import {
   countdownText,
   LAST_PRICE_PILL_HEIGHT,
   LAST_PRICE_PILL_WIDTH,
+  PILL_TOP_OFFSET,
+  pillBox,
 } from "../lib/chart-plugins/countdown-label.ts";
-import { carriedVisibleRange, defaultPriceRange, visibleBarsRange } from "../pages/trading/utils.ts";
+import { priceTicks } from "../lib/chart-plugins/bold-price-ticks.ts";
+import { carriedVisibleRange, defaultPriceRange, formatTimeAxisTick, visibleBarsRange } from "../pages/trading/utils.ts";
 
 describe("price-axis label alignment (TradingView's _fixLabelOverlap)", () => {
   it("leaves labels that do not touch alone", () => {
@@ -78,6 +81,56 @@ describe("default price range (TradingView's 21-label zoom)", () => {
     expect((r.max - r.min) / 0.8).toBeCloseTo(0.0042, 10);
     expect((r.max + r.min) / 2).toBeCloseTo(1.09491, 10);
   });
+
+  it("without a height the window is exactly the 21-step window", () => {
+    // Calm EURJPY 1h: the visible bars span 1.223, so the 21-step window's
+    // data range is 1.223 — the base the height path widens from.
+    const r = defaultPriceRange(174.049, 0.001, { top: 0.07, bottom: 0.04 }, 1.223);
+    expect(r.max - r.min).toBeCloseTo(1.223, 10);
+    expect((r.max + r.min) / 2).toBeCloseTo(174.049, 10);
+  });
+
+  it("widens the window on a short pane until the axis draws 16+ labels", () => {
+    // The same calm EURJPY 1h window on a 535px pane lands on 0.100 steps:
+    // 14 labels at ~54px — the far-apart ladder in the user's screenshot,
+    // while TradingView's EURJPY 1h is dense (25 labels, 32.5px).
+    // The tick count is measured over the pane's full price range (the
+    // override maps the data range to the middle 89% of the pane, so the
+    // full range is the data range / 0.89) — that is what the library draws.
+    const margins = { top: 0.07, bottom: 0.04 };
+    const visibleOf = (r: { min: number; max: number }) =>
+      (r.max - r.min) / (1 - margins.top - margins.bottom);
+    const countOf = (r: { min: number; max: number }) => {
+      const visible = visibleOf(r);
+      return priceTicks(174.049 + visible / 2, 174.049 - visible / 2, 535, 1000).length;
+    };
+    const base = defaultPriceRange(174.049, 0.001, margins, 1.223);
+    expect(countOf(base)).toBeLessThan(16);
+    const wide = defaultPriceRange(174.049, 0.001, margins, 1.223, 535);
+    // Widened, never narrowed, at most doubled, still centred.
+    expect(wide.max - wide.min).toBeGreaterThan(base.max - base.min);
+    expect(wide.max - wide.min).toBeLessThanOrEqual(2 * (base.max - base.min) + 1e-9);
+    expect((wide.max + wide.min) / 2).toBeCloseTo(174.049, 10);
+    const n = countOf(wide);
+    expect(n).toBeGreaterThanOrEqual(16);
+    expect(n).toBeLessThanOrEqual(25);
+  });
+
+  it("does not widen when the tall pane already draws 16+ labels", () => {
+    const base = defaultPriceRange(174.049, 0.001, { top: 0.07, bottom: 0.04 }, 1.223);
+    const tall = defaultPriceRange(174.049, 0.001, { top: 0.07, bottom: 0.04 }, 1.223, 973);
+    expect(tall.min).toBeCloseTo(base.min, 10);
+    expect(tall.max).toBeCloseTo(base.max, 10);
+  });
+
+  it("never narrows a window that already draws more than 25 labels", () => {
+    // BTCUSD: the visible range forces a wide window whose tick grid is
+    // already dense; the height path leaves it alone.
+    const base = defaultPriceRange(63730, 0.01, { top: 0.1, bottom: 0.1 }, 421);
+    const withHeight = defaultPriceRange(63730, 0.01, { top: 0.1, bottom: 0.1 }, 421, 973);
+    expect(withHeight.min).toBeCloseTo(base.min, 10);
+    expect(withHeight.max).toBeCloseTo(base.max, 10);
+  });
 });
 
 describe("visibleBarsRange (fit the bars in view, not all loaded bars)", () => {
@@ -138,6 +191,65 @@ describe("last-price pill geometry", () => {
 
   it("paints the countdown grey, not white", () => {
     expect(COUNTDOWN_TEXT_COLOR).toBe("#A6A6A6");
+  });
+
+  it("places the price line 7px below the pill top (TradingView's top third)", () => {
+    // Measured on live TradingView 26 Nov 2026: the price line sits 7px
+    // below the pill top and 23px above its bottom — not at the centre.
+    expect(PILL_TOP_OFFSET).toBe(7);
+    const box = pillBox(500, true);
+    expect(box.top).toBe(493);
+    expect(box.height).toBe(31);
+    expect(box.anchor).toBe(500);
+    // Price text centred 9px below the top (5px padding + half the 8px
+    // line); countdown 23px below the top (6px gap after the price line).
+    expect(box.priceTextY).toBe(502);
+    expect(box.countdownTextY).toBe(516);
+  });
+
+  it("centres a single-line label on the price", () => {
+    const box = pillBox(500, false);
+    expect(box.top).toBe(491);
+    expect(box.height).toBe(18);
+    expect(box.anchor).toBe(500);
+    expect(box.priceTextY).toBe(500);
+  });
+});
+
+describe("formatTimeAxisTick (TradingView's time-axis labels)", () => {
+  // TimeScaleTickMarkType: 0 Year, 1 Month, 2 DayOfMonth, 3 Time, 4 TimeWithSeconds.
+  const sec = (y: number, m: number, d: number, h = 0, min = 0, s = 0) =>
+    Date.UTC(y, m - 1, d, h, min, s) / 1000;
+
+  it("shows day-of-month numbers only on intraday charts", () => {
+    expect(formatTimeAxisTick(sec(2026, 11, 21), 2, true, true)).toBe("21");
+    expect(formatTimeAxisTick(sec(2026, 11, 6), 2, true, true)).toBe("6");
+  });
+
+  it("shows '21 Oct' at day boundaries on daily and longer charts", () => {
+    expect(formatTimeAxisTick(sec(2026, 10, 21), 2, false, true)).toBe("21 Oct");
+  });
+
+  it("shows zero-padded 12-hour times on intraday charts", () => {
+    expect(formatTimeAxisTick(sec(2026, 11, 21, 18), 3, true, true)).toBe("06:00 PM");
+    expect(formatTimeAxisTick(sec(2026, 11, 23, 7), 3, true, true)).toBe("07:00 AM");
+    expect(formatTimeAxisTick(sec(2026, 11, 21, 12), 3, true, true)).toBe("12:00 PM");
+    expect(formatTimeAxisTick(sec(2026, 11, 21, 0), 3, true, true)).toBe("12:00 AM");
+  });
+
+  it("shows 24-hour times when the 12-hour preference is off", () => {
+    expect(formatTimeAxisTick(sec(2026, 11, 21, 18), 3, true, false)).toBe("18:00");
+    expect(formatTimeAxisTick(sec(2026, 11, 21, 7, 5), 3, true, false)).toBe("07:05");
+  });
+
+  it("shows the month and year at their boundaries", () => {
+    expect(formatTimeAxisTick(sec(2026, 11, 1), 1, false, true)).toBe("Nov '26");
+    expect(formatTimeAxisTick(sec(2026, 1, 1), 0, false, true)).toBe("2026");
+  });
+
+  it("puts seconds before the AM/PM marker", () => {
+    expect(formatTimeAxisTick(sec(2026, 11, 21, 18, 0, 30), 4, true, true)).toBe("06:00:30 PM");
+    expect(formatTimeAxisTick(sec(2026, 11, 21, 18, 0, 30), 4, true, false)).toBe("18:00:30");
   });
 });
 

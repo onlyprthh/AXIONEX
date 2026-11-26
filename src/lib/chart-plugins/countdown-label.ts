@@ -57,17 +57,50 @@ export interface SeriesLabelOptions {
    * never a 0. The pill sits where a zero value would: the pane's bottom.
    */
   emptyText?: string;
+  /**
+   * Draw ONLY the empty-text pill above, and nothing when the newest bar
+   * has a value. The volume label sets this: real TradingView shows no
+   * volume label on the price axis, and a valued volume label lands on
+   * the volume scale wherever the volume happens to sit — which can be
+   * right on top of the black price pill, covering its price and
+   * countdown (EURUSD 1h: a teal "9.44" over the "1.08778" pill). The
+   * volume value itself is still shown in the Data window and the legend.
+   */
+  onlyEmpty?: boolean;
 }
 
 // lightweight-charts' label: 12px text with 3px above and below; TradingView
 // adds a second 12px line for the countdown and keeps the 3px under it, so
-// the pill is 31px tall (price centred 9px down, countdown 23px down).
+// the pill is 31px tall. Measured on real TradingView (26 Nov 2026): the
+// price line sits in the pill's TOP THIRD — 7px below the pill top, 23px
+// above its bottom — with the price text centred 9px down from the top and
+// the countdown 23px down; both lines left-aligned with 12px padding
+// (top padding 5px, 6px between the lines, 4px at the bottom).
 const FONT_SIZE = 12;
 const HALF_LINE = 9;
 const LINE_BOX = 18;
 const COUNTDOWN_BOX = LAST_PRICE_PILL_HEIGHT;
+/** The price line's distance below the countdown pill's top (TradingView). */
+export const PILL_TOP_OFFSET = 7;
+/** Price text centre below the pill top (5px padding + half the 8px line). */
+const PRICE_TEXT_DY = 9;
 const COUNTDOWN_DY = 2 * HALF_LINE + 5;
-const TEXT_LEFT = 8;
+/** TradingView's left padding inside the pill (was 12; live re-measurement 26 Nov 2026: price text AA edge at +10, countdown at +9). */
+const TEXT_LEFT = 10;
+
+/** Geometry of a price pill for a price at `y` (CSS px, pane coordinates). */
+export function pillBox(
+  y: number,
+  hasCountdown: boolean,
+): { top: number; height: number; anchor: number; priceTextY: number; countdownTextY: number } {
+  if (!hasCountdown) {
+    // Single-line label: centred on the price, like the outlined
+    // last-visible-bar label and the library's own last-value label.
+    return { top: y - HALF_LINE, height: LINE_BOX, anchor: y, priceTextY: y, countdownTextY: y };
+  }
+  const top = y - PILL_TOP_OFFSET;
+  return { top, height: COUNTDOWN_BOX, anchor: y, priceTextY: top + PRICE_TEXT_DY, countdownTextY: top + COUNTDOWN_DY };
+}
 
 interface Bar {
   time: unknown;
@@ -87,6 +120,17 @@ interface LabelBox {
   /** Box top; the text line is centred HALF_LINE below it. */
   top: number;
   height: number;
+  /**
+   * The price the box marks (its anchor for the centre split and the
+   * stacking order). Defaults to the text line's centre (top + HALF_LINE);
+   * the countdown pill passes the price itself, which sits 7px below its
+   * top rather than at the text centre.
+   */
+  anchor?: number;
+  /** Absolute y of the price text centre (defaults to top + HALF_LINE). */
+  priceTextY?: number;
+  /** Absolute y of the countdown text centre (countdown pill only). */
+  countdownTextY?: number;
 }
 
 /**
@@ -103,7 +147,7 @@ export function alignLabels(boxes: LabelBox[], scaleHeight: number): void {
     if (b.top + b.height > scaleHeight && b.top < scaleHeight) b.top = scaleHeight - b.height;
   }
   const center = scaleHeight / 2;
-  const anchor = (b: LabelBox) => b.top + HALF_LINE;
+  const anchor = (b: LabelBox) => b.anchor ?? b.top + HALF_LINE;
   const up = boxes.filter((b) => anchor(b) <= center).sort((a, b) => b.top - a.top);
   const down = boxes.filter((b) => anchor(b) > center).sort((a, b) => a.top - b.top);
   stack(up, 1, center, scaleHeight);
@@ -186,6 +230,10 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
         },
       };
     }
+    // A label with onlyEmpty draws nothing when the newest bar has a
+    // value — see the option's comment (the volume label must not cover
+    // the price pill). The empty pill above already returned.
+    if (src.opts.onlyEmpty) return { draw: () => {} };
     return {
       draw: (target: CanvasRenderingTarget2D) => {
         if (!last) return;
@@ -194,9 +242,9 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
         target.useBitmapCoordinateSpace(({ context: ctx, bitmapSize, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
           ctx.font = `${Math.round(FONT_SIZE * v)}px ${src.opts.fontFamily}`;
           ctx.textBaseline = "middle";
-          const lastBox: LabelBox = { top: yLast - HALF_LINE, height: countdown ? COUNTDOWN_BOX : LINE_BOX };
+          const lastBox: LabelBox = pillBox(yLast, !!countdown);
           const yShown = shown ? series.priceToCoordinate(value(shown)) : null;
-          const shownBox: LabelBox | null = yShown !== null ? { top: yShown - HALF_LINE, height: LINE_BOX } : null;
+          const shownBox: LabelBox | null = yShown !== null ? pillBox(yShown, false) : null;
           if (src.opts.alignLabels !== false) {
             alignLabels(shownBox ? [lastBox, shownBox] : [lastBox], bitmapSize.height / v);
           } else {
@@ -223,7 +271,7 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
             ctx.lineWidth = lw;
             ctx.strokeRect(pillLeft + lw / 2, y0 + lw / 2, pillW - lw, boxH - lw);
             ctx.fillStyle = c;
-            ctx.fillText(format.format(value(shown)), textX, Math.round((top + HALF_LINE) * v));
+            ctx.fillText(format.format(value(shown)), textX, Math.round((shownBox.priceTextY ?? top + HALF_LINE) * v));
           }
 
           // The filled pill: the Symbol-row label colour (black by default),
@@ -233,10 +281,10 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           ctx.fillStyle = labelColor ? solid(labelColor) : colorOf(last);
           ctx.fillRect(pillLeft, Math.round(lastTop * v), pillW, Math.round(lastH * v));
           ctx.fillStyle = "#ffffff";
-          ctx.fillText(format.format(value(last)), textX, Math.round((lastTop + HALF_LINE) * v));
+          ctx.fillText(format.format(value(last)), textX, Math.round((lastBox.priceTextY ?? lastTop + HALF_LINE) * v));
           if (countdown) {
             ctx.fillStyle = labelColor ? COUNTDOWN_TEXT_COLOR : "#ffffff";
-            ctx.fillText(countdown, textX, Math.round((lastTop + COUNTDOWN_DY) * v));
+            ctx.fillText(countdown, textX, Math.round((lastBox.countdownTextY ?? lastTop + COUNTDOWN_DY) * v));
           }
         });
       },

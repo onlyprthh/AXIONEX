@@ -8,10 +8,10 @@ import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
  * `demo` alone runs the bundled offline data instead of any live source.
  */
 
-export const KNOWN_PROVIDERS = ["yahoo", "binance", "tradingview", "demo"] as const;
+export const KNOWN_PROVIDERS = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview", "demo"] as const;
 export type ProviderId = (typeof KNOWN_PROVIDERS)[number];
 
-export const DEFAULT_PROVIDERS: ProviderId[] = ["yahoo", "binance", "tradingview"];
+export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"];
 
 export function parseProviders(raw: string | undefined | null): ProviderId[] {
   if (!raw || !raw.trim()) return [...DEFAULT_PROVIDERS];
@@ -35,6 +35,7 @@ export function isDemoMode(providers: readonly string[] = getConfiguredProviders
 
 export function getDefaultSymbol(providers: readonly string[] = getConfiguredProviders()): string {
   if (isDemoMode(providers)) return DEMO_SYMBOL_NAMES[0] ?? "BTCUSD";
+  if (providers.includes("deriv")) return "FX:EURUSD";
   if (providers.includes("yahoo") || providers.includes("tradingview")) return "NASDAQ:AAPL";
   return "BINANCE:BTCUSDT";
 }

@@ -5,7 +5,8 @@ import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
-import { useMarketInterest, useQuoteStats } from "../market/index.ts";
+import { useMarketInterest, useQuoteStats, useActiveProvider } from "../market/index.ts";
+import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { chartTitle } from "../routing.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
@@ -71,11 +72,13 @@ export function TradingPage() {
   const theme = useTheme();
 
   const [chartApi, setChartApi] = useState<IChartApi | null>(null);
-  const [search, setSearch] = useState<{ open: boolean; query: string; mode: "change" | "add" }>({
+  const [search, setSearch] = useState<{ open: boolean; query: string; mode: "change" | "add"; source?: string }>({
     open: false,
     query: "",
     mode: "change",
   });
+  // The source serving the current symbol, highlighted in the status strip.
+  const activeProvider = useActiveProvider(t.selectedSymbol);
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const [alertPanelOpen, setAlertPanelOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -476,6 +479,12 @@ export function TradingPage() {
         />
       </div>
 
+      {/* ── Feed status strip: one light per source, real state ──────── */}
+      <FeedStatusStrip
+        currentSource={activeProvider}
+        onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
+      />
+
       <MarketClosedBanner symbolInfo={t.symbolInfo} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
@@ -656,6 +665,8 @@ export function TradingPage() {
       <SymbolSearchDialog
         open={search.open}
         initialQuery={search.query}
+        initialSource={search.source}
+        currentSource={activeProvider}
         title={search.mode === "add" ? "Add symbol" : "Symbol Search"}
         onClose={() => setSearch((s) => ({ ...s, open: false }))}
         onPick={(s) => (search.mode === "add" ? watchlist.add(s) : t.setSelectedSymbol(s))}

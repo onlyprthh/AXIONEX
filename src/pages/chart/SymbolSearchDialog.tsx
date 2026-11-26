@@ -1,106 +1,174 @@
-import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils.ts";
-import { type SymbolSearchResult, useSymbolSearch } from "../../market/index.ts";
-import { notAvailable } from "./notAvailable.ts";
+import {
+  getConfiguredProviders,
+  useInstrumentSearch,
+} from "../../market/index.ts";
+import { feedShort } from "../../market/feeds/manifest.ts";
+import { loadRecentSymbols, saveRecentSymbol, type RecentSymbol } from "../../market/feeds/recentSymbols.ts";
+import { pickIdForGroup, providerIdOfSymbolId } from "../../market/feeds/instrumentSearch.ts";
 import { useDismiss } from "./shared.ts";
 import { SymbolFlags } from "./ui.tsx";
 
-/** TradingView's search categories → the provider-neutral `type` filter. */
+/**
+ * Symbol Search, rebuilt on TradeX's retrieval and display model
+ * (`hub/symbol_search.js`, AGPL-3.0-only; see `src/market/feeds/NOTICE.md`):
+ * category tabs, a count line, an "All sources" filter, RECENT on top of an
+ * empty search, ALL SYMBOLS with one row per instrument and a badge per
+ * source that offers it (DER / BYB / BIN / CB / KRK / OKX), 60 rows a page
+ * with paging on scroll, 70 ms debounce with sequence numbers dropping stale
+ * answers, keyboard nav, and the footer hints. In OUR dark theme — the
+ * Settings plate — not TradeX's yellow one.
+ *
+ * A row click opens the instrument at the source serving the current chart
+ * when it offers it, else at its first source; a badge click opens it at
+ * that source. Typing a letter anywhere on the chart opens the box with
+ * that letter (TradingPage already does that); a typed `EXCHANGE:TICKER`
+ * opens directly.
+ */
+
+// Prtha's screenshot tabs: All, Stocks, Funds, Forex, Crypto, Indices, Commodities.
 const CATEGORIES: { label: string; type?: string }[] = [
   { label: "All" },
   { label: "Stocks", type: "stock" },
   { label: "Funds", type: "fund" },
-  { label: "Futures", type: "futures" },
   { label: "Forex", type: "forex" },
   { label: "Crypto", type: "crypto" },
   { label: "Indices", type: "index" },
-  { label: "Bonds", type: "bond" },
-  { label: "Economy", type: "economic" },
-  { label: "Options", type: "option" },
+  { label: "Commodities", type: "commodity" },
 ];
 
-interface Group {
-  key: string;
-  first: SymbolSearchResult;
-  others: SymbolSearchResult[];
-}
+const PAGE = 60;
 
-/**
- * One row per instrument with its other listings folded behind "+N". The
- * order is the providers' own: TradingView's search already ranks by its
- * relevance (MSFT first for "MSF"), so nothing is re-sorted here.
- */
-function groupResults(results: SymbolSearchResult[]): Group[] {
-  const groups = new Map<string, Group>();
-  for (const r of results) {
-    const key = `${r.symbol.toUpperCase()}|${r.description.toUpperCase()}`;
-    const g = groups.get(key);
-    if (g) g.others.push(r);
-    else groups.set(key, { key, first: r, others: [] });
-  }
-  return [...groups.values()];
-}
+const SOURCE_NAMES: Record<string, string> = {
+  deriv: "Deriv",
+  bybit: "Bybit",
+  binance: "Binance",
+  coinbase: "Coinbase",
+  kraken: "Kraken",
+  okx: "OKX",
+  yahoo: "Yahoo",
+  tradingview: "TradingView",
+  demo: "Demo",
+};
 
-/**
- * Symbol search, TradingView's "start typing" dialog: results from every
- * enabled data provider, one row per instrument with its other listings
- * behind "+N". Enter opens the highlighted row; a typed `EXCHANGE:TICKER`
- * opens directly.
- */
 export function SymbolSearchDialog({
   open,
   initialQuery = "",
+  initialSource = "",
+  currentSource,
   title,
   onClose,
   onPick,
 }: {
   open: boolean;
   initialQuery?: string;
+  initialSource?: string;
+  /** Provider id serving the current chart symbol, for the row click. */
+  currentSource?: string | null;
   title?: string;
   onClose: () => void;
   onPick: (symbol: string) => void;
 }) {
-  return open ? <SearchBody initialQuery={initialQuery} title={title} onClose={onClose} onPick={onPick} /> : null;
+  return open ? (
+    <SearchBody
+      initialQuery={initialQuery}
+      initialSource={initialSource}
+      currentSource={currentSource}
+      title={title}
+      onClose={onClose}
+      onPick={onPick}
+    />
+  ) : null;
 }
 
 function SearchBody({
   initialQuery,
+  initialSource,
+  currentSource,
   title,
   onClose,
   onPick,
 }: {
   initialQuery: string;
+  initialSource: string;
+  currentSource?: string | null;
   title?: string;
   onClose: () => void;
   onPick: (symbol: string) => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState(0);
+  const [source, setSource] = useState(initialSource);
   const [cursor, setCursor] = useState(0);
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const { results, loading, errors } = useSymbolSearch(query, CATEGORIES[category]?.type);
-  const groups = useMemo(() => groupResults(results).slice(0, 60), [results]);
+  const [visible, setVisible] = useState(PAGE);
+  const [recent, setRecent] = useState<RecentSymbol[]>(() => loadRecentSymbols());
+  const cat = CATEGORIES[category];
+  const { groups, total, loading, errors } = useInstrumentSearch(query, cat?.type, source);
   const listRef = useRef<HTMLDivElement>(null);
   const ref = useDismiss<HTMLDivElement>(true, onClose);
   const typedId = /^[A-Z0-9_.]+:[A-Z0-9_.!&-]+$/i.test(query.trim()) ? query.trim().toUpperCase() : null;
 
+  // Recent shows only on an empty search, All tab — like TradeX.
+  const showRecent = !query.trim() && !cat?.type && recent.length > 0;
+  const shownGroups = useMemo(() => groups.slice(0, visible), [groups, visible]);
+  // Flattened rows for keyboard nav: recent first, then groups.
+  const rowCount = (showRecent ? recent.length : 0) + shownGroups.length;
+
+  const resetList = () => {
+    setCursor(0);
+    setVisible(PAGE);
+  };
+
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-row="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-row="${cursor}"]`)
+      ?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
-  const pick = (id: string) => {
+  const pick = (id: string, key: string) => {
+    saveRecentSymbol(key, id);
+    setRecent(loadRecentSymbols());
     onPick(id);
     onClose();
   };
 
+  const pickRow = (index: number) => {
+    if (showRecent && index < recent.length) {
+      const r = recent[index]!;
+      pick(r.id, r.key);
+      return;
+    }
+    const g = shownGroups[showRecent ? index - recent.length : index];
+    if (!g) return;
+    pick(pickIdForGroup(g, currentSource ?? undefined), g.key);
+  };
+
+  const onScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    if (el.scrollTop + el.clientHeight > el.scrollHeight - 200 && visible < groups.length) {
+      setVisible((v) => Math.min(v + PAGE, groups.length));
+    }
+  };
+
+  const countLine = (() => {
+    const catName = cat?.type ? `${cat.label.toLowerCase()} ` : "";
+    return `${total.toLocaleString()} ${catName}symbols${query.trim() ? ` matching "${query.trim()}"` : ""}`;
+  })();
+
+  const sources = useMemo(() => {
+    const configured = getConfiguredProviders();
+    return configured.filter((id) => SOURCE_NAMES[id]);
+  }, []);
+
   // Portalled to document.body (same `.opencharts` pattern as the Settings
   // dialog): `fixed inset-0` must be viewport-relative, not relative to a
-  // transformed ancestor — otherwise the dialog can land off-centre instead
-  // of in the middle of the screen. Centred, like Settings; the panel is
-  // the Settings plate (rgba(39,39,42,0.82)) — only the colour and
-  // transparency, never the layout or content.
+  // transformed ancestor. Centred; the panel is the Settings plate
+  // (rgba(39,39,42,0.82)) — only the colour and transparency, never the
+  // layout or content.
   return createPortal(
     <div className="opencharts">
       <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
@@ -110,105 +178,191 @@ function SearchBody({
           aria-label={title ?? "Symbol Search"}
           className="tv-plate flex h-[min(680px,calc(100vh-90px))] w-full max-w-[840px] flex-col overflow-hidden rounded-[20px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
         >
-        <div className="flex h-[70px] shrink-0 items-center gap-2 px-5">
-          <Search className="h-[22px] w-[22px] shrink-0" strokeWidth={1.5} />
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setCursor(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setCursor((c) => Math.min(c + 1, Math.max(groups.length - 1, 0)));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setCursor((c) => Math.max(c - 1, 0));
-              } else if (e.key === "Enter") {
-                const g = groups[cursor];
-                if (g) pick(g.first.id);
-                else if (typedId) pick(typedId);
-              }
-            }}
-            placeholder="Symbol, ISIN, or CUSIP"
-            spellCheck={false}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-[18px] uppercase outline-none ring-0 placeholder:normal-case placeholder:text-muted-foreground focus:border-0 focus:ring-0"
-          />
-          {query && (
+          <div className="flex h-[52px] shrink-0 items-center justify-between px-5 pb-0 pt-1">
+            <span className="text-[17px] font-semibold">{title ?? "Symbol Search"}</span>
             <button
               type="button"
-              aria-label="Clear"
-              onClick={() => setQuery("")}
-              className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-muted-foreground/70 text-popover hover:bg-muted-foreground"
+              aria-label="Close"
+              onClick={onClose}
+              className="flex h-8 w-8 items-center justify-center rounded hover:bg-secondary"
             >
-              <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+              <X className="h-[18px] w-[18px]" strokeWidth={1.5} />
             </button>
-          )}
-          <button
-            type="button"
-            title="Sources"
-            onClick={() => notAvailable("Filtering by data source")}
-            className="ml-2 flex h-8 w-8 items-center justify-center rounded hover:bg-secondary"
-          >
-            <SlidersHorizontal className="h-[18px] w-[18px]" strokeWidth={1.25} />
-          </button>
-        </div>
+          </div>
 
-        <div className="flex shrink-0 flex-wrap gap-1.5 px-5 pb-3">
-          {CATEGORIES.map((c, i) => (
-            <button
-              key={c.label}
-              type="button"
-              onClick={() => {
-                setCategory(i);
-                setCursor(0);
+          <div className="flex h-[56px] shrink-0 items-center gap-2 px-5">
+            <Search className="h-[22px] w-[22px] shrink-0" strokeWidth={1.5} />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                resetList();
               }}
-              className={cn(
-                "h-8 rounded-full px-3 text-[14px] transition-colors",
-                i === category ? "bg-tv-active text-tv-active-foreground" : "bg-pill hover:bg-secondary",
-              )}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setCursor((c) => Math.min(c + 1, Math.max(rowCount - 1, 0)));
+                  if (cursor >= rowCount - 3 && visible < groups.length) setVisible((v) => Math.min(v + PAGE, groups.length));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setCursor((c) => Math.max(c - 1, 0));
+                } else if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (rowCount > 0) pickRow(cursor);
+                  else if (typedId) pick(typedId, typedId);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  onClose();
+                }
+              }}
+              placeholder="Symbol, name, or keyword"
+              spellCheck={false}
+              className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-[18px] uppercase outline-none ring-0 placeholder:normal-case placeholder:text-muted-foreground focus:border-0 focus:ring-0"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear"
+                onClick={() => {
+                  setQuery("");
+                  resetList();
+                }}
+                className="flex h-[22px] w-[22px] items-center justify-center rounded-full bg-muted-foreground/70 text-popover hover:bg-muted-foreground"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+              </button>
+            )}
+          </div>
 
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-3">
-          {typedId && !groups.some((g) => g.first.id === typedId) && (
-            <Row id={typedId} ticker={typedId.split(":")[1] ?? typedId} description="Open this symbol" type="" exchange={typedId.split(":")[0] ?? ""} query={query} active={false} index={-1} onPick={pick} />
-          )}
-          {groups.map((g, i) => (
-            <div key={g.key}>
+          <div className="flex shrink-0 flex-wrap gap-1.5 px-5 pb-3">
+            {CATEGORIES.map((c, i) => (
+              <button
+                key={c.label}
+                type="button"
+                role="tab"
+                aria-selected={i === category}
+                onClick={() => {
+                  setCategory(i);
+                  resetList();
+                }}
+                className={cn(
+                  "h-8 rounded-full px-3 text-[14px] transition-colors",
+                  i === category ? "bg-tv-active text-tv-active-foreground" : "bg-pill hover:bg-secondary",
+                )}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex shrink-0 items-center justify-between px-5 pb-2">
+            <span data-testid="symbol-search-count" className="text-[13px] text-muted-foreground">
+              {countLine}
+            </span>
+            <select
+              aria-label="Price source"
+              value={source}
+              onChange={(e) => {
+                setSource(e.target.value);
+                resetList();
+              }}
+              className="h-8 rounded-md border border-border bg-secondary px-2 text-[13px] outline-none"
+            >
+              <option value="">All sources</option>
+              {sources.map((id) => (
+                <option key={id} value={id}>
+                  {SOURCE_NAMES[id]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div ref={listRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-5 pb-3" tabIndex={-1}>
+            {typedId && !groups.some((g) => g.sources.some((s) => s.id === typedId)) && (
               <Row
-                id={g.first.id}
-                ticker={g.first.symbol}
-                description={g.first.description}
-                type={g.first.type}
-                exchange={g.first.exchange}
+                id={typedId}
+                ticker={typedId.split(":")[1] ?? typedId}
+                description="Open this symbol"
+                type=""
                 query={query}
-                active={i === cursor}
-                index={i}
-                more={g.others.length}
-                expanded={expanded === g.key}
-                onToggleMore={() => setExpanded((e) => (e === g.key ? null : g.key))}
-                onHover={() => setCursor(i)}
-                onPick={pick}
+                active={false}
+                index={-1}
+                badges={[]}
+                onPick={(id) => pick(id, typedId)}
               />
-              {expanded === g.key &&
-                g.others.map((o) => (
-                  <Row key={o.id} id={o.id} ticker={o.symbol} description={o.description} type={o.type} exchange={o.exchange} query={query} active={false} index={-2} nested onPick={pick} />
+            )}
+            {showRecent && (
+              <>
+                <div className="pb-1 pt-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Recent</div>
+                {recent.map((r, i) => (
+                  <Row
+                    key={r.key}
+                    id={r.id}
+                    ticker={r.key}
+                    description={r.id}
+                    type=""
+                    query={query}
+                    active={i === cursor}
+                    index={i}
+                    badges={[{ source: providerIdOfSymbolId(r.id), id: r.id }]}
+                    onPick={(id) => pick(id, r.key)}
+                  />
                 ))}
-            </div>
-          ))}
-          {groups.length === 0 && !typedId && (
-            <div className="py-16 text-center text-[14px] text-muted-foreground">
-              {loading ? "Searching…" : query.trim() ? "No symbols match your criteria" : "Start typing to search"}
-              {!loading && errors.length > 0 && <div className="mt-2 text-[12px]">Some providers did not answer: {errors.join(" · ")}</div>}
-            </div>
-          )}
-        </div>
+                <div className="pb-1 pt-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">All symbols</div>
+              </>
+            )}
+            {shownGroups.map((g, i) => {
+              const rowIndex = showRecent ? recent.length + i : i;
+              return (
+                <Row
+                  key={g.key}
+                  id={pickIdForGroup(g, currentSource ?? undefined)}
+                  ticker={g.key}
+                  description={g.name}
+                  type={g.category}
+                  query={query}
+                  active={rowIndex === cursor}
+                  index={rowIndex}
+                  badges={g.sources.map((s) => ({ source: s.source, id: s.id }))}
+                  onPick={(id) => pick(id, g.key)}
+                  onHover={() => setCursor(rowIndex)}
+                />
+              );
+            })}
+            {loading && groups.length === 0 && (
+              <div className="py-16 text-center text-[14px] text-muted-foreground">Searching…</div>
+            )}
+            {!loading && groups.length === 0 && !typedId && (
+              <div className="py-16 text-center text-[14px] text-muted-foreground">
+                {query.trim()
+                  ? `No symbol matches "${query.trim()}"${cat?.type ? " in this tab" : ""}${source ? " at this source" : ""}. Try All, or All sources.`
+                  : cat?.type
+                    ? `No ${cat.label.toLowerCase()} in the browse index — type a name to search all providers.`
+                    : "Start typing to search"}
+                {errors.length > 0 && (
+                  <div className="mt-2 text-[12px]">Some providers did not answer: {errors.join(" · ")}</div>
+                )}
+              </div>
+            )}
+            {!loading && groups.length > 0 && visible < groups.length && (
+              <div className="py-3 text-center text-[12px] text-muted-foreground">
+                Scroll for more ({(groups.length - visible).toLocaleString()} left)
+              </div>
+            )}
+            {!loading && errors.length > 0 && groups.length > 0 && (
+              <div className="py-2 text-center text-[12px] text-muted-foreground">
+                Some providers did not answer: {errors.join(" · ")}
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center justify-between gap-4 border-t border-border px-5 py-3 text-[12px] text-muted-foreground">
+            <span>Simply start typing while on the chart to pull up this search box</span>
+            <span className="shrink-0">
+              <kbd>↑</kbd> <kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close
+            </span>
+          </div>
         </div>
       </div>
     </div>,
@@ -221,31 +375,23 @@ function Row({
   ticker,
   description,
   type,
-  exchange,
   query,
   active,
   index,
-  more = 0,
-  expanded,
-  nested,
-  onToggleMore,
-  onHover,
+  badges,
   onPick,
+  onHover,
 }: {
   id: string;
   ticker: string;
   description: string;
   type: string;
-  exchange: string;
   query: string;
   active: boolean;
   index: number;
-  more?: number;
-  expanded?: boolean;
-  nested?: boolean;
-  onToggleMore?: () => void;
-  onHover?: () => void;
+  badges: Array<{ source: string; id: string }>;
   onPick: (id: string) => void;
+  onHover?: () => void;
 }) {
   // The typed prefix of the ticker is shown in blue, as TradingView does.
   const q = query.trim().toUpperCase();
@@ -255,11 +401,11 @@ function Row({
       role="button"
       tabIndex={-1}
       data-row={index}
+      data-symbol-key={ticker}
       onMouseEnter={onHover}
       onClick={() => onPick(id)}
       className={cn(
         "flex h-[56px] cursor-default items-center gap-3 rounded-lg px-2",
-        nested && "pl-12",
         active ? "bg-secondary" : "hover:bg-secondary",
       )}
     >
@@ -278,21 +424,21 @@ function Row({
           )}
         </div>
       </div>
-      {more > 0 && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleMore?.();
-          }}
-          className="flex h-7 items-center gap-0.5 rounded-full bg-pill px-2 text-[13px] hover:bg-secondary"
-        >
-          +{more}
-          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded && "rotate-180")} />
-        </button>
-      )}
-      <span className="w-[64px] shrink-0 truncate text-right text-[13px]" title={exchange}>
-        {exchange}
+      <span className="flex shrink-0 items-center gap-1">
+        {badges.map((b) => (
+          <button
+            key={b.source}
+            type="button"
+            title={`Open at ${SOURCE_NAMES[b.source] ?? b.source}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPick(b.id);
+            }}
+            className="flex h-[22px] min-w-[34px] items-center justify-center rounded-[4px] bg-pill px-1.5 text-[11px] font-semibold hover:bg-secondary"
+          >
+            {feedShort(b.source)}
+          </button>
+        ))}
       </span>
     </div>
   );

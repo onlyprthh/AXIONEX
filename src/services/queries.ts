@@ -166,15 +166,6 @@ export function useAccountMetrics(accountId: string | null) {
   });
 }
 
-export function useMarketDataHealth() {
-  return useQuery({
-    queryKey: ["market-data-health"] as const,
-    queryFn: () => api.getMarketDataHealth(),
-    staleTime: 5_000,
-    refetchInterval: 5_000,
-  });
-}
-
 export function usePlaceOrder() {
   const qc = useQueryClient();
   return useMutation({

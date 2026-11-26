@@ -111,8 +111,6 @@ export function Popover({
   align = "left",
   side = "bottom",
   className,
-  /** Open in the middle of the screen (left-toolbar flyouts), not anchored to the trigger. */
-  centered,
 }: {
   open: boolean;
   onClose: () => void;
@@ -121,7 +119,6 @@ export function Popover({
   align?: "left" | "right" | "center";
   side?: "bottom" | "right" | "top";
   className?: string;
-  centered?: boolean;
 }) {
   const ref = useDismiss<HTMLDivElement>(open, onClose);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -129,9 +126,8 @@ export function Popover({
 
   useLayoutEffect(() => {
     // A closed menu is not rendered, so its last position never shows; it is
-    // measured afresh (before paint) every time it opens. A centred menu
-    // needs no anchor at all — it sits in the middle of the viewport.
-    if (!open || centered) return;
+    // measured afresh (before paint) every time it opens.
+    if (!open) return;
     const place = () => {
       const anchor = ref.current?.getBoundingClientRect();
       const menu = menuRef.current;
@@ -158,7 +154,7 @@ export function Popover({
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, centered, side, align, ref]);
+  }, [open, side, align, ref]);
 
   return (
     <div ref={ref} className="relative flex shrink-0">
@@ -168,19 +164,16 @@ export function Popover({
           ref={menuRef}
           role="menu"
           style={
-            centered
-              ? { left: "50%", top: "50%", transform: "translate(-50%, -50%)", maxHeight: "calc(100vh - 32px)" }
-              : pos
-                ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight }
-                : { left: -9999, top: 0 }
+            pos
+              ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight }
+              : { left: -9999, top: 0 }
           }
           className={cn(
             // TradingView's menu: no border, 6px radius, 0 2px 4px shadow, 6px 0 padding.
             // The shell is the Settings plate (rgba(39,39,42,0.82)) — only the
             // colour and transparency, never the layout or content.
             "tv-plate tv-scroll fixed z-[60] min-w-[180px] rounded-[6px] py-[6px] text-[14px] text-foreground shadow-[0_2px_4px_rgba(0,0,0,0.2)] dark:shadow-[0_2px_4px_rgba(0,0,0,0.4)]",
-            centered && "overflow-y-auto",
-            !centered && !pos && "invisible",
+            !pos && "invisible",
             className,
           )}
         >

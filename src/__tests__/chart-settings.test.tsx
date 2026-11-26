@@ -55,7 +55,8 @@ describe("chart settings and indicator library", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Vertical grid lines" }));
     expect(getChartPreferencesFromStorage().showVerticalGrid).toBe(true);
     const margin = screen.getByRole("spinbutton", { name: "Top" });
-    expect(margin).toHaveValue(10);
+    // TradingView's scale margins, measured live 26 Nov 2026: 7% top.
+    expect(margin).toHaveValue(7);
     fireEvent.change(margin, { target: { value: "18" } });
     expect(getChartPreferencesFromStorage().topMargin).toBe("18");
     fireEvent.click(screen.getByRole("button", { name: "Status line" }));
@@ -109,8 +110,10 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("combobox", { name: "Scale text size" })).toHaveTextContent("12");
     expect(screen.getByRole("combobox", { name: "Navigation" })).toHaveTextContent("Visible on mouse over");
     expect(screen.getByRole("combobox", { name: "Pane" })).toHaveTextContent("Visible on mouse over");
-    expect(screen.getByRole("spinbutton", { name: "Top" })).toHaveValue(10);
-    expect(screen.getByRole("spinbutton", { name: "Bottom" })).toHaveValue(10);
+    // TradingView's scale margins, measured live 26 Nov 2026: 7% top,
+    // 4% bottom (right margin stays 10%).
+    expect(screen.getByRole("spinbutton", { name: "Top" })).toHaveValue(7);
+    expect(screen.getByRole("spinbutton", { name: "Bottom" })).toHaveValue(4);
     expect(screen.getByRole("spinbutton", { name: "Right" })).toHaveValue(10);
     fireEvent.click(screen.getByRole("button", { name: "Status line" }));
     for (const label of ["Logo", "Open market status", "Chart values", "Bar change values", "Volume", "Last day change values", "Buy/sell buttons"]) {

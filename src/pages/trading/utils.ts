@@ -1,5 +1,6 @@
 import type { CandlestickData, IChartApi, ISeriesApi, Logical, Time } from "lightweight-charts";
 import { optimalCandlestickWidth } from "../../lib/chart-plugins/drawing-tools/ghostfeed.ts";
+import { priceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
 import type { CandleData } from "../../lib/indicators.ts";
 import { KNOWN_CURRENCIES } from "./constants.ts";
 
@@ -129,18 +130,80 @@ export function visibleBarsRange(
  * unchanged. The native tick calculator then picks the label step from
  * this range, so the labels stay ~40–55px apart on every symbol and
  * timeframe, as on real TradingView.
+ *
+ * `heightPx` (the pane height in CSS px) widens the window — never narrows
+ * it — when the 21-step range would otherwise land on a coarse tick step
+ * and the axis would show only ~12 labels far apart: a calm EURJPY 1h
+ * window on a short pane lands on 0.100 steps, 12 labels at ~54px, while
+ * TradingView's EURJPY 1h is dense (25 labels, 32.5px). The window grows
+ * in 5% steps, at most doubling, until lightweight-charts' own tick grid
+ * (replicated by priceTicks) draws 16–25 labels. Without a height the
+ * 21-step window is returned exactly as before.
  */
 export function defaultPriceRange(
   centre: number,
   minMove: number,
   margins: { top: number; bottom: number },
   dataRange?: number,
+  heightPx?: number,
 ): { min: number; max: number } {
   const marginSpan = Math.max(0.01, 1 - margins.top - margins.bottom);
   const step = Math.max(20 * minMove, (dataRange ?? 0) / (21 * marginSpan));
   const visibleSpan = 21 * step;
   const span = visibleSpan * marginSpan;
-  return { min: centre - span / 2, max: centre + span / 2 };
+  const base = { min: centre - span / 2, max: centre + span / 2 };
+  if (heightPx == null || !Number.isFinite(heightPx) || heightPx <= 0) return base;
+  const countFor = (visible: number) =>
+    priceTicks(centre + visible / 2, centre - visible / 2, heightPx, Math.round(1 / minMove)).length;
+  if (countFor(visibleSpan) >= 16) return base;
+  let visible = visibleSpan;
+  for (let v = visibleSpan * 1.05; v <= visibleSpan * 2.0001; v *= 1.05) {
+    const n = countFor(v);
+    if (n >= 16 && n <= 25) {
+      visible = v;
+      break;
+    }
+  }
+  if (visible === visibleSpan) return base;
+  const widened = visible * marginSpan;
+  return { min: centre - widened / 2, max: centre + widened / 2 };
+}
+
+/** Short month names for the time-axis labels ("21 Oct", "Nov '26"). */
+const AXIS_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * TradingView's time-axis label for one tick mark (measured live 26 Nov 2026):
+ * intraday charts show day-of-month numbers at day boundaries ("21") and
+ * 12-hour times ("06:00 PM", "07:00 AM", "12:00 PM") otherwise; daily and
+ * longer charts show "21 Oct" at day boundaries, "Nov '26" at month
+ * boundaries and the year at year boundaries. `type` is lightweight-charts'
+ * TimeScaleTickMarkType (0 Year, 1 Month, 2 DayOfMonth, 3 Time,
+ * 4 TimeWithSeconds). `timeSec` is the tick's time in chart seconds (already
+ * shifted to the viewer's zone for intraday bars), so the UTC getters read
+ * the wall clock. `hour12` is the 12-hour time-format preference.
+ */
+export function formatTimeAxisTick(timeSec: number, type: number, intraday: boolean, hour12: boolean): string {
+  const d = new Date(timeSec * 1000);
+  if (type === 2) {
+    // Day boundary: just the day number on intraday charts (TradingView
+    // shows "21", not "21 Nov"), "21 Oct" on daily and longer charts.
+    return intraday ? String(d.getUTCDate()) : `${d.getUTCDate()} ${AXIS_MONTHS[d.getUTCMonth()]}`;
+  }
+  if (type === 1) return `${AXIS_MONTHS[d.getUTCMonth()]} '${String(d.getUTCFullYear()).slice(2)}`;
+  if (type === 0) return String(d.getUTCFullYear());
+  // Time (3) and TimeWithSeconds (4).
+  const hh = d.getUTCHours();
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  const ss = String(d.getUTCSeconds()).padStart(2, "0");
+  if (!hour12) {
+    const t = `${String(hh).padStart(2, "0")}:${mm}`;
+    return type === 4 ? `${t}:${ss}` : t;
+  }
+  const h12 = hh % 12 === 0 ? 12 : hh % 12;
+  const ampm = hh < 12 ? "AM" : "PM";
+  const t = `${String(h12).padStart(2, "0")}:${mm}`;
+  return type === 4 ? `${t}:${ss} ${ampm}` : `${t} ${ampm}`;
 }
 
 /**

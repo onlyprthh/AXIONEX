@@ -90,9 +90,27 @@ describe("symbol ids", () => {
 });
 
 describe("providers config", () => {
-  it("defaults to yahoo, binance, tradingview", () => {
-    expect(parseProviders(undefined)).toEqual(["yahoo", "binance", "tradingview"]);
-    expect(parseProviders("  ")).toEqual(["yahoo", "binance", "tradingview"]);
+  it("defaults to deriv, bybit, binance, coinbase, kraken, okx, yahoo, tradingview", () => {
+    expect(parseProviders(undefined)).toEqual([
+      "deriv",
+      "bybit",
+      "binance",
+      "coinbase",
+      "kraken",
+      "okx",
+      "yahoo",
+      "tradingview",
+    ]);
+    expect(parseProviders("  ")).toEqual([
+      "deriv",
+      "bybit",
+      "binance",
+      "coinbase",
+      "kraken",
+      "okx",
+      "yahoo",
+      "tradingview",
+    ]);
   });
 
   it("keeps order, drops unknown and duplicate entries", () => {

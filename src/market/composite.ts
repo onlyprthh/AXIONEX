@@ -1,5 +1,6 @@
 import type {
   CandleRequest,
+  ConnectionState,
   MarketDataSource,
   MarketEvent,
   Quote,
@@ -7,9 +8,17 @@ import type {
   Unsubscribe,
 } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
-import { windowCandles } from "./symbols.ts";
+import { parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
+import { feedStatus, type FeedState } from "./feeds/status.ts";
+import {
+  filterByCategory,
+  filterBySource,
+  groupSearchResults,
+  rankGroups,
+  type InstrumentGroup,
+} from "./feeds/instrumentSearch.ts";
 
 /**
  * Bars at `req.timeframe` from one provider: asked for directly when it has
@@ -40,12 +49,43 @@ export async function candlesFrom(p: MarketProvider, req: CandleRequest): Promis
 
 const COOLDOWN_MS = 60_000;
 const SEARCH_TIMEOUT_MS = 8_000;
+/** One provider attempt in a failover chain may not stall the chain. */
+const FIRST_USABLE_TIMEOUT_MS = 15_000;
+
+/**
+ * A provider that ignores its AbortSignal must not hang a search or a
+ * failover forever: race the attempt against a hard rejection. The abort
+ * signal above stays for providers that do cooperate.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** One row per instrument for Symbol Search, with its per-source badges. */
+export interface InstrumentSearchResponse {
+  groups: InstrumentGroup[];
+  /** Instruments matching, before paging. */
+  total: number;
+  /** Providers that failed, as "provider: reason" — the others still answered. */
+  errors: string[];
+}
 
 export interface LiveMarketData extends MarketDataSource {
   searchSymbols(query: string, type?: string): Promise<SymbolSearchResponse>;
   resolveSymbol(symbol: string): Promise<Symbol | null>;
   getQuoteStats(symbol: string): Promise<QuoteStats | null>;
   getActiveProvider(symbol: string): string | null;
+  /**
+   * Symbol Search, TradeX-style: one row per instrument with a badge per
+   * source that offers it. An empty query browses the feed index (the
+   * providers' `listSymbols`); a query searches every provider. `type` is a
+   * category (forex, crypto, …), `source` a provider id (deriv, bybit, …).
+   */
+  searchInstruments(query: string, type?: string, source?: string): Promise<InstrumentSearchResponse>;
   /** Called with every resolved symbol (the live adapter registers it with the paper engine). */
   onResolved(handler: (symbol: Symbol) => void): Unsubscribe;
   /**
@@ -82,6 +122,7 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
 
   const emit = (tick: LiveTick) => {
     lastQuote.set(tick.symbol, tick);
+    lastTickAt = Date.now();
     const event: MarketEvent = { type: "tick", ...tick };
     for (const h of [...handlers]) {
       try {
@@ -92,12 +133,113 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     }
   };
 
+  /** Push a candle event to the chart (gap-fill after a reconnect). */
+  const emitEvent = (event: MarketEvent) => {
+    for (const h of [...handlers]) {
+      try {
+        h(event);
+      } catch (err) {
+        console.error("[market] subscriber threw", err);
+      }
+    }
+  };
+
+  /** Last timeframe asked for per symbol, so a gap-fill knows which bars to recover. */
+  const lastTf = new Map<string, string>();
+  /** Last tick from any provider (Yahoo / TradingView don't report status). */
+  let lastTickAt = 0;
+  /** Gap-fill throttle: one recovery per symbol per window. */
+  const lastGapFill = new Map<string, number>();
+  const GAP_FILL_THROTTLE_MS = 5_000;
+
+  // ── Connection state (real, from the feed hub + live ticks) ────
+  // Online when any feed is online or a tick arrived in the last 10 s (that
+  // covers Yahoo / TradingView, which never report status); reconnecting
+  // while a feed retries; otherwise disconnected. Nothing here is hardcoded.
+  const connListeners = new Set<(state: ConnectionState) => void>();
+  let connState: ConnectionState = "disconnected";
+
+  const computeConnState = (): ConnectionState => {
+    const snap = feedStatus.snapshot();
+    const states = Object.values(snap).map((s) => s.state);
+    if (states.includes("online") || Date.now() - lastTickAt < 10_000) return "connected";
+    if (states.includes("reconnecting")) return "reconnecting";
+    if (states.includes("connecting")) return "connecting";
+    return "disconnected";
+  };
+
+  const refreshConnState = () => {
+    const next = computeConnState();
+    if (next === connState) return;
+    connState = next;
+    for (const fn of [...connListeners]) {
+      try {
+        fn(next);
+      } catch (err) {
+        console.error("[market] connection listener threw", err);
+      }
+    }
+  };
+
+  // ── Gap-fill on reconnect (TradeX's historical candle recovery) ──
+  // When a feed comes back after a drop, the bars formed while it was away
+  // are missing from the chart. Recover them: refetch the recent window at
+  // the chart's timeframe and push the newest bar as a candle event — the
+  // chart's own gap detection then refetches the whole window, so the gap
+  // closes instead of leaving a hole. Only on a real reconnect (from
+  // reconnecting/offline), never on first connect.
+  const prevFeedState = new Map<string, FeedState>();
+  feedStatus.subscribe((id, status) => {
+    const prev = prevFeedState.get(id);
+    prevFeedState.set(id, status.state);
+    refreshConnState();
+    if (status.state !== "online" || (prev !== "reconnecting" && prev !== "offline")) return;
+    const provider = providers.find((p) => p.id === id);
+    if (!provider) return;
+    for (const symbol of interest) {
+      if (active.get(symbol) !== id && !provider.canHandle(symbol)) continue;
+      const tf = lastTf.get(symbol);
+      if (!tf) continue;
+      const last = lastGapFill.get(symbol) ?? 0;
+      if (Date.now() - last < GAP_FILL_THROTTLE_MS) continue;
+      lastGapFill.set(symbol, Date.now());
+      void (async () => {
+        try {
+          const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 });
+          const newest = bars[bars.length - 1];
+          if (!newest) return;
+          emitEvent({
+            type: "candle",
+            symbol,
+            timeframe: tf,
+            open: newest.open,
+            high: newest.high,
+            low: newest.low,
+            close: newest.close,
+            volume: newest.volume,
+            timestamp: newest.time * 1000,
+          });
+        } catch {
+          // The chart's 30 s staleness watchdog is the backstop.
+        }
+      })();
+    }
+  });
+
   /** Providers for an id, preferred order first, cooling-down ones last. */
   const route = (id: string): MarketProvider[] => {
     const now = Date.now();
     const able = providers.filter((p) => p.canHandle(id));
+    // An explicit provider prefix is a broker pick, not a suggestion: the
+    // user chose that venue (a badge click), so no other venue may silently
+    // substitute its price — that would show one venue's data under
+    // another's name. Standing rule: never silently switch providers.
+    // Unprefixed ids (FX:EURUSD, BTCUSD, NASDAQ:AAPL) keep full failover.
+    const { exchange } = parseId(id);
+    const picked = exchange ? able.find((p) => p.id === exchange.toLowerCase()) : undefined;
+    const list = picked ? [picked] : able;
     const preferred = active.get(id);
-    return [...able].sort((a, b) => {
+    return [...list].sort((a, b) => {
       const ca = (cooling.get(a.id) ?? 0) > now ? 1 : 0;
       const cb = (cooling.get(b.id) ?? 0) > now ? 1 : 0;
       if (ca !== cb) return ca - cb;
@@ -127,7 +269,7 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     let empty: { value: T; provider: string } | null = null;
     for (const p of route(id)) {
       try {
-        const value = await op(p);
+        const value = await withTimeout(op(p), FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`);
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
       } catch (err) {
@@ -138,6 +280,37 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     if (empty) return empty;
     if (errors.length > 0) throw new Error(`No provider could load ${what} for ${id}: ${errors.join("; ")}`);
     return null;
+  }
+
+  /**
+   * Ask every provider for `query` at once, each with a hard timeout (a
+   * provider that ignores its AbortSignal must not hang the search).
+   * `searchSymbols` and `searchInstruments` share this; only their merging
+   * differs (flat + deduped vs one row per instrument). Failures are
+   * collected as "provider: reason" so the others still answer.
+   */
+  async function searchAllProviders(
+    query: string,
+    type?: string,
+  ): Promise<{ settled: PromiseSettledResult<SymbolSearchResult[]>[]; errors: string[] }> {
+    const settled = await Promise.allSettled(
+      providers.map((p) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
+        return withTimeout(p.search(query, type, controller.signal), SEARCH_TIMEOUT_MS, `${p.id} search`).finally(() =>
+          clearTimeout(timer),
+        );
+      }),
+    );
+    const errors: string[] = [];
+    settled.forEach((s, i) => {
+      if (s.status === "rejected") {
+        noteFailure(providers[i]!.id, s.reason);
+        const message = (s.reason as Error)?.message ?? String(s.reason);
+        errors.push(message.startsWith(providers[i]!.id) ? message : `${providers[i]!.id}: ${message}`);
+      }
+    });
+    return { settled, errors };
   }
 
   const providerFor = (id: string): MarketProvider | undefined => {
@@ -175,25 +348,28 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     return pending;
   }
 
+  async function compositeGetCandles(req: CandleRequest): Promise<Candle[]> {
+    lastTf.set(req.symbol, req.timeframe);
+    // Charting a symbol is reason enough to know its metadata.
+    void resolveSymbol(req.symbol).catch(() => undefined);
+    // A scroll-back window may legitimately be empty (weekend, pre-listing):
+    // only the first provider that can serve the symbol answers it.
+    const scrollBack = req.toMs != null;
+    const hit = await firstUsable(
+      req.symbol,
+      (p) => candlesFrom(p, req),
+      (rows) => rows.length > 0 || scrollBack,
+      "history",
+    );
+    if (!hit) return [];
+    if (hit.value.length > 0) setActive(req.symbol, hit.provider);
+    return hit.value;
+  }
+
   return {
     getSymbols: () => Promise.resolve([...resolved.values()]),
 
-    async getCandles(req: CandleRequest): Promise<Candle[]> {
-      // Charting a symbol is reason enough to know its metadata.
-      void resolveSymbol(req.symbol).catch(() => undefined);
-      // A scroll-back window may legitimately be empty (weekend, pre-listing):
-      // only the first provider that can serve the symbol answers it.
-      const scrollBack = req.toMs != null;
-      const hit = await firstUsable(
-        req.symbol,
-        (p) => candlesFrom(p, req),
-        (rows) => rows.length > 0 || scrollBack,
-        "history",
-      );
-      if (!hit) return [];
-      if (hit.value.length > 0) setActive(req.symbol, hit.provider);
-      return hit.value;
-    },
+    getCandles: (req: CandleRequest) => compositeGetCandles(req),
 
     async getQuote(symbol: string): Promise<Quote | null> {
       void resolveSymbol(symbol).catch(() => undefined);
@@ -211,27 +387,15 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     },
 
     async searchSymbols(query: string, type?: string): Promise<SymbolSearchResponse> {
-      const settled = await Promise.allSettled(
-        providers.map((p) => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
-          return p.search(query, type, controller.signal).finally(() => clearTimeout(timer));
-        }),
-      );
+      const { settled, errors } = await searchAllProviders(query, type);
       const seen = new Set<string>();
       const results: SymbolSearchResult[] = [];
-      const errors: string[] = [];
       // TradingView's own search ranks by its relevance (MSFT first for
       // "MSF"); when that provider is on, its order leads, then the others'.
       const order = providers.map((_, i) => i).sort((x, y) => Number(providers[y]!.id === "tradingview") - Number(providers[x]!.id === "tradingview"));
       order.forEach((i) => {
         const s = settled[i]!;
-        if (s.status === "rejected") {
-          noteFailure(providers[i]!.id, s.reason);
-          const message = (s.reason as Error)?.message ?? String(s.reason);
-          errors.push(message.startsWith(providers[i]!.id) ? message : `${providers[i]!.id}: ${message}`);
-          return;
-        }
+        if (s.status === "rejected") return;
         for (const r of s.value) {
           const key = r.id.toUpperCase();
           if (seen.has(key)) continue;
@@ -242,9 +406,58 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
       return { results, errors };
     },
 
+    async searchInstruments(query: string, type?: string, source?: string): Promise<InstrumentSearchResponse> {
+      const q = query.trim();
+      const errors: string[] = [];
+      const raw: SymbolSearchResult[] = [];
+      if (q) {
+        // A query searches every provider at once, like searchSymbols.
+        const { settled, errors: searchErrors } = await searchAllProviders(q, type);
+        errors.push(...searchErrors);
+        for (const s of settled) {
+          if (s.status === "fulfilled") raw.push(...s.value);
+        }
+      } else {
+        // No query: browse the feed index — every provider's known
+        // instruments. Providers without a list (Yahoo, TradingView) are
+        // search-only and simply contribute nothing here.
+        const settled = await Promise.allSettled(providers.map((p) => p.listSymbols?.() ?? Promise.resolve([])));
+        settled.forEach((s, i) => {
+          if (s.status === "rejected") {
+            errors.push(`${providers[i]!.id}: ${(s.reason as Error)?.message ?? String(s.reason)}`);
+            return;
+          }
+          for (const sym of s.value) {
+            raw.push({
+              id: sym.ticker,
+              symbol: sym.ticker.includes(":") ? sym.ticker.slice(sym.ticker.indexOf(":") + 1) : sym.ticker,
+              exchange: providers[i]!.id.toUpperCase(),
+              description: sym.name,
+              type: (sym.category ?? sym.group).toLowerCase(),
+              provider: providers[i]!.id,
+            });
+          }
+        });
+      }
+      const groups = rankGroups(
+        filterBySource(filterByCategory(groupSearchResults(raw), type ?? ""), source ?? ""),
+        q,
+      );
+      return { groups, total: groups.length, errors };
+    },
+
     resolveSymbol,
 
     getActiveProvider: (symbol: string) => active.get(symbol) ?? null,
+
+    getConnectionState: () => computeConnState(),
+
+    onConnectionChange(handler: (state: ConnectionState) => void) {
+      connListeners.add(handler);
+      return () => {
+        connListeners.delete(handler);
+      };
+    },
 
     canServeTimeframe: (symbol: string, tf: string) =>
       route(symbol).some((p) => baseTimeframe(tf, p.timeframes) !== null),

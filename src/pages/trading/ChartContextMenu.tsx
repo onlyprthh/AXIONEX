@@ -1,4 +1,4 @@
-import { AlarmClockPlus, ChevronDown, ChevronUp, Settings, SquarePlus } from "lucide-react";
+import { AlarmClockPlus, ChevronDown, ChevronUp, RotateCcw, Settings, SquarePlus } from "lucide-react";
 import { notAvailable } from "../chart/notAvailable.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -17,7 +17,7 @@ export interface ChartContextMenuProps {
   drawingsCount: number;
   indicatorsCount: number;
   onClose: () => void;
-  /** Kept for callers; TradingView resets the view with Alt + R, not from this menu. */
+  /** Reset the chart view (also Alt + R). */
   onResetView?: () => void;
   onCopyPrice: (price: number) => void;
   onAddAlert?: (price: number) => void;
@@ -137,6 +137,7 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
     drawingsCount,
     indicatorsCount,
     onClose,
+    onResetView,
     onCopyPrice,
     onOpenObjectTree,
     onRemoveAllDrawings,
@@ -182,6 +183,17 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
         style={{ left: pos.x, top: pos.y }}
         className="tv-scroll fixed z-50 min-w-[312px] rounded-[6px] bg-popover py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]"
       >
+        {onResetView && (
+          <MenuItem
+            icon={<RotateCcw className="h-[18px] w-[18px]" strokeWidth={1.25} />}
+            label="Reset chart view"
+            hint="Alt + R"
+            onClick={() => {
+              onResetView();
+              onClose();
+            }}
+          />
+        )}
         {price != null && (
           <MenuItem
             label={`Copy price ${price.toFixed(pipDigits)}`}

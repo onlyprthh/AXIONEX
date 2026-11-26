@@ -295,8 +295,10 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   showHorizontalGrid: true,
   showAxisBorders: false,
   scaleFontSize: "12",
-  topMargin: "10",
-  bottomMargin: "10",
+  // TradingView's scale margins, measured live 26 Nov 2026: 7% empty above
+  // the highs, 4% below the lows.
+  topMargin: "7",
+  bottomMargin: "4",
   rightMargin: "10",
   showWatermark: true,
   // TradingView's "Countdown to bar close" is on by default.

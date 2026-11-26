@@ -1,0 +1,591 @@
+import type { CandleRequest } from "../../adapter/types.ts";
+import type { Candle, Symbol } from "../../services/schemas.ts";
+import {
+  barsWanted,
+  cleanCandles,
+  makeSymbol,
+  parseId,
+  timeframeSeconds,
+  windowCandles,
+} from "../symbols.ts";
+import {
+  type LiveTick,
+  type MarketProvider,
+  ProviderError,
+  type QuoteStats,
+  type SymbolSearchResult,
+} from "../types.ts";
+import { feedStatus } from "./status.ts";
+import type { FeedSymbol } from "./manifest.ts";
+
+/**
+ * Deriv, straight from the browser — the primary feed.
+ *
+ * Adapted from TradeX `hub/server.py` (Deriv section, AGPL-3.0-only; see
+ * `NOTICE.md`): `active_symbols` for the symbol list, `ticks_history`
+ * candles for history, `ticks` subscribe for live quotes. The socket is the
+ * public one (`wss://ws.derivws.com/websockets/v3`, app id from
+ * `VITE_DERIV_APP_ID` / `NEXT_PUBLIC_DERIV_APP_ID`, default 1089) — it lives
+ * in the browser, never in a serverless function.
+ *
+ * Ids are `DERIV:<underlying>` (e.g. `DERIV:frxEURUSD`), and the provider
+ * also serves the app's `FX:EURUSD` / bare `EURUSD` ids, so the instrument
+ * stays the same when the source switches. Deriv returns no volume — it
+ * stays missing (never 0).
+ *
+ * Behaviour kept from the workstation feed: 20 s ping, 2500 ms
+ * auto-reconnect, `forget_all` on switch/unmount, and a MarketIsClosed
+ * fallback that re-asks for the frozen Friday candles instead of failing.
+ */
+
+const WS_URL = "wss://ws.derivws.com/websockets/v3";
+const PING_MS = 20_000;
+const RECONNECT_MS = 2_500;
+const OPEN_TIMEOUT_MS = 8_000;
+const RPC_TIMEOUT_MS = 12_000;
+/** Deriv answers at most this many candles per `ticks_history` reply. */
+const PAGE = 1000;
+/** Deep requests are capped so one chart load can't fire dozens of calls. */
+const MAX_PAGES = 5;
+/** Symbol list refresh, like TradeX's hourly refresh. */
+const SYMBOLS_TTL_MS = 3_600_000;
+
+export function derivAppId(): string {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  return env?.VITE_DERIV_APP_ID || env?.NEXT_PUBLIC_DERIV_APP_ID || "1089";
+}
+
+interface DerivStatic {
+  symbol: string;
+  display: string;
+  category: "forex" | "commodity" | "crypto" | "index";
+  tickSize: number;
+}
+
+const FOREX: Array<[string, number]> = [
+  ["EURUSD", 0.00001], ["GBPUSD", 0.00001], ["USDJPY", 0.001], ["AUDUSD", 0.00001],
+  ["USDCAD", 0.00001], ["USDCHF", 0.00001], ["NZDUSD", 0.00001], ["EURGBP", 0.00001],
+  ["EURJPY", 0.001], ["GBPJPY", 0.001], ["AUDJPY", 0.001], ["EURCHF", 0.00001],
+  ["EURAUD", 0.00001], ["EURNZD", 0.00001], ["GBPCHF", 0.00001], ["AUDCAD", 0.00001],
+  ["AUDNZD", 0.00001], ["CADJPY", 0.001], ["CHFJPY", 0.001], ["EURCAD", 0.00001],
+  ["GBPCAD", 0.00001], ["NZDJPY", 0.001], ["USDMXN", 0.0001], ["USDZAR", 0.0001],
+  ["USDTRY", 0.0001], ["USDPLN", 0.00001], ["USDSEK", 0.0001], ["USDNOK", 0.0001],
+  ["USDSGD", 0.00001], ["USDHKD", 0.00001],
+];
+
+const METALS: Array<[string, string, number]> = [
+  ["XAUUSD", "Gold", 0.01], ["XAGUSD", "Silver", 0.001],
+  ["XPTUSD", "Platinum", 0.01], ["XPDUSD", "Palladium", 0.01],
+];
+
+const CRYPTO: Array<[string, number]> = [
+  ["BTCUSD", 0.01], ["ETHUSD", 0.01], ["SOLUSD", 0.01], ["XRPUSD", 0.0001],
+  ["LTCUSD", 0.01], ["ADAUSD", 0.0001], ["DOGEUSD", 0.00001], ["DOTUSD", 0.001],
+  ["AVAXUSD", 0.001], ["LINKUSD", 0.001], ["BCHUSD", 0.01], ["XLMUSD", 0.00001],
+  ["EOSUSD", 0.0001], ["ETCUSD", 0.001], ["TRXUSD", 0.00001], ["XMRUSD", 0.01],
+  ["ZECUSD", 0.01], ["BNBUSD", 0.01], ["MATICUSD", 0.0001], ["UNIUSD", 0.001],
+];
+
+const VOLATILITY: Array<[string, string]> = [
+  ["R_10", "Volatility 10 Index"], ["R_25", "Volatility 25 Index"],
+  ["R_50", "Volatility 50 Index"], ["R_75", "Volatility 75 Index"],
+  ["R_100", "Volatility 100 Index"],
+];
+
+/** The static universe: used when `active_symbols` cannot be reached. */
+export const DERIV_STATIC: DerivStatic[] = [
+  ...FOREX.map(([pair, tickSize]): DerivStatic => ({ symbol: `frx${pair}`, display: `${pair.slice(0, 3)}/${pair.slice(3)}`, category: "forex", tickSize })),
+  ...METALS.map(([pair, display, tickSize]): DerivStatic => ({ symbol: `frx${pair}`, display, category: "commodity", tickSize })),
+  ...CRYPTO.map(([pair, tickSize]): DerivStatic => ({ symbol: `cry${pair}`, display: `${pair.slice(0, 3)}/${pair.slice(3)}`, category: "crypto", tickSize })),
+  ...VOLATILITY.map(([symbol, display]): DerivStatic => ({ symbol, display, category: "index", tickSize: 0.01 })),
+];
+
+const STATIC_BY_SYMBOL = new Map(DERIV_STATIC.map((s) => [s.symbol, s]));
+
+/** Most recent Friday 22:00 UTC — the forex weekly close, for the MarketIsClosed fallback. */
+export function lastFridayCloseEpoch(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  // 5 = Friday. (day + 2) % 7 days back lands on Friday (0 = today if Friday).
+  const back = (d.getUTCDay() + 2) % 7;
+  d.setUTCDate(d.getUTCDate() - back);
+  d.setUTCHours(22, 0, 0, 0);
+  if (d.getTime() > nowMs) d.setUTCDate(d.getUTCDate() - 7);
+  return Math.floor(d.getTime() / 1000);
+}
+
+/**
+ * An app id as a Deriv underlying symbol, or null when Deriv does not offer
+ * it. `DERIV:frxEURUSD` is direct; `FX:EURUSD` and bare `EURUSD` map to the
+ * same underlying, so the instrument survives a source switch.
+ */
+export function toDerivSymbol(id: string): string | null {
+  const { exchange, ticker } = parseId(id);
+  if (exchange === "DERIV") {
+    // Deriv symbols are case-sensitive (`frxEURUSD`, `R_100`); parseId
+    // uppercases, so read the raw spelling back out of the id.
+    const raw = id.slice(id.indexOf(":") + 1);
+    const m = /^(frx|cry)([A-Z]{6,})$/i.exec(raw);
+    if (m) return `${m[1]!.toLowerCase()}${m[2]!.toUpperCase()}`;
+    if (/^R_\d+$/i.test(raw)) return raw.toUpperCase();
+    return /^[A-Z0-9_]+$/i.test(raw) ? raw : null;
+  }
+  if (exchange === "FX" || exchange === "") {
+    if (/^[A-Z]{6}$/.test(ticker)) {
+      // Crypto first: BTCUSD is 6 letters too, and it is cryBTCUSD, not frx.
+      const cry = `cry${ticker}`;
+      if (STATIC_BY_SYMBOL.has(cry)) return cry;
+      // Any other 6-letter pair is still a Deriv forex symbol.
+      return `frx${ticker}`;
+    }
+    if (ticker === "XAUUSD" || ticker === "XAGUSD" || ticker === "XPTUSD" || ticker === "XPDUSD") {
+      return `frx${ticker}`;
+    }
+    const cry = `cry${ticker}`;
+    if (STATIC_BY_SYMBOL.has(cry)) return cry;
+  }
+  return null;
+}
+
+interface DerivCandleRow {
+  epoch: number;
+  open: string | number;
+  high: string | number;
+  low: string | number;
+  close: string | number;
+}
+
+interface ActiveSymbolRow {
+  symbol: string;
+  display_name?: string;
+  market?: string;
+  exchange_is_open?: boolean;
+  pip_size?: number;
+}
+
+export interface DerivOptions {
+  webSocketImpl?: typeof WebSocket;
+  appId?: string;
+}
+
+export function createDerivProvider(options: DerivOptions = {}): MarketProvider {
+  const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
+  const appId = options.appId ?? derivAppId();
+
+  let socket: WebSocket | null = null;
+  let openPromise: Promise<void> | null = null;
+  let reqId = 0;
+  const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  const tickHandlers = new Map<string, (quote: number, epoch: number) => void>();
+  let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let wanted = new Map<string, string>(); // app id -> deriv symbol
+  let emitTick: ((tick: LiveTick) => void) | null = null;
+  let symbolsCache: { at: number; rows: DerivStatic[] } | null = null;
+  let symbolsPromise: Promise<DerivStatic[]> | null = null;
+  let everConnected = false;
+
+  const status = (state: Parameters<typeof feedStatus.report>[1], msg: string) => feedStatus.report("deriv", state, msg);
+
+  const clearPing = () => {
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = null;
+  };
+
+  const failPending = (err: Error) => {
+    for (const [, p] of pending) {
+      clearTimeout(p.timer);
+      p.reject(err);
+    }
+    pending.clear();
+  };
+
+  const connect = (): Promise<void> => {
+    if (socket && socket.readyState === 1) return Promise.resolve();
+    if (openPromise) return openPromise;
+    if (!SocketImpl) return Promise.reject(new ProviderError("deriv", "no WebSocket in this environment"));
+    status(everConnected ? "reconnecting" : "connecting", everConnected ? "reconnecting" : "connecting");
+    openPromise = new Promise<void>((resolve, reject) => {
+      const ws = new SocketImpl(`${WS_URL}?app_id=${appId}`);
+      socket = ws;
+      const openTimer = setTimeout(() => {
+        if (socket === ws) {
+          try { ws.close(); } catch { /* already closing */ }
+          socket = null;
+          openPromise = null;
+          reject(new ProviderError("deriv", "connect timed out"));
+        }
+      }, OPEN_TIMEOUT_MS);
+      ws.onopen = () => {
+        clearTimeout(openTimer);
+        everConnected = true;
+        status("online", "streaming");
+        pingTimer = setInterval(() => {
+          if (socket === ws && ws.readyState === 1) {
+            try { ws.send(JSON.stringify({ ping: 1 })); } catch { /* socket going away */ }
+          }
+        }, PING_MS);
+        // Re-subscribe after a reconnect, like TradeX's stream loops.
+        for (const sym of wanted.values()) {
+          send({ ticks: sym, subscribe: 1 });
+        }
+        resolve();
+      };
+      ws.onmessage = (message: MessageEvent) => {
+        let m: Record<string, unknown>;
+        try {
+          m = JSON.parse(String(message.data)) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        const rid = m.req_id as number | undefined;
+        if (rid != null && pending.has(rid)) {
+          const p = pending.get(rid)!;
+          pending.delete(rid);
+          clearTimeout(p.timer);
+          p.resolve(m);
+          return;
+        }
+        if (m.msg_type === "tick") {
+          const tick = m.tick as { quote?: number | string; epoch?: number; symbol?: string } | undefined;
+          if (!tick || tick.quote == null || tick.epoch == null || !tick.symbol) return;
+          const handler = tickHandlers.get(tick.symbol);
+          if (handler) handler(Number(tick.quote), Number(tick.epoch));
+        }
+      };
+      const onGone = () => {
+        clearTimeout(openTimer);
+        clearPing();
+        if (socket === ws) socket = null;
+        openPromise = null;
+        failPending(new ProviderError("deriv", "connection lost"));
+        // The opener must settle too: without this reject, a socket that
+        // dies before opening (blocked network, bad app id) leaves
+        // connect() — and every rpc/search/candle call behind it — pending
+        // forever, and the composite never fails over. Settling is
+        // first-wins, so this is a no-op when the socket opened already.
+        reject(new ProviderError("deriv", "connection lost"));
+        if (wanted.size > 0) {
+          status("reconnecting", "connection lost — retrying");
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => {
+            void connect().catch(() => {
+              // connect() reports the failure; the next attempt is scheduled
+              // by the close handler of the failed socket.
+            });
+          }, RECONNECT_MS);
+        } else {
+          status("disconnected", "disconnected");
+        }
+      };
+      ws.onclose = onGone;
+      ws.onerror = () => {
+        // onclose follows an error; the state change happens there.
+        if (wanted.size === 0) status("offline", "Deriv is not answering from here");
+      };
+    });
+    return openPromise;
+  };
+
+  const send = (req: Record<string, unknown>): void => {
+    if (!socket || socket.readyState !== 1) throw new ProviderError("deriv", "not connected");
+    socket.send(JSON.stringify(req));
+  };
+
+  function rpc(req: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return connect().then(
+      () =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          const id = ++reqId;
+          const timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new ProviderError("deriv", "request timed out"));
+          }, RPC_TIMEOUT_MS);
+          pending.set(id, { resolve, reject, timer });
+          try {
+            send({ ...req, req_id: id });
+          } catch (err) {
+            clearTimeout(timer);
+            pending.delete(id);
+            reject(err as Error);
+          }
+        }),
+    );
+  }
+
+  function staticSymbols(): DerivStatic[] {
+    return DERIV_STATIC;
+  }
+
+  async function loadSymbols(): Promise<DerivStatic[]> {
+    if (symbolsCache && Date.now() - symbolsCache.at < SYMBOLS_TTL_MS) return symbolsCache.rows;
+    if (symbolsPromise) return symbolsPromise;
+    symbolsPromise = (async () => {
+      try {
+        const r = await rpc({ active_symbols: "brief" });
+        const rows = (r.active_symbols as ActiveSymbolRow[] | undefined) ?? [];
+        const groupOf = (market?: string): DerivStatic["category"] =>
+          market === "forex" ? "forex" : market === "commodities" ? "commodity" : market === "cryptocurrency" ? "crypto" : market === "indices" ? "index" : "forex";
+        const mapped: DerivStatic[] = rows
+          .filter((s) => s.symbol && s.exchange_is_open !== false)
+          .map((s) => ({
+            symbol: s.symbol,
+            display: s.display_name ?? s.symbol,
+            category: groupOf(s.market),
+            tickSize: s.pip_size && s.pip_size > 0 ? s.pip_size : (STATIC_BY_SYMBOL.get(s.symbol)?.tickSize ?? 0.00001),
+          }));
+        if (mapped.length > 0) {
+          symbolsCache = { at: Date.now(), rows: mapped };
+          status("online", `${mapped.length} symbols`);
+          return mapped;
+        }
+      } catch {
+        // Unreachable from here (the VM blocks Deriv): the static universe
+        // still answers search/resolve so the dialog stays functional.
+      } finally {
+        symbolsPromise = null;
+      }
+      // Cache the static fallback too (same TTL): without this, every
+      // search re-pays the connect-failure latency before falling back,
+      // so a search can time out even though the fallback is ready.
+      // The TTL refresh re-tries active_symbols, so a recovered Deriv
+      // replaces the static list within the hour.
+      symbolsCache = { at: Date.now(), rows: staticSymbols() };
+      return symbolsCache.rows;
+    })();
+    return symbolsPromise;
+  }
+
+  async function fetchCandles(
+    symbol: string,
+    granularity: number,
+    count: number,
+    end?: number | "latest",
+    start?: number,
+  ): Promise<Candle[]> {
+    const req: Record<string, unknown> = {
+      ticks_history: symbol,
+      style: "candles",
+      granularity,
+      count,
+      end: end ?? "latest",
+      adjust_start_time: 1,
+    };
+    if (start != null) req.start = start;
+    const r = await rpc(req);
+    const err = r.error as { code?: string; message?: string } | undefined;
+    if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
+    const rows = (r.candles as DerivCandleRow[] | undefined) ?? [];
+    return rows.map((c) => ({
+      time: Number(c.epoch),
+      open: Number(c.open),
+      high: Number(c.high),
+      low: Number(c.low),
+      close: Number(c.close),
+      volume: undefined,
+    }));
+  }
+
+  const close = () => {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    clearPing();
+    const ws = socket;
+    socket = null;
+    openPromise = null;
+    failPending(new ProviderError("deriv", "closed"));
+    if (ws) {
+      try {
+        ws.send(JSON.stringify({ forget_all: ["ticks"] }));
+      } catch { /* already closed */ }
+      try { ws.close(); } catch { /* already closed */ }
+    }
+  };
+
+  return {
+    id: "deriv",
+    timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+
+    canHandle: (id) => toDerivSymbol(id) !== null,
+
+    async listSymbols(): Promise<FeedSymbol[]> {
+      const rows = await loadSymbols();
+      return rows.map((s) => ({
+        ticker: `DERIV:${s.symbol}`,
+        name: `${s.display} (Deriv)`,
+        group: s.category,
+        key: instrumentKeyOfSymbol(s.symbol),
+        category: s.category,
+      }));
+    },
+
+    async search(query) {
+      const q = query.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (!q) return [];
+      const rows = await loadSymbols();
+      const scored: Array<{ s: DerivStatic; score: number }> = [];
+      for (const s of rows) {
+        const key = instrumentKeyOfSymbol(s.symbol);
+        const name = s.display.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        let score = -1;
+        if (key === q) score = 0;
+        else if (key.startsWith(q)) score = 1;
+        else if (name.startsWith(q) || name.includes(q)) score = 2;
+        else if (key.includes(q)) score = 3;
+        if (score >= 0) scored.push({ s, score });
+      }
+      scored.sort((a, b) => a.score - b.score || a.s.symbol.localeCompare(b.s.symbol));
+      return scored.slice(0, 30).map(({ s }): SymbolSearchResult => ({
+        id: `DERIV:${s.symbol}`,
+        symbol: s.symbol,
+        exchange: "DERIV",
+        description: `${s.display} (Deriv)`,
+        type: s.category,
+        provider: "deriv",
+      }));
+    },
+
+    async resolve(id): Promise<Symbol | null> {
+      const sym = toDerivSymbol(id);
+      if (!sym) return null;
+      const rows = await loadSymbols();
+      const found = rows.find((s) => s.symbol === sym) ?? STATIC_BY_SYMBOL.get(sym);
+      if (!found) return null;
+      return makeSymbol({
+        id: `DERIV:${sym}`,
+        description: `${found.display} (Deriv)`,
+        type: found.category,
+        tickSize: found.tickSize,
+      });
+    },
+
+    async getCandles(req: CandleRequest) {
+      const symbol = toDerivSymbol(req.symbol);
+      const sec = timeframeSeconds(req.timeframe);
+      if (!symbol || !sec) return [];
+      const want = barsWanted(req);
+      const endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
+      const startMs = req.fromMs != null ? Math.floor(req.fromMs) : undefined;
+      try {
+        return await fetchWindow(symbol, sec, want, endMs, startMs);
+      } catch (err) {
+        // Weekend / holiday: Deriv answers MarketIsClosed for "latest".
+        // Re-ask for the frozen Friday candles instead of failing the chart.
+        if (err instanceof ProviderError && /MarketIsClosed/i.test(err.message)) {
+          const friday = lastFridayCloseEpoch();
+          const rows = await fetchWindow(symbol, sec, want, friday * 1000, undefined);
+          if (rows.length > 0) return windowCandles(cleanCandles(rows), req);
+        }
+        throw err;
+      }
+    },
+
+    async getStats(id): Promise<QuoteStats | null> {
+      const symbol = toDerivSymbol(id);
+      if (!symbol) return null;
+      try {
+        const [tickRes, daily] = await Promise.all([
+          rpc({ ticks: symbol }),
+          fetchCandles(symbol, 86400, 2, "latest").catch(() => [] as Candle[]),
+        ]);
+        const tick = (tickRes.tick as { quote?: number | string } | undefined)?.quote;
+        const last = Number(tick);
+        if (!Number.isFinite(last) || last <= 0) return null;
+        const prevClose = daily.length > 1 ? daily[daily.length - 2]!.close : daily[0]?.open;
+        const change = prevClose != null ? last - prevClose : 0;
+        return {
+          symbol: `DERIV:${symbol}`,
+          last,
+          change,
+          changePct: prevClose ? (change / prevClose) * 100 : 0,
+          open: daily[daily.length - 1]?.open,
+          high: daily[daily.length - 1]?.high,
+          low: daily[daily.length - 1]?.low,
+          prevClose,
+          provider: "deriv",
+        };
+      } catch {
+        return null;
+      }
+    },
+
+    setInterest(ids, emit) {
+      emitTick = emit;
+      const next = new Map<string, string>();
+      for (const id of ids) {
+        const sym = toDerivSymbol(id);
+        if (sym) next.set(id, sym);
+      }
+      const added = [...next.entries()].filter(([id]) => !wanted.has(id));
+      const removed = [...wanted.entries()].filter(([id]) => !next.has(id));
+      wanted = next;
+      tickHandlers.clear();
+      for (const [appIdKey, sym] of wanted) {
+        tickHandlers.set(sym, (quote, epoch) => {
+          feedStatus.tick("deriv", "streaming");
+          emitTick?.({ symbol: appIdKey, bid: quote, ask: quote, timestamp: epoch * 1000 });
+        });
+      }
+      if (wanted.size === 0) {
+        close();
+        status("disconnected", "no symbols in interest");
+        return;
+      }
+      if (removed.length > 0 && socket?.readyState === 1) {
+        try { socket.send(JSON.stringify({ forget_all: ["ticks"] })); } catch { /* closing */ }
+      }
+      if (!socket || socket.readyState !== 1) {
+        void connect().then(() => {
+          // connect() re-subscribes `wanted`; nothing more to do here.
+        }).catch((err: unknown) => {
+          status("reconnecting", (err as Error).message ?? "Deriv is not answering from here");
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => void connect().catch(() => undefined), RECONNECT_MS);
+        });
+      } else if (added.length > 0) {
+        for (const [, sym] of added) {
+          try { send({ ticks: sym, subscribe: 1 }); } catch { /* reconnecting */ }
+        }
+      }
+    },
+
+    dispose() {
+      wanted = new Map();
+      tickHandlers.clear();
+      close();
+    },
+  };
+
+  async function fetchWindow(
+    symbol: string,
+    sec: number,
+    want: number,
+    endMs?: number,
+    startMs?: number,
+  ): Promise<Candle[]> {
+    // One page covers the usual chart load; scroll-back walks backwards.
+    const pages: Candle[][] = [];
+    let got = 0;
+    let end: number | "latest" | undefined = endMs != null ? Math.floor(endMs / 1000) : "latest";
+    for (let i = 0; i < MAX_PAGES && got < want; i++) {
+      const asked = Math.min(PAGE, want - got);
+      const batch = await fetchCandles(symbol, sec, asked, end, startMs != null && i === 0 ? Math.floor(startMs / 1000) : undefined);
+      if (batch.length === 0) break;
+      pages.unshift(batch);
+      got += batch.length;
+      const oldest = batch[0]!.time;
+      if (batch.length < asked) break;
+      if (startMs != null && oldest * 1000 <= startMs) break;
+      end = oldest - sec;
+    }
+    const rows = cleanCandles(pages.flat());
+    // `fetchCandles` already applied the window via `end`/`start`; the
+    // request-level window still applies for the MarketIsClosed retry path.
+    return rows;
+  }
+}
+
+/** `frxEURUSD` → `EURUSD`, `cryBTCUSD` → `BTCUSD`, `R_100` → `R_100`. */
+export function instrumentKeyOfSymbol(symbol: string): string {
+  const m = /^(?:FRX|CRY)([A-Z]{6,})$/.exec(symbol.toUpperCase());
+  return m ? m[1]! : symbol.toUpperCase();
+}

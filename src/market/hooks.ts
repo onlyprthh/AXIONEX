@@ -1,38 +1,100 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { api } from "../services/api.ts";
 import type { Symbol } from "../services/schemas.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { bridgeGet } from "./providers/http.ts";
 import type { SymbolSessions } from "./session.ts";
-import type { QuoteStats, SymbolSearchResult } from "./types.ts";
+import type { QuoteStats } from "./types.ts";
+import {
+  filterBySource,
+  groupSearchResults,
+  rankGroups,
+  type InstrumentGroup,
+} from "./feeds/instrumentSearch.ts";
 
-const SEARCH_DEBOUNCE_MS = 250;
+const INSTRUMENT_DEBOUNCE_MS = 70;
 const STATS_POLL_MS = 10_000;
 
-/** Debounced symbol search across every enabled provider. */
-export function useSymbolSearch(
+/**
+ * Symbol Search, TradeX-style: one row per instrument with a badge per
+ * source that offers it. 70 ms debounce and sequence numbers, so an older
+ * answer that arrives late is dropped (TradeX `symbol_search.js`).
+ *
+ * Live mode asks the composite's `searchInstruments` (feed index for an
+ * empty query, every provider for a query). Demo mode falls back to the
+ * existing provider search, grouped the same way.
+ */
+export function useInstrumentSearch(
   query: string,
-  type?: string,
-): { results: SymbolSearchResult[]; loading: boolean; errors: string[] } {
+  category?: string,
+  source?: string,
+): { groups: InstrumentGroup[]; total: number; loading: boolean; errors: string[] } {
   const [debounced, setDebounced] = useState(query.trim());
+  const [state, setState] = useState<{ groups: InstrumentGroup[]; total: number; errors: string[] }>({
+    groups: [],
+    total: 0,
+    errors: [],
+  });
+  const [loading, setLoading] = useState(false);
+  const seqRef = useRef(0);
+
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(query.trim()), SEARCH_DEBOUNCE_MS);
+    const t = setTimeout(() => {
+      setDebounced(query.trim());
+      setLoading(true);
+    }, INSTRUMENT_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [query]);
 
-  const { data, isFetching } = useQuery({
-    queryKey: ["market", "search", debounced, type ?? ""],
-    queryFn: () => api.searchSymbols(debounced, type),
-    staleTime: 60_000,
-    placeholderData: (prev) => prev,
-  });
-  return {
-    results: data?.results ?? [],
-    loading: isFetching || debounced !== query.trim(),
-    errors: data?.errors ?? [],
+  useEffect(() => {
+    const seq = ++seqRef.current;
+    let cancelled = false;
+    void (async () => {
+      // Let the effect finish before flagging loading (a synchronous
+      // setState in the effect body causes cascading renders).
+      await Promise.resolve();
+      if (!cancelled && seq === seqRef.current) setLoading(true);
+      try {
+        const res = await fetchInstruments(debounced, category, source);
+        if (cancelled || seq !== seqRef.current) return; // stale answer dropped
+        setState(res);
+      } catch (err) {
+        if (cancelled || seq !== seqRef.current) return;
+        setState({ groups: [], total: 0, errors: [(err as Error).message] });
+      } finally {
+        if (!cancelled && seq === seqRef.current) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [debounced, category, source]);
+
+  return { ...state, loading: loading || debounced !== query.trim() };
+}
+
+async function fetchInstruments(
+  query: string,
+  category?: string,
+  source?: string,
+): Promise<{ groups: InstrumentGroup[]; total: number; errors: string[] }> {
+  if (!hasAdapter()) return { groups: [], total: 0, errors: [] };
+  const md = getAdapter().marketData as unknown as {
+    searchInstruments?: (q: string, type?: string, src?: string) => Promise<{
+      groups: InstrumentGroup[];
+      total: number;
+      errors: string[];
+    }>;
   };
+  if (typeof md.searchInstruments === "function") {
+    return md.searchInstruments(query, category, source);
+  }
+  // Demo / fixed-list adapter: the existing search, grouped the same way.
+  const res = await api.searchSymbols(query, category);
+  const groups = rankGroups(filterBySource(groupSearchResults(res.results), source ?? ""), query);
+  return { groups, total: groups.length, errors: res.errors };
 }
 
 /**
