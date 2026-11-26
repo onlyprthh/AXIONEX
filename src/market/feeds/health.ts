@@ -89,11 +89,18 @@ export function startFeedHealth(
   const key = providers.map((p) => p.id).sort().join(",");
   const existing = timers.get(key);
   if (existing) return existing.stop;
-  void runFeedHealthCheck(providers);
-  const timer = setInterval(() => {
-    void runFeedHealthCheck(providers);
-  }, intervalMs);
+  let running = false;
+  let stopped = false;
+  const probe = async () => {
+    if (running || stopped) return;
+    running = true;
+    try { await runFeedHealthCheck(providers); }
+    finally { running = false; }
+  };
+  void probe();
+  const timer = setInterval(() => { void probe(); }, intervalMs);
   const stop = () => {
+    stopped = true;
     clearInterval(timer);
     timers.delete(key);
   };

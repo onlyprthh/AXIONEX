@@ -85,10 +85,10 @@ export class HistoryCache {
           controller.abort();
         }, this.timeoutMs);
       });
-      task.promise = Promise.race([Promise.resolve().then(() => {
+      task.promise = Promise.race([raceWithSignal(Promise.resolve().then(() => {
         if (controller.signal.aborted) throw abortError(controller.signal);
         return load(controller.signal);
-      }), deadline]).then((rows) => {
+      }), controller.signal), deadline]).then((rows) => {
         if (!controller.signal.aborted) this.put(key, req, rows);
         return rows;
       }).finally(() => {

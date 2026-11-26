@@ -583,6 +583,21 @@ describe("hybrid market routing", () => {
     expect(md.getActiveProvider("FX:EURUSD")).toBe("deriv");
   });
 
+  it("keeps the first successful source pinned on subsequent primary loads", async () => {
+    let unavailable = false;
+    const a = fakeProvider("deriv", { getCandles: vi.fn(async () => {
+      if (unavailable) throw new Error("venue offline");
+      return [candle(60)];
+    }) });
+    const b = fakeProvider("bybit", { getCandles: vi.fn(async () => [candle(60, 9)]) });
+    const md = createCompositeMarketData([a, b], { hybrid: true });
+    await md.getCandles(req({ symbol: "FX:EURUSD" }));
+    unavailable = true;
+    await expect(md.getCandles(req({ symbol: "FX:EURUSD", limit: 20 }))).rejects.toThrow("venue offline");
+    expect(b.getCandles).not.toHaveBeenCalled();
+    expect(md.getActiveProvider("FX:EURUSD")).toBe("deriv");
+  });
+
   it("does not represent historical stats as a fresh executable quote", async () => {
     const provider = fakeProvider("deriv", { getStats: vi.fn(async () => ({ symbol: "FX:EURUSD", last: 1.2, change: 0, changePct: 0, provider: "deriv" })) });
     const md = createCompositeMarketData([provider], { hybrid: true });

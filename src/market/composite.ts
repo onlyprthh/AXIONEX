@@ -443,7 +443,9 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       // The signal goes to the providers (so their fetches stop promptly)
       // and the race is the backstop: a provider that ignores its signal
       // still cannot deliver stale bars late.
-      const pinned = options.hybrid && !primary ? active.get(req.symbol) : undefined;
+      // After the first successful history load, pin the venue until the user
+      // selects another provider-qualified symbol. Never splice venue histories.
+      const pinned = options.hybrid ? active.get(req.symbol) : undefined;
       const candidates = pinned ? route(req.symbol).filter((p) => p.id === pinned) : route(req.symbol);
       const hit = await raceWithSignal(
         firstUsable(
@@ -456,7 +458,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         signal,
       );
       if (!hit) return [];
-      if (hit.value.length > 0 && (!options.hybrid || primary || !active.has(req.symbol))) setActive(req.symbol, hit.provider);
+      const chosen = active.get(req.symbol);
+      if (options.hybrid && chosen && chosen !== hit.provider) {
+        throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
+      }
+      if (hit.value.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
       return hit.value;
     } finally {
       if (primary) {
@@ -475,7 +481,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     async getQuote(symbol: string): Promise<Quote | null> {
       void resolveSymbol(symbol).catch(() => undefined);
       const live = lastQuote.get(symbol);
-      if (live && (!options.hybrid || Date.now() - live.timestamp < 30_000)) return { symbol, bid: live.bid, ask: live.ask, timestamp: live.timestamp };
+      if (live && (!options.hybrid || (live.timestamp > 0 && Date.now() - live.timestamp < 30_000 && live.timestamp <= Date.now() + 5000))) return { symbol, bid: live.bid, ask: live.ask, timestamp: live.timestamp };
       if (options.hybrid) return null; // Do not fabricate a fresh quote from historical stats.
       const hit = await firstUsable(symbol, (p) => p.getStats(symbol), (s) => s != null, "a quote").catch(() => null);
       const stats = hit?.value;
