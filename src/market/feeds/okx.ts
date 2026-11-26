@@ -174,6 +174,22 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
       );
     },
 
+    /**
+     * TradeX's okx selftest: 3 M1 candles for OKX_BTC-USDT. Our
+     * listSymbols() is a hardcoded coin list, so it cannot probe health —
+     * only a real candle fetch can.
+     */
+    async selftest(): Promise<{ ok: boolean; msg: string }> {
+      try {
+        const rows = await history("BTC-USDT", "1m", 3);
+        return rows.length > 0
+          ? { ok: true, msg: `${rows.length} candles, last close ${rows[rows.length - 1]!.close}` }
+          : { ok: false, msg: "no candles" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error)?.message ?? "OKX is not answering from here" };
+      }
+    },
+
     search(query) {
       const q = query.trim().toUpperCase().replace(/^OKX:/, "").replace(/[^A-Z0-9]/g, "");
       if (!q) return Promise.resolve([]);

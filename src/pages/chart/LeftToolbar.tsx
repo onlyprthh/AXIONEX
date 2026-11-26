@@ -1,4 +1,4 @@
-import { Equal, GripVertical, Minus, MoveUpRight, MoveVertical, Plus, Spline, WandSparkles } from "lucide-react";
+import { GripVertical, Minus, MoveUpRight, MoveVertical, Plus, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useState } from "react";
 import { cn } from "../../lib/utils.ts";
@@ -77,6 +77,20 @@ import {
   TextIcon,
   TrashIcon,
   TrendLineIcon,
+  // Distinct glyphs for the trend-line menu tools that shared one generic
+  // icon (Phase 4 issue 3).
+  ParallelChannelIcon,
+  RegressionTrendIcon,
+  FlatTopBottomIcon,
+  DisjointChannelIcon,
+  PitchforkIcon,
+  SchiffPitchforkIcon,
+  ModifiedSchiffPitchforkIcon,
+  InsidePitchforkIcon,
+  InfoLineIcon,
+  TrendAngleIcon,
+  HorizontalRayIcon,
+  ExtendedLineIcon,
   TriangleIcon,
   ZoomInIcon,
   HighlighterIcon,
@@ -144,11 +158,11 @@ const GROUPS: ToolGroup[] = [
         tools: [
           { tool: "trendline", icon: TrendLineIcon, label: "Trendline", tip: "Trendline", shortcut: shortcutFor("Alt + T") },
           { tool: "ray", icon: MoveUpRight, label: "Ray" },
-          { tool: "infoline", icon: TrendLineIcon, label: "Info line" },
-          { tool: "extended", icon: Spline, label: "Extended line" },
-          { tool: "trendangle", icon: TrendLineIcon, label: "Trend angle" },
+          { tool: "infoline", icon: InfoLineIcon, label: "Info line" },
+          { tool: "extended", icon: ExtendedLineIcon, label: "Extended line" },
+          { tool: "trendangle", icon: TrendAngleIcon, label: "Trend angle" },
           { tool: "horizontal", icon: Minus, label: "Horizontal line", shortcut: shortcutFor("Alt + H") },
-          { tool: "horzray", icon: Minus, label: "Horizontal ray", shortcut: shortcutFor("Alt + J") },
+          { tool: "horzray", icon: HorizontalRayIcon, label: "Horizontal ray", shortcut: shortcutFor("Alt + J") },
           { tool: "vertical", icon: MoveVertical, label: "Vertical line", shortcut: shortcutFor("Alt + V") },
           { tool: "crossline", icon: Plus, label: "Crossline", shortcut: shortcutFor("Alt + C") },
         ],
@@ -156,19 +170,19 @@ const GROUPS: ToolGroup[] = [
       {
         title: "Channels",
         tools: [
-          { tool: "channel", icon: Equal, label: "Parallel channel" },
-          { tool: "regression", icon: Equal, label: "Regression trend" },
-          { tool: "flatbottom", icon: Equal, label: "Flat top/bottom" },
-          { tool: "disjointchannel", icon: Equal, label: "Disjoint channel" },
+          { tool: "channel", icon: ParallelChannelIcon, label: "Parallel channel" },
+          { tool: "regression", icon: RegressionTrendIcon, label: "Regression trend" },
+          { tool: "flatbottom", icon: FlatTopBottomIcon, label: "Flat top/bottom" },
+          { tool: "disjointchannel", icon: DisjointChannelIcon, label: "Disjoint channel" },
         ],
       },
       {
         title: "Pitchforks",
         tools: [
-          { tool: "pitchfork", icon: Spline, label: "Pitchfork" },
-          { tool: "schiffpitchfork", icon: Spline, label: "Schiff pitchfork" },
-          { tool: "modschiffpitchfork", icon: Spline, label: "Modified Schiff pitchfork" },
-          { tool: "insidepitchfork", icon: Spline, label: "Inside pitchfork" },
+          { tool: "pitchfork", icon: PitchforkIcon, label: "Pitchfork" },
+          { tool: "schiffpitchfork", icon: SchiffPitchforkIcon, label: "Schiff pitchfork" },
+          { tool: "modschiffpitchfork", icon: ModifiedSchiffPitchforkIcon, label: "Modified Schiff pitchfork" },
+          { tool: "insidepitchfork", icon: InsidePitchforkIcon, label: "Inside pitchfork" },
         ],
       },
     ],

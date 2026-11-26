@@ -2681,14 +2681,34 @@ export function ChartPanel({
     const onPaneMove = (e: MouseEvent) => {
       if (!pan || (e.buttons & 1) === 0) return;
       const shift = (e.clientY - pan.y) * pan.perPx;
-      // Any drag freezes the price range, so panning sideways never rescales.
+      // A drag freezes the price range while it runs, so the scale does
+      // not jump under the pointer — but a sideways (time) pan must not
+      // leave a stale range behind. The refit happens in onPaneUp, once
+      // the drag ends (TradingView refits the price scale to the bars in
+      // view as you scroll through time). Phase 4 issue 4.
       if (!priceOverrideRef.current && Math.abs(e.clientY - pan.y) < 2 && Math.abs(e.clientX - pan.x) < 2) return;
       priceOverrideRef.current = { min: pan.min + shift, max: pan.max + shift };
       chart.priceScale("right").applyOptions({ autoScale: true });
       applyOverride();
     };
-    const onPaneUp = () => {
+    const onPaneUp = (e: MouseEvent) => {
+      const drag = pan;
       pan = null;
+      if (!drag) return;
+      // Sideways (time) pan: refit the price scale to the bars now in
+      // view, so a wide stale range never leaves empty bands above and
+      // below the candles (Phase 4 issue 4 — the "unnecessary empty
+      // space" in Prtha's screenshot). Only while the range is still the
+      // default fit: a manual price zoom (wheel / price-axis drag) is the
+      // user's and is kept, and a mostly-vertical drag is a price pan,
+      // not a time pan.
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (Math.abs(dx) < 10 || Math.abs(dx) <= Math.abs(dy)) return;
+      const fitted = fittedRangeRef.current;
+      const o = priceOverrideRef.current;
+      if (!fitted || !o || o.min !== fitted.min || o.max !== fitted.max) return;
+      applyDefaultRangeRef.current?.();
     };
     const onAxisDblClick = (e: MouseEvent) => {
       const rect = paneEl.getBoundingClientRect();

@@ -32,6 +32,18 @@ export interface MarketProvider {
   getCandles(request: CandleRequest): Promise<Candle[]>;
   getStats(id: string): Promise<QuoteStats | null>;
   /**
+   * TradeX's plugin `selftest()`: a small independent health probe for this
+   * feed — NOT the symbol it happens to be serving. Deriv / Bybit /
+   * Binance answer their symbol/market list (TradeX's feed_status reads
+   * the symbol caches); Coinbase / Kraken / OKX fetch 3 M1 candles for
+   * their canonical symbol (TradeX's per-plugin selftest). The feed-health
+   * runner calls this for every feed at once, so every reachable provider
+   * reads Online at the same time instead of only the one serving the
+   * current symbol. Omitted for sources that have no live feed to probe
+   * (Yahoo / TradingView fallbacks report "cached" when serving instead).
+   */
+  selftest?(): Promise<{ ok: boolean; msg: string }>;
+  /**
    * The ids this provider should stream now (replaces the previous set).
    * Ticks go to `emit`; an empty list stops streaming.
    */

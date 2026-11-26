@@ -6,7 +6,6 @@ import { toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { useMarketInterest, useQuoteStats, useActiveProvider } from "../market/index.ts";
-import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { chartTitle } from "../routing.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
@@ -476,15 +475,13 @@ export function TradingPage() {
           onDownloadChartData={downloadChartData}
           tradeOpen={bottomOpen}
           onToggleTrade={() => setTradeOpen((v) => !v)}
+          feedCurrentSource={activeProvider}
+          onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
       </div>
 
-      {/* ── Feed status strip: one light per source, real state ──────── */}
-      <FeedStatusStrip
-        currentSource={activeProvider}
-        onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
-      />
-
+      {/* The feed-status lights live in the top toolbar's right area
+          (Phase 4 issue 1, revised) — no separate strip row. */}
       <MarketClosedBanner symbolInfo={t.symbolInfo} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}

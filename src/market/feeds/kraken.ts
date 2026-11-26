@@ -158,6 +158,22 @@ export function createKrakenProvider(options: KrakenOptions = {}): MarketProvide
       );
     },
 
+    /**
+     * TradeX's kraken selftest: 3 M1 candles for KRK_XBTUSD. Our
+     * listSymbols() is a hardcoded pair list, so it cannot probe health —
+     * only a real candle fetch can.
+     */
+    async selftest(): Promise<{ ok: boolean; msg: string }> {
+      try {
+        const rows = await fetchOhlc("XBTUSD", "1m");
+        return rows.length > 0
+          ? { ok: true, msg: `${rows.length} candles, last close ${rows[rows.length - 1]!.close}` }
+          : { ok: false, msg: "no candles" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error)?.message ?? "Kraken is not answering from here" };
+      }
+    },
+
     search(query) {
       const q = query.trim().toUpperCase().replace(/^KRAKEN:/, "").replace(/[^A-Z0-9]/g, "");
       if (!q) return Promise.resolve([]);

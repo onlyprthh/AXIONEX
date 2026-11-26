@@ -107,8 +107,43 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
 /** Provider ids in strip order (Deriv first: it is the primary feed). */
 export const FEED_ORDER: readonly string[] = FEED_MANIFESTS.map((m) => m.id);
 
+/**
+ * Poll-based fallback sources (not TradeX feed plugins): they serve history
+ * and polled quotes, never a live stream. They are NOT in FEED_MANIFESTS —
+ * that list is exactly the six TradeX feeds — but they are real data sources
+ * the chart can be fed by, so the strip shows them after the six feeds
+ * instead of lying by omission (Phase 4 issue 1: every feed read
+ * "Disconnected" while the chart had data, because the fallback that was
+ * actually serving was invisible). Their strip state is "Cached" while
+ * serving, never "Online".
+ */
+export const FALLBACK_MANIFESTS: readonly FeedManifest[] = [
+  {
+    id: "yahoo",
+    name: "Yahoo",
+    short: "YAH",
+    needs: "none",
+    official: false,
+    default_on: true,
+    markets: "stocks, forex, crypto, indices (poll-based fallback)",
+    terms: "https://finance.yahoo.com/",
+    notice: "Poll-based fallback — serves history and polled quotes, not a live stream.",
+  },
+  {
+    id: "tradingview",
+    name: "TradingView",
+    short: "TRA",
+    needs: "none",
+    official: false,
+    default_on: true,
+    markets: "stocks, forex, crypto, indices (poll-based fallback)",
+    terms: "https://www.tradingview.com/",
+    notice: "Poll-based fallback — serves history and polled quotes, not a live stream.",
+  },
+];
+
 export function feedManifest(id: string): FeedManifest | undefined {
-  return FEED_MANIFESTS.find((m) => m.id === id);
+  return FEED_MANIFESTS.find((m) => m.id === id) ?? FALLBACK_MANIFESTS.find((m) => m.id === id);
 }
 
 export function feedShort(id: string): string {

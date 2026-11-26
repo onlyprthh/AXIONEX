@@ -1,22 +1,36 @@
 /* eslint-disable react-refresh/only-export-components */
+import { useEffect } from "react";
 import { useSyncExternalStore } from "react";
+import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { cn } from "../lib/utils.ts";
-import { FEED_MANIFESTS } from "../market/feeds/manifest.ts";
+import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts";
 import { feedStatus, FEED_STATE_LABEL, type FeedState, type FeedStatus } from "../market/feeds/status.ts";
 
 /**
- * The connection-status strip: one light per feed source (TradeX's hub shows
- * the same 3-letter codes), driven by the real feed state — never hardcoded
- * green dots. A source that has never been contacted reads Disconnected.
+ * The connection-status lights, in the top toolbar's right area (Phase 4
+ * issue 1, revised — the separate strip row under the toolbar is gone).
+ * One light per source, TradeX's presentation (hub.html `paintStatus`):
+ * a coloured dot + the 3-letter code, the state word and message in the
+ * tooltip. The dot colour is the state at a glance — green Online, blue
+ * Cached, amber pulsing Connecting/Reconnecting, red Offline, grey
+ * Disconnected. The word form needed ~921 px and does not fit the
+ * toolbar's 622 px of empty space; dot + code needs ~360 px.
  *
- * Clicking a source opens Symbol Search filtered to it; the source serving
- * the current symbol is highlighted.
+ * The lights are driven by TradeX's per-feed health (see
+ * src/market/feeds/health.ts): every feed's selftest is probed
+ * independently of the current symbol, so every reachable provider reads
+ * Online at the same time — never just the one serving the chart.
+ * Clicking a source opens Symbol Search filtered to it; the source
+ * serving the current symbol is highlighted.
  */
 
 const DOT: Record<FeedState, string> = {
   idle: "bg-[#636363]",
   connecting: "bg-[#ff9800] animate-pulse",
   online: "bg-[#089981]",
+  // Cached (poll-based fallback serving data): blue — distinct from the
+  // green of a live stream and the amber of a reconnect. Phase 4 issue 1.
+  cached: "bg-[#2196f3]",
   reconnecting: "bg-[#ff9800] animate-pulse",
   offline: "bg-[#f23645]",
   disconnected: "bg-[#636363]",
@@ -41,14 +55,27 @@ export function FeedStatusStrip({
   onSourceClick?: (source: string) => void;
 }) {
   const statuses = useFeedStatus();
+  // Start the per-feed health checks on mount (live adapter only; the
+  // demo adapter has no startFeedHealth, so this is a no-op there).
+  // Stopped on unmount. The runner is idempotent, so a StrictMode
+  // double-mount does not stack intervals.
+  useEffect(() => {
+    if (!hasAdapter()) return;
+    return getAdapter().marketData.startFeedHealth?.();
+  }, []);
+  // The six TradeX feeds, then the poll-based fallbacks (Yahoo /
+  // TradingView). The fallbacks are shown, not hidden: when the chart is
+  // fed by one of them, its light reads Cached instead of every feed
+  // reading Disconnected while the chart has data (Phase 4 issue 1).
+  const sources = [...FEED_MANIFESTS, ...FALLBACK_MANIFESTS];
   return (
     <div
       data-testid="feed-status-strip"
-      className="flex h-[26px] shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-background px-2"
+      className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
       role="status"
       aria-label="Market data source status"
     >
-      {FEED_MANIFESTS.map((m) => {
+      {sources.map((m) => {
         const s = statuses[m.id] ?? { state: "idle" as FeedState, msg: "not contacted yet", updatedAt: 0 };
         const label = FEED_STATE_LABEL[s.state];
         const active = currentSource === m.id;
@@ -63,13 +90,12 @@ export function FeedStatusStrip({
             title={`${m.name} — ${label}${s.msg ? ` · ${s.msg}` : ""}${age}`}
             onClick={() => onSourceClick?.(m.id)}
             className={cn(
-              "flex h-[20px] shrink-0 items-center gap-1.5 rounded px-1.5 text-[11px] leading-none transition-colors hover:bg-secondary",
+              "flex h-[22px] shrink-0 items-center gap-1.5 rounded px-1.5 text-[11px] leading-none transition-colors hover:bg-secondary",
               active ? "bg-secondary font-semibold text-foreground ring-1 ring-border" : "text-muted-foreground",
             )}
           >
             <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT[s.state])} />
             <span>{m.short}</span>
-            <span className="text-[10px]">{label}</span>
           </button>
         );
       })}

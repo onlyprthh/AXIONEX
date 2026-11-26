@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CandleRequest } from "../adapter/types.ts";
 import { candlesFrom, createCompositeMarketData } from "../market/composite.ts";
+import { feedStatus } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
 import { createYahooProvider } from "../market/providers/yahoo.ts";
 import { makeSymbol } from "../market/symbols.ts";
@@ -42,6 +43,30 @@ describe("composite market data", () => {
     await md.getCandles(req());
     expect(yahoo.getCandles).toHaveBeenCalledTimes(1);
     expect(tv.getCandles).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a poll-based fallback as Cached in the feed status when it serves (Phase 4 issue 1)", async () => {
+    // The strip must show the ACTUAL data source. The TradeX feeds report
+    // their own streaming state, but Yahoo / TradingView never do — so when
+    // one of them is the provider actually serving a symbol, the composite
+    // reports it here as "cached" (serving via poll, never "online").
+    // The live browser cannot exercise this (Yahoo is 429 at the edge and
+    // Deriv is unreachable in this VM), so it is covered here.
+    feedStatus.reset();
+    const yahoo = fakeProvider("yahoo", {
+      getCandles: vi.fn(async () => {
+        throw new ProviderError("yahoo", "HTTP 429", 429);
+      }),
+    });
+    const tv = fakeProvider("tradingview", { getCandles: vi.fn(async () => [candle(60), candle(120)]) });
+    const md = createCompositeMarketData([yahoo, tv]);
+
+    const rows = await md.getCandles(req());
+    expect(rows).toHaveLength(2);
+    expect(md.getActiveProvider("NASDAQ:AAPL")).toBe("tradingview");
+    expect(feedStatus.get("tradingview").state).toBe("cached");
+    expect(feedStatus.get("tradingview").msg).toContain("NASDAQ:AAPL");
+    expect(feedStatus.get("yahoo").state).not.toBe("cached");
   });
 
   it("only routes to providers that can handle the id", async () => {
@@ -159,6 +184,26 @@ describe("binance provider", () => {
     expect(rows).toHaveLength(1500);
     expect(calls).toHaveLength(2);
     expect(calls[1]!.searchParams.get("limit")).toBe("500");
+    expect(rows[0]!.time).toBeLessThan(rows[1]!.time);
+  });
+
+  it("pages to TradeX's 10,000-candle deep history", async () => {
+    // TradeX's HISTORY is 10,000 candles; our MAX_PAGES was 5 (5,000).
+    // Phase 4 (TradeX extras): the cap is 10 pages × 1,000.
+    const calls: URL[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      calls.push(url);
+      const limit = Number(url.searchParams.get("limit"));
+      const end = url.searchParams.get("endTime");
+      const newest = end ? Math.floor((Number(end) + 1) / 1000) - 60 : 1_000_000 * 60;
+      const rows = Array.from({ length: limit }, (_, i) => kline(newest - (limit - 1 - i) * 60));
+      return new Response(JSON.stringify(rows));
+    }) as unknown as typeof fetch;
+    const p = createBinanceProvider({ fetchImpl });
+    const rows = await p.getCandles({ symbol: "BINANCE:BTCUSDT", timeframe: "1m", limit: 10000 });
+    expect(rows).toHaveLength(10000);
+    expect(calls).toHaveLength(10);
     expect(rows[0]!.time).toBeLessThan(rows[1]!.time);
   });
 

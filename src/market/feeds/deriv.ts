@@ -45,8 +45,15 @@ const OPEN_TIMEOUT_MS = 8_000;
 const RPC_TIMEOUT_MS = 12_000;
 /** Deriv answers at most this many candles per `ticks_history` reply. */
 const PAGE = 1000;
-/** Deep requests are capped so one chart load can't fire dozens of calls. */
-const MAX_PAGES = 5;
+/**
+ * Deep requests are capped so one chart load can't fire dozens of calls.
+ * 10 pages × 1,000 = TradeX's 10,000-candle deep history (hub/server.py
+ * `deriv_history` pages the same 1,000-candle windows, in parallel).
+ * Ours still walks the windows one at a time — correct across gaps, just
+ * slower than TradeX's parallel fetch; the cap is the part that matters
+ * for how far back the chart can scroll.
+ */
+const MAX_PAGES = 10;
 /** Symbol list refresh, like TradeX's hourly refresh. */
 const SYMBOLS_TTL_MS = 3_600_000;
 
@@ -316,6 +323,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     return DERIV_STATIC;
   }
 
+  // TradeX's deriv_load_symbols (hub/server.py): a symbol whose market is
+  // not one of forex / commodities / cryptocurrency / indices is skipped
+  // (DERIV_GROUP.get(market) is None → continue). Shared by loadSymbols()
+  // and selftest() so both count the same universe.
+  const DERIV_MARKETS: Record<string, DerivStatic["category"]> = {
+    forex: "forex",
+    commodities: "commodity",
+    cryptocurrency: "crypto",
+    indices: "index",
+  };
+
   async function loadSymbols(): Promise<DerivStatic[]> {
     if (symbolsCache && Date.now() - symbolsCache.at < SYMBOLS_TTL_MS) return symbolsCache.rows;
     if (symbolsPromise) return symbolsPromise;
@@ -323,14 +341,22 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       try {
         const r = await rpc({ active_symbols: "brief" });
         const rows = (r.active_symbols as ActiveSymbolRow[] | undefined) ?? [];
-        const groupOf = (market?: string): DerivStatic["category"] =>
-          market === "forex" ? "forex" : market === "commodities" ? "commodity" : market === "cryptocurrency" ? "crypto" : market === "indices" ? "index" : "forex";
+        // TradeX's deriv_load_symbols (hub/server.py): a symbol whose
+        // market is not one of forex / commodities / cryptocurrency /
+        // indices is skipped (DERIV_GROUP.get(market) is None → continue).
+        // That drops Deriv's synthetic indices (Volatility / Boom / Crash
+        // / Jump / Step / Range Break — ~2,700 symbols) from the search
+        // index, which is why TradeX shows 1,412 symbols while we showed
+        // 4,167: ours mapped every unknown market to "forex" and listed
+        // the synthetics as forex. A synthetic is still openable by typing
+        // its id directly; it is just not in the browse/search index, as
+        // in TradeX. Phase 4 issue 2.
         const mapped: DerivStatic[] = rows
-          .filter((s) => s.symbol && s.exchange_is_open !== false)
+          .filter((s) => s.symbol && s.exchange_is_open !== false && s.market != null && s.market in DERIV_MARKETS)
           .map((s) => ({
             symbol: s.symbol,
             display: s.display_name ?? s.symbol,
-            category: groupOf(s.market),
+            category: DERIV_MARKETS[s.market as string]!,
             tickSize: s.pip_size && s.pip_size > 0 ? s.pip_size : (STATIC_BY_SYMBOL.get(s.symbol)?.tickSize ?? 0.00001),
           }));
         if (mapped.length > 0) {
@@ -416,6 +442,24 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         key: instrumentKeyOfSymbol(s.symbol),
         category: s.category,
       }));
+    },
+
+    /**
+     * TradeX's feed_status reads Deriv's health from its symbol cache
+     * (deriv_symbols_cache). Our listSymbols() falls back to the static
+     * universe when the socket is blocked, so it would always answer —
+     * a health probe must test the live socket instead. A direct
+     * active_symbols RPC: ok only when Deriv actually answers.
+     */
+    async selftest(): Promise<{ ok: boolean; msg: string }> {
+      try {
+        const r = await rpc({ active_symbols: "brief" });
+        const rows = (r.active_symbols as ActiveSymbolRow[] | undefined) ?? [];
+        const n = rows.filter((s) => s.symbol && s.exchange_is_open !== false && s.market != null && s.market in DERIV_MARKETS).length;
+        return n > 0 ? { ok: true, msg: `${n} symbols` } : { ok: false, msg: "no symbols" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error)?.message ?? "Deriv is not answering from here" };
+      }
     },
 
     async search(query) {

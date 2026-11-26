@@ -178,6 +178,22 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
       );
     },
 
+    /**
+     * TradeX's coinbase selftest: 3 M1 candles for CB_BTC-USD. Our
+     * listSymbols() is a hardcoded coin list, so it cannot probe health —
+     * only a real candle fetch can.
+     */
+    async selftest(): Promise<{ ok: boolean; msg: string }> {
+      try {
+        const rows = await history("BTC-USD", "1m", 3);
+        return rows.length > 0
+          ? { ok: true, msg: `${rows.length} candles, last close ${rows[rows.length - 1]!.close}` }
+          : { ok: false, msg: "no candles" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error)?.message ?? "Coinbase is not answering from here" };
+      }
+    },
+
     search(query) {
       const q = query.trim().toUpperCase().replace(/^COINBASE:/, "").replace(/[^A-Z0-9]/g, "");
       if (!q) return Promise.resolve([]);

@@ -1,0 +1,101 @@
+/**
+ * Per-feed health, TradeX-style (hub/server.py `feed_status()` + the feed
+ * plugins' `selftest()`).
+ *
+ * TradeX's hub answers /api/status by probing each feed independently of
+ * the symbol on the chart — Deriv / Bybit / Binance by whether their
+ * symbol/market list loaded, Coinbase / Kraken / OKX by a 3-candle
+ * selftest — and the frontend polls it every 10 s, so every reachable
+ * feed reads Online at the same time. That is the mechanism Prtha asked
+ * for (Phase 4 issue 1, revised): the old strip only showed a feed Online
+ * when it happened to be serving the current symbol, so on DOGEUSDT only
+ * BYB was green while the other five — all reachable — read
+ * Disconnected.
+ *
+ * This module is the browser-side equivalent: it calls every provider's
+ * `selftest()` at once (never just the one serving the current symbol)
+ * and reports the result to the feed-status hub. A feed that answers its
+ * probe reads Online even while another feed serves the chart; a feed
+ * that does not answer reads Offline. Nothing is faked: a probe that
+ * fails, times out, or has no selftest leaves the feed's state alone or
+ * at Disconnected, never green.
+ */
+import type { MarketProvider } from "../types.ts";
+import { feedStatus } from "./status.ts";
+
+/** One probe may not stall the whole cycle (Deriv's connect timeout is 8 s). */
+export const HEALTH_PROBE_TIMEOUT_MS = 10_000;
+/** TradeX polls /api/status every 10 s; our probes are real network calls, so 30 s. */
+export const HEALTH_INTERVAL_MS = 30_000;
+
+/** Race a probe against a timeout so a hung feed never stalls the cycle. */
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("health probe timed out")), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+/**
+ * One health pass over every provider that has a selftest: each feed is
+ * probed independently of the current symbol, in parallel, and the hub is
+ * updated per feed. A failed probe reports Offline — except when the feed
+ * is currently Online on a live stream, which the stream's own reporting
+ * owns; a transient probe failure must not hide a live stream.
+ */
+export async function runFeedHealthCheck(providers: readonly MarketProvider[]): Promise<void> {
+  await Promise.allSettled(
+    providers.map(async (p) => {
+      if (!p.selftest) return;
+      let result: { ok: boolean; msg: string };
+      try {
+        result = await withTimeout(p.selftest(), HEALTH_PROBE_TIMEOUT_MS);
+      } catch (err) {
+        result = { ok: false, msg: (err as Error)?.message ?? "health probe failed" };
+      }
+      if (result.ok) {
+        feedStatus.report(p.id, "online", result.msg);
+        return;
+      }
+      // A live stream owns the Online state, and an active retry owns
+      // Reconnecting/Connecting; do not let a failed probe hide those.
+      // A feed that is neither streaming nor retrying reports Offline
+      // honestly — it was probed and did not answer.
+      const cur = feedStatus.get(p.id).state;
+      if (cur === "online" || cur === "reconnecting" || cur === "connecting") return;
+      feedStatus.report(p.id, "offline", result.msg);
+    }),
+  );
+}
+
+/**
+ * Start periodic health checks: one pass immediately, then every
+ * `intervalMs`. Returns a function that stops them. Idempotent per
+ * provider set — calling it twice returns the same stop function and
+ * does not start a second timer.
+ */
+const timers = new Map<string, { stop: () => void }>();
+
+export function startFeedHealth(
+  providers: readonly MarketProvider[],
+  intervalMs: number = HEALTH_INTERVAL_MS,
+): () => void {
+  // One timer per provider set, keyed on the provider ids, so mounting the
+  // toolbar twice (StrictMode, a remount) does not stack intervals.
+  const key = providers.map((p) => p.id).sort().join(",");
+  const existing = timers.get(key);
+  if (existing) return existing.stop;
+  void runFeedHealthCheck(providers);
+  const timer = setInterval(() => {
+    void runFeedHealthCheck(providers);
+  }, intervalMs);
+  const stop = () => {
+    clearInterval(timer);
+    timers.delete(key);
+  };
+  timers.set(key, { stop });
+  return stop;
+}

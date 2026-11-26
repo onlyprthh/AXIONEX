@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createCompositeMarketData } from "../market/composite.ts";
 import { resampleBars } from "../market/feeds/bars.ts";
-import { parseBybitTicker } from "../market/feeds/bybit.ts";
+import { createBybitProvider, parseBybitTicker } from "../market/feeds/bybit.ts";
 import { createCoinbaseProvider, toCoinbaseProduct } from "../market/feeds/coinbase.ts";
 import {
   createDerivProvider,
@@ -10,6 +10,7 @@ import {
   toDerivSymbol,
 } from "../market/feeds/deriv.ts";
 import {
+  describeForexPair,
   filterByCategory,
   filterBySource,
   groupSearchResults,
@@ -19,10 +20,11 @@ import {
   rankGroups,
 } from "../market/feeds/instrumentSearch.ts";
 import { createKrakenProvider, toKrakenPair } from "../market/feeds/kraken.ts";
-import { FEED_MANIFESTS } from "../market/feeds/manifest.ts";
+import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts";
 import { createOkxProvider, toOkxInstId } from "../market/feeds/okx.ts";
+import { runFeedHealthCheck } from "../market/feeds/health.ts";
 import { loadRecentSymbols, saveRecentSymbol } from "../market/feeds/recentSymbols.ts";
-import { feedStatus } from "../market/feeds/status.ts";
+import { feedStatus, FEED_STATE_LABEL } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
 import { makeSymbol } from "../market/symbols.ts";
 import type { Candle } from "../services/schemas.ts";
@@ -54,6 +56,19 @@ describe("feed manifests", () => {
       expect(m.markets.length).toBeGreaterThan(0);
     }
   });
+
+  it("lists the poll-based fallbacks separately, never as live feeds", () => {
+    // Phase 4 issue 1: Yahoo / TradingView are real data sources the chart
+    // can be fed by, so the strip shows them — but they are poll-based
+    // fallbacks, not TradeX streaming feeds, so they live in their own
+    // list and are never "official" / "online".
+    expect(FALLBACK_MANIFESTS.map((m) => m.id)).toEqual(["yahoo", "tradingview"]);
+    expect(FALLBACK_MANIFESTS.map((m) => m.short)).toEqual(["YAH", "TRA"]);
+    for (const m of FALLBACK_MANIFESTS) {
+      expect(m.official).toBe(false);
+      expect(m.notice).toMatch(/poll/i);
+    }
+  });
 });
 
 // ── Status hub ────────────────────────────────────────────────
@@ -80,6 +95,145 @@ describe("feed status hub", () => {
     feedStatus.tick("kraken", "streaming");
     expect(seen.length).toBe(count);
     expect(feedStatus.get("kraken").lastTickAt).toBeGreaterThan(0);
+  });
+
+  it("cached is a serving state for a poll-based fallback, distinct from online", () => {
+    // Phase 4 issue 1: a fallback that is serving data reads "Cached"
+    // (blue), never "Online" (green, reserved for a live stream) and
+    // never "Disconnected" while it is feeding the chart.
+    feedStatus.report("yahoo", "cached", "serving FX:EURUSD via poll");
+    const s = feedStatus.get("yahoo");
+    expect(s.state).toBe("cached");
+    expect(s.lastTickAt).toBeGreaterThan(0);
+    expect(FEED_STATE_LABEL.cached).toBe("Cached");
+    expect(FEED_STATE_LABEL.online).toBe("Online");
+  });
+});
+
+// ── Feed health (TradeX selftest) ───────────────────────────────────
+
+describe("feed health (TradeX selftest)", () => {
+  it("deriv selftest probes the live socket, not the static fallback", async () => {
+    // Phase 4 issue 1 (revised): TradeX's feed_status reads Deriv's health
+    // from its symbol cache; our listSymbols() falls back to the static
+    // universe when blocked, so it would always answer. The selftest must
+    // ask the live socket, and count only the TradeX markets.
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const promise = p.selftest!();
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const req = lastSent(ws);
+      expect(req.active_symbols).toBe("brief");
+      ws.receive({
+        req_id: req.req_id,
+        active_symbols: [
+          { symbol: "frxEURUSD", display_name: "EUR/USD", market: "forex", exchange_is_open: true, pip_size: 0.00001 },
+          { symbol: "R_100", display_name: "Volatility 100 Index", market: "synthetic_index", exchange_is_open: true, pip_size: 0.01 },
+          { symbol: "cryBTCUSD", display_name: "BTC/USD", market: "cryptocurrency", exchange_is_open: true, pip_size: 0.01 },
+        ],
+      });
+      await expect(promise).resolves.toEqual({ ok: true, msg: "2 symbols" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("deriv selftest fails when the socket dies (no static-fallback false positive)", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const promise = p.selftest!();
+      await flush();
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.onerror?.({});
+      ws.close();
+      await expect(promise).resolves.toMatchObject({ ok: false });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("bybit selftest reads its symbol list", async () => {
+    const inst = { retCode: 0, retMsg: "OK", result: { list: [{ symbol: "BTCUSDT", baseCoin: "BTC", quoteCoin: "USDT", status: "Trading", contractType: "LinearPerpetual", priceFilter: { tickSize: "0.01" } }], nextPageCursor: "" } };
+    const tick = { retCode: 0, retMsg: "OK", result: { list: [{ symbol: "BTCUSDT", turnover24h: "100" }] } };
+    const p = createBybitProvider({ fetchImpl: mockFetch([["/v5/market/instruments-info", inst], ["/v5/market/tickers", tick]]) });
+    const res = await p.selftest!();
+    expect(res.ok).toBe(true);
+    expect(res.msg).toMatch(/symbols$/);
+    p.dispose?.();
+  });
+
+  it("binance selftest reads its market list", async () => {
+    const info = { symbols: [{ symbol: "BTCUSDT", status: "TRADING", baseAsset: "BTC", quoteAsset: "USDT", filters: [] }] };
+    const p = createBinanceProvider({ fetchImpl: mockFetch([["/exchangeInfo", info]]) });
+    await expect(p.selftest!()).resolves.toEqual({ ok: true, msg: "1 markets (spot)" });
+    p.dispose?.();
+  });
+
+  it("coinbase selftest fetches 3 M1 candles, TradeX-style", async () => {
+    const rows: Array<[number, number, number, number, number, number]> = [
+      [2700, 1.0, 1.3, 1.1, 1.2, 4],
+      [1800, 1.0, 1.2, 1.05, 1.1, 3],
+      [900, 0.9, 1.1, 1.0, 1.05, 2],
+    ];
+    const p = createCoinbaseProvider({ fetchImpl: mockFetch([["/candles?granularity=60", rows]]) });
+    await expect(p.selftest!()).resolves.toEqual({ ok: true, msg: "3 candles, last close 1.2" });
+    p.dispose?.();
+  });
+
+  it("kraken selftest fetches M1 candles, TradeX-style", async () => {
+    const ohlc = {
+      error: [],
+      result: {
+        XBTUSD: [
+          [1000, "1.0", "1.2", "0.9", "1.1", "1.05", "10", 5],
+          [1060, "1.1", "1.3", "1.0", "1.2", "1.15", "20", 6],
+        ],
+        last: 9999,
+      },
+    };
+    const p = createKrakenProvider({ fetchImpl: mockFetch([["/OHLC?pair=XBTUSD", ohlc]]) });
+    await expect(p.selftest!()).resolves.toEqual({ ok: true, msg: "2 candles, last close 1.2" });
+    p.dispose?.();
+  });
+
+  it("okx selftest fetches 3 M1 candles, TradeX-style", async () => {
+    const rows = [
+      ["2700000", "1.2", "1.3", "1.1", "1.25", "4"],
+      ["1800000", "1.1", "1.2", "1.0", "1.15", "3"],
+      ["900000", "1.0", "1.1", "0.9", "1.05", "2"],
+    ];
+    const p = createOkxProvider({ fetchImpl: mockFetch([["/candles?instId=BTC-USDT", { code: "0", data: rows }]]) });
+    await expect(p.selftest!()).resolves.toEqual({ ok: true, msg: "3 candles, last close 1.25" });
+    p.dispose?.();
+  });
+
+  it("reads every reachable feed Online at the same time", async () => {
+    // The point of TradeX's per-feed health: all six feeds are probed
+    // independently of the current symbol, so all six read Online at once
+    // — never just the one serving the chart.
+    const ids = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx"];
+    const providers = ids.map((id): MarketProvider => ({
+      ...fakeProvider(id, []),
+      selftest: async () => ({ ok: true, msg: "ok" }),
+    }));
+    await runFeedHealthCheck(providers);
+    for (const id of ids) expect(feedStatus.get(id).state).toBe("online");
+  });
+
+  it("a failed probe does not hide a live stream or an active retry, but an idle feed reads Offline", async () => {
+    feedStatus.report("kraken", "online", "streaming");
+    feedStatus.report("bybit", "reconnecting", "reconnecting");
+    const providers: MarketProvider[] = [
+      { ...fakeProvider("kraken", []), selftest: async () => ({ ok: false, msg: "down" }) },
+      { ...fakeProvider("bybit", []), selftest: async () => ({ ok: false, msg: "down" }) },
+      { ...fakeProvider("okx", []), selftest: async () => ({ ok: false, msg: "down" }) },
+    ];
+    await runFeedHealthCheck(providers);
+    expect(feedStatus.get("kraken").state).toBe("online");
+    expect(feedStatus.get("bybit").state).toBe("reconnecting");
+    expect(feedStatus.get("okx").state).toBe("offline");
   });
 });
 
@@ -160,10 +314,28 @@ describe("groupSearchResults", () => {
       { id: "DERIV:frxEURGBP", symbol: "frxEURGBP", exchange: "DERIV", description: "EUR/GBP (Deriv)", type: "forex", provider: "deriv" },
     ]);
     expect(groups).toHaveLength(2);
-    expect(groups.find((g) => g.key === "EURUSD")!.name).toBe("EUR/USD (Deriv)");
+    // TradeX-style (Phase 4 issue 2): the venue suffix is stripped and a
+    // forex pair gets its human-readable currency names.
+    expect(groups.find((g) => g.key === "EURUSD")!.name).toBe("Euro / U.S. Dollar");
     expect(groups.find((g) => g.key === "EURUSD")!.sources[0]!.id).toBe("DERIV:frxEURUSD");
-    expect(groups.find((g) => g.key === "EURGBP")!.name).toBe("EUR/GBP (Deriv)");
+    expect(groups.find((g) => g.key === "EURGBP")!.name).toBe("Euro / British Pound");
     expect(groups.find((g) => g.key === "EURGBP")!.sources[0]!.id).toBe("DERIV:frxEURGBP");
+  });
+
+  it("strips the venue suffix from a non-forex description and keeps the name", () => {
+    const groups = groupSearchResults([
+      { id: "DERIV:cryBTCUSD", symbol: "cryBTCUSD", exchange: "DERIV", description: "Bitcoin / U.S. Dollar (Deriv)", type: "crypto", provider: "deriv" },
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.name).toBe("Bitcoin / U.S. Dollar");
+  });
+
+  it("describes a forex pair by its currency names", () => {
+    expect(describeForexPair("EURUSD")).toBe("Euro / U.S. Dollar");
+    expect(describeForexPair("AUDCAD")).toBe("Australian Dollar / Canadian Dollar");
+    expect(describeForexPair("USDJPY")).toBe("U.S. Dollar / Japanese Yen");
+    expect(describeForexPair("XAUUSD")).toBeNull(); // gold is not a currency pair
+    expect(describeForexPair("BTCUSD")).toBeNull();
   });
 
   it("picks the current source when it offers the instrument", () => {
@@ -483,6 +655,35 @@ describe("deriv provider over a fake socket", () => {
       const results = await promise;
       expect(results.map((r) => r.id)).toEqual(["DERIV:frxEURUSD"]);
       expect(results[0]!.provider).toBe("deriv");
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("excludes synthetic indices from the symbol index (TradeX's DERIV_GROUP filter)", async () => {
+    // Phase 4 issue 2: TradeX's deriv_load_symbols skips any symbol whose
+    // market is not forex / commodities / cryptocurrency / indices, so its
+    // index has 1,412 symbols while ours had 4,167 (the synthetics were
+    // mapped to "forex"). A synthetic is still openable by typing its id.
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const promise = p.listSymbols!();
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const req = lastSent(ws);
+      expect(req.active_symbols).toBe("brief");
+      ws.receive({
+        req_id: req.req_id,
+        active_symbols: [
+          { symbol: "frxEURUSD", display_name: "EUR/USD", market: "forex", exchange_is_open: true, pip_size: 0.00001 },
+          { symbol: "R_100", display_name: "Volatility 100 Index", market: "synthetic_index", exchange_is_open: true, pip_size: 0.01 },
+          { symbol: "BOOM1000", display_name: "Boom 1000 Index", market: "synthetic_index", exchange_is_open: true, pip_size: 0.01 },
+          { symbol: "cryBTCUSD", display_name: "BTC/USD", market: "cryptocurrency", exchange_is_open: true, pip_size: 0.01 },
+        ],
+      });
+      const rows = await promise;
+      expect(rows.map((r) => r.ticker)).toEqual(["DERIV:frxEURUSD", "DERIV:cryBTCUSD"]);
     } finally {
       p.dispose?.();
     }

@@ -284,6 +284,20 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
       return rows.map((r) => ({ ticker: r.ticker, name: r.name, group: r.group, key: r.key, category: r.category }));
     },
 
+    /**
+     * TradeX's feed_status reads Bybit's health from its symbol cache
+     * (bybit_symbols_cache). Our loadSymbols() is cached 1h, so this is
+     * cheap after the first call — and a real fetch when the cache is cold.
+     */
+    async selftest(): Promise<{ ok: boolean; msg: string }> {
+      try {
+        const rows = await loadSymbols();
+        return rows.length > 0 ? { ok: true, msg: `${rows.length} symbols` } : { ok: false, msg: "no symbols" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error)?.message ?? "Bybit is not answering from here" };
+      }
+    },
+
     async search(query) {
       const q = query.trim().toUpperCase().replace(/^BYBIT:/, "").replace(/[^A-Z0-9]/g, "");
       if (!q) return [];
@@ -331,7 +345,8 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
       const pages: Candle[][] = [];
       let got = 0;
       let endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
-      for (let i = 0; i < 5 && got < want; i++) {
+      // Deep history, TradeX-style: up to 10 pages × 1,000 = 10,000 candles.
+      for (let i = 0; i < 10 && got < want; i++) {
         const asked = Math.min(1000, want - got);
         const batch = await history(parsed, req.timeframe, asked, endMs);
         if (batch.length === 0) break;

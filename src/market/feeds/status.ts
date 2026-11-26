@@ -13,13 +13,21 @@
  * the same picture without threading a store through every call site.
  */
 
-export type FeedState = "idle" | "connecting" | "online" | "reconnecting" | "offline" | "disconnected";
+export type FeedState = "idle" | "connecting" | "online" | "cached" | "reconnecting" | "offline" | "disconnected";
 
 /** The strip's words for each state. */
 export const FEED_STATE_LABEL: Record<FeedState, string> = {
   idle: "Disconnected",
   connecting: "Connecting",
   online: "Online",
+  // "Cached" is a real serving state, not a live stream: a poll-based
+  // fallback (Yahoo / TradingView) that is answering requests and feeding
+  // the chart, or a provider serving from its static cache. It is distinct
+  // from "Online" (a live streaming connection) and from "Disconnected"
+  // (not serving anything). Phase 4 issue 1: the strip used to show every
+  // feed "Disconnected" while the chart had data, because the fallback
+  // that was actually serving never reported here at all.
+  cached: "Cached",
   reconnecting: "Reconnecting",
   offline: "Offline",
   disconnected: "Disconnected",
@@ -46,14 +54,17 @@ export class FeedStatusHub {
 
   report(id: string, state: FeedState, msg: string): void {
     const prev = this.statuses.get(id);
+    // "online" and "cached" are both serving states: a report of either
+    // refreshes lastTickAt, so the strip can show the source is live.
+    const serving = state === "online" || state === "cached";
     const next: FeedStatus = {
       state,
       msg,
       updatedAt: Date.now(),
-      lastTickAt: state === "online" ? Date.now() : prev?.lastTickAt,
+      lastTickAt: serving ? Date.now() : prev?.lastTickAt,
     };
     // A tick refreshes lastTickAt without changing the state or message.
-    if (state === "online" && prev?.state === "online" && prev.msg === msg) {
+    if (serving && prev?.state === state && prev.msg === msg) {
       next.lastTickAt = Date.now();
     }
     this.statuses.set(id, next);

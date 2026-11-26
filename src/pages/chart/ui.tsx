@@ -419,7 +419,12 @@ const FLAG_CODES = new Set(["EUR", "USD", "GBP", "JPY", "AUD", "CAD", "CHF", "NZ
  * fiat currencies; otherwise null (gold, crypto, stocks, indices). */
 function splitPair(symbol: string): [string, string] | null {
   const raw = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
-  const code = raw.replace(/[^A-Za-z]/g, "").toUpperCase();
+  // Deriv forex symbols carry an "frx" prefix ("frxEURUSD"); strip it so
+  // the pair resolves to its two currency flags instead of a grey disc.
+  // Phase 4 issue 2: every Deriv forex row in Symbol Search showed no icon
+  // because "frxAUDCAD" is 9 letters, not 6.
+  const stripped = raw.replace(/^frx/i, "");
+  const code = stripped.replace(/[^A-Za-z]/g, "").toUpperCase();
   if (code.length !== 6) return null;
   const base = code.slice(0, 3);
   const quote = code.slice(3);

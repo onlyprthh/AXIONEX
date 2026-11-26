@@ -193,18 +193,22 @@ try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, colorScheme: "dark" });
   page.on("pageerror", (err) => console.log("PAGEERROR (demo):", String(err).slice(0, 300)));
 
-  // ── 1. Demo: strip shows all six sources, honestly Disconnected ─────
+  // ── 1. Demo: strip shows all eight sources, honestly Disconnected ─────
+  // Phase 4 (revised): the lights moved into the top toolbar's right area
+  // (dot + 3-letter code, TradeX's presentation) and the two poll-based
+  // fallbacks (YAH / TRA) are shown too — eight lights, not six. The
+  // state word is in the tooltip and in data-state, not in the text.
   console.log("\n== 1. Demo strip (no live feed contacted) ==");
   // Load ETHUSD first, so picking BTCUSD below is an observable change.
   await loadChart(page, `http://localhost:${DEMO_PORT}/chart/`, "ETHUSD", 60);
   const stripDemo = await stripState(page);
   console.log("strip:", stripDemo ? JSON.stringify(stripDemo) : "NOT FOUND");
-  check("1a. Strip renders all six sources (DER BYB BIN CB KRK OKX)", !!stripDemo && stripDemo.length === 6 &&
-    ["deriv", "bybit", "binance", "coinbase", "kraken", "okx"].every((id) => stripDemo.some((s) => s.id === id)),
+  check("1a. Toolbar shows all eight sources (DER BYB BIN CB KRK OKX YAH TRA)", !!stripDemo && stripDemo.length === 8 &&
+    ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"].every((id) => stripDemo.some((s) => s.id === id)),
     stripDemo ? stripDemo.map((s) => `${s.id}=${s.state}`).join(" ") : "no strip");
   check("1b. In demo mode every light reads Disconnected — nothing faked green", !!stripDemo &&
-    stripDemo.every((s) => s.text.includes("Disconnected")),
-    stripDemo ? stripDemo.map((s) => s.text).join(" | ") : "no strip");
+    stripDemo.every((s) => ["idle", "disconnected"].includes(s.state)),
+    stripDemo ? stripDemo.map((s) => `${s.id}=${s.state}`).join(" ") : "no strip");
 
   // ── 2. Demo: type-to-open + dialog structure ─────────────────────────
   console.log("\n== 2. Symbol Search structure (demo) ==");
@@ -312,11 +316,12 @@ try {
   const der = stripLive?.find((s) => s.id === "deriv");
   check("4a. Deriv is NOT Online here (reconnecting/offline — the WS is blocked from this VM)", !!der &&
     ["reconnecting", "offline", "disconnected"].includes(der.state), der ? der.text : "no DER light");
-  check("4b. Untouched feeds stay Disconnected (never green before contact)", !!stripLive &&
+  check("4b. Untouched feeds are never Online here (probed and unreachable → Offline, or never contacted → Disconnected)", !!stripLive &&
     ["bybit", "binance", "coinbase", "kraken", "okx"].every((id) => {
       const s = stripLive.find((x) => x.id === id);
-      return s && s.state === "disconnected";
-    }), stripLive ? stripLive.map((s) => `${s.id}=${s.state}`).join(" ") : "no strip");
+      return s && ["offline", "disconnected", "idle", "reconnecting", "connecting"].includes(s.state);
+    }),
+    stripLive ? stripLive.map((s) => `${s.id}=${s.state}`).join(" ") : "no strip");
 
   // ── 5. Live: search BTC — badges for the reachable feeds ─────────────
   console.log("\n== 5. Live search 'BTC' ==");

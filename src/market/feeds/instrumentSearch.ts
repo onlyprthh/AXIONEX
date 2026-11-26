@@ -80,6 +80,42 @@ function sourceRank(source: string): number {
  * source — the way TradeX shows `DER / BIN / BYB / CB / KRK / OKX` on one
  * row. The first result's description wins; sources sort Deriv-first.
  */
+/** Human-readable currency names, for a real description instead of a bare pair code. */
+const CURRENCY_NAMES: Record<string, string> = {
+  USD: "U.S. Dollar", EUR: "Euro", GBP: "British Pound", JPY: "Japanese Yen",
+  AUD: "Australian Dollar", CAD: "Canadian Dollar", CHF: "Swiss Franc",
+  NZD: "New Zealand Dollar", SEK: "Swedish Krona", NOK: "Norwegian Krone",
+  DKK: "Danish Krone", PLN: "Polish Zloty", CZK: "Czech Koruna",
+  HUF: "Hungarian Forint", TRY: "Turkish Lira", ZAR: "South African Rand",
+  MXN: "Mexican Peso", SGD: "Singapore Dollar", HKD: "Hong Kong Dollar",
+  CNY: "Chinese Yuan", KRW: "South Korean Won", INR: "Indian Rupee",
+  BRL: "Brazilian Real", RUB: "Russian Ruble", ILS: "Israeli Shekel",
+};
+
+/** "AUDCAD" → "Australian Dollar / Canadian Dollar". Null when unknown. */
+export function describeForexPair(key: string): string | null {
+  if (key.length !== 6) return null;
+  const base = CURRENCY_NAMES[key.slice(0, 3)];
+  const quote = CURRENCY_NAMES[key.slice(3)];
+  if (!base || !quote) return null;
+  return `${base} / ${quote}`;
+}
+
+/**
+ * The row's description, TradeX-style (`build_instruments` strips the venue
+ * suffix from the name and lets the badges carry the source): drop a
+ * trailing " (Venue)" so the name is the instrument, not the venue, and for
+ * a forex pair prefer the human-readable currency names over the bare code.
+ */
+function groupName(r: SymbolSearchResult, key: string): string {
+  const raw = (r.description || r.symbol).replace(/\s*\([^)]*\)\s*$/, "");
+  // Only a forex pair gets the currency-names description; a 6-letter
+  // crypto/commodity key must not be misread as two currencies.
+  const pretty = (r.type || "").toLowerCase() === "forex" ? describeForexPair(key) : null;
+  if (pretty) return pretty;
+  return raw || r.symbol;
+}
+
 export function groupSearchResults(results: SymbolSearchResult[]): InstrumentGroup[] {
   const groups = new Map<string, InstrumentGroup>();
   for (const r of results) {
@@ -94,11 +130,11 @@ export function groupSearchResults(results: SymbolSearchResult[]): InstrumentGro
     const g = groups.get(key);
     if (g) {
       if (!g.sources.some((s) => s.source === source.source)) g.sources.push(source);
-      if (!g.name && r.description) g.name = r.description;
+      if (!g.name && r.description) g.name = groupName(r, key);
     } else {
       groups.set(key, {
         key,
-        name: r.description || r.symbol,
+        name: groupName(r, key),
         category: (r.type || "other").toUpperCase(),
         sources: [source],
       });

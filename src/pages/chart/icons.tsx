@@ -370,6 +370,128 @@ export const GannBoxIcon = (p: IconProps) => (
   </Glyph>
 );
 
+/**
+ * Distinct glyphs for the trend-line menu tools that used to share one
+ * generic icon (Phase 4 issue 3): every channel shared `Equal`, every
+ * pitchfork shared `Spline`, and Info line / Trend angle shared the plain
+ * Trendline glyph, so the menu rows were hard to tell apart. Each glyph
+ * below draws the tool's own shape on the same 28px grid, in TradingView's
+ * toolbar style. They are our own drawings, not TradingView's artwork.
+ */
+
+export const ParallelChannelIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="5" y1="17" x2="21" y2="5" />
+    <line x1="5" y1="23" x2="21" y2="11" />
+    <circle cx="5" cy="17" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="5" cy="23" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const RegressionTrendIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="5" y1="17" x2="21" y2="5" />
+    <line x1="5" y1="23" x2="21" y2="11" />
+    <line x1="5" y1="20" x2="21" y2="8" strokeDasharray="2 2" />
+    <circle cx="5" cy="17" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="5" cy="23" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const FlatTopBottomIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="5" y1="9" x2="23" y2="9" />
+    <line x1="5" y1="19" x2="23" y2="19" />
+    <line x1="8" y1="19" x2="20" y2="9" />
+    <circle cx="5" cy="9" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="5" cy="19" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const DisjointChannelIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="4" y1="11" x2="12" y2="5" />
+    <line x1="16" y1="23" x2="24" y2="17" />
+    <circle cx="4" cy="11" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="16" cy="23" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const PitchforkIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="6" y1="22" x2="22" y2="6" />
+    <line x1="6" y1="22" x2="22" y2="14" />
+    <line x1="6" y1="22" x2="22" y2="22" />
+    <circle cx="6" cy="22" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const SchiffPitchforkIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="6" y1="22" x2="12" y2="18" />
+    <line x1="12" y1="18" x2="22" y2="6" />
+    <line x1="12" y1="18" x2="22" y2="14" />
+    <line x1="12" y1="18" x2="22" y2="22" />
+    <circle cx="6" cy="22" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="18" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const ModifiedSchiffPitchforkIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="6" y1="22" x2="10" y2="20" />
+    <line x1="10" y1="20" x2="22" y2="6" />
+    <line x1="10" y1="20" x2="22" y2="14" />
+    <line x1="10" y1="20" x2="22" y2="22" />
+    <line x1="10" y1="20" x2="22" y2="10" strokeDasharray="2 2" />
+    <circle cx="6" cy="22" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="10" cy="20" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const InsidePitchforkIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="8" y1="20" x2="20" y2="10" />
+    <line x1="8" y1="20" x2="20" y2="15" />
+    <line x1="8" y1="20" x2="20" y2="20" />
+    <circle cx="8" cy="20" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const InfoLineIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="5" y1="22" x2="21" y2="8" />
+    <circle cx="13" cy="15" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="21" cy="8" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const TrendAngleIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="5" y1="22" x2="21" y2="8" />
+    <line x1="5" y1="22" x2="21" y2="22" />
+    <path d="M13 22 A 8 8 0 0 0 11.5 15.5" />
+    <circle cx="5" cy="22" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="21" cy="8" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const HorizontalRayIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="5" y1="14" x2="22" y2="14" />
+    <path d="M19 11 L22 14 L19 17" />
+    <circle cx="5" cy="14" r="1.3" fill="currentColor" stroke="none" />
+  </Glyph>
+);
+
+export const ExtendedLineIcon = (p: IconProps) => (
+  <Glyph {...p}>
+    <line x1="4" y1="14" x2="24" y2="14" />
+    <path d="M7 11 L4 14 L7 17" />
+    <path d="M21 11 L24 14 L21 17" />
+  </Glyph>
+);
+
 export const GannFanIcon = (p: IconProps) => (
   <Glyph {...p}>
     <g fill="currentColor" fillRule="nonzero" stroke="none">

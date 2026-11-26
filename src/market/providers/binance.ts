@@ -22,8 +22,11 @@ const REST = "https://api.binance.com/api/v3";
 const WS = "wss://stream.binance.com:9443/ws";
 /** Binance serves at most this many klines per call. */
 const PAGE = 1000;
-/** Deep requests are capped so one chart load can't fire dozens of calls. */
-const MAX_PAGES = 5;
+/**
+ * Deep requests are capped so one chart load can't fire dozens of calls.
+ * 10 pages × 1,000 = TradeX's 10,000-candle deep history.
+ */
+const MAX_PAGES = 10;
 /** bookTicker fires many times a second; one tick per symbol per interval is plenty. */
 const TICK_THROTTLE_MS = 150;
 
@@ -176,6 +179,20 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
           category: metal ? "commodity" : "crypto",
         };
       });
+    },
+
+    /**
+     * TradeX's feed_status reads Binance's health from its market list
+     * (binance_cache). Our exchangeInfo() is fetched once per page load,
+     * so this is cheap after the first call.
+     */
+    async selftest(): Promise<{ ok: boolean; msg: string }> {
+      try {
+        const info = await exchangeInfo();
+        return info.size > 0 ? { ok: true, msg: `${info.size} markets (spot)` } : { ok: false, msg: "no markets" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error)?.message ?? "Binance is not answering from here" };
+      }
     },
 
     async search(query) {

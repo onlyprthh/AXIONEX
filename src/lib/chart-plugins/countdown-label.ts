@@ -245,21 +245,21 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           const lastBox: LabelBox = pillBox(yLast, !!countdown);
           const yShown = shown ? series.priceToCoordinate(value(shown)) : null;
           const shownBox: LabelBox | null = yShown !== null ? pillBox(yShown, false) : null;
-          if (src.opts.alignLabels !== false) {
-            alignLabels(shownBox ? [lastBox, shownBox] : [lastBox], bitmapSize.height / v);
-          } else {
-            alignLabels([lastBox], bitmapSize.height / v);
-            if (shownBox) alignLabels([shownBox], bitmapSize.height / v);
-          }
-          const lastTop = lastBox.top;
-          const lastH = lastBox.height;
           // The pill is fixed-width and right-aligned at the scale's right
           // edge — never full-width, whatever the scale width is.
           const pillW = LAST_PRICE_PILL_WIDTH * h;
           const pillLeft = bitmapSize.width - pillW;
           const textX = Math.round(pillLeft + TEXT_LEFT * h);
 
+          // ONE label only (TradingView, Phase 4 issue 5): when the newest
+          // bar is off-screen the last visible bar's price is the label;
+          // the live pill (price + countdown) belongs to the newest bar
+          // only. Drawing both stacks two dark labels on nearly the same
+          // y when the prices are close (the "1.09627 over 542" overlap
+          // in Prtha's screenshot). So when the newest bar is off-screen,
+          // draw only the outlined last-visible label.
           if (shown && shownBox) {
+            if (src.opts.alignLabels !== false) alignLabels([shownBox], bitmapSize.height / v);
             const top = shownBox.top;
             const c = colorOf(shown);
             const y0 = Math.round(top * v);
@@ -272,8 +272,12 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
             ctx.strokeRect(pillLeft + lw / 2, y0 + lw / 2, pillW - lw, boxH - lw);
             ctx.fillStyle = c;
             ctx.fillText(format.format(value(shown)), textX, Math.round((shownBox.priceTextY ?? top + HALF_LINE) * v));
+            return;
           }
 
+          if (src.opts.alignLabels !== false) alignLabels([lastBox], bitmapSize.height / v);
+          const lastTop = lastBox.top;
+          const lastH = lastBox.height;
           // The filled pill: the Symbol-row label colour (black by default),
           // never the bar's up/down colour — a down bar must not paint the
           // pill, or the row around it, red.

@@ -12,6 +12,7 @@ import { parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
+import { startFeedHealth } from "./feeds/health.ts";
 import {
   filterByCategory,
   filterBySource,
@@ -95,6 +96,15 @@ export interface LiveMarketData extends MarketDataSource {
    * honest not-available message instead of a blank chart.
    */
   canServeTimeframe(symbol: string, tf: string): boolean;
+  /**
+   * Start TradeX-style per-feed health checks (see
+   * src/market/feeds/health.ts): every provider's selftest is probed
+   * independently of the current symbol, immediately and then
+   * periodically, so every reachable feed reads Online at the same time.
+   * Returns a function that stops the checks. The toolbar calls this on
+   * mount; the demo adapter does not implement it.
+   */
+  startFeedHealth(): () => void;
 }
 
 export function createCompositeMarketData(providers: MarketProvider[]): LiveMarketData {
@@ -251,6 +261,17 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     if (active.get(id) === provider) return;
     active.set(id, provider);
     notify(providerListeners);
+    // The strip must show the ACTUAL data source (Phase 4 issue 1). The
+    // TradeX feeds report their own streaming state, but the poll-based
+    // fallbacks (Yahoo / TradingView) never do — so when one of them is the
+    // provider actually serving this symbol, report it here as "cached":
+    // it is serving data, but via poll, not a live stream. Without this
+    // the strip read "Disconnected" on every feed while the chart had
+    // candles from the invisible fallback. Never "online": that word is
+    // reserved for a live streaming connection.
+    if (provider === "yahoo" || provider === "tradingview") {
+      feedStatus.report(provider, "cached", `serving ${id} via poll`);
+    }
     if (interest.includes(id)) applyInterest();
   };
 
@@ -495,6 +516,10 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
 
     disconnect() {
       for (const p of providers) p.setInterest([], emit);
+    },
+
+    startFeedHealth() {
+      return startFeedHealth(providers);
     },
   };
 }

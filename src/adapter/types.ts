@@ -111,6 +111,13 @@ export interface MarketDataSource {
   /** Which underlying provider is serving a symbol now, for a status chip. */
   getActiveProvider?(symbol: string): string | null;
   onActiveProviderChange?(handler: () => void): Unsubscribe;
+  /**
+   * Start TradeX-style per-feed health checks (live composite only): every
+   * provider's selftest is probed independently of the current symbol, so
+   * every reachable feed reads Online at the same time. Returns a function
+   * that stops the checks. Omitted by sources without live feeds (demo).
+   */
+  startFeedHealth?(): () => void;
 }
 
 export interface SymbolSearchResult {

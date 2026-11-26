@@ -32,6 +32,7 @@ import { cn } from "../../lib/utils.ts";
 import { TIMEFRAMES, type Timeframe, timeframeMs } from "../trading/constants.ts";
 import { CustomIntervalDialog } from "./CustomIntervalDialog.tsx";
 import { ChartTemplatesMenu } from "../trading/ChartTemplatesMenu.tsx";
+import { FeedStatusStrip } from "../../components/FeedStatusStrip.tsx";
 import { notAvailable } from "./notAvailable.ts";
 import { type DateRange, intervalLong, intervalShort, useCustomIntervals, useFavorites } from "./shared.ts";
 import { FavoriteButton, HeaderButton, MenuDivider, MenuItem, MenuTitle, Popover, ToolbarSeparator } from "./ui.tsx";
@@ -181,6 +182,10 @@ export interface TopToolbarProps {
   onDownloadChartData: () => void;
   tradeOpen: boolean;
   onToggleTrade: () => void;
+  /** Provider id serving the current symbol, for the feed-status lights. */
+  feedCurrentSource?: string | null;
+  /** Click a feed-status light → open Symbol Search filtered to it. */
+  onFeedSourceClick?: (source: string) => void;
 }
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -440,7 +445,12 @@ export function TopToolbar(p: TopToolbarProps) {
         <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
 
-      <div className="min-w-2 flex-1" />
+      <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+        {/* Feed-status lights in the toolbar's empty right area (Phase 4
+            issue 1, revised): dot + 3-letter code per source, TradeX's
+            per-feed health behind them. The separate strip row is gone. */}
+        <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
+      </div>
 
       <HeaderButton title="Layout setup" onClick={() => notAvailable("Multiple chart layouts")}>
         <Square className="h-[22px] w-[22px]" strokeWidth={1.25} />
