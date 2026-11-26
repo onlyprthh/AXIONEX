@@ -143,6 +143,24 @@ describe("feed health (TradeX selftest)", () => {
     }
   });
 
+  it("supports modern Deriv public transport and symbol response names", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+    try {
+      const promise = p.selftest!();
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      expect(ws.url).toBe("wss://api.derivws.com/trading/v1/options/ws/public");
+      ws.open();
+      await flush();
+      const req = lastSent(ws);
+      ws.receive({ req_id: req.req_id, active_symbols: [
+        { underlying_symbol: "frxEURUSD", underlying_symbol_name: "EUR/USD", market: "forex", pip_size: 0.00001 },
+      ] });
+      await expect(promise).resolves.toEqual({ ok: true, msg: "1 symbols" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
   it("deriv selftest fails when the socket dies (no static-fallback false positive)", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {
@@ -1081,6 +1099,16 @@ describe("candle abort signals", () => {
         signal: new AbortController().signal,
       });
       expect(bars).toEqual([{ time: 1760000000, open: 67000, high: 68000, low: 66500, close: 67800, volume: 12 }]);
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("rejects an impossible OHLC candle from Bybit", async () => {
+    const klines = { retCode: 0, retMsg: "OK", result: { list: [["1760000000000", "67000", "68000", "67500", "67800", "12"]] } };
+    const p = createBybitProvider({ fetchImpl: mockFetch([["/v5/market/kline", klines]]) });
+    try {
+      await expect(p.getCandles({ symbol: "BYBIT:BTCUSDT", timeframe: "1h", limit: 1 })).resolves.toEqual([]);
     } finally {
       p.dispose?.();
     }

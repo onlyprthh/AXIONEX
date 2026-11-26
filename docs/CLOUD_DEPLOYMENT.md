@@ -18,3 +18,6 @@ The static cloud build uses the existing browser-native Deriv, Bybit, Binance, C
 5. Confirm no request to /api/market/* is made by cloud-selected providers; test unsupported symbols gracefully.
 6. Test Supabase login and drawings separately, without exposing server secrets.
 7. Only promote after all checks pass. Free API access and actual deployed browser connectivity are not guaranteed by a successful build.
+
+### Deriv transport compatibility
+The default is the existing legacy public market-data socket. The official newer unauthenticated endpoint can be exercised in preview builds with `VITE_DERIV_TRANSPORT=public`. Both active-symbol response shapes are accepted. Do not change the production default until candle history and tick subscriptions are verified on the actual deployed origin. No API token or paid subscription is required by that public endpoint.

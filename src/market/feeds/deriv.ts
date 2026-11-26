@@ -40,6 +40,7 @@ import type { FeedSymbol } from "./manifest.ts";
  */
 
 const WS_URL = "wss://ws.derivws.com/websockets/v3";
+const PUBLIC_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
 const PING_MS = 20_000;
 const RECONNECT_MS = 2_500;
 const OPEN_TIMEOUT_MS = 8_000;
@@ -163,8 +164,10 @@ interface DerivCandleRow {
 }
 
 interface ActiveSymbolRow {
-  symbol: string;
+  symbol?: string;
   display_name?: string;
+  underlying_symbol?: string;
+  underlying_symbol_name?: string;
   market?: string;
   exchange_is_open?: boolean;
   pip_size?: number;
@@ -173,11 +176,16 @@ interface ActiveSymbolRow {
 export interface DerivOptions {
   webSocketImpl?: typeof WebSocket;
   appId?: string;
+  /** New unauthenticated endpoint; keep legacy default until live verification. */
+  transport?: "legacy" | "public";
 }
 
 export function createDerivProvider(options: DerivOptions = {}): MarketProvider {
   const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
   const appId = options.appId ?? derivAppId();
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const transport = options.transport ?? (env?.VITE_DERIV_TRANSPORT === "public" ? "public" : "legacy");
+  const wsUrl = transport === "public" ? PUBLIC_WS_URL : `${WS_URL}?app_id=${encodeURIComponent(appId)}`;
 
   let socket: WebSocket | null = null;
   let openPromise: Promise<void> | null = null;
@@ -211,8 +219,15 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     if (openPromise) return openPromise;
     if (!SocketImpl) return Promise.reject(new ProviderError("deriv", "no WebSocket in this environment"));
     status(everConnected ? "reconnecting" : "connecting", everConnected ? "reconnecting" : "connecting");
+    let ws: WebSocket;
+    try {
+      ws = new SocketImpl(wsUrl);
+    } catch {
+      // A constructor exception must not permanently cache a rejected opener.
+      status("offline", "WebSocket initialization failed");
+      return Promise.reject(new ProviderError("deriv", "WebSocket initialization failed"));
+    }
     openPromise = new Promise<void>((resolve, reject) => {
-      const ws = new SocketImpl(`${WS_URL}?app_id=${appId}`);
       socket = ws;
       const openTimer = setTimeout(() => {
         if (socket === ws) {
@@ -369,31 +384,27 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     indices: "index",
   };
 
+  function normalizeSymbols(value: unknown): DerivStatic[] {
+    if (!Array.isArray(value)) return [];
+    return (value as ActiveSymbolRow[]).flatMap((row) => {
+      if (!row || typeof row !== "object") return [];
+      const symbol = row.symbol ?? row.underlying_symbol;
+      const market = row.market;
+      if (typeof symbol !== "string" || !symbol || typeof market !== "string" || !Object.prototype.hasOwnProperty.call(DERIV_MARKETS, market)) return [];
+      const category = DERIV_MARKETS[market]!;
+      const display = row.display_name ?? row.underlying_symbol_name ?? symbol;
+      const pip = Number(row.pip_size);
+      return [{ symbol, display, category, tickSize: Number.isFinite(pip) && pip > 0 ? pip : STATIC_BY_SYMBOL.get(symbol)?.tickSize ?? 0.00001 }];
+    });
+  }
+
   async function loadSymbols(): Promise<DerivStatic[]> {
     if (symbolsCache && Date.now() - symbolsCache.at < SYMBOLS_TTL_MS) return symbolsCache.rows;
     if (symbolsPromise) return symbolsPromise;
     symbolsPromise = (async () => {
       try {
         const r = await rpc({ active_symbols: "brief" });
-        const rows = (r.active_symbols as ActiveSymbolRow[] | undefined) ?? [];
-        // TradeX's deriv_load_symbols (hub/server.py): a symbol whose
-        // market is not one of forex / commodities / cryptocurrency /
-        // indices is skipped (DERIV_GROUP.get(market) is None → continue).
-        // That drops Deriv's synthetic indices (Volatility / Boom / Crash
-        // / Jump / Step / Range Break — ~2,700 symbols) from the search
-        // index, which is why TradeX shows 1,412 symbols while we showed
-        // 4,167: ours mapped every unknown market to "forex" and listed
-        // the synthetics as forex. A synthetic is still openable by typing
-        // its id directly; it is just not in the browse/search index, as
-        // in TradeX. Phase 4 issue 2.
-        const mapped: DerivStatic[] = rows
-          .filter((s) => s.symbol && s.market != null && s.market in DERIV_MARKETS)
-          .map((s) => ({
-            symbol: s.symbol,
-            display: s.display_name ?? s.symbol,
-            category: DERIV_MARKETS[s.market as string]!,
-            tickSize: s.pip_size && s.pip_size > 0 ? s.pip_size : (STATIC_BY_SYMBOL.get(s.symbol)?.tickSize ?? 0.00001),
-          }));
+        const mapped = normalizeSymbols(r.active_symbols);
         if (mapped.length > 0) {
           symbolsCache = { at: Date.now(), rows: mapped };
           status("online", `${mapped.length} symbols`);
@@ -490,8 +501,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
         const r = await rpc({ active_symbols: "brief" });
-        const rows = (r.active_symbols as ActiveSymbolRow[] | undefined) ?? [];
-        const n = rows.filter((s) => s.symbol && s.market != null && s.market in DERIV_MARKETS).length;
+        const n = normalizeSymbols(r.active_symbols).length;
         return n > 0 ? { ok: true, msg: `${n} symbols` } : { ok: false, msg: "no symbols" };
       } catch (err) {
         return { ok: false, msg: (err as Error)?.message ?? "Deriv is not answering from here" };
@@ -602,7 +612,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const removed = [...previous].filter((sym) => !desired.has(sym));
       wanted = next;
       if (wanted.size === 0) {
-        close();
+        if (previous.size > 0) close();
         // Phase 6 issue 2: no symbols in interest is a subscription state,
         // not a connectivity state — do not report Disconnected here.
         // Its connectivity stays as the health runner last probed it.
@@ -612,6 +622,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         void connect().then(() => {
           // connect() re-subscribes `wanted`; nothing more to do here.
         }).catch((err: unknown) => {
+          if (wanted.size === 0) return;
           status("reconnecting", (err as Error).message ?? "Deriv is not answering from here");
           if (reconnectTimer) clearTimeout(reconnectTimer);
           reconnectTimer = setTimeout(() => void connect().catch(() => undefined), RECONNECT_MS);
