@@ -2321,8 +2321,9 @@ export function ChartPanel({
         },
       },
       rightPriceScale: {
-        // TradingView draws no scale border (its lineColor is transparent).
-        borderVisible: false,
+        // Keep the plot/price-axis divider visible, including on first paint.
+        borderVisible: true,
+        borderColor: chartPrefs.colorScaleLines || colors.text,
         // Measured on TradingView (26 Nov 2026): 7% empty above the highs,
         // 4% below the lows.
         scaleMargins: { top: 0.07, bottom: 0.04 },
@@ -3105,7 +3106,8 @@ export function ChartPanel({
   useEffect(() => {
     const chart = chartRef.current;
     const left = scalesPlacement === "Left";
-    const borderVisible = showAxisBorders || colorScaleLines !== "";
+    const timeBorderVisible = showAxisBorders || colorScaleLines !== "";
+    const priceBorderColor = colorScaleLines || colors.text;
     const margins = { top: Number(topMargin) / 100, bottom: Number(bottomMargin) / 100 };
     candleSeriesRef.current?.applyOptions({ priceScaleId: left ? "left" : "right" });
     chart?.applyOptions({
@@ -3120,19 +3122,19 @@ export function ChartPanel({
       },
       leftPriceScale: {
         visible: left,
-        borderVisible,
-        borderColor: colorScaleLines || undefined,
+        borderVisible: true,
+        borderColor: priceBorderColor,
         alignLabels: alignPriceLabels,
         scaleMargins: margins,
       },
       rightPriceScale: {
         visible: !left,
-        borderVisible,
-        borderColor: colorScaleLines || undefined,
+        borderVisible: true,
+        borderColor: priceBorderColor,
         alignLabels: alignPriceLabels,
         scaleMargins: margins,
       },
-      timeScale: { borderVisible, borderColor: colorScaleLines || undefined },
+      timeScale: { borderVisible: timeBorderVisible, borderColor: colorScaleLines || undefined },
     });
     countdownRef.current?.setAlignLabels(alignPriceLabels);
     volumeLabelRef.current?.setAlignLabels(alignPriceLabels);
