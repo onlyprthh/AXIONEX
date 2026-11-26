@@ -169,7 +169,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     pendingSupabaseRef.current.delete(id);
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
-    api.chartDrawings.remove(id).catch(() => {});
+    api.chartDrawings.remove(id, symbol).catch(() => {});
     if (canSyncToSupabase()) {
       dispatchSyncStatus("saving", "Saving…");
       void supabaseDrawings.remove(symbol, id).then((ok) => {

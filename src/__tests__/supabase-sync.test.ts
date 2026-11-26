@@ -3,6 +3,8 @@ import {
   canSyncToSupabase,
   getSupabaseUserId,
   isSupabaseConfigured,
+  pendingSupabaseWrites,
+  retrySupabaseWrites,
   supabaseDrawings,
   supabasePrefs,
 } from "../services/supabase.ts";
@@ -97,5 +99,36 @@ describe("Supabase ordered writes", () => {
     localStorage.setItem(key, JSON.stringify({ access_token: fakeJwt("new-user") }));
     expect(await write).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("durable sync recovery", () => {
+  it("retains failed writes and retries them in order before later deletes", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("recover-user") }));
+    const fetchMock = vi.fn().mockResolvedValueOnce({ok:false,status:503}).mockResolvedValue({ok:true,json:async()=>[]});
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await supabaseDrawings.upsert("FX:EURUSD","1h",{id:"d1"} as never)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(await supabaseDrawings.remove("FX:EURUSD","d1")).toBe(true);
+    expect(fetchMock.mock.calls.map(c=>c[1].method)).toEqual(["POST","POST","DELETE"]);
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+  it("retries only the signed-in account's journal", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    const key="sb-" + REF + "-auth-token";
+    localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("first-user")}));
+    const fetchMock=vi.fn().mockResolvedValueOnce({ok:false,status:503}).mockResolvedValue({ok:true,json:async()=>[]});
+    vi.stubGlobal("fetch",fetchMock);
+    await supabaseDrawings.remove("FX:EURUSD","d1");
+    localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("second-user")}));
+    expect(pendingSupabaseWrites()).toBe(0);
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("first-user")}));
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

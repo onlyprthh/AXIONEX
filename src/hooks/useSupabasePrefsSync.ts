@@ -8,6 +8,8 @@ import {
   canSyncToSupabase,
   dispatchSyncStatus,
   getSupabaseUserId,
+  pendingSupabaseWrites,
+  retrySupabaseWrites,
   supabasePrefs,
 } from "../services/supabase.ts";
 
@@ -25,6 +27,26 @@ const PREFS_DEBOUNCE_MS = 800;
 export function useSupabasePrefsSync(): void {
   const applyingRemoteRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Retry durable queued mutations while this browser is open. Account
+  // changes are checked before every request; no background server is used.
+  useEffect(() => {
+    let running = false;
+    const retry = async () => {
+      if (running || !pendingSupabaseWrites()) return;
+      running = true;
+      try {
+        const owner = getSupabaseUserId();
+        const ok = await retrySupabaseWrites();
+        if (owner === getSupabaseUserId()) dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Pending changes synchronized" : "Saved locally — synchronization pending");
+      } finally { running = false; }
+    };
+    const run = () => { void retry(); };
+    run();
+    const timer = window.setInterval(run, 30_000);
+    window.addEventListener("online", run);
+    return () => { window.clearInterval(timer); window.removeEventListener("online",run); };
+  }, []);
 
   // Restore remote prefs once, on mount.
   useEffect(() => {

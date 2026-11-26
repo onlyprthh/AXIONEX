@@ -6,6 +6,7 @@ import type {
   SymbolSearchResponse,
 } from "../adapter/types.ts";
 import { uid } from "../lib/uid.ts";
+import { getSupabaseUserId } from "./supabase.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import type { AccountMetricsResponse } from "./api/auth.ts";
 import type {
@@ -84,37 +85,40 @@ async function writeJSON(key: string, value: unknown): Promise<void> {
   }
 }
 
-const DRAW_KEY = (symbol: string) => `oc_drawings_${symbol}`;
+const DRAW_KEY = (symbol: string) => {
+  const owner = getSupabaseUserId();
+  return owner ? "oc_drawings_user_" + encodeURIComponent(owner) + "_" + symbol : "oc_drawings_" + symbol;
+};
 const JOURNAL_KEY = "oc_journal_entries";
-
+const drawingWrites = new Map<string, Promise<unknown>>();
+function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[]): Promise<void> {
+  const prior = drawingWrites.get(key) ?? Promise.resolve();
+  const next = prior.catch(() => undefined).then(async () => {
+    const list = await readJSON<DrawingLine[]>(key, []);
+    await writeJSON(key, update(Array.isArray(list) ? list : []));
+  });
+  drawingWrites.set(key, next);
+  void next.finally(() => { if (drawingWrites.get(key) === next) drawingWrites.delete(key); });
+  return next;
+}
 const chartDrawings = {
   list: async (symbol: string): Promise<DrawingLine[]> => {
-    const list = await readJSON<DrawingLine[]>(DRAW_KEY(symbol), []);
+    const key = DRAW_KEY(symbol);
+    await drawingWrites.get(key);
+    const list = await readJSON<DrawingLine[]>(key, []);
     return Array.isArray(list) ? list : [];
   },
   save: async (symbol: string, _timeframe: string, drawing: DrawingLine) => {
-    const list = (await chartDrawings.list(symbol)).filter((d) => d.id !== drawing.id);
-    list.push(drawing);
-    await writeJSON(DRAW_KEY(symbol), list);
+    await mutateDrawingList(DRAW_KEY(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
     return { saved: true };
   },
-  remove: async (drawingId: string) => {
-    // Drawing ids are unique across symbols, so the owning list is unknown
-    // without checking each one.
-    const symbols = await api.getSymbols();
-    for (const symbol of symbols) {
-      const list = await chartDrawings.list(symbol.name);
-      if (list.some((d) => d.id === drawingId)) {
-        await writeJSON(
-          DRAW_KEY(symbol.name),
-          list.filter((d) => d.id !== drawingId),
-        );
-      }
-    }
+  remove: async (drawingId: string, symbol?: string) => {
+    const keys = symbol ? [DRAW_KEY(symbol)] : (await api.getSymbols()).map((s) => DRAW_KEY(s.name));
+    await Promise.all(keys.map((key) => mutateDrawingList(key, (rows) => rows.filter((d) => d.id !== drawingId))));
     return { deleted: true };
   },
   clear: async (symbol: string) => {
-    await writeJSON(DRAW_KEY(symbol), []);
+    await mutateDrawingList(DRAW_KEY(symbol), () => []);
     return { cleared: true };
   },
 };
