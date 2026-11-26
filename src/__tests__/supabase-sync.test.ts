@@ -80,14 +80,27 @@ describe("Supabase ordered writes", () => {
     vi.stubGlobal("fetch", fetchMock);
     const write = supabaseDrawings.upsert("FX:EURUSD", "1h", { id: "d1" } as never);
     const remove = supabaseDrawings.remove("FX:EURUSD", "d1");
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     release({ ok: true, json: async () => [] });
     expect(await write).toBe(true);
     expect(await remove).toBe(true);
     expect(fetchMock.mock.calls.map((call) => call[1].method)).toEqual(["POST", "DELETE"]);
   });
+  it("writes a batch with one authenticated database request", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [{ id: "d1" }, { id: "d2" }] as never)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual([
+      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d1" }),
+      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d2" }),
+    ]);
+  });
+
   it("drops queued work if the account changes", async () => {
     vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");

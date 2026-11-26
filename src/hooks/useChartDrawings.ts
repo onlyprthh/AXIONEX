@@ -66,11 +66,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     if (pending.length === 0) return;
     if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
     dispatchSyncStatus("saving", `Saving ${pending.length} drawing${pending.length === 1 ? "" : "s"}…`);
-    void Promise.all(pending.map((d) => supabaseDrawings.upsert(symbol, timeframe, d))).then((results) => {
-      dispatchSyncStatus(
-        results.every(Boolean) ? "supabase" : "offline",
-        results.every(Boolean) ? "Saved to Supabase" : "Saved locally — Supabase sync failed",
-      );
+    void supabaseDrawings.upsertMany(symbol, timeframe, pending).then((saved) => {
+      dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
     });
   }, [symbol, timeframe]);
 
@@ -95,7 +92,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === getSupabaseUserId()) {
-      void Promise.all(pending.map((d) => supabaseDrawings.upsert(symbol, timeframe, d))).catch(() => {});
+      void supabaseDrawings.upsertMany(symbol, timeframe, pending);
     }
   }, [symbol, timeframe]);
 
@@ -142,7 +139,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     return () => {
       cancelled = true;
     };
-  }, [symbol, timeframe]);
+  }, [symbol]);
 
   // ── Primitive applies (state + ref mirror + server, no history) ──
 

@@ -160,10 +160,16 @@ function persistOutbox(key: string, rows: PendingWrite[]): boolean {
     return true;
   } catch { return false; }
 }
-function scheduleWrite(userId: string, work: () => Promise<boolean>): Promise<boolean> {
+async function withOutboxLock(name: string, work: () => boolean | Promise<boolean>): Promise<boolean> {
+  return navigator.locks ? navigator.locks.request(name, work) : work();
+}
+
+function scheduleWrite(userId: string): Promise<boolean> {
   const key = outboxKey(userId);
   const previous = writeTails.get(key) ?? Promise.resolve();
-  const result = previous.catch(() => undefined).then(() => syncUserId() === userId ? work() : false).catch(() => false);
+  const result = previous.catch(() => undefined).then(() =>
+    withOutboxLock(key + ":drain", () => drainOutbox(userId)),
+  ).catch(() => false);
   writeTails.set(key, result);
   void result.finally(() => { if (writeTails.get(key) === result) writeTails.delete(key); });
   return result;
@@ -180,19 +186,27 @@ async function drainOutbox(userId: string): Promise<boolean> {
       headers: op.prefer ? { Prefer: op.prefer } : undefined,
     });
     if (!result.ok) return false;
-    const latest = readOutbox(key);
-    if (!latest || !persistOutbox(key, latest.filter((row) => row.id !== op.id))) return false;
+    const removed = await withOutboxLock(key, () => {
+      const latest = readOutbox(key);
+      return latest != null && persistOutbox(key, latest.filter((row) => row.id !== op.id));
+    });
+    if (!removed) return false;
   }
   return false;
 }
-function queueWrite(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): Promise<boolean> {
-  if (syncUserId() !== userId) return Promise.resolve(false);
+async function queueWrite(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): Promise<boolean> {
   const key = outboxKey(userId);
-  const rows = readOutbox(key);
-  if (!rows) return Promise.resolve(false);
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
-  if (!persistOutbox(key, [...rows, { id, path, method: init.method, body: init.body, prefer: init.headers?.Prefer }])) return Promise.resolve(false);
-  return scheduleWrite(userId, () => drainOutbox(userId));
+  try {
+    const queued = await withOutboxLock(key, () => {
+      if (syncUserId() !== userId) return false;
+      const rows = readOutbox(key);
+      return rows != null && persistOutbox(key, [...rows, { id, path, method: init.method, body: init.body, prefer: init.headers?.Prefer }]);
+    });
+    return queued ? scheduleWrite(userId) : false;
+  } catch {
+    return false;
+  }
 }
 export function pendingSupabaseWrites(): number {
   const owner = syncUserId();
@@ -201,7 +215,7 @@ export function pendingSupabaseWrites(): number {
 export function retrySupabaseWrites(): Promise<boolean> {
   const owner = syncUserId();
   if (!owner || !isSupabaseConfigured()) return Promise.resolve(false);
-  return scheduleWrite(owner, () => drainOutbox(owner));
+  return scheduleWrite(owner);
 }
 function hasPending(userId: string): boolean {
   const rows = readOutbox(outboxKey(userId));
@@ -216,6 +230,25 @@ export interface SupabaseDrawingRow {
   drawing_id: string;
   drawing: DrawingLine;
   updated_at: string;
+}
+
+async function saveDrawings(symbol: string, timeframe: string, drawings: DrawingLine[]): Promise<boolean> {
+  const userId = syncUserId();
+  if (!userId) return false;
+  if (!drawings.length) return true;
+  const updatedAt = new Date().toISOString();
+  return queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
+    method: "POST",
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify(drawings.map((drawing) => ({
+      user_id: userId,
+      symbol,
+      timeframe,
+      drawing_id: drawing.id,
+      drawing,
+      updated_at: updatedAt,
+    }))),
+  });
 }
 
 export const supabaseDrawings = {
@@ -233,25 +266,12 @@ export const supabaseDrawings = {
   },
 
   /** Upsert one drawing (insert or overwrite by user+symbol+drawing_id). */
-  async upsert(symbol: string, timeframe: string, drawing: DrawingLine): Promise<boolean> {
-    const userId = syncUserId();
-    if (!userId) return false;
-    return queueWrite(userId,
-      "/drawings?on_conflict=user_id,symbol,drawing_id",
-      {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-        body: JSON.stringify({
-          user_id: userId,
-          symbol,
-          timeframe,
-          drawing_id: drawing.id,
-          drawing,
-          updated_at: new Date().toISOString(),
-        }),
-      },
-    );
+  upsert(symbol: string, timeframe: string, drawing: DrawingLine): Promise<boolean> {
+    return saveDrawings(symbol, timeframe, [drawing]);
   },
+
+  /** Commit a batch of debounced edits in one database statement. */
+  upsertMany: saveDrawings,
 
   /** Delete one drawing by id (symbol-scoped when known). */
   async remove(symbol: string | null, drawingId: string): Promise<boolean> {
