@@ -44,6 +44,7 @@ interface TvSymbolInfo {
 
 interface TvQuote {
   lp?: number;
+  lp_time?: number;
   ch?: number;
   chp?: number;
   bid?: number;
@@ -84,7 +85,7 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
     es.onmessage = (event: MessageEvent) => {
       try {
         const q = JSON.parse(String(event.data)) as TvQuote & { symbol?: string };
-        if (!q.symbol) return;
+        if (!q.symbol || source !== es) return;
         const lp = q.lp;
         // Outside trading hours TradingView sends bid / ask as 0 (not absent);
         // the last price stands in for them then.
@@ -92,7 +93,9 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
         const bid = quoted(q.bid) ?? lp;
         const ask = quoted(q.ask) ?? lp;
         if (bid == null || ask == null || !Number.isFinite(bid) || !Number.isFinite(ask)) return;
-        emitTick?.({ symbol: q.symbol, bid, ask, timestamp: Date.now() });
+        const rawTime = Number(q.lp_time);
+        if (!Number.isFinite(rawTime) || rawTime <= 0) return;
+        emitTick?.({ symbol: q.symbol, bid, ask, timestamp: rawTime > 1e12 ? rawTime : rawTime * 1000 });
       } catch {
         // Ignore a malformed event; the next one replaces it.
       }

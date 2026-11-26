@@ -239,20 +239,26 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
       }
       if (!m.topic) return;
       const sym = m.topic.includes(".") ? m.topic.split(".").pop()! : "";
-      const hit = [...wanted.values()].find((w) => w.category === cat && w.symbol === sym);
-      if (!hit) return;
-      if (hit.kind === "trade") {
-        const trades = (m.data as Array<{ p: string; v: string; T: number }> | undefined) ?? [];
-        const last = trades[trades.length - 1];
-        if (!last) return;
-        feedStatus.tick("bybit", "streaming");
-        emitTick?.({ symbol: hit.appId, bid: Number(last.p), ask: Number(last.p), timestamp: Number(last.T) });
+      if (sockets.get(cat) !== ws) return;
+      const hits = [...wanted.values()].filter((w) => w.category === cat && w.symbol === sym && topicFor(w) === m.topic);
+      if (!hits.length) return;
+      if (m.topic.startsWith("publicTrade.")) {
+        const trades = Array.isArray(m.data) ? m.data as Array<{ p: string; T: number }> : [];
+        for (const trade of [...trades].sort((a, b) => Number(a.T) - Number(b.T))) {
+          const price = Number(trade.p), timestamp = Number(trade.T);
+          if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) continue;
+          feedStatus.tick("bybit", "streaming");
+          for (const hit of hits) emitTick?.({ symbol: hit.appId, bid: price, ask: price, timestamp });
+        }
       } else {
-        const field = hit.kind === "mark" ? "markPrice" : "indexPrice";
-        const v = (m.data as Record<string, string> | undefined)?.[field];
-        if (v == null) return;
-        feedStatus.tick("bybit", "streaming");
-        emitTick?.({ symbol: hit.appId, bid: Number(v), ask: Number(v), timestamp: Number(m.ts ?? Date.now()) });
+        for (const hit of hits) {
+          const field = hit.kind === "mark" ? "markPrice" : "indexPrice";
+          const v = Number((m.data as Record<string, string> | undefined)?.[field]);
+          const timestamp = Number(m.ts);
+          if (!Number.isFinite(v) || v <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) continue;
+          feedStatus.tick("bybit", "streaming");
+          emitTick?.({ symbol: hit.appId, bid: v, ask: v, timestamp });
+        }
       }
     };
     const schedule = () => {
@@ -404,7 +410,8 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
         const parsed = parseBybitTicker(id);
         if (parsed) next.set(id, { ...parsed, appId: id });
       }
-      const prevCats = new Set([...wanted.values()].map((w) => w.category));
+      const previous = [...wanted.values()];
+      const prevCats = new Set(previous.map((w) => w.category));
       wanted = next;
       if (wanted.size === 0) {
         closeAll();
@@ -420,8 +427,11 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
         const ws = sockets.get(cat);
         if (!ws || ws.readyState !== 1) openCategory(cat);
         else {
-          const topics = [...wanted.values()].filter((w) => w.category === cat).map(topicFor);
-          try { ws.send(JSON.stringify({ op: "subscribe", args: [...new Set(topics)] })); } catch { /* closing */ }
+          const before = new Set(previous.filter((w) => w.category === cat).map(topicFor));
+          const after = new Set([...wanted.values()].filter((w) => w.category === cat).map(topicFor));
+          const removed = [...before].filter((t) => !after.has(t));
+          const added = [...after].filter((t) => !before.has(t));
+          try { if (removed.length) ws.send(JSON.stringify({ op: "unsubscribe", args: removed })); if (added.length) ws.send(JSON.stringify({ op: "subscribe", args: added })); } catch { /* closing */ }
         }
       }
       for (const cat of prevCats) {

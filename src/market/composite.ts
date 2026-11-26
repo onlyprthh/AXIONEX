@@ -11,7 +11,7 @@ import type { Candle, Symbol } from "../services/schemas.ts";
 import { parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
-import { combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
+import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
 import { startFeedHealth } from "./feeds/health.ts";
 import { HistoryCache } from "./historyCache.ts";
@@ -89,7 +89,7 @@ export interface LiveMarketData extends MarketDataSource {
    * providers' `listSymbols`); a query searches every provider. `type` is a
    * category (forex, crypto, …), `source` a provider id (deriv, bybit, …).
    */
-  searchInstruments(query: string, type?: string, source?: string): Promise<InstrumentSearchResponse>;
+  searchInstruments(query: string, type?: string, source?: string, signal?: AbortSignal): Promise<InstrumentSearchResponse>;
   /** Called with every resolved symbol (the live adapter registers it with the paper engine). */
   onResolved(handler: (symbol: Symbol) => void): Unsubscribe;
   /**
@@ -118,6 +118,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   const resolvedListeners = new Set<(symbol: Symbol) => void>();
   const resolved = new Map<string, Symbol>();
   const resolving = new Map<string, Promise<Symbol | null>>();
+  const resolvedAt = new Map<string, number>();
+  let freshnessTimer: ReturnType<typeof setInterval> | undefined;
   /** Which provider last served each symbol. */
   const active = new Map<string, string>();
   const cooling = new Map<string, number>();
@@ -146,6 +148,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     quoteSources.set(tick.symbol, source);
     lastQuote.set(tick.symbol, tick);
     lastTickAt = Date.now();
+    refreshConnState();
     const event: MarketEvent = { type: "tick", ...tick };
     for (const h of [...handlers]) {
       try {
@@ -183,7 +186,16 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   let connState: ConnectionState = "disconnected";
 
   const computeConnState = (): ConnectionState => {
+    if (!streamEnabled) return "disconnected";
     const snap = feedStatus.snapshot();
+    if (options.hybrid) {
+      const now = Date.now();
+      if (interest.some((id) => { const tick = lastQuote.get(id); return tick && tick.timestamp > 0 && now - tick.timestamp < 30_000 && tick.timestamp <= now + 5000; })) return "connected";
+      const states = interest.map((id) => snap[providerFor(id)?.id ?? ""]?.state);
+      if (states.includes("reconnecting")) return "reconnecting";
+      if (states.includes("connecting")) return "connecting";
+      return "disconnected";
+    }
     const states = Object.values(snap).map((s) => s.state);
     if (states.includes("online") || Date.now() - lastTickAt < 10_000) return "connected";
     if (states.includes("reconnecting")) return "reconnecting";
@@ -300,16 +312,23 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   /** Run `op` on each provider for `id` until one gives a usable answer. */
   async function firstUsable<T>(
     id: string,
-    op: (p: MarketProvider) => Promise<T>,
+    op: (p: MarketProvider, signal?: AbortSignal) => Promise<T>,
     usable: (value: T) => boolean,
     what: string,
     candidates = route(id),
+    callerSignal?: AbortSignal,
   ): Promise<{ value: T; provider: string } | null> {
     const errors: string[] = [];
     let empty: { value: T; provider: string } | null = null;
+    const deadline = Date.now() + (options.hybrid ? 18_000 : Number.MAX_SAFE_INTEGER);
     for (const p of candidates) {
+      if (callerSignal?.aborted) throw abortError(callerSignal);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const attempt = new AbortController();
+      const signal = callerSignal ? combineSignals(callerSignal, attempt.signal) : attempt.signal;
       try {
-        const value = await withTimeout(op(p), FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`);
+        const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, 6000) : FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`), callerSignal);
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
       } catch (err) {
@@ -318,7 +337,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         if (isAbortError(err)) throw err;
         noteFailure(p.id, err);
         errors.push((err as Error).message);
-      }
+      } finally { attempt.abort(); }
     }
     if (empty) return empty;
     if (errors.length > 0) throw new Error(`No provider could load ${what} for ${id}: ${errors.join("; ")}`);
@@ -335,16 +354,17 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   async function searchAllProviders(
     query: string,
     type?: string,
+    callerSignal?: AbortSignal,
   ): Promise<{ settled: PromiseSettledResult<SymbolSearchResult[]>[]; errors: string[] }> {
     const settled = await Promise.allSettled(
       providers.map((p) => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
-        return withTimeout(p.search(query, type, controller.signal), SEARCH_TIMEOUT_MS, `${p.id} search`).finally(() =>
-          clearTimeout(timer),
-        );
+        const signal = callerSignal ? combineSignals(callerSignal, controller.signal) : controller.signal;
+        return raceWithSignal(withTimeout(p.search(query, type, signal), SEARCH_TIMEOUT_MS, `${p.id} search`), callerSignal).finally(() => { clearTimeout(timer); controller.abort(); });
       }),
     );
+    if (callerSignal?.aborted) throw abortError(callerSignal);
     const errors: string[] = [];
     settled.forEach((s, i) => {
       if (s.status === "rejected") {
@@ -373,7 +393,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
   async function resolveSymbol(id: string): Promise<Symbol | null> {
     const known = resolved.get(id);
-    if (known) return known;
+    if (known && (!options.hybrid || Date.now() - (resolvedAt.get(id) ?? 0) < 300_000)) return known;
     let pending = resolving.get(id);
     if (!pending) {
       pending = firstUsable(id, (p) => p.resolve(id), (s) => s != null, "metadata")
@@ -381,6 +401,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
           const symbol = hit?.value ?? null;
           if (symbol) {
             resolved.set(id, symbol);
+            resolvedAt.set(id, Date.now());
+            while (resolved.size > 512) { const oldest = resolved.keys().next().value; if (oldest === undefined) break; resolved.delete(oldest); resolvedAt.delete(oldest); }
             for (const fn of [...resolvedListeners]) fn(symbol);
             notify(symbolListeners);
           }
@@ -450,10 +472,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const hit = await raceWithSignal(
         firstUsable(
           req.symbol,
-          (p) => history ? history.read(p.id, { ...req, signal }, (upstreamSignal) => candlesFrom(p, { ...req, signal: upstreamSignal })) : candlesFrom(p, { ...req, signal }),
+          (p, attemptSignal) => history ? history.read(p.id, { ...req, signal: attemptSignal ?? signal }, (upstreamSignal) => candlesFrom(p, { ...req, signal: upstreamSignal })) : candlesFrom(p, { ...req, signal }),
           (rows) => rows.length > 0 || scrollBack,
           "history",
           candidates,
+          signal,
         ),
         signal,
       );
@@ -545,13 +568,13 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       return { results, errors };
     },
 
-    async searchInstruments(query: string, type?: string, source?: string): Promise<InstrumentSearchResponse> {
+    async searchInstruments(query: string, type?: string, source?: string, signal?: AbortSignal): Promise<InstrumentSearchResponse> {
       const q = query.trim();
       const errors: string[] = [];
       const raw: SymbolSearchResult[] = [];
       if (q) {
         // A query searches every provider at once, like searchSymbols.
-        const { settled, errors: searchErrors } = await searchAllProviders(q, type);
+        const { settled, errors: searchErrors } = await searchAllProviders(q, type, signal);
         errors.push(...searchErrors);
         for (const s of settled) {
           if (s.status === "fulfilled") raw.push(...s.value);
@@ -560,7 +583,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         // No query: browse the feed index — every provider's known
         // instruments. Providers without a list (Yahoo, TradingView) are
         // search-only and simply contribute nothing here.
-        const settled = await Promise.allSettled(providers.map((p) => p.listSymbols?.() ?? Promise.resolve([])));
+        const settled = await raceWithSignal(Promise.allSettled(providers.map((p) => withTimeout(p.listSymbols?.() ?? Promise.resolve([]), SEARCH_TIMEOUT_MS, p.id + " catalogue"))), signal);
         settled.forEach((s, i) => {
           if (s.status === "rejected") {
             errors.push(`${providers[i]!.id}: ${(s.reason as Error)?.message ?? String(s.reason)}`);
@@ -627,18 +650,23 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const next = [...new Set(symbols.filter(Boolean))];
       if (next.join(",") === interest.join(",")) return;
       interest = next;
+      for (const id of lastQuote.keys()) if (!next.includes(id)) { lastQuote.delete(id); quoteSources.delete(id); }
       applyInterest();
+      refreshConnState();
     },
 
-    connect: () => { streamEnabled = true; applyInterest(); },
+    connect: () => { streamEnabled = true; applyInterest(); if (options.hybrid && !freshnessTimer) freshnessTimer = setInterval(refreshConnState, 1000); refreshConnState(); },
 
     disconnect() {
       streamEnabled = false;
+      if (freshnessTimer) clearInterval(freshnessTimer);
+      freshnessTimer = undefined;
       lastQuote.clear();
       quoteSources.clear();
       history?.clear();
       statsCache.clear();
       for (const p of providers) p.setInterest([], () => undefined);
+      refreshConnState();
     },
 
     startFeedHealth() {

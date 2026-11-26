@@ -155,11 +155,13 @@ export function createYahooProvider(options: YahooOptions = {}): MarketProvider 
   let emitTick: ((tick: LiveTick) => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let cursor = 0;
-  const lastPrice = new Map<string, number>();
+  const lastPrice = new Map<string, { price: number; timestamp: number }>();
+  let polling = false;
 
   const poll = async () => {
     timer = null;
-    if (interest.length === 0) return;
+    if (interest.length === 0 || polling) return;
+    polling = true;
     const batch = interest.length <= POLL_BATCH ? interest : [];
     if (batch.length === 0) {
       for (let i = 0; i < POLL_BATCH; i++) batch.push(interest[(cursor + i) % interest.length]!);
@@ -171,14 +173,18 @@ export function createYahooProvider(options: YahooOptions = {}): MarketProvider 
         try {
           const result = await chart(requireTicker(id), { interval: "1d", range: "1d" });
           const price = result.meta.regularMarketPrice;
-          if (price == null || !Number.isFinite(price) || lastPrice.get(id) === price) return;
-          lastPrice.set(id, price);
-          emitTick?.({ symbol: id, bid: price, ask: price, timestamp: Date.now() });
+          const timestamp = Number(result.meta.regularMarketTime) * 1000;
+          if (!interest.includes(id) || price == null || !Number.isFinite(price) || price <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) return;
+          const previous = lastPrice.get(id);
+          if (previous && (timestamp < previous.timestamp || (timestamp === previous.timestamp && price === previous.price))) return;
+          lastPrice.set(id, { price, timestamp });
+          emitTick?.({ symbol: id, bid: price, ask: price, timestamp });
         } catch (err) {
           if (err instanceof ProviderError && err.status === 429) delay = POLL_BACKOFF_MS;
         }
       }),
     );
+    polling = false;
     if (interest.length > 0 && !timer) timer = setTimeout(() => void poll(), delay);
   };
 

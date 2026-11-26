@@ -30,7 +30,9 @@ export function parseTimeframe(tf: string): { n: number; unit: TimeframeUnit } |
   const m = /^(\d+)(m|h|d|w|M)$/.exec(tf);
   if (!m) return null;
   const n = Number(m[1]);
-  return n > 0 ? { n, unit: m[2] as TimeframeUnit } : null;
+  const unit = m[2] as TimeframeUnit;
+  const limits: Record<TimeframeUnit, number> = { m: 1440, h: 168, d: 366, w: 104, M: 60 };
+  return Number.isSafeInteger(n) && n > 0 && n <= limits[unit] ? { n, unit } : null;
 }
 
 export function isTimeframe(tf: unknown): tf is Timeframe {

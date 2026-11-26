@@ -65,7 +65,7 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
     needs: "none",
     official: true,
     default_on: true,
-    markets: "crypto spot + USD-M futures (free, no login)",
+    markets: "crypto spot (free public market data)",
     terms: "https://www.binance.com/en/terms",
     notice: "Binance blocks some jurisdictions and data-centre IPs.",
   },

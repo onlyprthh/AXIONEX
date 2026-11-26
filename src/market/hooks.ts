@@ -51,6 +51,7 @@ export function useInstrumentSearch(
 
   useEffect(() => {
     const seq = ++seqRef.current;
+    const controller = new AbortController();
     let cancelled = false;
     void (async () => {
       // Let the effect finish before flagging loading (a synchronous
@@ -58,7 +59,7 @@ export function useInstrumentSearch(
       await Promise.resolve();
       if (!cancelled && seq === seqRef.current) setLoading(true);
       try {
-        const res = await fetchInstruments(debounced, category, source);
+        const res = await fetchInstruments(debounced, category, source, controller.signal);
         if (cancelled || seq !== seqRef.current) return; // stale answer dropped
         setState(res);
       } catch (err) {
@@ -70,6 +71,7 @@ export function useInstrumentSearch(
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [debounced, category, source]);
 
@@ -80,17 +82,18 @@ async function fetchInstruments(
   query: string,
   category?: string,
   source?: string,
+  signal?: AbortSignal,
 ): Promise<{ groups: InstrumentGroup[]; total: number; errors: string[] }> {
   if (!hasAdapter()) return { groups: [], total: 0, errors: [] };
   const md = getAdapter().marketData as unknown as {
-    searchInstruments?: (q: string, type?: string, src?: string) => Promise<{
+    searchInstruments?: (q: string, type?: string, src?: string, signal?: AbortSignal) => Promise<{
       groups: InstrumentGroup[];
       total: number;
       errors: string[];
     }>;
   };
   if (typeof md.searchInstruments === "function") {
-    return md.searchInstruments(query, category, source);
+    return md.searchInstruments(query, category, source, signal);
   }
   // Demo / fixed-list adapter: the existing search, grouped the same way.
   const res = await api.searchSymbols(query, category);
