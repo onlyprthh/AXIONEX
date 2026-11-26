@@ -433,15 +433,119 @@ function splitPair(symbol: string): [string, string] | null {
 }
 
 /**
+ * TradeX's logo mechanism (hub/symbol_search.js): logos are drawn locally as
+ * coloured "coins" — a circle with a letter/symbol, no outside images.
+ * Phase 6 issue 1: only forex showed logos; everything else got a grey disc.
+ * Forex pairs keep their overlapping flag circles; every other category now
+ * gets a TradeX-style coin so no instrument shows a blank disc.
+ */
+const METAL_COINS: Record<string, [string, string]> = {
+  XAU: ["Au", "#b8902c"],
+  XAG: ["Ag", "#8c9196"],
+  XPT: ["Pt", "#7d8a92"],
+  XPD: ["Pd", "#8a8378"],
+  XCU: ["Cu", "#b06a3b"],
+  XAL: ["Al", "#86909a"],
+  XNI: ["Ni", "#7f8a7a"],
+  XPB: ["Pb", "#6f7480"],
+  XZN: ["Zn", "#80868c"],
+};
+
+function coinHue(s: string): number {
+  let h = 0;
+  for (const c of s) h += c.charCodeAt(0);
+  return (h * 47) % 360;
+}
+
+/** Letter-code of a symbol with provider/pair noise stripped. */
+function baseCode(symbol: string): string {
+  const raw = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
+  return raw.replace(/^frx/i, "").replace(/[^A-Za-z]/g, "").toUpperCase();
+}
+
+interface CoinSpec {
+  text: string;
+  bg: string;
+  square?: boolean;
+}
+
+/** Pick a TradeX-style coin for a non-forex symbol. Returns null for forex. */
+function coinFor(symbol: string, category?: string): CoinSpec | null {
+  if (splitPair(symbol)) return null;
+  const code = baseCode(symbol);
+  const cat = (category ?? "").toLowerCase();
+
+  // Metals (commodity): Au/Ag/Pt/… with TradeX's colours. "GOLD"/"SILVER"
+  // are the same instruments under their plain names.
+  for (const [metal, [text, bg]] of Object.entries(METAL_COINS)) {
+    if (code.startsWith(metal)) return { text, bg };
+  }
+  if (code === "GOLD" || code.startsWith("GOLD")) return { text: "Au", bg: "#b8902c" };
+  if (code === "SILVER" || code.startsWith("SILVER")) return { text: "Ag", bg: "#8c9196" };
+  // Energy: TradeX draws the word on a dark coin.
+  if (/WTI|BRENT|OIL/.test(code)) return { text: "Oil", bg: "#5b5146" };
+  if (/NGAS|NATGAS/.test(code) || code === "GAS") return { text: "Gas", bg: "#5b5146" };
+
+  if (cat === "crypto" || code.startsWith("BTC") || code.startsWith("ETH")) {
+    if (code.startsWith("BTC")) return { text: "₿", bg: "#c77a1e" };
+    if (code.startsWith("ETH")) return { text: "Ξ", bg: "#5a6bb0" };
+    // Crypto base is the part before the quote (USDT/USDC/BTC/ETH/USD).
+    const base = code.replace(/(USDT|USDC|BTC|ETH|USD|EUR)$/, "") || code;
+    return { text: base.slice(0, 1), bg: `hsl(${coinHue(base)} 55% 42%)` };
+  }
+  if (cat === "index") {
+    return { text: code.slice(0, 2) || "•", bg: "#4b5563" };
+  }
+  if (cat === "fund") {
+    return { text: code.slice(0, 1) || "•", bg: `hsl(${coinHue(code)} 55% 42%)`, square: true };
+  }
+  // Stock / commodity / anything else: first letter on a hue-based coin.
+  // A letter coin is always better than a blank grey disc.
+  return { text: code.slice(0, 1) || "•", bg: `hsl(${coinHue(code)} 55% 42%)` };
+}
+
+/**
  * Overlapping circular currency flags for a forex pair, as on TradingView's
  * watchlist rows (base flag in front, quote flag behind). Anything that is
- * not a known forex pair gets a neutral grey disc — never a letter badge.
+ * not a known forex pair gets a TradeX-style coin (metal/crypto/index/letter)
+ * — never a blank grey disc. Pass the instrument's category (from Symbol
+ * Search's row `type`) so the coin matches the category; when it is not
+ * known the coin is inferred from the symbol string.
  */
-export function SymbolFlags({ symbol, size = 18 }: { symbol: string; size?: number }) {
+export function SymbolFlags({
+  symbol,
+  size = 18,
+  category,
+}: {
+  symbol: string;
+  size?: number;
+  category?: string;
+}) {
   const pair = splitPair(symbol);
   if (!pair) {
+    const coin = coinFor(symbol, category);
+    if (!coin) {
+      return (
+        <span aria-hidden="true" className="shrink-0 rounded-full bg-[#3a3f4b]" style={{ width: size, height: size }} />
+      );
+    }
+    const fontSize = Math.max(7, Math.round(size * (coin.text.length > 2 ? 0.3 : 0.42)));
     return (
-      <span aria-hidden="true" className="shrink-0 rounded-full bg-[#3a3f4b]" style={{ width: size, height: size }} />
+      <span
+        aria-hidden="true"
+        className="flex shrink-0 items-center justify-center overflow-hidden text-white"
+        style={{
+          width: size,
+          height: size,
+          borderRadius: coin.square ? Math.round(size * 0.18) : "50%",
+          backgroundColor: coin.bg,
+          fontSize,
+          fontWeight: 700,
+          lineHeight: 1,
+        }}
+      >
+        {coin.text}
+      </span>
     );
   }
   const [base, quote] = pair;

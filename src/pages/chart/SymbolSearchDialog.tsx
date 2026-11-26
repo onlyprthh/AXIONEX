@@ -409,7 +409,7 @@ function Row({
         active ? "bg-secondary" : "hover:bg-secondary",
       )}
     >
-      <SymbolFlags symbol={id} size={32} />
+      <SymbolFlags symbol={id} size={32} category={type} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[16px] leading-[20px]">
           <span className="text-primary">{ticker.slice(0, hit)}</span>

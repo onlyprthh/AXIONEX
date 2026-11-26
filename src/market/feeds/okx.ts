@@ -15,6 +15,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
+import { isAbortError } from "../abort.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { instrumentKeyOf } from "./instrumentSearch.ts";
@@ -58,11 +59,15 @@ export interface OkxOptions {
 export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
   const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
-  async function getJson<T>(url: string): Promise<T> {
+  async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await doFetch(url);
+      res = await doFetch(url, { signal });
     } catch (err) {
+      // An abort must stay an AbortError: wrapped in a ProviderError the
+      // composite would read it as a provider failure and fail over to
+      // the next feed instead of stopping the load.
+      if (isAbortError(err)) throw err;
       throw new ProviderError("okx", `network error (${(err as Error).message})`);
     }
     if (!res.ok) throw new ProviderError("okx", `HTTP ${res.status}`, res.status);
@@ -73,23 +78,25 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
 
   type OkxRow = [string, string, string, string, string, string, ...unknown[]];
 
-  async function rows(path: string, inst: string, tf: string, limit: number, after?: number): Promise<OkxRow[]> {
+  async function rows(path: string, inst: string, tf: string, limit: number, after?: number, signal?: AbortSignal): Promise<OkxRow[]> {
     const bar = TF[tf];
     if (!bar) return [];
     const url = `${REST}${path}?instId=${inst}&bar=${bar}&limit=${limit}` + (after != null ? `&after=${after}` : "");
-    return getJson<OkxRow[]>(url);
+    return getJson<OkxRow[]>(url, signal);
   }
 
-  async function history(inst: string, tf: string, limit: number, toMs?: number): Promise<Candle[]> {
+  async function history(inst: string, tf: string, limit: number, toMs?: number, signal?: AbortSignal): Promise<Candle[]> {
     const want = Math.min(limit, 5000);
     let out: OkxRow[] = [];
     let after = toMs != null ? Math.floor(toMs) + 1 : undefined;
     if (after == null) {
-      out = await rows("candles", inst, tf, Math.min(300, want));
+      out = await rows("candles", inst, tf, Math.min(300, want), undefined, signal);
       after = out.length > 0 ? Number(out[out.length - 1]![0]) : undefined;
     }
     while (out.length < want && after != null) {
-      const batch = await rows("history-candles", inst, tf, 100, after);
+      // Stop between pages: no further page is ever requested after an abort.
+      signal?.throwIfAborted();
+      const batch = await rows("history-candles", inst, tf, 100, after, signal);
       if (batch.length === 0) break;
       out = out.concat(batch);
       after = Number(batch[batch.length - 1]![0]);
@@ -236,7 +243,7 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
       const inst = toOkxInstId(req.symbol);
       const sec = timeframeSeconds(req.timeframe);
       if (!inst || !sec || !TF[req.timeframe]) return [];
-      const rows = await history(inst, req.timeframe, barsWanted(req), req.toMs != null ? Math.floor(req.toMs) : undefined);
+      const rows = await history(inst, req.timeframe, barsWanted(req), req.toMs != null ? Math.floor(req.toMs) : undefined, req.signal);
       return windowCandles(cleanCandles(rows), req);
     },
 
@@ -274,7 +281,8 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
       wanted = new Set(ids.map(toOkxInstId).filter((p): p is string => p !== null));
       if (wanted.size === 0) {
         stopPoll();
-        feedStatus.report("okx", "disconnected", "no symbols in interest");
+        // Phase 6 issue 2: no symbols in interest is a subscription state,
+        // not a connectivity state — do not report Disconnected here.
         return;
       }
       startPoll();

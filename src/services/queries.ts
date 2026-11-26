@@ -134,7 +134,12 @@ export function useEconomicCalendar(currencies: string[]) {
 export function useCandles(symbol: string, timeframe: string, limit?: number) {
   return useQuery<MarketDataCandlesPayload, Error, Candle[]>({
     queryKey: [...queryKeys.market.candles(symbol, timeframe), limit ?? "auto"],
-    queryFn: () => api.getCandlesWithMeta(symbol, timeframe, limit),
+    // React Query aborts this signal when the query is cancelled — a symbol
+    // or timeframe switch, an unmount, a refetch of the same key — so the
+    // in-flight history fetch stops instead of running on and delivering
+    // stale bars (Phase 6 issue 3). The composite combines it with its own
+    // latest-load-wins controller.
+    queryFn: ({ signal }) => api.getCandlesWithMeta(symbol, timeframe, limit, undefined, signal),
     // Extract just the candles array for consumers — raw payload (with isPartial)
     // is still accessible via query.state.data inside refetchInterval below.
     select: (data) => data.candles,

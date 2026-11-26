@@ -322,6 +322,12 @@ async function findPill(page, zone) {
           // rows are solid black across exactly the pill's width, so the
           // most common run is the pill. The right edge is the pill's
           // right edge (the dotted line only extends left).
+          // Phase 6 issue 4: the per-row floor is 25, not 35. The pill's
+          // text rows (white price / grey countdown on black) lose black
+          // pixels to the glyphs — EURJPY's "174.020" drops some rows to
+          // ~30, which broke the 31px band into pieces under 35 and hid
+          // the pill. 25 still excludes axis labels (≤20 dark px/row and
+          // never a 28-row band), so the pill band stays distinctive.
           const counts = new Map();
           for (const b of band) if (b.n >= 35) counts.set(b.n, (counts.get(b.n) ?? 0) + 1);
           let w = Math.max(...band.map((b) => b.n));
@@ -336,7 +342,7 @@ async function findPill(page, zone) {
         start = -1;
       };
       for (let y = 0; y < rows.length; y++) {
-        if (rows[y].n >= 35) { if (start < 0) start = y; lastRow = y; }
+        if (rows[y].n >= 25) { if (start < 0) start = y; lastRow = y; }
         else if (start >= 0 && y - lastRow > 1) { flush(lastRow); }
       }
       if (start >= 0) flush(lastRow);

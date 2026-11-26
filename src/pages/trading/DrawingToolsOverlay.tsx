@@ -591,79 +591,89 @@ export function DrawingSettingsDialog({
   const patch = (p: Partial<DrawingLine>) => onUpdate({ ...drawing, ...p });
   const drag = useDragOffset();
   const isText = drawing.type === "text";
+  // Phase 6 issue 9: a drawing's settings is a SIDE panel, not the old
+  // full black centred dialog. It docks to the right edge of the chart and
+  // slides in from the side, in the same transparent .tv-plate as Settings
+  // / Symbol Search (rgba(39,39,42,0.82), blur 18px) — the chart stays
+  // fully visible around it, no dimming overlay. The header is still a
+  // drag handle, so it can be moved off the dock. All controls are
+  // unchanged (colour, width, style, extend, arrows, price, visibility,
+  // defaults, templates, delete, Done).
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/40">
-      <div
-        className={cn(
-          "rounded-lg bg-card border border-border shadow-2xl p-3 space-y-3",
-          isText ? "w-80" : "w-64",
-        )}
-        style={drag.style}
-      >
+    <div className="pointer-events-none absolute inset-0 z-30">
+      <div className="pointer-events-auto absolute right-3 top-16 animate-slide-in-right">
         <div
-          onPointerDown={drag.onPointerDown}
-          className="flex cursor-grab select-none items-center justify-between active:cursor-grabbing"
+          className={cn(
+            "tv-plate space-y-3 rounded-lg p-3 shadow-2xl",
+            isText ? "w-80" : "w-64",
+          )}
+          style={drag.style}
         >
-          <span className="flex items-center gap-1.5 text-sm font-semibold capitalize">
-            <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60" />
-            {drawing.type} settings
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded hover:bg-secondary text-muted-foreground"
+          <div
+            onPointerDown={drag.onPointerDown}
+            className="flex cursor-grab select-none items-center justify-between active:cursor-grabbing"
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+            <span className="flex items-center gap-1.5 text-sm font-semibold capitalize">
+              <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60" />
+              {drawing.type} settings
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 rounded hover:bg-secondary text-muted-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
-        {isText ? (
-          <TextSettings drawing={drawing} patch={patch} />
-        ) : (
-          <LineStyleSection drawing={drawing} patch={patch} />
-        )}
+          {isText ? (
+            <TextSettings drawing={drawing} patch={patch} />
+          ) : (
+            <LineStyleSection drawing={drawing} patch={patch} />
+          )}
 
-        <div className="pt-1 border-t border-border/60" />
-        <CoordinateInputs drawing={drawing} patch={patch} />
+          <div className="pt-1 border-t border-border/60" />
+          <CoordinateInputs drawing={drawing} patch={patch} />
 
-        <SettingsRow label="Visibility">
-          <select
-            value={drawing.visibility === "tf" ? "tf" : "all"}
-            onChange={(e) =>
-              patch(
-                e.target.value === "tf"
-                  ? { visibility: "tf", createdTf: drawing.createdTf ?? currentTf }
-                  : { visibility: "all" },
-              )
-            }
-            className="bg-secondary text-xs rounded px-1.5 py-1 border border-border"
-          >
-            <option value="all">All timeframes</option>
-            <option value="tf">Only {drawing.createdTf ?? currentTf}</option>
-          </select>
-        </SettingsRow>
+          <SettingsRow label="Visibility">
+            <select
+              value={drawing.visibility === "tf" ? "tf" : "all"}
+              onChange={(e) =>
+                patch(
+                  e.target.value === "tf"
+                    ? { visibility: "tf", createdTf: drawing.createdTf ?? currentTf }
+                    : { visibility: "all" },
+                )
+              }
+              className="bg-secondary text-xs rounded px-1.5 py-1 border border-border"
+            >
+              <option value="all">All timeframes</option>
+              <option value="tf">Only {drawing.createdTf ?? currentTf}</option>
+            </select>
+          </SettingsRow>
 
-        <StyleTools drawing={drawing} patch={patch} />
+          <StyleTools drawing={drawing} patch={patch} />
 
-        <div className="flex items-center justify-between pt-1 border-t border-border">
-          <button
-            type="button"
-            onClick={() => {
-              onRemove();
-              onClose();
-            }}
-            className="flex items-center gap-1.5 px-2 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10"
-          >
-            <Trash2 className="h-3 w-3" />
-            Delete
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1 rounded text-xs bg-primary text-primary-foreground hover:opacity-90"
-          >
-            Done
-          </button>
+          <div className="flex items-center justify-between pt-1 border-t border-border">
+            <button
+              type="button"
+              onClick={() => {
+                onRemove();
+                onClose();
+              }}
+              className="flex items-center gap-1.5 px-2 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10"
+            >
+              <Trash2 className="h-3 w-3" />
+              Delete
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1 rounded text-xs bg-primary text-primary-foreground hover:opacity-90"
+            >
+              Done
+            </button>
+          </div>
         </div>
       </div>
     </div>

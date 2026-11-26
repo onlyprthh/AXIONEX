@@ -267,7 +267,13 @@ async function blackPillPresent(page, zone) {
 // changes the step or shifts every label by ~a full spacing (~46px), so
 // it cannot pass this.
 const centresMatch = (a, b) => {
-  if (Math.abs(a.length - b.length) > 1) return false;
+  // Phase 6 issue 4: allow up to 2 edge labels to differ. The carry is
+  // judged by the matching centres (the price window); a bold label's
+  // overdraw band and the bottom-edge label can legitimately appear or
+  // disappear when the axis width changes, without the window moving.
+  // A real carry failure (step change or a full-spacing shift) misaligns
+  // many labels, so it still cannot pass this.
+  if (Math.abs(a.length - b.length) > 2) return false;
   const used = new Set();
   let matched = 0;
   for (const c of a) {
@@ -275,7 +281,7 @@ const centresMatch = (a, b) => {
     b.forEach((d, i) => { if (!used.has(i) && Math.abs(d - c) < bestD) { best = i; bestD = Math.abs(d - c); } });
     if (best >= 0) { used.add(best); matched++; }
   }
-  return matched >= Math.min(a.length, b.length) - 1;
+  return matched >= Math.min(a.length, b.length) - 2;
 };
 const sameCentres = centresMatch;
 

@@ -11,6 +11,7 @@ import type { Candle, Symbol } from "../services/schemas.ts";
 import { parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
+import { combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
 import { startFeedHealth } from "./feeds/health.ts";
 import {
@@ -215,7 +216,7 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
       lastGapFill.set(symbol, Date.now());
       void (async () => {
         try {
-          const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 });
+          const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 }, { background: true });
           const newest = bars[bars.length - 1];
           if (!newest) return;
           emitEvent({
@@ -294,6 +295,9 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
       } catch (err) {
+        // An aborted load is not a provider failure: never fail over to
+        // the next provider — the caller asked for this load to stop.
+        if (isAbortError(err)) throw err;
         noteFailure(p.id, err);
         errors.push((err as Error).message);
       }
@@ -369,22 +373,76 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     return pending;
   }
 
-  async function compositeGetCandles(req: CandleRequest): Promise<Candle[]> {
+  /**
+   * Cancellation for candle loads (Phase 6 issue 3): the latest primary
+   * load wins. A primary load is a fresh chart load for a symbol/timeframe
+   * (no fromMs/toMs window); starting one aborts the previous primary and
+   * any scroll-back / background load for another symbol/timeframe, so a
+   * switch never leaves the old instrument's fetch running to deliver
+   * stale bars late. Scroll-back loads (fromMs/toMs) and the gap-fill
+   * recovery are side loads: they get their own controller, never abort
+   * the primary, and are aborted only when a primary for another
+   * symbol/timeframe starts. A caller-passed signal (React Query's) is
+   * combined with the slot's own controller, so either aborts the fetch.
+   */
+  let candleLoad: { controller: AbortController; symbol: string; timeframe: string } | null = null;
+  const candleSideLoads = new Set<{ controller: AbortController; symbol: string; timeframe: string }>();
+
+  const abortStaleCandleLoads = (symbol: string, timeframe: string, primary: boolean) => {
+    if (primary && candleLoad) {
+      candleLoad.controller.abort();
+      candleLoad = null;
+    }
+    for (const side of [...candleSideLoads]) {
+      if (side.symbol !== symbol || side.timeframe !== timeframe) {
+        side.controller.abort();
+        candleSideLoads.delete(side);
+      }
+    }
+  };
+
+  async function compositeGetCandles(req: CandleRequest, opts?: { background?: boolean }): Promise<Candle[]> {
     lastTf.set(req.symbol, req.timeframe);
     // Charting a symbol is reason enough to know its metadata.
     void resolveSymbol(req.symbol).catch(() => undefined);
     // A scroll-back window may legitimately be empty (weekend, pre-listing):
     // only the first provider that can serve the symbol answers it.
     const scrollBack = req.toMs != null;
-    const hit = await firstUsable(
-      req.symbol,
-      (p) => candlesFrom(p, req),
-      (rows) => rows.length > 0 || scrollBack,
-      "history",
-    );
-    if (!hit) return [];
-    if (hit.value.length > 0) setActive(req.symbol, hit.provider);
-    return hit.value;
+    const windowed = req.fromMs != null || req.toMs != null;
+    const primary = !windowed && !opts?.background;
+    const controller = new AbortController();
+    const signal = combineSignals(req.signal, controller.signal);
+    const entry = { controller, symbol: req.symbol, timeframe: req.timeframe };
+    if (primary) {
+      abortStaleCandleLoads(req.symbol, req.timeframe, true);
+      candleLoad = entry;
+    } else {
+      abortStaleCandleLoads(req.symbol, req.timeframe, false);
+      candleSideLoads.add(entry);
+    }
+    try {
+      // The signal goes to the providers (so their fetches stop promptly)
+      // and the race is the backstop: a provider that ignores its signal
+      // still cannot deliver stale bars late.
+      const hit = await raceWithSignal(
+        firstUsable(
+          req.symbol,
+          (p) => candlesFrom(p, { ...req, signal }),
+          (rows) => rows.length > 0 || scrollBack,
+          "history",
+        ),
+        signal,
+      );
+      if (!hit) return [];
+      if (hit.value.length > 0) setActive(req.symbol, hit.provider);
+      return hit.value;
+    } finally {
+      if (primary) {
+        if (candleLoad === entry) candleLoad = null;
+      } else {
+        candleSideLoads.delete(entry);
+      }
+    }
   }
 
   return {

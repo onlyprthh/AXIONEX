@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CandleRequest } from "../adapter/types.ts";
+import { abortError } from "../market/abort.ts";
 import { candlesFrom, createCompositeMarketData } from "../market/composite.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
@@ -304,5 +305,229 @@ describe("canServeTimeframe", () => {
     expect(md.canServeTimeframe("BINANCE:BTCUSDT", "45m")).toBe(true);
     // A stock only days-only can handle cannot build 45m from days.
     expect(md.canServeTimeframe("NASDAQ:AAPL", "45m")).toBe(false);
+  });
+});
+
+// ── Candle cancellation (Phase 6 issue 3) ─────────────────────
+// Switching symbol or timeframe must abort the in-flight history fetch
+// for the previous instrument — never show the old instrument's candles,
+// never waste the fetch. The latest load wins; an aborted load never
+// delivers its bars, and the next load still completes normally.
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("candle cancellation", () => {
+  /**
+   * A provider that hangs for `hangSymbol` until its signal fires, and
+   * answers every other symbol at once. `seen` records every request's
+   * signal so the test can assert which loads were aborted.
+   */
+  function hangingProvider(
+    id: string,
+    hangSymbol: string,
+    seen: Array<{ symbol: string; timeframe: string; signal: AbortSignal | undefined }>,
+  ): MarketProvider {
+    return fakeProvider(id, {
+      getCandles: vi.fn(async (req: CandleRequest) => {
+        seen.push({ symbol: req.symbol, timeframe: req.timeframe, signal: req.signal });
+        if (req.symbol === hangSymbol) {
+          await new Promise<void>((_, reject) => {
+            if (req.signal?.aborted) reject(abortError(req.signal));
+            else req.signal?.addEventListener("abort", () => reject(abortError(req.signal)), { once: true });
+          });
+        }
+        return [candle(60, req.symbol === hangSymbol ? 1 : 2)];
+      }),
+    });
+  }
+
+  it("(a) switching symbol aborts the previous fetch", async () => {
+    const seen: Array<{ symbol: string; timeframe: string; signal: AbortSignal | undefined }> = [];
+    const md = createCompositeMarketData([hangingProvider("slow", "FX:EURUSD", seen)]);
+    const firstSettled = md.getCandles(req({ symbol: "FX:EURUSD" })).then(
+      () => "resolved",
+      (e) => (e as Error).name,
+    );
+    await flush();
+    await flush();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.signal?.aborted).toBe(false);
+
+    const rows = await md.getCandles(req({ symbol: "FX:GBPUSD" }));
+    expect(rows).toEqual([candle(60, 2)]);
+    expect(seen[0]!.signal?.aborted).toBe(true);
+    expect(await firstSettled).toBe("AbortError");
+  });
+
+  it("(b) switching timeframe aborts the previous fetch", async () => {
+    const seen: Array<{ symbol: string; timeframe: string; signal: AbortSignal | undefined }> = [];
+    const slow = fakeProvider("slow", {
+      getCandles: vi.fn(async (r: CandleRequest) => {
+        seen.push({ symbol: r.symbol, timeframe: r.timeframe, signal: r.signal });
+        if (r.timeframe === "1h") {
+          await new Promise<void>((_, reject) => {
+            if (r.signal?.aborted) reject(abortError(r.signal));
+            else r.signal?.addEventListener("abort", () => reject(abortError(r.signal)), { once: true });
+          });
+        }
+        return [candle(60, r.timeframe === "1h" ? 1 : 2)];
+      }),
+    });
+    const md = createCompositeMarketData([slow]);
+    const firstSettled = md.getCandles(req({ symbol: "FX:EURUSD", timeframe: "1h" })).then(
+      () => "resolved",
+      (e) => (e as Error).name,
+    );
+    await flush();
+    await flush();
+    expect(seen).toHaveLength(1);
+
+    const rows = await md.getCandles(req({ symbol: "FX:EURUSD", timeframe: "5m" }));
+    expect(rows).toEqual([candle(60, 2)]);
+    expect(seen[0]!.signal?.aborted).toBe(true);
+    expect(await firstSettled).toBe("AbortError");
+  });
+
+  it("(c) an aborted fetch never delivers its bars, even when the provider ignores the signal", async () => {
+    const seen: Array<{ symbol: string; signal: AbortSignal | undefined }> = [];
+    const stubborn = fakeProvider("stubborn", {
+      getCandles: vi.fn(async (r: CandleRequest) => {
+        seen.push({ symbol: r.symbol, signal: r.signal });
+        if (r.symbol === "FX:EURUSD") {
+          // Deliberately ignores the signal and resolves late with stale bars.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return [candle(60, 111)];
+        }
+        return [candle(60, 222)];
+      }),
+    });
+    const md = createCompositeMarketData([stubborn]);
+    const firstSettled = md.getCandles(req({ symbol: "FX:EURUSD" })).then(
+      () => "resolved",
+      (e) => (e as Error).name,
+    );
+    await flush();
+    await flush();
+
+    const rows = await md.getCandles(req({ symbol: "FX:GBPUSD" }));
+    expect(rows).toEqual([candle(60, 222)]);
+    expect(await firstSettled).toBe("AbortError");
+    // The stale load never marked itself as the serving provider, and its
+    // late bars never surface even after its fetch finally resolves.
+    expect(md.getActiveProvider("FX:EURUSD")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen.find((s) => s.symbol === "FX:EURUSD")!.signal?.aborted).toBe(true);
+    expect(md.getActiveProvider("FX:GBPUSD")).toBe("stubborn");
+  });
+
+  it("(d) the next load completes normally after an abort — the slot is not stuck", async () => {
+    const seen: Array<{ symbol: string; signal: AbortSignal | undefined }> = [];
+    let eurCalls = 0;
+    const slow = fakeProvider("slow", {
+      getCandles: vi.fn(async (r: CandleRequest) => {
+        seen.push({ symbol: r.symbol, signal: r.signal });
+        // Hang only the FIRST EURUSD load; a fresh EURUSD load afterwards
+        // must work — the aborted slot must not poison later loads.
+        if (r.symbol === "FX:EURUSD" && ++eurCalls === 1) {
+          await new Promise<void>((_, reject) => {
+            if (r.signal?.aborted) reject(abortError(r.signal));
+            else r.signal?.addEventListener("abort", () => reject(abortError(r.signal)), { once: true });
+          });
+        }
+        return [candle(60, r.symbol === "FX:EURUSD" ? 1 : 2)];
+      }),
+    });
+    const md = createCompositeMarketData([slow]);
+    const firstSettled = md.getCandles(req({ symbol: "FX:EURUSD" })).then(
+      () => "resolved",
+      (e) => (e as Error).name,
+    );
+    await flush();
+    await flush();
+    await md.getCandles(req({ symbol: "FX:GBPUSD" }));
+    expect(await firstSettled).toBe("AbortError");
+
+    const rows = await md.getCandles(req({ symbol: "FX:EURUSD" }));
+    expect(rows).toEqual([candle(60, 1)]);
+    expect(seen).toHaveLength(3);
+    expect(seen[2]!.signal?.aborted).toBe(false);
+  });
+
+  it("an abort never fails over to the next provider", async () => {
+    const seen: Array<{ symbol: string; signal: AbortSignal | undefined }> = [];
+    const slow = hangingProvider("slow", "FX:EURUSD", seen);
+    const fast = fakeProvider("fast", {
+      getCandles: vi.fn(async () => [candle(60, 9)]),
+    });
+    const md = createCompositeMarketData([slow, fast]);
+    const firstSettled = md.getCandles(req({ symbol: "FX:EURUSD" })).then(
+      () => "resolved",
+      (e) => (e as Error).name,
+    );
+    await flush();
+    await flush();
+    await md.getCandles(req({ symbol: "FX:GBPUSD" }));
+    expect(await firstSettled).toBe("AbortError");
+    // The aborted EURUSD load stopped instead of falling through to "fast".
+    expect(fast.getCandles).not.toHaveBeenCalled();
+  });
+
+  it("a scroll-back load never aborts the primary load, but a switch aborts both", async () => {
+    const seen: Array<{ symbol: string; timeframe: string; signal: AbortSignal | undefined }> = [];
+    const slow = fakeProvider("slow", {
+      getCandles: vi.fn(async (r: CandleRequest) => {
+        seen.push({ symbol: r.symbol, timeframe: r.timeframe, signal: r.signal });
+        if (r.symbol === "FX:EURUSD") {
+          await new Promise<void>((_, reject) => {
+            if (r.signal?.aborted) reject(abortError(r.signal));
+            else r.signal?.addEventListener("abort", () => reject(abortError(r.signal)), { once: true });
+          });
+        }
+        return [candle(60, 2)];
+      }),
+    });
+    const md = createCompositeMarketData([slow]);
+    const primarySettled = md.getCandles(req({ symbol: "FX:EURUSD" })).then(
+      () => "resolved",
+      (e) => (e as Error).name,
+    );
+    await flush();
+    await flush();
+    const scrollSettled = md
+      .getCandles(req({ symbol: "FX:EURUSD", fromMs: 0, toMs: 60_000, limit: undefined }))
+      .then(
+        () => "resolved",
+        (e) => (e as Error).name,
+      );
+    await flush();
+    await flush();
+    // The scroll-back started alongside the primary without killing it.
+    expect(seen).toHaveLength(2);
+    expect(seen[0]!.signal?.aborted).toBe(false);
+    expect(seen[1]!.signal?.aborted).toBe(false);
+
+    await md.getCandles(req({ symbol: "FX:GBPUSD" }));
+    expect(seen[0]!.signal?.aborted).toBe(true);
+    expect(seen[1]!.signal?.aborted).toBe(true);
+    expect(await primarySettled).toBe("AbortError");
+    expect(await scrollSettled).toBe("AbortError");
+  });
+
+  it("a caller-passed signal aborts the load too", async () => {
+    const slow = fakeProvider("slow", {
+      getCandles: vi.fn(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        return [candle(60, 1)];
+      }),
+    });
+    const md = createCompositeMarketData([slow]);
+    const controller = new AbortController();
+    const settled = md.getCandles(req({ symbol: "FX:EURUSD", signal: controller.signal })).then(
+      () => "resolved",
+      (e) => (e as Error).name,
+    );
+    await flush();
+    controller.abort();
+    expect(await settled).toBe("AbortError");
   });
 });

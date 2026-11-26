@@ -1,4 +1,4 @@
-import { GripVertical, Minus, MoveUpRight, MoveVertical, Plus, WandSparkles } from "lucide-react";
+import { GripVertical, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useState } from "react";
 import { cn } from "../../lib/utils.ts";
@@ -25,6 +25,7 @@ import {
   ArrowIcon,
   BrushIcon,
   CrossIcon,
+  CrosslineIcon,
   DemonstrationIcon,
   DotIcon,
   EllipseIcon,
@@ -33,6 +34,7 @@ import {
   FibChannelIcon,
   FibCirclesIcon,
   FibArcsIcon,
+  FibSpeedFanIcon,
   FibExtensionIcon,
   FibTimeIcon,
   FibIcon,
@@ -40,6 +42,8 @@ import {
   FibTimeZoneIcon,
   FibWedgeIcon,
   GannBoxIcon,
+  GannSquareFixedIcon,
+  GannSquareIcon,
   GannFanIcon,
   HeadAndShouldersIcon,
   KeepDrawingIcon,
@@ -90,6 +94,9 @@ import {
   InfoLineIcon,
   TrendAngleIcon,
   HorizontalRayIcon,
+  HorizontalLineIcon,
+  VerticalLineIcon,
+  RayIcon,
   ExtendedLineIcon,
   TriangleIcon,
   ZoomInIcon,
@@ -157,14 +164,14 @@ const GROUPS: ToolGroup[] = [
         title: "Lines",
         tools: [
           { tool: "trendline", icon: TrendLineIcon, label: "Trendline", tip: "Trendline", shortcut: shortcutFor("Alt + T") },
-          { tool: "ray", icon: MoveUpRight, label: "Ray" },
+          { tool: "ray", icon: RayIcon, label: "Ray" },
           { tool: "infoline", icon: InfoLineIcon, label: "Info line" },
           { tool: "extended", icon: ExtendedLineIcon, label: "Extended line" },
           { tool: "trendangle", icon: TrendAngleIcon, label: "Trend angle" },
-          { tool: "horizontal", icon: Minus, label: "Horizontal line", shortcut: shortcutFor("Alt + H") },
+          { tool: "horizontal", icon: HorizontalLineIcon, label: "Horizontal line", shortcut: shortcutFor("Alt + H") },
           { tool: "horzray", icon: HorizontalRayIcon, label: "Horizontal ray", shortcut: shortcutFor("Alt + J") },
-          { tool: "vertical", icon: MoveVertical, label: "Vertical line", shortcut: shortcutFor("Alt + V") },
-          { tool: "crossline", icon: Plus, label: "Crossline", shortcut: shortcutFor("Alt + C") },
+          { tool: "vertical", icon: VerticalLineIcon, label: "Vertical line", shortcut: shortcutFor("Alt + V") },
+          { tool: "crossline", icon: CrosslineIcon, label: "Crossline", shortcut: shortcutFor("Alt + C") },
         ],
       },
       {
@@ -198,7 +205,7 @@ const GROUPS: ToolGroup[] = [
           { tool: "fibextension3", icon: FibExtensionIcon, label: "Trend-based fib extension" },
           { tool: "fibchannel", icon: FibChannelIcon, label: "Fib channel" },
           { tool: "fibtimezone", icon: FibTimeZoneIcon, label: "Fib time zone" },
-          { tool: "fibspeedfan", icon: FibArcsIcon, label: "Fib speed resistance fan" },
+          { tool: "fibspeedfan", icon: FibSpeedFanIcon, label: "Fib speed resistance fan" },
           { tool: "fibtime", icon: FibTimeIcon, label: "Trend-based fib time" },
           { tool: "fibcircles", icon: FibCirclesIcon, label: "Fib circles" },
           { tool: "fibspiral", icon: FibSpiralIcon, label: "Fib spiral" },
@@ -211,8 +218,8 @@ const GROUPS: ToolGroup[] = [
         title: "Gann",
         tools: [
           { tool: "gannbox", icon: GannBoxIcon, label: "Gann box" },
-          { tool: "gannfixed", icon: FibIcon, label: "Gann square fixed" },
-          { tool: "gannsquare", icon: FibIcon, label: "Gann square" },
+          { tool: "gannfixed", icon: GannSquareFixedIcon, label: "Gann square fixed" },
+          { tool: "gannsquare", icon: GannSquareIcon, label: "Gann square" },
           { tool: "gannfan", icon: GannFanIcon, label: "Gann fan" },
         ],
       },

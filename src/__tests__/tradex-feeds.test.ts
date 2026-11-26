@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { abortError } from "../market/abort.ts";
 import { createCompositeMarketData } from "../market/composite.ts";
 import { resampleBars } from "../market/feeds/bars.ts";
 import { createBybitProvider, parseBybitTicker } from "../market/feeds/bybit.ts";
@@ -26,6 +27,8 @@ import { runFeedHealthCheck } from "../market/feeds/health.ts";
 import { loadRecentSymbols, saveRecentSymbol } from "../market/feeds/recentSymbols.ts";
 import { feedStatus, FEED_STATE_LABEL } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
+import { createTradingViewProvider } from "../market/providers/tradingview.ts";
+import { createYahooProvider } from "../market/providers/yahoo.ts";
 import { makeSymbol } from "../market/symbols.ts";
 import type { Candle } from "../services/schemas.ts";
 import type { MarketEvent } from "../adapter/types.ts";
@@ -931,5 +934,208 @@ describe("explicit provider prefix pins the venue", () => {
     await expect(md.getCandles({ symbol: "KRAKEN:XBTUSD", timeframe: "1h", limit: 10 })).rejects.toThrow(
       /kraken is down/,
     );
+  });
+});
+
+// ── Candle abort signals (Phase 6 issue 3) ────────────────────
+// Every feed must honour the AbortSignal on its candle fetch: the fetch
+// stops promptly when the chart switches symbol/timeframe, and the abort
+// surfaces as an AbortError — never wrapped in a ProviderError (which the
+// composite would misread as a failure and fail over from).
+
+/**
+ * A fetch that hangs until the signal it was handed fires — the way a real
+ * in-flight fetch behaves. Records every signal it received.
+ */
+function hangingFetch(captured: Array<AbortSignal | undefined>): typeof fetch {
+  return (async (_url: string, init?: RequestInit) => {
+    captured.push(init?.signal);
+    await new Promise<void>((_, reject) => {
+      const signal = init?.signal;
+      if (!signal) return; // no signal: hang forever (tests always pass one)
+      if (signal.aborted) reject(abortError(signal));
+      else signal.addEventListener("abort", () => reject(abortError(signal)), { once: true });
+    });
+    throw new Error("unreachable");
+  }) as unknown as typeof fetch;
+}
+
+describe("candle abort signals", () => {
+  it("bybit passes the signal to fetch and aborts with AbortError", async () => {
+    const seen: Array<AbortSignal | undefined> = [];
+    const p = createBybitProvider({ fetchImpl: hangingFetch(seen) });
+    try {
+      const controller = new AbortController();
+      const settled = p.getCandles({ symbol: "BYBIT:BTCUSDT", timeframe: "1h", limit: 1, signal: controller.signal });
+      await flush();
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toBe(controller.signal);
+      controller.abort();
+      await expect(settled).rejects.toMatchObject({ name: "AbortError" });
+      expect(seen[0]?.aborted).toBe(true);
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("coinbase passes the signal to fetch and aborts with AbortError", async () => {
+    const seen: Array<AbortSignal | undefined> = [];
+    const p = createCoinbaseProvider({ fetchImpl: hangingFetch(seen) });
+    try {
+      const controller = new AbortController();
+      const settled = p.getCandles({ symbol: "COINBASE:BTC-USD", timeframe: "1h", limit: 1, signal: controller.signal });
+      await flush();
+      expect(seen).toHaveLength(1);
+      controller.abort();
+      await expect(settled).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("kraken passes the signal to fetch and aborts with AbortError", async () => {
+    const seen: Array<AbortSignal | undefined> = [];
+    const p = createKrakenProvider({ fetchImpl: hangingFetch(seen) });
+    try {
+      const controller = new AbortController();
+      const settled = p.getCandles({ symbol: "KRAKEN:XBTUSD", timeframe: "1h", limit: 1, signal: controller.signal });
+      await flush();
+      expect(seen).toHaveLength(1);
+      controller.abort();
+      await expect(settled).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("okx passes the signal to fetch and aborts with AbortError", async () => {
+    const seen: Array<AbortSignal | undefined> = [];
+    const p = createOkxProvider({ fetchImpl: hangingFetch(seen) });
+    try {
+      const controller = new AbortController();
+      const settled = p.getCandles({ symbol: "OKX:BTC-USDT", timeframe: "1h", limit: 1, signal: controller.signal });
+      await flush();
+      expect(seen).toHaveLength(1);
+      controller.abort();
+      await expect(settled).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("binance passes the signal to fetch and aborts with AbortError", async () => {
+    const seen: Array<AbortSignal | undefined> = [];
+    const p = createBinanceProvider({ fetchImpl: hangingFetch(seen) });
+    try {
+      const controller = new AbortController();
+      const settled = p.getCandles({ symbol: "BINANCE:BTCUSDT", timeframe: "1h", limit: 1, signal: controller.signal });
+      await flush();
+      expect(seen).toHaveLength(1);
+      controller.abort();
+      await expect(settled).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("a non-aborted signal does not disturb a normal fetch (bybit)", async () => {
+    const klines = {
+      retCode: 0,
+      retMsg: "OK",
+      result: { list: [["1760000000000", "67000", "68000", "67500", "67800", "12"]] },
+    };
+    const p = createBybitProvider({ fetchImpl: mockFetch([["/v5/market/kline", klines]]) });
+    try {
+      const bars = await p.getCandles({
+        symbol: "BYBIT:BTCUSDT",
+        timeframe: "1h",
+        limit: 1,
+        signal: new AbortController().signal,
+      });
+      expect(bars).toEqual([{ time: 1760000000, open: 67000, high: 68000, low: 67500, close: 67800, volume: 12 }]);
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("yahoo passes the signal through the bridge and aborts with AbortError", async () => {
+    const seen: Array<AbortSignal | undefined> = [];
+    const p = createYahooProvider({ fetchImpl: hangingFetch(seen) });
+    try {
+      const controller = new AbortController();
+      const settled = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1, signal: controller.signal });
+      await flush();
+      expect(seen).toHaveLength(1);
+      controller.abort();
+      await expect(settled).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("tradingview passes the signal through the bridge and aborts with AbortError", async () => {
+    const seen: Array<AbortSignal | undefined> = [];
+    const p = createTradingViewProvider({ fetchImpl: hangingFetch(seen) });
+    try {
+      const controller = new AbortController();
+      const settled = p.getCandles({ symbol: "NASDAQ:AAPL", timeframe: "1h", limit: 1, signal: controller.signal });
+      await flush();
+      expect(seen).toHaveLength(1);
+      controller.abort();
+      await expect(settled).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("deriv rejects an already-aborted signal at once, without sending", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const controller = new AbortController();
+      controller.abort();
+      await expect(
+        p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1, signal: controller.signal }),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      // Nothing was ever sent on the socket.
+      expect(FakeWS.instances.flatMap((ws) => ws.sent)).toHaveLength(0);
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("deriv aborts a mid-flight ticks_history and drops the late reply", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
+    try {
+      const controller = new AbortController();
+      const promise = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1, signal: controller.signal });
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const sentReq = lastSent(ws);
+      expect(sentReq.ticks_history).toBe("frxEURUSD");
+      controller.abort();
+      await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+      // The reply arrives after the abort: it must be ignored, not delivered.
+      ws.receive({
+        req_id: sentReq.req_id,
+        candles: [{ epoch: 1760000000, open: "1.10", high: "1.11", low: "1.09", close: "1.105" }],
+      });
+      await flush();
+      // A fresh load after the abort works normally on the same socket.
+      const fresh = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1 });
+      await flush();
+      const freshReq = lastSent(ws);
+      expect(freshReq.ticks_history).toBe("frxEURUSD");
+      expect(freshReq.req_id).not.toBe(sentReq.req_id);
+      ws.receive({
+        req_id: freshReq.req_id,
+        candles: [{ epoch: 1760000000, open: "1.10", high: "1.11", low: "1.09", close: "1.105" }],
+      });
+      await expect(fresh).resolves.toEqual([
+        { time: 1760000000, open: 1.1, high: 1.11, low: 1.09, close: 1.105, volume: undefined },
+      ]);
+    } finally {
+      p.dispose?.();
+    }
   });
 });

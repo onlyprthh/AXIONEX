@@ -15,6 +15,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
+import { abortError, raceWithSignal } from "../abort.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
 
@@ -298,21 +299,46 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     socket.send(JSON.stringify(req));
   };
 
-  function rpc(req: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return connect().then(
+  function rpc(req: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    // The shared socket may still be connecting: race the connect so an
+    // aborted call settles promptly instead of waiting out the 8 s open
+    // timeout. The connect itself is shared and keeps running for other
+    // callers — only this call's wait is cut short.
+    return raceWithSignal(connect(), signal).then(
       () =>
         new Promise<Record<string, unknown>>((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(abortError(signal));
+            return;
+          }
           const id = ++reqId;
           const timer = setTimeout(() => {
             pending.delete(id);
             reject(new ProviderError("deriv", "request timed out"));
           }, RPC_TIMEOUT_MS);
-          pending.set(id, { resolve, reject, timer });
+          const onAbort = () => {
+            // Drop the pending entry so a late reply is ignored, then
+            // settle now — the caller must not wait out the RPC timeout.
+            clearTimeout(timer);
+            pending.delete(id);
+            reject(abortError(signal));
+          };
+          signal?.addEventListener("abort", onAbort, { once: true });
+          // Settle through wrappers so a normal reply / socket failure
+          // also drops the abort listener instead of leaking it.
+          const settle =
+            <T,>(fn: (v: T) => void) =>
+            (v: T) => {
+              signal?.removeEventListener("abort", onAbort);
+              fn(v);
+            };
+          pending.set(id, { resolve: settle(resolve), reject: settle(reject), timer });
           try {
             send({ ...req, req_id: id });
           } catch (err) {
             clearTimeout(timer);
             pending.delete(id);
+            signal?.removeEventListener("abort", onAbort);
             reject(err as Error);
           }
         }),
@@ -387,6 +413,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     count: number,
     end?: number | "latest",
     start?: number,
+    signal?: AbortSignal,
   ): Promise<Candle[]> {
     const req: Record<string, unknown> = {
       ticks_history: symbol,
@@ -397,7 +424,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       adjust_start_time: 1,
     };
     if (start != null) req.start = start;
-    const r = await rpc(req);
+    const r = await rpc(req, signal);
     const err = r.error as { code?: string; message?: string } | undefined;
     if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
     const rows = (r.candles as DerivCandleRow[] | undefined) ?? [];
@@ -510,13 +537,14 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
       const startMs = req.fromMs != null ? Math.floor(req.fromMs) : undefined;
       try {
-        return await fetchWindow(symbol, sec, want, endMs, startMs);
+        return await fetchWindow(symbol, sec, want, endMs, startMs, req.signal);
       } catch (err) {
         // Weekend / holiday: Deriv answers MarketIsClosed for "latest".
         // Re-ask for the frozen Friday candles instead of failing the chart.
+        // An abort is not a market-closed answer: never retry it.
         if (err instanceof ProviderError && /MarketIsClosed/i.test(err.message)) {
           const friday = lastFridayCloseEpoch();
-          const rows = await fetchWindow(symbol, sec, want, friday * 1000, undefined);
+          const rows = await fetchWindow(symbol, sec, want, friday * 1000, undefined, req.signal);
           if (rows.length > 0) return windowCandles(cleanCandles(rows), req);
         }
         throw err;
@@ -571,7 +599,9 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       }
       if (wanted.size === 0) {
         close();
-        status("disconnected", "no symbols in interest");
+        // Phase 6 issue 2: no symbols in interest is a subscription state,
+        // not a connectivity state — do not report Disconnected here.
+        // Its connectivity stays as the health runner last probed it.
         return;
       }
       if (removed.length > 0 && socket?.readyState === 1) {
@@ -605,14 +635,18 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     want: number,
     endMs?: number,
     startMs?: number,
+    signal?: AbortSignal,
   ): Promise<Candle[]> {
     // One page covers the usual chart load; scroll-back walks backwards.
     const pages: Candle[][] = [];
     let got = 0;
     let end: number | "latest" | undefined = endMs != null ? Math.floor(endMs / 1000) : "latest";
     for (let i = 0; i < MAX_PAGES && got < want; i++) {
+      // Stop between pages: the socket reply for the next page may already
+      // be in flight, but no further page is ever requested after an abort.
+      signal?.throwIfAborted();
       const asked = Math.min(PAGE, want - got);
-      const batch = await fetchCandles(symbol, sec, asked, end, startMs != null && i === 0 ? Math.floor(startMs / 1000) : undefined);
+      const batch = await fetchCandles(symbol, sec, asked, end, startMs != null && i === 0 ? Math.floor(startMs / 1000) : undefined, signal);
       if (batch.length === 0) break;
       pages.unshift(batch);
       got += batch.length;

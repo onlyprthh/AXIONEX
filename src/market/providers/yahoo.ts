@@ -117,8 +117,8 @@ export interface YahooOptions {
 export function createYahooProvider(options: YahooOptions = {}): MarketProvider {
   const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
-  const chart = async (ticker: string, params: Record<string, string | number | undefined>) => {
-    const body = await bridgeGet<ChartResponse>("yahoo", "yahoo/chart", { symbol: ticker, ...params }, doFetch);
+  const chart = async (ticker: string, params: Record<string, string | number | undefined>, signal?: AbortSignal) => {
+    const body = await bridgeGet<ChartResponse>("yahoo", "yahoo/chart", { symbol: ticker, ...params }, doFetch, signal);
     const result = body.chart?.result?.[0];
     if (!result) {
       throw new ProviderError("yahoo", body.chart?.error?.description ?? `no data for ${ticker}`, 404);
@@ -243,7 +243,7 @@ export function createYahooProvider(options: YahooOptions = {}): MarketProvider 
       }
       period1 = Math.max(period1, oldestAllowed, period2 - spec.perCallDays * 86_400);
       if (period1 >= period2) return [];
-      const result = await chart(ticker, { interval: spec.interval, period1, period2, includePrePost: "false" });
+      const result = await chart(ticker, { interval: spec.interval, period1, period2, includePrePost: "false" }, req.signal);
       const rows = cleanCandles(chartToCandles(result));
       return windowCandles(rows, req);
     },

@@ -34,6 +34,15 @@ export interface CandleRequest {
   fromMs?: number;
   /** Exclusive upper bound, epoch ms. */
   toMs?: number;
+  /**
+   * Abort the in-flight fetch for this request. The composite aborts the
+   * previous chart load when a new symbol/timeframe load starts (Phase 6
+   * issue 3), and React Query aborts a load its query no longer needs.
+   * Providers must honour it; the composite also races the fetch against
+   * it, so a provider that ignores its signal still cannot deliver stale
+   * bars late. Omitted: the fetch runs to completion.
+   */
+  signal?: AbortSignal;
 }
 
 export interface Quote {

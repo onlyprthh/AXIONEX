@@ -199,6 +199,7 @@ export const api = {
     timeframe: string,
     limit?: number,
     range?: { fromMs?: number; toMs?: number },
+    signal?: AbortSignal,
   ): Promise<Candle[]> =>
     getAdapter().marketData.getCandles({
       symbol,
@@ -206,6 +207,7 @@ export const api = {
       limit,
       fromMs: range?.fromMs,
       toMs: range?.toMs,
+      signal,
     }),
 
   getCandlesWithMeta: async (
@@ -213,8 +215,9 @@ export const api = {
     timeframe: string,
     limit?: number,
     range?: { fromMs?: number; toMs?: number },
+    signal?: AbortSignal,
   ): Promise<MarketDataCandlesPayload> =>
-    api.getCandles(symbol, timeframe, limit, range).then(candlesPayload),
+    api.getCandles(symbol, timeframe, limit, range, signal).then(candlesPayload),
 
   /**
    * Search instruments. Sources with an open universe search their providers;

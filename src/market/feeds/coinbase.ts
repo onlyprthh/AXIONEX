@@ -15,6 +15,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
+import { isAbortError } from "../abort.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { resampleBars } from "./bars.ts";
@@ -57,11 +58,15 @@ export interface CoinbaseOptions {
 export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketProvider {
   const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
-  async function getJson<T>(url: string): Promise<T> {
+  async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await doFetch(url);
+      res = await doFetch(url, { signal });
     } catch (err) {
+      // An abort must stay an AbortError: wrapped in a ProviderError the
+      // composite would read it as a provider failure and fail over to
+      // the next feed instead of stopping the load.
+      if (isAbortError(err)) throw err;
       throw new ProviderError("coinbase", `network error (${(err as Error).message})`);
     }
     if (!res.ok) throw new ProviderError("coinbase", `HTTP ${res.status}`, res.status);
@@ -75,14 +80,17 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
   const iso = (t: number): string => new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
   /** Newest-first rows `[time, low, high, open, close, volume]`, oldest first out. */
-  async function nativeCandles(prod: string, tf: string, want: number, toS?: number): Promise<Candle[]> {
+  async function nativeCandles(prod: string, tf: string, want: number, toS?: number, signal?: AbortSignal): Promise<Candle[]> {
     const g = NATIVE[tf]!;
     let end = (toS ?? Math.floor(Date.now() / 1000)) + g;
     const out: Array<[number, number, number, number, number, number]> = [];
     for (let i = 0; i < 40 && out.length < want; i++) {
+      // Stop between pages: no further page is ever requested after an abort.
+      signal?.throwIfAborted();
       const start = end - 300 * g;
       const rows = await getJson<Array<[number, number, number, number, number, number]>>(
         `${REST}${prod}/candles?granularity=${g}&start=${iso(start)}&end=${iso(end)}`,
+        signal,
       );
       if (!Array.isArray(rows) || rows.length === 0) break;
       out.push(...rows);
@@ -100,16 +108,16 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
     }));
   }
 
-  async function history(prod: string, tf: string, limit: number, toMs?: number): Promise<Candle[]> {
+  async function history(prod: string, tf: string, limit: number, toMs?: number, signal?: AbortSignal): Promise<Candle[]> {
     const want = Math.min(limit, 5000);
     const toS = toMs != null ? Math.floor(toMs / 1000) : undefined;
     if (BUILT[tf]) {
       const base = BUILT[tf]!;
       const k = timeframeSeconds(tf) / timeframeSeconds(base);
-      return resampleBars(await nativeCandles(prod, base, want * k + k, toS), tf).slice(-want);
+      return resampleBars(await nativeCandles(prod, base, want * k + k, toS, signal), tf).slice(-want);
     }
     if (!NATIVE[tf]) return [];
-    return nativeCandles(prod, tf, want, toS);
+    return nativeCandles(prod, tf, want, toS, signal);
   }
 
   // ── poll stream (TradeX poll_stream, every 2 s) ──────────
@@ -240,7 +248,7 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
       const prod = toCoinbaseProduct(req.symbol);
       const sec = timeframeSeconds(req.timeframe);
       if (!prod || !sec) return [];
-      const rows = await history(prod, req.timeframe, barsWanted(req), req.toMs != null ? Math.floor(req.toMs) : undefined);
+      const rows = await history(prod, req.timeframe, barsWanted(req), req.toMs != null ? Math.floor(req.toMs) : undefined, req.signal);
       return windowCandles(cleanCandles(rows), req);
     },
 
@@ -277,7 +285,8 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
       wanted = new Set(ids.map(toCoinbaseProduct).filter((p): p is string => p !== null));
       if (wanted.size === 0) {
         stopPoll();
-        feedStatus.report("coinbase", "disconnected", "no symbols in interest");
+        // Phase 6 issue 2: no symbols in interest is a subscription state,
+        // not a connectivity state — do not report Disconnected here.
         return;
       }
       startPoll();

@@ -15,6 +15,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
+import { isAbortError } from "../abort.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { instrumentKeyOf } from "./instrumentSearch.ts";
@@ -63,11 +64,15 @@ export interface KrakenOptions {
 export function createKrakenProvider(options: KrakenOptions = {}): MarketProvider {
   const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
-  async function getJson<T>(url: string): Promise<T> {
+  async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await doFetch(url);
+      res = await doFetch(url, { signal });
     } catch (err) {
+      // An abort must stay an AbortError: wrapped in a ProviderError the
+      // composite would read it as a provider failure and fail over to
+      // the next feed instead of stopping the load.
+      if (isAbortError(err)) throw err;
       throw new ProviderError("kraken", `network error (${(err as Error).message})`);
     }
     if (!res.ok) throw new ProviderError("kraken", `HTTP ${res.status}`, res.status);
@@ -76,11 +81,12 @@ export function createKrakenProvider(options: KrakenOptions = {}): MarketProvide
     return d;
   }
 
-  async function fetchOhlc(pair: string, tf: string): Promise<Candle[]> {
+  async function fetchOhlc(pair: string, tf: string, signal?: AbortSignal): Promise<Candle[]> {
     const interval = TF[tf];
     if (!interval) return [];
     const d = await getJson<{ result: Record<string, Array<[number, string, string, string, string, string, string, number]> | number> }>(
       `${REST}?pair=${pair}&interval=${interval}`,
+      signal,
     );
     const rows = Object.entries(d.result).find(([k]) => k !== "last")?.[1];
     if (!Array.isArray(rows)) return [];
@@ -220,7 +226,7 @@ export function createKrakenProvider(options: KrakenOptions = {}): MarketProvide
       const pair = toKrakenPair(req.symbol);
       const sec = timeframeSeconds(req.timeframe);
       if (!pair || !sec || !TF[req.timeframe]) return [];
-      const rows = await fetchOhlc(pair, req.timeframe);
+      const rows = await fetchOhlc(pair, req.timeframe, req.signal);
       const toS = req.toMs != null ? Math.floor(req.toMs / 1000) : undefined;
       const filtered = toS != null ? rows.filter((c) => c.time <= toS) : rows;
       return windowCandles(cleanCandles(filtered.slice(-Math.min(barsWanted(req), MAX_CANDLES))), req);
@@ -260,7 +266,8 @@ export function createKrakenProvider(options: KrakenOptions = {}): MarketProvide
       wanted = new Set(ids.map(toKrakenPair).filter((p): p is string => p !== null));
       if (wanted.size === 0) {
         stopPoll();
-        feedStatus.report("kraken", "disconnected", "no symbols in interest");
+        // Phase 6 issue 2: no symbols in interest is a subscription state,
+        // not a connectivity state — do not report Disconnected here.
         return;
       }
       startPoll();

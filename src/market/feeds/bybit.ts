@@ -15,6 +15,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
+import { isAbortError } from "../abort.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { instrumentKeyOf } from "./instrumentSearch.ts";
@@ -91,11 +92,15 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
   const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
 
-  async function getJson<T>(url: string): Promise<T> {
+  async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await doFetch(url);
+      res = await doFetch(url, { signal });
     } catch (err) {
+      // An abort must stay an AbortError: wrapped in a ProviderError the
+      // composite would read it as a provider failure and fail over to
+      // the next feed instead of stopping the load.
+      if (isAbortError(err)) throw err;
       throw new ProviderError("bybit", `network error (${(err as Error).message})`);
     }
     if (!res.ok) throw new ProviderError("bybit", `HTTP ${res.status}`, res.status);
@@ -171,7 +176,7 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
   }
 
   // ── history ─────────────────────────────────────────────
-  async function history(parsed: { category: BybitCategory; symbol: string; kind: BybitKind }, tf: string, limit: number, toMs?: number): Promise<Candle[]> {
+  async function history(parsed: { category: BybitCategory; symbol: string; kind: BybitKind }, tf: string, limit: number, toMs?: number, signal?: AbortSignal): Promise<Candle[]> {
     const interval = TF[tf];
     if (!interval) return [];
     const ep = { trade: "kline", mark: "mark-price-kline", index: "index-price-kline" }[parsed.kind];
@@ -184,6 +189,7 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
     if (toMs != null) params.set("end", String(Math.floor(toMs)));
     const result = await getJson<{ list: Array<[string, string, string, string, string, string?]> }>(
       `${REST}/v5/market/${ep}?${params.toString()}`,
+      signal,
     );
     return result.list
       .slice()
@@ -347,8 +353,10 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
       let endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
       // Deep history, TradeX-style: up to 10 pages × 1,000 = 10,000 candles.
       for (let i = 0; i < 10 && got < want; i++) {
+        // Stop between pages: no further page is ever requested after an abort.
+        req.signal?.throwIfAborted();
         const asked = Math.min(1000, want - got);
-        const batch = await history(parsed, req.timeframe, asked, endMs);
+        const batch = await history(parsed, req.timeframe, asked, endMs, req.signal);
         if (batch.length === 0) break;
         pages.unshift(batch);
         got += batch.length;
@@ -400,7 +408,11 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
       wanted = next;
       if (wanted.size === 0) {
         closeAll();
-        feedStatus.report("bybit", "disconnected", "no symbols in interest");
+        // Phase 6 issue 2: connectivity and subscriptions are separate.
+        // Having no symbols in interest only means this feed is not
+        // serving the current instrument — it must NOT report itself
+        // Disconnected, or switching symbols flips unrelated lights.
+        // Its connectivity state stays as the health runner last probed it.
         return;
       }
       const cats = new Set([...wanted.values()].map((w) => w.category));

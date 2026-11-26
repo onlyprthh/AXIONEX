@@ -153,7 +153,7 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
       if (req.toMs != null) params.to = Math.floor(req.toMs / 1000) - 1;
       let rows: Candle[];
       try {
-        rows = await bridgeGet<Candle[]>("tradingview", "tv/candles", params, doFetch);
+        rows = await bridgeGet<Candle[]>("tradingview", "tv/candles", params, doFetch, req.signal);
       } catch (err) {
         // No bars in a scroll-back window is an empty answer, not a failure.
         if (err instanceof ProviderError && err.status === 404 && req.toMs != null) return [];

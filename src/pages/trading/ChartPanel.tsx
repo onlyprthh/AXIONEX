@@ -2310,7 +2310,11 @@ export function ChartPanel({
         alignLabels: true,
         entireTextOnly: false,
         ticksVisible: true,
-        minimumWidth: 80,
+        // Phase 6 issue 4: the price-axis column was forced 80px wide by
+        // this floor, leaving ~22px of empty lavender on its left side
+        // (real TradingView's axis is 62px). 62 is the measured TV width;
+        // wider labels (BTCUSD) still auto-grow past the floor.
+        minimumWidth: 62,
       },
       timeScale: {
         borderVisible: false,
@@ -3140,6 +3144,12 @@ export function ChartPanel({
   // the price scale across timeframe changes, so an interval switch for
   // the same symbol must leave the axis untouched.
   const lastSymbolRef = useRef<string>("");
+  // Phase 6 issue 4: set when a timeframe switch lands. The "deep load"
+  // re-fit below must not run for it — TradingView carries the price scale
+  // across timeframe changes, so an interval switch must leave the axis
+  // untouched even when the new timeframe's history lands in a later
+  // (stale-refetch) load. Cleared on the first data load after the switch.
+  const carriedTfRef = useRef(false);
   const latestLiveCandleRef = useRef<typeof liveCandle | undefined>(undefined);
   // Authoritative server candle timestamp, normalised to unix MILLISECONDS —
   // used to ignore ticks that pre-date the latest server CandleUpdate (those can
@@ -3264,6 +3274,9 @@ export function ChartPanel({
           rightMarginRef.current,
         );
         if (carried) chartRef.current?.timeScale().setVisibleLogicalRange(carried);
+        // Phase 6 issue 4: the new timeframe's history may land in a later
+        // load (stale refetch) — that load must not re-fit the price scale.
+        carriedTfRef.current = true;
         lastLoadKeyRef.current = loadKey;
         return scheduleStaleRefetch(chartData, ctx);
       }
@@ -3279,9 +3292,14 @@ export function ChartPanel({
       // by at most a bar, so the >50-bar growth below only ever fires for
       // the deep load, never for a live update.
       const fitted = fittedRangeRef.current;
+      // Phase 6 issue 4: never re-fit right after a timeframe switch — the
+      // axis carries. Cleared here so a later genuine deep load can re-fit.
+      const carriedTf = carriedTfRef.current;
+      carriedTfRef.current = false;
       if (
         followRight &&
         fitted &&
+        !carriedTf &&
         chartData.length - fitted.bars > 50 &&
         priceOverrideRef.current?.min === fitted.min &&
         priceOverrideRef.current?.max === fitted.max

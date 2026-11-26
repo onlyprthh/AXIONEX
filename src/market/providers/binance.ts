@@ -8,6 +8,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
+import { isAbortError } from "../abort.ts";
 import { feedStatus } from "../feeds/status.ts";
 import type { FeedSymbol } from "../feeds/manifest.ts";
 import { instrumentKeyOf } from "../feeds/instrumentSearch.ts";
@@ -65,11 +66,15 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
   const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
 
-  async function getJson<T>(url: string): Promise<T> {
+  async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await doFetch(url);
+      res = await doFetch(url, { signal });
     } catch (err) {
+      // An abort must stay an AbortError: wrapped in a ProviderError the
+      // composite would read it as a provider failure and fail over to
+      // the next feed instead of stopping the load.
+      if (isAbortError(err)) throw err;
       throw new ProviderError("binance", `network error (${(err as Error).message})`);
     }
     if (!res.ok) throw new ProviderError("binance", `HTTP ${res.status}`, res.status);
@@ -88,10 +93,10 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
     return infoPromise;
   };
 
-  async function fetchKlines(pair: string, interval: string, limit: number, endTime?: number) {
+  async function fetchKlines(pair: string, interval: string, limit: number, endTime?: number, signal?: AbortSignal) {
     const params = new URLSearchParams({ symbol: pair, interval, limit: String(limit) });
     if (endTime != null) params.set("endTime", String(endTime));
-    const rows = await getJson<Kline[]>(`${REST}/klines?${params.toString()}`);
+    const rows = await getJson<Kline[]>(`${REST}/klines?${params.toString()}`, signal);
     return Array.isArray(rows) ? rows.map(klineToCandle) : [];
   }
 
@@ -245,10 +250,12 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
       const pages: Candle[][] = [];
       let got = 0;
       for (let i = 0; i < MAX_PAGES && got < want; i++) {
+        // Stop between pages: no further page is ever requested after an abort.
+        req.signal?.throwIfAborted();
         const asked = Math.min(PAGE, want - got);
         // Always walk backwards from endTime: with a startTime Binance would
         // answer from the start of the window, not its newest end.
-        const batch = await fetchKlines(pair, req.timeframe, asked, endTime);
+        const batch = await fetchKlines(pair, req.timeframe, asked, endTime, req.signal);
         if (batch.length === 0) break;
         pages.unshift(batch);
         got += batch.length;
@@ -286,7 +293,8 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
       wanted = new Set(ids.map(toBinancePair).filter((p): p is string => p !== null));
       if (wanted.size === 0) {
         close();
-        feedStatus.report("binance", "disconnected", "no symbols in interest");
+        // Phase 6 issue 2: no symbols in interest is a subscription state,
+        // not a connectivity state — do not report Disconnected here.
         return;
       }
       if (!socket) open();
