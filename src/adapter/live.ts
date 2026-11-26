@@ -43,7 +43,7 @@ const FACTORIES: Record<string, () => MarketProvider> = {
 
 export function createLiveMarketData(providerIds: readonly string[] = getConfiguredProviders()): LiveMarketData {
   const providers = providerIds.flatMap((id) => (FACTORIES[id] ? [FACTORIES[id]()] : []));
-  return createCompositeMarketData(providers);
+  return createCompositeMarketData(providers, { hybrid: true });
 }
 
 export function createLiveAdapter(providerIds?: readonly string[]): OpenChartsAdapter {

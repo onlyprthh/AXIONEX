@@ -14,6 +14,8 @@ import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, typ
 import { combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
 import { startFeedHealth } from "./feeds/health.ts";
+import { HistoryCache } from "./historyCache.ts";
+import { KNOWN_PROVIDERS } from "./config.ts";
 import {
   filterByCategory,
   filterBySource,
@@ -108,7 +110,8 @@ export interface LiveMarketData extends MarketDataSource {
   startFeedHealth(): () => void;
 }
 
-export function createCompositeMarketData(providers: MarketProvider[]): LiveMarketData {
+export function createCompositeMarketData(providers: MarketProvider[], options: { hybrid?: boolean } = {}): LiveMarketData {
+  const history = options.hybrid ? new HistoryCache() : null;
   const handlers = new Set<(event: MarketEvent) => void>();
   const symbolListeners = new Set<() => void>();
   const providerListeners = new Set<() => void>();
@@ -255,7 +258,8 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     // Unprefixed ids (FX:EURUSD, BTCUSD, NASDAQ:AAPL) keep full failover.
     const { exchange } = parseId(id);
     const picked = exchange ? able.find((p) => p.id === exchange.toLowerCase()) : undefined;
-    const list = picked ? [picked] : able;
+    const explicit = (KNOWN_PROVIDERS as readonly string[]).includes(exchange.toLowerCase()) && exchange.toLowerCase() !== "demo";
+    const list = picked ? [picked] : explicit ? [] : able;
     const preferred = active.get(id);
     return [...list].sort((a, b) => {
       const ca = (cooling.get(a.id) ?? 0) > now ? 1 : 0;
@@ -297,10 +301,11 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     op: (p: MarketProvider) => Promise<T>,
     usable: (value: T) => boolean,
     what: string,
+    candidates = route(id),
   ): Promise<{ value: T; provider: string } | null> {
     const errors: string[] = [];
     let empty: { value: T; provider: string } | null = null;
-    for (const p of route(id)) {
+    for (const p of candidates) {
       try {
         const value = await withTimeout(op(p), FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`);
         if (usable(value)) return { value, provider: p.id };
@@ -414,7 +419,7 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
   };
 
   async function compositeGetCandles(req: CandleRequest, opts?: { background?: boolean }): Promise<Candle[]> {
-    lastTf.set(req.symbol, req.timeframe);
+    if (!opts?.background && req.fromMs == null && req.toMs == null) lastTf.set(req.symbol, req.timeframe);
     // Charting a symbol is reason enough to know its metadata.
     void resolveSymbol(req.symbol).catch(() => undefined);
     // A scroll-back window may legitimately be empty (weekend, pre-listing):
@@ -425,10 +430,10 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     const controller = new AbortController();
     const signal = combineSignals(req.signal, controller.signal);
     const entry = { controller, symbol: req.symbol, timeframe: req.timeframe };
-    if (primary) {
+    if (primary && !options.hybrid) {
       abortStaleCandleLoads(req.symbol, req.timeframe, true);
       candleLoad = entry;
-    } else {
+    } else if (!options.hybrid) {
       abortStaleCandleLoads(req.symbol, req.timeframe, false);
       candleSideLoads.add(entry);
     }
@@ -436,17 +441,20 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
       // The signal goes to the providers (so their fetches stop promptly)
       // and the race is the backstop: a provider that ignores its signal
       // still cannot deliver stale bars late.
+      const pinned = options.hybrid && !primary ? active.get(req.symbol) : undefined;
+      const candidates = pinned ? route(req.symbol).filter((p) => p.id === pinned) : route(req.symbol);
       const hit = await raceWithSignal(
         firstUsable(
           req.symbol,
-          (p) => candlesFrom(p, { ...req, signal }),
+          (p) => history ? history.read(p.id, { ...req, signal }, (upstreamSignal) => candlesFrom(p, { ...req, signal: upstreamSignal })) : candlesFrom(p, { ...req, signal }),
           (rows) => rows.length > 0 || scrollBack,
           "history",
+          candidates,
         ),
         signal,
       );
       if (!hit) return [];
-      if (hit.value.length > 0) setActive(req.symbol, hit.provider);
+      if (hit.value.length > 0 && (!options.hybrid || primary || !active.has(req.symbol))) setActive(req.symbol, hit.provider);
       return hit.value;
     } finally {
       if (primary) {
@@ -465,7 +473,8 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
     async getQuote(symbol: string): Promise<Quote | null> {
       void resolveSymbol(symbol).catch(() => undefined);
       const live = lastQuote.get(symbol);
-      if (live) return { symbol, bid: live.bid, ask: live.ask, timestamp: live.timestamp };
+      if (live && (!options.hybrid || Date.now() - live.timestamp < 30_000)) return { symbol, bid: live.bid, ask: live.ask, timestamp: live.timestamp };
+      if (options.hybrid) return null; // Do not fabricate a fresh quote from historical stats.
       const hit = await firstUsable(symbol, (p) => p.getStats(symbol), (s) => s != null, "a quote").catch(() => null);
       const stats = hit?.value;
       if (!stats) return null;
@@ -588,6 +597,7 @@ export function createCompositeMarketData(providers: MarketProvider[]): LiveMark
       streamEnabled = false;
       lastQuote.clear();
       quoteSources.clear();
+      history?.clear();
       for (const p of providers) p.setInterest([], () => undefined);
     },
 

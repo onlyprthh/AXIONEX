@@ -5,6 +5,7 @@ import { api } from "../services/api.ts";
 import type { Symbol } from "../services/schemas.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { bridgeGet } from "./providers/http.ts";
+import { getConfiguredProviders } from "./config.ts";
 import type { SymbolSessions } from "./session.ts";
 import type { QuoteStats } from "./types.ts";
 import {
@@ -236,6 +237,7 @@ interface TvSymbolInfo {
 export function useSymbolSessions(symbol: string): SymbolSessions | null {
   const { data } = useQuery({
     queryKey: ["market", "tv-sessions", symbol],
+    enabled: getConfiguredProviders().includes("tradingview"),
     queryFn: async (): Promise<SymbolSessions | null> => {
       const info = await bridgeGet<TvSymbolInfo>("tradingview", "tv/symbol", { symbol }, fetch);
       if (!info.timezone || !(info.session_display ?? info.session)) return null;

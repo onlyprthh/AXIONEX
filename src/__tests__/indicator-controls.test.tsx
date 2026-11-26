@@ -69,7 +69,7 @@ describe("chart indicator controls", () => {
   });
 
   it.each(INDICATOR_REGISTRY)("updates, hides, restores, and removes the $type series", (indicator) => {
-    const addSeries = vi.fn((_options: unknown) => ({ setData: vi.fn() }));
+    const addSeries = vi.fn((_options: unknown) => ({ setData: vi.fn(), applyOptions: vi.fn() }));
     const removeSeries = vi.fn();
     const chartRef = {
       current: { addLineSeries: addSeries, addHistogramSeries: addSeries, removeSeries } as unknown as IChartApi,
@@ -84,17 +84,19 @@ describe("chart indicator controls", () => {
     const hook = renderHook(({ items }) => useIndicators(chartRef, candleRef, data, items, false, 1), {
       initialProps: { items: initial },
     });
-    const original = addSeries.mock.results.map(({ value }) => value.setData.mock.calls);
+    const handles = addSeries.mock.results.map(({ value }) => value);
+    const original = handles.map((value) => [...value.setData.mock.calls]);
     expect(original.length).toBeGreaterThan(0);
     addSeries.mockClear();
     const edited = { params: { [firstParam]: 3 } };
     hook.rerender({ items: [{ type: indicator.type, settings: edited }] });
     if (indicator.type === "VWAP") {
-      expect(addSeries).toHaveBeenCalledWith(expect.objectContaining({ lineWidth: 3 }));
+      expect(handles[0]!.applyOptions).toHaveBeenCalledWith(expect.objectContaining({ lineWidth: 3 }));
     } else {
-      expect(addSeries.mock.results.map(({ value }) => value.setData.mock.calls)).not.toEqual(original);
+      expect(handles.map((value) => value.setData.mock.calls)).not.toEqual(original);
     }
-    expect(removeSeries).toHaveBeenCalledTimes(original.length);
+    expect(addSeries).not.toHaveBeenCalled();
+    expect(removeSeries).not.toHaveBeenCalled();
     addSeries.mockClear();
     removeSeries.mockClear();
     hook.rerender({ items: [{ type: indicator.type, settings: { ...edited, hidden: true } }] });
