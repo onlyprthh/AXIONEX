@@ -6,7 +6,7 @@ import { feedStatus } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
 import { createYahooProvider } from "../market/providers/yahoo.ts";
 import { makeSymbol } from "../market/symbols.ts";
-import { type MarketProvider, ProviderError } from "../market/types.ts";
+import { type LiveTick, type MarketProvider, ProviderError } from "../market/types.ts";
 import type { Candle } from "../services/schemas.ts";
 
 const candle = (time: number, close = 1): Candle => ({ time, open: close, high: close, low: close, close, volume: 1 });
@@ -596,6 +596,57 @@ describe("hybrid market routing", () => {
     await expect(md.getCandles(req({ symbol: "FX:EURUSD", limit: 20 }))).rejects.toThrow("venue offline");
     expect(b.getCandles).not.toHaveBeenCalled();
     expect(md.getActiveProvider("FX:EURUSD")).toBe("deriv");
+  });
+
+  it("keeps metadata and interval capability on the history venue", async () => {
+    const symbol = "FX:EURUSD";
+    const first = fakeProvider("deriv", {
+      timeframes: ["5m"],
+      resolve: async () => makeSymbol({ id: symbol, tickSize: 0.01 }),
+    });
+    const second = fakeProvider("yahoo", {
+      timeframes: ["1h"],
+      getCandles: async () => [candle(60)],
+      resolve: async () => makeSymbol({ id: "YAHOO:EURUSD=X", tickSize: 0.001 }),
+    });
+    const md = createCompositeMarketData([first, second], { hybrid: true });
+
+    expect((await md.resolveSymbol(symbol))?.tickSize).toBe(0.01);
+    await md.getCandles(req({ symbol }));
+    expect(md.getActiveProvider(symbol)).toBe("yahoo");
+    expect(await md.resolveSymbol(symbol)).toMatchObject({ id: "YAHOO:EURUSD=X", name: symbol, tickSize: 0.001 });
+    expect(md.canServeTimeframe(symbol, "5m")).toBe(false);
+  });
+
+  it("drops in-flight statistics from a venue that did not supply history", async () => {
+    const symbol = "FX:EURUSD";
+    const first = fakeProvider("deriv", {
+      getStats: () => new Promise((resolve) => {
+        complete = () => resolve({ symbol, last: 1.2, change: 0, changePct: 0, provider: "deriv" });
+      }),
+    });
+    const second = fakeProvider("yahoo", { getCandles: async () => [candle(60)] });
+    const md = createCompositeMarketData([first, second], { hybrid: true });
+    let complete!: () => void;
+    const stats = md.getQuoteStats(symbol);
+    await md.getCandles(req({ symbol }));
+    complete();
+    expect(await stats).toBeNull();
+  });
+
+  it("keeps instrument freshness separate from overall connectivity", () => {
+    let emit!: (tick: LiveTick) => void;
+    const md = createCompositeMarketData([fakeProvider("deriv", {
+      setInterest: (_, callback) => { emit = callback; },
+    })], { hybrid: true });
+    md.setSymbolInterest?.(["FX:EURUSD", "FX:GBPUSD"]);
+    emit({ symbol: "FX:EURUSD", bid: 1.1, ask: 1.2, timestamp: Date.now() });
+
+    expect(md.getConnectionState?.()).toBe("connected");
+    expect(md.hasFreshQuote("FX:EURUSD")).toBe(true);
+    expect(md.hasFreshQuote("FX:GBPUSD")).toBe(false);
+    md.disconnect?.();
+    expect(md.hasFreshQuote("FX:EURUSD")).toBe(false);
   });
 
   it("does not represent historical stats as a fresh executable quote", async () => {

@@ -246,7 +246,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   const [confirmLoading, setConfirmLoading] = useState(false);
 
   const { data: symbols = [] } = useSymbols();
-  const isFeedConnected = useIsFeedConnected();
+  const isFeedConnected = useIsFeedConnected(selectedSymbol);
   const symbolInfo = symbols.find((s) => s.name === selectedSymbol) as Symbol | undefined;
 
   // Prime the active symbol with a fresh snapshot on switch so bid/ask appears
@@ -262,6 +262,8 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
           Number(snapshot.bid),
           Number(snapshot.ask),
           typeof snapshot.timestamp === "number" ? snapshot.timestamp : Date.now(),
+          snapshot.priceBasis,
+          snapshot.source,
         );
       })
       .catch(() => {

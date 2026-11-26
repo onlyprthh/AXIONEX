@@ -467,3 +467,32 @@ describe("paper margin reservations", () => {
     expect(engine.getAccount().freeMargin).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe("spread-aware paper fills", () => {
+  it("buys at the ask and immediately values and closes the long at the bid", () => {
+    engine.markBidAsk(SYMBOL, 49_990, 50_010);
+    const buy = engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "MARKET", quantity: 1 });
+    const [position] = engine.getPositions();
+    expect(buy.avgFillPrice).toBe(50_010);
+    expect(position?.unrealizedPnl).toBe(-20);
+    engine.closePosition(position!.id);
+    expect(engine.getClosedPositions()[0]).toMatchObject({ exitPrice: 49_990, realizedPnl: -20 });
+  });
+
+  it("waits for the ask to reach a buy limit even when the bid crosses first", () => {
+    engine.markBidAsk(SYMBOL, 49_990, 50_010);
+    const pending = engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "LIMIT", quantity: 1, price: 50_000 });
+    expect(pending.status).toBe("PENDING");
+    engine.markBidAsk(SYMBOL, 49_980, 50_005);
+    expect(engine.getPositions()).toHaveLength(0);
+    engine.markBidAsk(SYMBOL, 49_970, 49_990);
+    expect(engine.getOrders()[0]).toMatchObject({ status: "FILLED", avgFillPrice: 49_990 });
+  });
+
+  it("leaves a pending order unchanged after rejecting a modification", () => {
+    engine.mark(SYMBOL, 50_000);
+    const pending = engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "LIMIT", quantity: 1, price: 49_000 });
+    expect(() => engine.modifyOrder(pending.id, { quantity: 2, price: 48_000, stopLoss: 48_500 })).toThrow(/stop-loss/i);
+    expect(engine.getOrders()[0]).toEqual(pending);
+  });
+});

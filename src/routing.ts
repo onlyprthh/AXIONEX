@@ -22,14 +22,16 @@ export function intervalToTimeframe(interval: string | null | undefined): Timefr
   if (/^\d+$/.test(v)) {
     const min = Number(v);
     if (min <= 0) return null;
-    return min % 60 === 0 ? `${min / 60}h` : `${min}m`;
+    const tf = min % 60 === 0 ? `${min / 60}h` : `${min}m`;
+    return isTimeframe(tf) ? tf : null;
   }
   const m = /^(\d*)([DWM])$/i.exec(v);
   if (m) {
     const n = m[1] ? Number(m[1]) : 1;
     if (n <= 0) return null;
     const unit = m[2]!.toUpperCase() === "D" ? "d" : m[2]!.toUpperCase() === "W" ? "w" : "M";
-    return `${n}${unit}`;
+    const tf = `${n}${unit}`;
+    return isTimeframe(tf) ? tf : null;
   }
   // Our own spelling ("15m", "4h", "1d") is accepted too.
   const h = /^(\d+)H$/.exec(v);

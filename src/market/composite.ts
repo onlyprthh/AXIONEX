@@ -84,6 +84,7 @@ export interface LiveMarketData extends MarketDataSource {
   resolveSymbol(symbol: string): Promise<Symbol | null>;
   getQuoteStats(symbol: string): Promise<QuoteStats | null>;
   getActiveProvider(symbol: string): string | null;
+  hasFreshQuote(symbol: string): boolean;
   /**
    * Symbol Search, TradeX-style: one row per instrument with a badge per
    * source that offers it. An empty query browses the feed index (the
@@ -149,10 +150,10 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     if (previous && quoteSources.get(tick.symbol) === source && (tick.timestamp < previous.timestamp || (tick.timestamp === previous.timestamp && tick.bid === previous.bid && tick.ask === previous.ask))) { reject("duplicate or out-of-order tick"); return; }
     diagnostics.tick(source, tick.symbol, tick.timestamp, true);
     quoteSources.set(tick.symbol, source);
-    lastQuote.set(tick.symbol, tick);
+    lastQuote.set(tick.symbol, { ...tick, source });
     lastTickAt = Date.now();
     refreshConnState();
-    const event: MarketEvent = { type: "tick", ...tick };
+    const event: MarketEvent = { type: "tick", ...tick, source };
     for (const h of [...handlers]) {
       try {
         h(event);
@@ -188,12 +189,19 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   const connListeners = new Set<(state: ConnectionState) => void>();
   let connState: ConnectionState = "disconnected";
 
+  const hasFreshQuote = (id: string): boolean => {
+    const tick = lastQuote.get(id);
+    const now = Date.now();
+    return streamEnabled && !!tick && tick.timestamp > 0 &&
+      tick.timestamp > now - 30_000 && tick.timestamp <= now + 5000 &&
+      quoteSources.get(id) === providerFor(id)?.id;
+  };
+
   const computeConnState = (): ConnectionState => {
     if (!streamEnabled) return "disconnected";
     const snap = feedStatus.snapshot();
     if (options.hybrid) {
-      const now = Date.now();
-      if (interest.some((id) => { const tick = lastQuote.get(id); return tick && tick.timestamp > 0 && now - tick.timestamp < 30_000 && tick.timestamp <= now + 5000; })) return "connected";
+      if (interest.some(hasFreshQuote)) return "connected";
       const states = interest.map((id) => snap[providerFor(id)?.id ?? ""]?.state);
       if (states.includes("reconnecting")) return "reconnecting";
       if (states.includes("connecting")) return "connecting";
@@ -263,7 +271,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       })();
     }
   };
-  let unsubscribeFeed: (() => void) | undefined = feedStatus.subscribe(onFeedState);
+  let unsubscribeFeed: (() => void) | undefined;
 
   /** Providers for an id, preferred order first, cooling-down ones last. */
   const route = (id: string): MarketProvider[] => {
@@ -290,7 +298,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   const setActive = (id: string, provider: string) => {
     if (active.get(id) === provider) return;
     active.set(id, provider);
-    if (options.hybrid) { resolved.delete(id); resolvedAt.delete(id); }
+    if (options.hybrid) {
+      resolved.delete(id);
+      resolvedAt.delete(id);
+      void resolveSymbol(id).catch(() => undefined);
+    }
     if (quoteSources.get(id) !== provider) {
       lastQuote.delete(id);
       quoteSources.delete(id);
@@ -401,11 +413,17 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   async function resolveSymbol(id: string): Promise<Symbol | null> {
     const known = resolved.get(id);
     if (known && (!options.hybrid || Date.now() - (resolvedAt.get(id) ?? 0) < 300_000)) return known;
-    let pending = resolving.get(id);
+    const pinned = options.hybrid ? active.get(id) : undefined;
+    const key = JSON.stringify([id, pinned]);
+    let pending = resolving.get(key);
     if (!pending) {
-      pending = firstUsable(id, (p) => p.resolve(id), (s) => s != null, "metadata")
+      const candidates = route(id).filter((p) => pinned == null || p.id === pinned);
+      pending = firstUsable(id, (p) => p.resolve(id), (s) => s != null, "metadata", candidates)
         .then((hit) => {
-          const symbol = hit?.value ?? null;
+          const selected = options.hybrid ? active.get(id) : undefined;
+          if (selected != null && hit?.provider !== selected) return null;
+          const metadata = hit?.value;
+          const symbol = metadata ? { ...metadata, name: id } : null;
           if (symbol) {
             resolved.set(id, symbol);
             resolvedAt.set(id, Date.now());
@@ -415,8 +433,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
           }
           return symbol;
         })
-        .finally(() => resolving.delete(id));
-      resolving.set(id, pending);
+        .finally(() => resolving.delete(key));
+      resolving.set(key, pending);
     }
     return pending;
   }
@@ -511,12 +529,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     async getQuote(symbol: string): Promise<Quote | null> {
       void resolveSymbol(symbol).catch(() => undefined);
       const live = lastQuote.get(symbol);
-      if (live && (!options.hybrid || (live.timestamp > 0 && Date.now() - live.timestamp < 30_000 && live.timestamp <= Date.now() + 5000))) return { symbol, bid: live.bid, ask: live.ask, timestamp: live.timestamp };
+      if (live && (!options.hybrid || hasFreshQuote(symbol))) return { ...live };
       if (options.hybrid) return null; // Do not fabricate a fresh quote from historical stats.
       const hit = await firstUsable(symbol, (p) => p.getStats(symbol), (s) => s != null, "a quote").catch(() => null);
       const stats = hit?.value;
       if (!stats) return null;
-      return { symbol, bid: stats.last, ask: stats.last, timestamp: Date.now() };
+      return { symbol, bid: stats.last, ask: stats.last, timestamp: Date.now(), priceBasis: "last", source: hit?.provider };
     },
 
     async getQuoteStats(symbol: string): Promise<QuoteStats | null> {
@@ -551,7 +569,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         statsFlights.set(key, task);
         return task;
       }, (s) => s != null, "a quote", candidates);
-      if (pinned && active.get(symbol) !== pinned) return null;
+      const selected = active.get(symbol);
+      if (selected != null && hit?.provider !== selected) return null;
       return hit?.value ?? null;
     },
 
@@ -619,17 +638,22 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
     getActiveProvider: (symbol: string) => active.get(symbol) ?? null,
 
+    hasFreshQuote,
+
     getConnectionState: () => computeConnState(),
 
     onConnectionChange(handler: (state: ConnectionState) => void) {
+      if (streamEnabled) unsubscribeFeed ??= feedStatus.subscribe(onFeedState);
       connListeners.add(handler);
       return () => {
         connListeners.delete(handler);
       };
     },
 
-    canServeTimeframe: (symbol: string, tf: string) =>
-      route(symbol).some((p) => baseTimeframe(tf, p.timeframes) !== null),
+    canServeTimeframe: (symbol: string, tf: string) => {
+      const pinned = options.hybrid ? active.get(symbol) : undefined;
+      return route(symbol).some((p) => (pinned == null || p.id === pinned) && baseTimeframe(tf, p.timeframes) !== null);
+    },
 
     onActiveProviderChange(handler) {
       providerListeners.add(handler);
@@ -654,6 +678,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     },
 
     setSymbolInterest(symbols: string[]) {
+      if (streamEnabled && symbols.length) unsubscribeFeed ??= feedStatus.subscribe(onFeedState);
       const next = [...new Set(symbols.filter(Boolean))];
       if (next.join(",") === interest.join(",")) return;
       interest = next;

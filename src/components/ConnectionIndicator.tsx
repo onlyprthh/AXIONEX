@@ -1,5 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
+import { getAdapter, hasAdapter } from "../adapter/registry.ts";
+import type { LiveMarketData } from "../market/composite.ts";
 import { wsClient, type ConnectionState } from "@/services/ws";
 import { cn } from "@/lib/utils";
 import { WifiOff } from "lucide-react";
@@ -25,9 +27,27 @@ export function useConnectionState(): ConnectionState {
  * the same "connected" the FeedStatusStrip shows, not a separate source
  * of truth. Used by the trading UI to gate orders when the feed is down.
  */
-export function useIsFeedConnected(): boolean {
-  const state = useConnectionState();
-  return state === "connected";
+function activeMarket() {
+  return hasAdapter() ? getAdapter().marketData as Partial<LiveMarketData> : undefined;
+}
+
+export function useIsFeedConnected(symbol?: string): boolean {
+  const subscribe = useCallback((onChange: () => void) => {
+    const unsubscribe = subscribeToWsState(onChange);
+    if (!symbol || !activeMarket()?.hasFreshQuote) return unsubscribe;
+    const timer = setInterval(onChange, 1000);
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
+  }, [symbol]);
+
+  const read = useCallback(() => {
+    if (getWsSnapshot() !== "connected") return false;
+    return !symbol || (activeMarket()?.hasFreshQuote?.(symbol) ?? true);
+  }, [symbol]);
+
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 // ── Disconnected Trading Banner (inline for order panel / bottom panel) ──

@@ -1,3 +1,4 @@
+import type { Quote } from "../../adapter/types.ts";
 import { ArrowLeftRight, ChevronDown, ChevronUp, Ellipsis, LayoutGrid, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { cn } from "../../lib/utils.ts";
@@ -22,7 +23,7 @@ export function OrderTicketPanel({
   onClose,
 }: {
   symbol: string;
-  tick?: { bid: number; ask: number };
+  tick?: Pick<Quote, "bid" | "ask" | "priceBasis">;
   tickSize: number;
   accountId: string | null;
   onPlace: (input: PlaceOrderInput) => void;
@@ -76,7 +77,11 @@ export function OrderTicketPanel({
       <div className="flex h-[50px] shrink-0 items-center gap-2 pl-4 pr-2">
         <span className="flex h-[22px] w-[24px] items-center justify-center rounded-[4px] bg-tv-active text-[10px] font-bold text-tv-active-foreground">TV</span>
         <span className="font-semibold">{ticker}</span>
-        <span className="rounded-full bg-[#f23645]/10 px-1.5 text-[11px] text-[#f23645]">≈</span>
+        <span className="text-[11px] text-muted-foreground">
+          {tick?.priceBasis === "bid-ask" ? "Paper · Bid/ask"
+            : tick?.priceBasis === "last" ? "Paper · Last price"
+            : tick?.priceBasis === "indicative" ? "Paper · Indicative quote" : "Paper"}
+        </span>
         <div className="flex-1" />
         <HeadBtn title="Layout" onClick={() => notAvailable("Order panel layouts")}><LayoutGrid className="h-[18px] w-[18px]" strokeWidth={1.25} /></HeadBtn>
         <HeadBtn title="More" onClick={() => notAvailable("Order panel settings")}><Ellipsis className="h-[18px] w-[18px]" strokeWidth={1.25} /></HeadBtn>

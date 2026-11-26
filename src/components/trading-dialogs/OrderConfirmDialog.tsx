@@ -1,3 +1,4 @@
+import type { Quote } from "../../adapter/types.ts";
 import { cn, formatCurrency, formatNumber } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { TrendingUp, TrendingDown } from "lucide-react";
@@ -17,7 +18,7 @@ interface OrderConfirmDialogProps {
     takeProfit?: number;
     stopLoss?: number;
   } | null;
-  tick?: { bid: number; ask: number };
+  tick?: Pick<Quote, "bid" | "ask" | "priceBasis">;
   symbolInfo?: {
     digits?: number;
     pip?: number;
@@ -47,6 +48,9 @@ export function OrderConfirmDialog({
         ? tick?.ask
         : tick?.bid
       : order.price || order.stopPrice;
+
+  const quoteBasis = tick?.priceBasis === "indicative" ? "Simulation uses the provider’s indicative quote."
+    : tick?.priceBasis === "last" ? "Simulation uses the most recent reported price." : null;
 
   const marginRequired =
     executionPrice && symbolInfo
@@ -95,6 +99,7 @@ export function OrderConfirmDialog({
             </h3>
           </div>
 
+          {quoteBasis && <p className="px-5 pt-3 text-xs text-muted-foreground">{quoteBasis}</p>}
           <div className="px-5 py-4 space-y-2 text-sm">
             <Row label="Symbol" value={order.symbol} bold />
             <Row

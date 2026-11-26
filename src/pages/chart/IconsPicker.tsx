@@ -33,7 +33,7 @@ function pushRecent<T>(key: string, item: T): void {
 }
 
 export function EmojiGlyph({ emoji, size = 24 }: { emoji: string; size?: number }) {
-  return <img src={twemojiUrl(emoji, "png")} width={size} height={size} alt="" draggable={false} decoding="async" />;
+  return <img src={twemojiUrl(emoji, "png")} width={size} height={size} alt="" draggable={false} loading="lazy" decoding="async" />;
 }
 
 export function IconGlyph({ icon, size = 22, className }: { icon: number; size?: number; className?: string }) {

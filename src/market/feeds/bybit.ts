@@ -248,7 +248,7 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
           const price = Number(trade.p), timestamp = Number(trade.T);
           if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) continue;
           feedStatus.tick("bybit", "streaming");
-          for (const hit of hits) emitTick?.({ symbol: hit.appId, bid: price, ask: price, timestamp });
+          for (const hit of hits) emitTick?.({ symbol: hit.appId, bid: price, ask: price, timestamp, priceBasis: "last" });
         }
       } else {
         for (const hit of hits) {
@@ -257,7 +257,7 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
           const timestamp = Number(m.ts);
           if (!Number.isFinite(v) || v <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) continue;
           feedStatus.tick("bybit", "streaming");
-          emitTick?.({ symbol: hit.appId, bid: v, ask: v, timestamp });
+          emitTick?.({ symbol: hit.appId, bid: v, ask: v, timestamp, priceBasis: "last" });
         }
       }
     };

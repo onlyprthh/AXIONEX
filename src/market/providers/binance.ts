@@ -145,7 +145,7 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
         const now = Date.now();
         if (now - (lastEmit.get(d.s) ?? 0) < TICK_THROTTLE_MS) return;
         lastEmit.set(d.s, now);
-        emitTick?.({ symbol: `BINANCE:${d.s}`, bid: Number(d.b), ask: Number(d.a), timestamp: now });
+        emitTick?.({ symbol: `BINANCE:${d.s}`, bid: Number(d.b), ask: Number(d.a), timestamp: now, priceBasis: "bid-ask" });
       } catch {
         // A malformed frame is not worth tearing the stream down for.
       }

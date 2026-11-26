@@ -1,15 +1,10 @@
-import type { CandleRequest, QuoteStats, SymbolSearchResult } from "../adapter/types.ts";
+import type { CandleRequest, Quote, QuoteStats, SymbolSearchResult } from "../adapter/types.ts";
 import type { FeedSymbol } from "./feeds/manifest.ts";
 
 export type { QuoteStats, SymbolSearchResponse, SymbolSearchResult } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
 
-export interface LiveTick {
-  symbol: string;
-  bid: number;
-  ask: number;
-  timestamp: number;
-}
+export type LiveTick = Quote;
 
 /**
  * One market-data source. The composite asks every provider that `canHandle`

@@ -52,17 +52,13 @@ export function createLiveAdapter(providerIds?: readonly string[]): OpenChartsAd
 
   marketData.onResolved((symbol) => registerSymbol(symbol));
   marketData.subscribe((event) => {
-    if (event.type === "tick" && event.timestamp != null) engine.mark(event.symbol, (event.bid + event.ask) / 2, event.timestamp);
+    if (event.type !== "tick" || event.timestamp == null) return;
+    if (event.priceBasis === "bid-ask") {
+      engine.markBidAsk(event.symbol, event.bid, event.ask, event.timestamp);
+    } else {
+      engine.mark(event.symbol, (event.bid + event.ask) / 2, event.timestamp);
+    }
   });
-
-  // Prime the engine's price for a symbol as soon as a quote is read, so a
-  // market order works before the first streamed tick.
-  const getQuote = marketData.getQuote!.bind(marketData);
-  marketData.getQuote = async (symbol) => {
-    const quote = await getQuote(symbol);
-    if (quote && quote.bid > 0) engine.mark(symbol, (quote.bid + quote.ask) / 2, quote.timestamp);
-    return quote;
-  };
 
   return {
     name: `live:${(providerIds ?? getConfiguredProviders()).join(",")}`,

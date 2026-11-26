@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "./api.ts";
+import type { Quote } from "../adapter/types.ts";
 import { wsClient } from "./ws.ts";
 import type { Account, Order, Position, Symbol, User } from "./schemas.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
@@ -258,6 +259,8 @@ export type TickEntry = {
   bid: number;
   ask: number;
   timestamp: number;
+  priceBasis?: Quote["priceBasis"];
+  source?: Quote["source"];
   /** Pre-formatted with symbol-correct decimal places — avoids toFixed() during renders */
   bidFmt: string;
   askFmt: string;
@@ -302,7 +305,7 @@ interface TradingState {
   loadPositions: () => Promise<void>;
   loadOrders: () => Promise<void>;
   loadSymbols: () => Promise<void>;
-  updateTick: (symbolName: string, bid: number, ask: number, timestamp: number) => void;
+  updateTick: (symbolName: string, bid: number, ask: number, timestamp: number, priceBasis?: Quote["priceBasis"], source?: Quote["source"]) => void;
   updateLiveTick: (symbolName: string, bid: number, ask: number, timestamp: number) => void;
   updateCandleFromWs: (symbol: string, timeframe: string, bar: CandleBar) => void;
   setSelectedSymbol: (symbol: string) => void;
@@ -369,11 +372,11 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set({ symbols });
   },
 
-  updateTick: (symbolName, bid, ask, timestamp) => {
+  updateTick: (symbolName, bid, ask, timestamp, priceBasis, source) => {
     if (![bid, ask, timestamp].every(Number.isFinite) || bid <= 0 || ask < bid || timestamp <= 0) return;
     const previous = _pendingTicks.get(symbolName) ?? get().ticks[symbolName];
-    if (previous && (timestamp < previous.timestamp ||
-      (timestamp === previous.timestamp && bid === previous.bid && ask === previous.ask))) return;
+    if (previous && previous.source === source && (timestamp < previous.timestamp ||
+      (timestamp === previous.timestamp && bid === previous.bid && ask === previous.ask && priceBasis === previous.priceBasis))) return;
     if (!_symbolDecimals.has(symbolName)) {
       const sym = get().symbols.find((s) => s.name === symbolName);
       if (sym) _symbolDecimals.set(symbolName, _pipDecimals(sym.tickSize));
@@ -383,6 +386,8 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       bid,
       ask,
       timestamp,
+      priceBasis,
+      source,
       bidFmt: bid.toFixed(decimals),
       askFmt: ask.toFixed(decimals),
     });

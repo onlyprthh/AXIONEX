@@ -36,7 +36,7 @@ import type { FeedSymbol } from "./manifest.ts";
  *
  * Behaviour kept from the workstation feed: 20 s ping, 2500 ms
  * auto-reconnect, `forget_all` on switch/unmount, and a MarketIsClosed
- * fallback that re-asks for the frozen Friday candles instead of failing.
+ * fallback that asks for history at a bounded end time.
  */
 
 const WS_URL = "wss://ws.derivws.com/websockets/v3";
@@ -110,17 +110,6 @@ export const DERIV_STATIC: DerivStatic[] = [
 ];
 
 const STATIC_BY_SYMBOL = new Map(DERIV_STATIC.map((s) => [s.symbol, s]));
-
-/** Most recent Friday 22:00 UTC — the forex weekly close, for the MarketIsClosed fallback. */
-export function lastFridayCloseEpoch(nowMs = Date.now()): number {
-  const d = new Date(nowMs);
-  // 5 = Friday. (day + 2) % 7 days back lands on Friday (0 = today if Friday).
-  const back = (d.getUTCDay() + 2) % 7;
-  d.setUTCDate(d.getUTCDate() - back);
-  d.setUTCHours(22, 0, 0, 0);
-  if (d.getTime() > nowMs) d.setUTCDate(d.getUTCDate() - 7);
-  return Math.floor(d.getTime() / 1000);
-}
 
 /**
  * An app id as a Deriv underlying symbol, or null when Deriv does not offer
@@ -276,7 +265,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           for (const [id, underlying] of wanted) {
             if (underlying !== tick.symbol) continue;
             feedStatus.tick("deriv", "streaming");
-            emitTick?.({ symbol: id, bid: quote, ask: quote, timestamp: epoch * 1000 });
+            emitTick?.({ symbol: id, bid: quote, ask: quote, timestamp: epoch * 1000, priceBasis: "indicative" });
           }
         }
       };
@@ -556,18 +545,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
       const startMs = req.fromMs != null ? Math.floor(req.fromMs) : undefined;
       try {
-        return await fetchWindow(symbol, sec, want, endMs, startMs, req.signal);
+        const rows = await fetchWindow(symbol, sec, want, endMs, startMs, req.signal);
+        if (rows.length > 0 || endMs != null) return windowCandles(rows, req);
       } catch (err) {
-        // Weekend / holiday: Deriv answers MarketIsClosed for "latest".
-        // Re-ask for the frozen Friday candles instead of failing the chart.
-        // An abort is not a market-closed answer: never retry it.
-        if (err instanceof ProviderError && /MarketIsClosed/i.test(err.message)) {
-          const friday = lastFridayCloseEpoch();
-          const rows = await fetchWindow(symbol, sec, want, friday * 1000, undefined, req.signal);
-          if (rows.length > 0) return windowCandles(cleanCandles(rows), req);
-        }
-        throw err;
+        if (endMs != null || !(err instanceof ProviderError) || !/MarketIsClosed/i.test(err.message)) throw err;
       }
+      // During scheduled and holiday closures, both Deriv transports can
+      // withhold "latest" history. Ask for the same instrument at a bounded
+      // explicit end, letting adjust_start_time find the last traded bars.
+      const backfillEnd = Date.now() - 60_000;
+      const rows = await fetchWindow(symbol, sec, want, backfillEnd, startMs, req.signal);
+      return windowCandles(rows, req);
     },
 
     async getStats(id): Promise<QuoteStats | null> {

@@ -1,3 +1,4 @@
+import type { Quote } from "../adapter/types.ts";
 import { createContext, useContext } from "react";
 import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/indicators.ts";
 import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api/journal.ts";
@@ -40,7 +41,7 @@ export interface TerminalContextValue {
   symbols: Symbol[];
   symbolInfo: Symbol | undefined;
   pipDigits: number;
-  tick: { bid: number; ask: number; timestamp: number } | undefined;
+  tick: Omit<Quote, "symbol"> | undefined;
   /** Every symbol's latest quote, for list views. */
   isDark: boolean;
 

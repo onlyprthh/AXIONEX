@@ -110,6 +110,8 @@ class AdapterWsClient {
             bid: event.bid,
             ask: event.ask,
             occurredAt: event.timestamp ?? Date.now(),
+            priceBasis: event.priceBasis,
+            source: event.source,
           });
           return;
         }

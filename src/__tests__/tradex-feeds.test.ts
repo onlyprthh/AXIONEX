@@ -7,7 +7,6 @@ import { createCoinbaseProvider, toCoinbaseProduct } from "../market/feeds/coinb
 import {
   createDerivProvider,
   instrumentKeyOfSymbol,
-  lastFridayCloseEpoch,
   toDerivSymbol,
 } from "../market/feeds/deriv.ts";
 import {
@@ -410,12 +409,7 @@ describe("deriv symbol mapping", () => {
     expect(instrumentKeyOfSymbol("R_100")).toBe("R_100");
   });
 
-  it("finds the most recent Friday 22:00 UTC close", () => {
-    // Thursday 26 Nov 2026 → Friday 20 Nov 2026, 22:00 UTC.
-    expect(lastFridayCloseEpoch(Date.UTC(2026, 10, 26, 12, 0, 0))).toBe(
-      Math.floor(Date.UTC(2026, 10, 20, 22, 0, 0) / 1000),
-    );
-  });
+
 });
 
 // ── Bybit / Coinbase / Kraken / OKX mappings ──────────────────
@@ -621,7 +615,7 @@ describe("deriv provider over a fake socket", () => {
     }
   });
 
-  it("falls back to the frozen Friday candles when the market is closed", async () => {
+  it("requests past candle history when Deriv reports a closed market", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {
       const promise = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 1 });
@@ -633,7 +627,8 @@ describe("deriv provider over a fake socket", () => {
       await flush();
       await flush();
       const retry = lastSent(ws);
-      expect(retry.end).toBe(lastFridayCloseEpoch());
+      expect(retry.end).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1000) - 61);
+      expect(retry.end).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) - 60);
       ws.receive({
         req_id: retry.req_id,
         candles: [{ epoch: 1760000000, open: "1.10", high: "1.11", low: "1.09", close: "1.105" }],
@@ -654,7 +649,7 @@ describe("deriv provider over a fake socket", () => {
       await flush();
       expect(lastSent(ws)).toMatchObject({ ticks: "frxEURUSD", subscribe: 1 });
       ws.receive({ msg_type: "tick", tick: { quote: 1.0976, epoch: 1760000000, symbol: "frxEURUSD" } });
-      expect(ticks).toEqual([{ symbol: "FX:EURUSD", bid: 1.0976, ask: 1.0976, timestamp: 1760000000000 }]);
+      expect(ticks).toEqual([{ symbol: "FX:EURUSD", bid: 1.0976, ask: 1.0976, timestamp: 1760000000000, priceBasis: "indicative" }]);
       expect(feedStatus.get("deriv").state).toBe("online");
     } finally {
       p.dispose?.();

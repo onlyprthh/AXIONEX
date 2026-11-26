@@ -49,6 +49,11 @@ describe("parseIntervalInput", () => {
     expect(parseIntervalInput("1t")).toBeNull();
     expect(parseIntervalInput("-5")).toBeNull();
     expect(parseIntervalInput("h")).toBeNull();
+    for (const unsupported of ["1441", "10140", "169h", "367d", "105w", "61m"]) {
+      expect(parseIntervalInput(unsupported)).toBeNull();
+    }
+    expect(parseIntervalInput("10080")?.tf).toBe("168h");
+    expect(parseIntervalInput("60m")?.tf).toBe("60M");
   });
 
   it("ignores surrounding whitespace", () => {

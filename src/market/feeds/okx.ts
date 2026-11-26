@@ -145,7 +145,7 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
       if (lastEmitted.get(inst) === ts) continue;
       lastEmitted.set(inst, ts);
       feedStatus.tick("okx", "streaming");
-      emitTick?.({ symbol: `OKX:${inst}`, bid: price, ask: price, timestamp: ts });
+      emitTick?.({ symbol: `OKX:${inst}`, bid: price, ask: price, timestamp: ts, priceBasis: "last" });
     }
     if (ok > 0) {
       fails = 0;

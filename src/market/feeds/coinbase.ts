@@ -150,7 +150,7 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
       lastEmitted.set(prod, row.close);
       lastEmitted.set(`${prod}:t`, row.time);
       feedStatus.tick("coinbase", "streaming");
-      emitTick?.({ symbol: `COINBASE:${prod}`, bid: row.close, ask: row.close, timestamp: row.time * 1000 });
+      emitTick?.({ symbol: `COINBASE:${prod}`, bid: row.close, ask: row.close, timestamp: row.time * 1000, priceBasis: "last" });
     }
     if (ok > 0) {
       fails = 0;

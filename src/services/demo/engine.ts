@@ -8,7 +8,7 @@ import { getDemoSymbol } from "./instruments.ts";
  * account, positions and orders.
  *
  * Order lifecycle mirrors a real broker:
- *   MARKET        fills immediately at the current bid/ask mid.
+ *   MARKET        fills immediately at the applicable side of a bid/ask quote.
  *   LIMIT / STOP  rest as PENDING until a tick crosses their trigger price,
  *                 then fill (limits at their price or better, stops at the
  *                 market price that triggered them, i.e. with slippage).
@@ -57,6 +57,7 @@ const closed: ClosedPosition[] = [];
 const fills: Fill[] = [];
 const lastPrice = new Map<string, number>();
 const lastPriceAt = new Map<string, number>();
+const lastBidAsk = new Map<string, { bid: number; ask: number }>();
 
 // ── Numeric helpers ───────────────────────────────────────────────────────
 
@@ -140,8 +141,17 @@ function requirePrice(price: number | undefined, label: string): number {
   return price;
 }
 
-function requireMarketPrice(symbolName: string): number {
-  const price = lastPrice.get(symbolName);
+function executionPrice(symbolName: string, side: "BUY" | "SELL"): number | undefined {
+  const book = lastBidAsk.get(symbolName);
+  return (side === "BUY" ? book?.ask : book?.bid) ?? lastPrice.get(symbolName);
+}
+
+function exitSide(position: Position): "BUY" | "SELL" {
+  return position.side === "LONG" ? "SELL" : "BUY";
+}
+
+function requireMarketPrice(symbolName: string, side: "BUY" | "SELL"): number {
+  const price = executionPrice(symbolName, side);
   if (price == null || !Number.isFinite(price) || price <= 0 || Date.now() - (lastPriceAt.get(symbolName) ?? 0) > 30_000) {
     throw new EngineError(
       "NO_MARKET_PRICE",
@@ -222,7 +232,7 @@ function recomputeEquity(): void {
   let unrealized = 0;
   let margin = 0;
   for (const p of positions) {
-    const price = lastPrice.get(p.symbolName) ?? p.entryPrice;
+    const price = executionPrice(p.symbolName, exitSide(p)) ?? p.entryPrice;
     p.currentPrice = price;
     p.unrealizedPnl = pnlOf(p, price);
     unrealized += p.unrealizedPnl;
@@ -365,7 +375,7 @@ export function closePosition(positionId: string, quantity?: number): { success:
     qty = Math.min(quantity, pos.quantity);
   }
 
-  const price = lastPrice.get(pos.symbolName) ?? pos.currentPrice ?? pos.entryPrice;
+  const price = requireMarketPrice(pos.symbolName, exitSide(pos));
   closeAt(pos, qty, price);
   settle();
   return { success: true };
@@ -373,10 +383,10 @@ export function closePosition(positionId: string, quantity?: number): { success:
 
 export function closeAllPositions(): { success: boolean } {
   if (positions.length === 0) return { success: true };
-  for (const p of [...positions]) {
-    const price = lastPrice.get(p.symbolName) ?? p.currentPrice ?? p.entryPrice;
-    closeAt(p, p.quantity, price);
-  }
+  const exits = positions.map((position) => ({
+    position, price: requireMarketPrice(position.symbolName, exitSide(position)),
+  }));
+  for (const { position, price } of exits) closeAt(position, position.quantity, price);
   settle();
   return { success: true };
 }
@@ -388,7 +398,7 @@ export function modifyPosition(
   const pos = positions.find((p) => p.id === positionId);
   if (!pos) throw new EngineError("POSITION_NOT_FOUND", "Position not found");
 
-  const reference = lastPrice.get(pos.symbolName) ?? pos.currentPrice ?? pos.entryPrice;
+  const reference = executionPrice(pos.symbolName, exitSide(pos)) ?? pos.currentPrice ?? pos.entryPrice;
   validateProtection(
     pos.side === "LONG" ? "BUY" : "SELL",
     reference,
@@ -496,7 +506,7 @@ export function placeOrder(input: PlaceOrderArgs): Order {
   }
   const orderType = type as "MARKET" | "LIMIT" | "STOP";
 
-  const market = requireMarketPrice(symbol.name);
+  const market = requireMarketPrice(symbol.name, side);
 
   let limitPrice: number | null = null;
   let stopPrice: number | null = null;
@@ -566,22 +576,21 @@ export function modifyOrder(orderId: string, mods: OrderModifications): Order {
   }
 
   const symbol = requireSymbol(order.symbolName);
-  const market = lastPrice.get(order.symbolName) ?? order.price ?? order.stopPrice ?? 0;
-
-  if (mods.quantity !== undefined) order.quantity = requireQuantity(mods.quantity);
-  if (mods.price !== undefined && order.type === "LIMIT") {
-    order.price = toTick(requirePrice(mods.price, "Limit price"), symbol.tickSize);
+  const market = requireMarketPrice(order.symbolName, order.side);
+  const quantity = mods.quantity === undefined ? order.quantity : requireQuantity(mods.quantity);
+  const price = mods.price !== undefined && order.type === "LIMIT"
+    ? toTick(requirePrice(mods.price, "Limit price"), symbol.tickSize) : order.price;
+  const stopPrice = mods.stopPrice !== undefined && order.type === "STOP"
+    ? toTick(requirePrice(mods.stopPrice, "Stop price"), symbol.tickSize) : order.stopPrice;
+  if (stopPrice != null && (order.side === "BUY" ? stopPrice <= market : stopPrice >= market)) {
+    throw new EngineError("INVALID_STOP_PRICE", "Stop price must remain beyond the current market");
   }
-  if (mods.stopPrice !== undefined && order.type === "STOP") {
-    order.stopPrice = toTick(requirePrice(mods.stopPrice, "Stop price"), symbol.tickSize);
-  }
 
-  const reference = order.price ?? order.stopPrice ?? market;
+  const reference = price ?? stopPrice ?? market;
   const takeProfit = mods.takeProfit !== undefined ? mods.takeProfit : order.takeProfit;
   const stopLoss = mods.stopLoss !== undefined ? mods.stopLoss : order.stopLoss;
   validateProtection(order.side, reference, takeProfit, stopLoss);
-  order.takeProfit = takeProfit;
-  order.stopLoss = stopLoss;
+  Object.assign(order, { quantity, price, stopPrice, takeProfit, stopLoss });
 
   order.updatedAt = new Date().toISOString();
   publishOrder("OrderModified", order);
@@ -614,23 +623,22 @@ export function cancelAllOrders(): { success: boolean } {
 }
 
 /** Pending orders whose trigger price the current tick has reached. */
-function triggeredOrders(symbolName: string, price: number): Order[] {
-  return orders.filter((o) => {
-    if (o.status !== "PENDING" || o.symbolName !== symbolName) return false;
-    if (o.type === "LIMIT" && o.price != null) {
-      return o.side === "BUY" ? price <= o.price : price >= o.price;
-    }
-    if (o.type === "STOP" && o.stopPrice != null) {
-      return o.side === "BUY" ? price >= o.stopPrice : price <= o.stopPrice;
-    }
-    return false;
-  });
+function orderTriggered(order: Order, price: number): boolean {
+  if (order.type === "LIMIT" && order.price != null) {
+    return order.side === "BUY" ? price <= order.price : price >= order.price;
+  }
+  if (order.type === "STOP" && order.stopPrice != null) {
+    return order.side === "BUY" ? price >= order.stopPrice : price <= order.stopPrice;
+  }
+  return false;
 }
 
-function fillTriggered(symbolName: string, price: number): boolean {
-  const triggered = triggeredOrders(symbolName, price);
+function fillTriggered(symbolName: string): boolean {
   let filledAny = false;
-  for (const order of triggered) {
+  for (const order of orders) {
+    if (order.status !== "PENDING" || order.symbolName !== symbolName) continue;
+    const price = executionPrice(symbolName, order.side);
+    if (price == null || !orderTriggered(order, price)) continue;
     const required = marginFor(symbolName, order.quantity, price);
     if (required > account.freeMargin) {
       // Not enough margin at trigger time — reject rather than fill into a
@@ -674,24 +682,36 @@ function stopExit(pos: Position, price: number): number | null {
 
 /** Called by the feed on every replayed tick: fills pending orders, marks positions, fires SL/TP. */
 export function mark(symbol: string, price: number, timestamp = Date.now()): void {
+  markPrice(symbol, price, timestamp);
+}
+
+export function markBidAsk(symbol: string, bid: number, ask: number, timestamp = Date.now()): void {
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return;
+  markPrice(symbol, bid + (ask - bid) / 2, timestamp, { bid, ask });
+}
+
+function markPrice(symbol: string, price: number, timestamp: number, book?: { bid: number; ask: number }): void {
   if (!Number.isFinite(timestamp) || timestamp <= 0 || timestamp > Date.now() + 5000 || Date.now() - timestamp > 30_000 || timestamp < (lastPriceAt.get(symbol) ?? 0)) return;
   if (!Number.isFinite(price) || price <= 0) return;
   lastPrice.set(symbol, price);
   lastPriceAt.set(symbol, timestamp);
+  if (book) lastBidAsk.set(symbol, book);
+  else lastBidAsk.delete(symbol);
 
   recomputeEquity();
-  let changed = fillTriggered(symbol, price);
+  let changed = fillTriggered(symbol);
 
   // Iterate a snapshot: closing a position mutates `positions` mid-loop.
   for (const pos of positions.filter((p) => p.symbolName === symbol)) {
-    const exit = stopExit(pos, price);
+    const liquidationPrice = executionPrice(symbol, exitSide(pos)) ?? price;
+    const exit = stopExit(pos, liquidationPrice);
     if (exit != null) {
       closeAt(pos, pos.quantity, exit);
       changed = true;
       continue;
     }
-    pos.currentPrice = price;
-    pos.unrealizedPnl = pnlOf(pos, price);
+    pos.currentPrice = liquidationPrice;
+    pos.unrealizedPnl = pnlOf(pos, liquidationPrice);
     changed = true;
     publish(DEMO_CHANNELS.positions, {
       eventType: "PositionUpdated",
@@ -714,6 +734,7 @@ export function __resetForTests(): void {
   fills.length = 0;
   lastPrice.clear();
   lastPriceAt.clear();
+  lastBidAsk.clear();
   account.balance = STARTING_BALANCE;
   account.equity = STARTING_BALANCE;
   account.margin = 0;

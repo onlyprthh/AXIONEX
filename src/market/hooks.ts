@@ -110,11 +110,12 @@ export function useResolvedSymbol(id: string): {
   loading: boolean;
   error: string | null;
 } {
+  const provider = useActiveProvider(id);
   const { data, isLoading, error } = useQuery({
-    queryKey: ["market", "resolve", id],
+    queryKey: ["market", "resolve", id, provider],
     queryFn: () => api.resolveSymbol(id),
     enabled: !!id,
-    staleTime: Infinity,
+    staleTime: 5 * 60_000,
     retry: 1,
   });
   return {
@@ -154,7 +155,7 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
       const base = data?.[s];
       const tick = ticks[s];
       if (!base) continue;
-      if (!tick || !(tick.bid > 0)) {
+      if (!tick || !(tick.bid > 0) || (tick.source && tick.source !== base.provider)) {
         out[s] = base;
         continue;
       }

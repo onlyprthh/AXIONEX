@@ -45,16 +45,21 @@ export interface CandleRequest {
   signal?: AbortSignal;
 }
 
+export type PriceBasis = "bid-ask" | "indicative" | "last";
+
 export interface Quote {
   symbol: string;
   bid: number;
   ask: number;
   timestamp: number;
+  /** Providers with a single price may repeat it in both legacy fields. */
+  priceBasis?: PriceBasis;
+  source?: string;
 }
 
 /** Pushed by `marketData.subscribe`. */
 export type MarketEvent =
-  | { type: "tick"; symbol: string; bid: number; ask: number; timestamp?: number }
+  | ({ type: "tick"; timestamp?: number } & Omit<Quote, "timestamp">)
   | {
       type: "candle";
       symbol: string;

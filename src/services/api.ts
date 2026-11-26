@@ -1,3 +1,4 @@
+import type { Quote } from "../adapter/types.ts";
 import { getAdapter } from "../adapter/registry.ts";
 import type {
   OrderModification,
@@ -283,7 +284,7 @@ export const api = {
     };
   },
 
-  getTick: async (symbol: string) => {
+  getTick: async (symbol: string): Promise<Quote> => {
     const quote = await getAdapter().marketData.getQuote?.(symbol);
     return quote ?? { symbol, bid: 0, ask: 0, timestamp: Date.now() };
   },

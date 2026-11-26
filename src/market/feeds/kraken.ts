@@ -128,7 +128,7 @@ export function createKrakenProvider(options: KrakenOptions = {}): MarketProvide
       if (lastEmitted.get(pair) === row.time) continue;
       lastEmitted.set(pair, row.time);
       feedStatus.tick("kraken", "streaming");
-      emitTick?.({ symbol: `KRAKEN:${pair}`, bid: row.close, ask: row.close, timestamp: row.time * 1000 });
+      emitTick?.({ symbol: `KRAKEN:${pair}`, bid: row.close, ask: row.close, timestamp: row.time * 1000, priceBasis: "last" });
     }
     if (ok > 0) {
       fails = 0;

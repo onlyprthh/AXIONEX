@@ -90,12 +90,15 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
         // Outside trading hours TradingView sends bid / ask as 0 (not absent);
         // the last price stands in for them then.
         const quoted = (v: number | undefined) => (v != null && Number.isFinite(v) && v !== 0 ? v : undefined);
-        const bid = quoted(q.bid) ?? lp;
-        const ask = quoted(q.ask) ?? lp;
+        const bookBid = quoted(q.bid);
+        const bookAsk = quoted(q.ask);
+        const hasBook = bookBid != null && bookAsk != null && bookAsk >= bookBid;
+        const bid = hasBook ? bookBid : lp;
+        const ask = hasBook ? bookAsk : lp;
         if (bid == null || ask == null || !Number.isFinite(bid) || !Number.isFinite(ask)) return;
         const rawTime = Number(q.lp_time);
         if (!Number.isFinite(rawTime) || rawTime <= 0) return;
-        emitTick?.({ symbol: q.symbol, bid, ask, timestamp: rawTime > 1e12 ? rawTime : rawTime * 1000 });
+        emitTick?.({ symbol: q.symbol, bid, ask, timestamp: rawTime > 1e12 ? rawTime : rawTime * 1000, priceBasis: hasBook ? "bid-ask" : "last" });
       } catch {
         // Ignore a malformed event; the next one replaces it.
       }

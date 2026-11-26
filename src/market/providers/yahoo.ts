@@ -178,7 +178,7 @@ export function createYahooProvider(options: YahooOptions = {}): MarketProvider 
           const previous = lastPrice.get(id);
           if (previous && (timestamp < previous.timestamp || (timestamp === previous.timestamp && price === previous.price))) return;
           lastPrice.set(id, { price, timestamp });
-          emitTick?.({ symbol: id, bid: price, ask: price, timestamp });
+          emitTick?.({ symbol: id, bid: price, ask: price, timestamp, priceBasis: "last" });
         } catch (err) {
           if (err instanceof ProviderError && err.status === 429) delay = POLL_BACKOFF_MS;
         }

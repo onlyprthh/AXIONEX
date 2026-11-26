@@ -1,4 +1,4 @@
-import type { Timeframe } from "./timeframes.ts";
+import { isTimeframe, type Timeframe } from "./timeframes.ts";
 
 /**
  * What the user typed in the "Change interval" box, TradingView's way.
@@ -44,20 +44,8 @@ export function parseIntervalInput(raw: string): ParsedInterval | null {
   const n = Number(m[1]);
   if (!Number.isSafeInteger(n) || n <= 0) return null;
   const suffix = m[2]?.toLowerCase();
-  if (!suffix) {
-    // Plain number = minutes, normalised to hours when it divides evenly.
-    if (n % 60 === 0) {
-      const tf = `${n / 60}h` as Timeframe;
-      return { tf, label: formatIntervalLabel(tf) };
-    }
-    const tf = `${n}m` as Timeframe;
-    return { tf, label: formatIntervalLabel(tf) };
-  }
-  if (suffix === "m") {
-    // In this box `m` is a month, never minutes.
-    const tf = `${n}M` as Timeframe;
-    return { tf, label: formatIntervalLabel(tf) };
-  }
-  const tf = `${n}${suffix}` as Timeframe;
-  return { tf, label: formatIntervalLabel(tf) };
+  // An explicit m means month in this dialog. Bare minutes normalise to hours.
+  const tf = suffix ? `${n}${suffix === "m" ? "M" : suffix}`
+    : n % 60 === 0 ? `${n / 60}h` : `${n}m`;
+  return isTimeframe(tf) ? { tf, label: formatIntervalLabel(tf) } : null;
 }
