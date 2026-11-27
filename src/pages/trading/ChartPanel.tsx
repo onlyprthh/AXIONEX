@@ -96,6 +96,8 @@ import { InlineTextEditor } from "./InlineTextEditor.tsx";
 import { MarketStatusPill } from "./MarketStatusPill.tsx";
 import { useSymbolSessions } from "../../market/index.ts";
 import { useActiveProvider } from "../../market/hooks.ts";
+import { diagnostics as marketDiagnostics } from "../../market/diagnostics.ts";
+import { quoteAgeMs, scheduledClosure } from "../../lib/workspace-health.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
@@ -324,7 +326,7 @@ export interface ChartPanelProps {
   orders: Order[];
   draftExits?: DraftExits;
   onDraftExitDrag?: (field: "takeProfit" | "stopLoss", value: number) => void;
-  tick?: { bid: number; ask: number; timestamp: number };
+  tick?: { bid: number; ask: number; timestamp: number; source?: string };
   liveCandle?: {
     open: number;
     high: number;
@@ -2091,6 +2093,7 @@ export function ChartPanel({
     const lastTime = typeof last.time === "number" && last.time > 1e11 ? Math.floor(last.time / 1000) : last.time;
     return barEndSec(lastTime, timeframe) - 1;
   }, [isReplaying, allCandles, timeframe]);
+  const activeProvider = useActiveProvider(selectedSymbol);
   useProfileTickBackfill({
     drawings,
     candles: allCandles,
@@ -2098,7 +2101,7 @@ export function ChartPanel({
     timeframe,
     tickSize: symbolInfo?.tickSize,
     managerRef: drawingManagerRef,
-    activeProvider: useActiveProvider(selectedSymbol),
+    activeProvider,
     replayEnd: replayCursorEnd,
   });
 
@@ -2355,6 +2358,13 @@ export function ChartPanel({
   // TradingView's default; shown while the current bar is still open, so a
   // closed market shows none.
   const showBarCountdown = chartPrefs.showCountdown && showSeriesLast && !isReplaying;
+  const countdownSessions = useSymbolSessions(selectedSymbol);
+  const countdownCategory = symbolInfo?.category;
+  // Keep the latest matching quote without restarting the one-second timer on every tick.
+  const countdownQuoteTime = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    countdownQuoteTime.current = !tick?.source || tick.source === activeProvider ? tick?.timestamp : undefined;
+  }, [selectedSymbol, activeProvider, tick?.source, tick?.timestamp]);
   useEffect(() => {
     const label = countdownRef.current;
     if (!label) return;
@@ -2365,6 +2375,15 @@ export function ChartPanel({
     }
     const tick = () => {
       if (countdownRef.current !== label) return;
+      const now = Date.now();
+      const notice = marketDiagnostics.getMarketClosed(selectedSymbol, activeProvider, now);
+      const age = quoteAgeMs(countdownQuoteTime.current, now);
+      // Match useMarketClosure: explicit provider notices win, while a fresh
+      // quote overrides a generic calendar estimate. Keep the price pill.
+      if (notice || ((age === null || age > 60_000) && scheduledClosure(countdownSessions, countdownCategory, now))) {
+        if (label.state !== null) label.setState(null);
+        return;
+      }
       const last = lastCandleRef.current;
       if (!last) return label.setState(null);
       // Monthly bars close at the calendar month end (barEndSec), not after
@@ -2373,14 +2392,14 @@ export function ChartPanel({
       // nominal 30-day interval.
       const start = fromChartTime(last.time as number);
       const barLen = barEndSec(start, timeframe) - start;
-      const left = barEndSec(start, timeframe) - Date.now() / 1000;
+      const left = barEndSec(start, timeframe) - now / 1000;
       if (left <= 0 || left > barLen) return label.setState(null);
       label.setState({ text: countdownText(left) });
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [timeframe, showBarCountdown, chartEpoch]);
+  }, [timeframe, showBarCountdown, chartEpoch, selectedSymbol, activeProvider, countdownSessions, countdownCategory]);
 
   // After the Change interval dialog confirms, hand keyboard focus back to
   // the chart so typing another interval (or any shortcut) works at once.
