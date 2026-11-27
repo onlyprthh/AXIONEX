@@ -41,3 +41,32 @@ Retain the production left drawing dock, center chart, right watchlist and exist
 
 ## Non-goals
 No replacement of the production chart engine, no automatic trading, no auth bypass, no new production URL, no new branch, no disabling user storage or clearing data. No claim of live browser verification until actually performed. Branch deletion requires GitHub UI or git push --delete if the connector does not expose delete-ref.
+
+
+## Codex handoff — sustainable implementation protocol
+
+### P0: Establish the actual baseline
+- Work in a local checkout of main; inspect git status and existing instructions first. Preserve unrelated edits. Read the latest source, not just this roadmap or a prior chat report.
+- Build and run locally before modifying anything. Record the baseline typecheck, lint, unit/integration tests, browser tests, bundle size and observed UI behavior. Distinguish existing failures from regressions.
+- The last known deployment attempt for liquid-glass commit 47d8adfda010f244d5cf29858c9402918e906fd2 was rejected with Vercel 402, api-deployments-free-per-day (100/day). At that check the permanent domain served f36c1275a4bed96fd87cd15ed2f645425eff1a96. Recheck current main HEAD and production alias; these are historical observations, not permanent state. Do not mistake missing deployment for a CSS defect.
+- Keep main as the sole active development branch, without merging main2. If cleaning obsolete refs, verify their identities and check for unique work first; the owner explicitly requested deletion of main2 and fix/drawing-tool-settings, not unrelated branches or tags.
+
+### P1: Complete the hybrid foundation before feature expansion
+- Exercise all command-palette actions and modes; verify accurate keyboard focus, Escape, shortcuts, chart viewport preservation, saved preferences, and no accidental order placement. Keep the actual chart renderer responsive behind modeless settings.
+- Consolidate overlapping hosted CSS rules into a small semantic token system. The desired look is dark neutral liquid glass, not blue-tinted dashboards, excessive blur or neon. Preserve user-selected chart colors and light mode. Verify computed styles, contrast, panel sizing, portal inheritance and screenshots at several viewport sizes. Avoid animating chart geometry or filtering the chart canvas.
+- Audit repeated render/subscription paths using React Profiler and browser performance traces. Batch high-frequency updates only where safe; preserve every necessary tick/candle for calculations. Measure before and after. Avoid new dependencies unless justified.
+- Check local session renewal, canonical hostname, offline recovery and account-scoped Supabase sync. Never bypass owner authorization, weaken RLS, expose tokens, or clear user data to fix a session issue. Test with isolated test accounts and fixtures.
+
+### P2: Correctness and trading integrity
+- Prioritize the known incomplete fixed-range and anchored volume-profile tools. Audit geometry, price binning, volume conservation, range endpoints, interval changes, missing data, rendering and persistence. FX tick volume is not centralized exchange volume; if volume is unavailable, clearly mark unsupported rather than fabricate it. Use deterministic fixtures and reference calculations. Respect upstream licenses.
+- Validate live/cached/delayed/replay status against actual active-symbol timestamps and trading sessions; distinguish closed markets from connection failures. Test gaps, duplicate/out-of-order ticks, provider switches and reconnection. No invented data or unlicensed sources.
+- Regression-test chart settings live preview, Cancel/Apply, active crosshair outside modeless settings, all eight resize handles, double-click object movement, favorite toolbar rearrangement/persistence, multi-add search, delete-button hover and alert dismissal. Verify alert audio continues until manually dismissed where browser policy permits; expose blocked audio state instead of falsely claiming sound is playing.
+- Preserve paper-trading isolation. Test risk/position math, replay isolation, alerts and order confirmation with fixtures. Never execute real trades as part of development or testing.
+
+### P3: Release discipline and definition of done
+- Accumulate coherent changes locally. Use a single reviewed release commit or one batched push to main after checks, rather than one remote commit per file. Do not trigger duplicate deployments, bypass daily quotas or change billing settings. If quota remains exhausted, leave the tested release ready locally/committed and report the blocker.
+- Run npm ci, npm run typecheck, npm run lint -- --max-warnings=0, npm run test, npm run build:cloud, npm run check:size, npm run build:lib, npm run check:package, and configured Playwright tests against the correct build. Preserve existing CI; do not relax thresholds or disable tests merely to turn the build green.
+- Record baseline and final metrics for startup, p95 interaction/frame latency, symbol/timeframe switching, memory growth and compressed initial payload. Report measured numbers and methodology; never claim a performance improvement without evidence.
+- Review the complete diff and data migration implications. Make changes reversible; document a known-good commit and safe rollback path. Do not force-push main or delete production deployments.
+- Verify a READY deployment of the exact intended commit, the short production domain alias, and its served build marker. Confirm actual authenticated browser behavior separately. If any check is unavailable, say which and why. A successful compilation alone is not a successful product release.
+- Deliver a concise report: implemented systems, changed files, test commands/results, screenshots where possible, measured performance, unresolved bugs, release SHA and domain status. Keep this roadmap updated with completed vs remaining work, and distinguish planned features from implemented ones.
