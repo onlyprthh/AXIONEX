@@ -186,3 +186,8 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   .opencharts .nexus-settings-content{padding:12px!important}
   .opencharts .nexus-settings-row{grid-template-columns:minmax(0,1fr);gap:4px}
 }
+
+/* Chart configuration is modeless: only the panel catches pointer input.
+   The chart stays undimmed and receives its native crosshair events. */
+.opencharts.nexus-modeless-settings,.opencharts.nexus-modeless-settings .nexus-modeless-backdrop{pointer-events:none!important;background:transparent!important}
+.opencharts.nexus-modeless-settings .nexus-chart-settings{pointer-events:auto!important}
