@@ -1,8 +1,8 @@
 import { GripVertical, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "../../lib/utils.ts";
-import { useDragOffset } from "../../hooks/useDragOffset.ts";
+import { safeStorage } from "../../lib/safe-storage.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import type { CursorMode, DrawingLine, DrawingTool, MagnetMode } from "../trading/constants.ts";
 
@@ -423,38 +423,158 @@ function FavoriteToolRow({ id, label, icon: IconComponent, hint, selected, onPic
   );
 }
 
-export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, cursorMode, onCursorMode }: Pick<
+const FAVORITE_POSITION_KEY = "opencharts_starred_toolbar_offset";
+const DOUBLE_PRESS_MS = 320;
+type ToolbarOffset = { x: number; y: number };
+type ToolbarGesture =
+  | { kind: "move"; pointer: number; startX: number; startY: number; base: ToolbarOffset }
+  | { kind: "reorder"; pointer: number; id: string; target: string };
+
+export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, cursorMode, onCursorMode, onMoveFavorite }: Pick<
   LeftToolbarProps, "favorites" | "drawingTool" | "onDrawingTool" | "cursorMode" | "onCursorMode"
->) {
-  const drag = useDragOffset();
+> & { onMoveFavorite: (item: string, target: string) => void }) {
+  const toolbar = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState<ToolbarOffset>(() => {
+    const saved = safeStorage.getJSON<ToolbarOffset>(FAVORITE_POSITION_KEY, { x: 0, y: 0 });
+    return Number.isFinite(saved?.x) && Number.isFinite(saved?.y) ? saved : { x: 0, y: 0 };
+  });
+  const offsetRef = useRef(offset);
+  const gesture = useRef<ToolbarGesture | null>(null);
+  const lastPress = useRef<{ id: string; at: number; x: number; y: number } | null>(null);
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressClick = useRef(false);
+  const [moving, setMoving] = useState(false);
+  const [reorder, setReorder] = useState<{ id: string; target: string } | null>(null);
   const tools = favorites.flatMap((id) => {
     const tool = FAVORITE_TOOLS.get(id);
     return tool ? [{ ...tool, id }] : [];
   });
-  if (!tools.length) return null;
+  const clearPending = () => { if (pending.current !== null) clearTimeout(pending.current); pending.current = null; };
+  useEffect(() => () => { if (pending.current !== null) clearTimeout(pending.current); }, []);
 
+  const clampOffset = (next: ToolbarOffset): ToolbarOffset => {
+    const el = toolbar.current;
+    const bounds = el?.parentElement?.parentElement;
+    if (!el || !bounds) return next;
+    const rect = el.getBoundingClientRect(), area = bounds.getBoundingClientRect();
+    const baseX = rect.left - offsetRef.current.x, baseY = rect.top - offsetRef.current.y;
+    const left = Math.max(0, area.left) + 4, top = Math.max(0, area.top) + 4;
+    const right = Math.min(window.innerWidth, area.right) - 4, bottom = Math.min(window.innerHeight, area.bottom) - 4;
+    return {
+      x: Math.max(left - baseX, Math.min(Math.max(left - baseX, right - baseX - rect.width), next.x)),
+      y: Math.max(top - baseY, Math.min(Math.max(top - baseY, bottom - baseY - rect.height), next.y)),
+    };
+  };
+  const moveToolbar = (next: ToolbarOffset) => {
+    const clamped = clampOffset(next);
+    if (clamped.x === offsetRef.current.x && clamped.y === offsetRef.current.y) return;
+    offsetRef.current = clamped;
+    setOffset(clamped);
+  };
+  useLayoutEffect(() => {
+    const el = toolbar.current;
+    if (!el) return;
+    const keepInView = () => moveToolbar(offsetRef.current);
+    keepInView();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(keepInView);
+    observer?.observe(el);
+    if (el.parentElement?.parentElement) observer?.observe(el.parentElement.parentElement);
+    window.addEventListener("resize", keepInView);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", keepInView); };
+  }, [tools.length]);
+
+  const start = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || gesture.current) return;
+    suppressClick.current = false;
+    const button = (e.target as Element).closest<HTMLElement>("[data-starred-tool]");
+    const id = button?.dataset.starredTool;
+    if (id) {
+      const prev = lastPress.current, now = performance.now();
+      lastPress.current = { id, at: now, x: e.clientX, y: e.clientY };
+      if (!prev || prev.id !== id || now - prev.at > DOUBLE_PRESS_MS || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 12) return;
+      clearPending();
+      lastPress.current = null;
+      gesture.current = { kind: "reorder", pointer: e.pointerId, id, target: id };
+      setReorder({ id, target: id });
+    } else {
+      clearPending();
+      lastPress.current = null;
+      gesture.current = { kind: "move", pointer: e.pointerId, startX: e.clientX, startY: e.clientY, base: offsetRef.current };
+      setMoving(true);
+    }
+    suppressClick.current = true;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = gesture.current;
+    if (!g || g.pointer !== e.pointerId) return;
+    if (g.kind === "move") {
+      moveToolbar({ x: g.base.x + e.clientX - g.startX, y: g.base.y + e.clientY - g.startY });
+    } else {
+      const button = document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>("[data-starred-tool]");
+      if (button && toolbar.current?.contains(button) && button.dataset.starredTool) {
+        g.target = button.dataset.starredTool;
+        setReorder({ id: g.id, target: g.target });
+      }
+    }
+  };
+  const finish = (e: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
+    const g = gesture.current;
+    if (!g || g.pointer !== e.pointerId) return;
+    gesture.current = null;
+    if (g.kind === "move") {
+      if (cancelled) moveToolbar(g.base);
+      safeStorage.setJSON(FAVORITE_POSITION_KEY, offsetRef.current);
+      setMoving(false);
+    } else {
+      if (!cancelled && g.id !== g.target) onMoveFavorite(g.id, g.target);
+      setReorder(null);
+    }
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+
+  if (!tools.length) return null;
   return (
     <div className="pointer-events-none absolute inset-x-3 top-24 z-20 flex justify-center">
       <div
+        ref={toolbar}
         role="toolbar"
         aria-label="Starred drawing tools"
-        style={drag.style}
-        className="nexus-starred-drawings pointer-events-auto flex max-w-full items-center gap-1 rounded-lg border p-1 text-foreground"
+        style={{ transform: `translate(${offset.x}px,${offset.y}px)` }}
+        onPointerDown={start}
+        onPointerMove={move}
+        onPointerUp={finish}
+        onPointerCancel={e => finish(e, true)}
+        onLostPointerCapture={e => finish(e, true)}
+        className={cn("nexus-starred-drawings pointer-events-auto flex max-w-full items-center gap-1 rounded-lg border p-1 text-foreground", moving && "nexus-starred-moving")}
       >
-        <span title="Drag starred drawing tools" onPointerDown={drag.onPointerDown} className="nexus-starred-grip grid h-9 w-6 shrink-0 cursor-grab touch-none place-items-center rounded text-muted-foreground active:cursor-grabbing">
+        <span title="Drag toolbar to move" className="nexus-starred-grip grid h-9 w-6 shrink-0 cursor-grab touch-none place-items-center rounded text-muted-foreground active:cursor-grabbing">
           <GripVertical aria-hidden="true" className="h-4 w-4" />
         </span>
         <div className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
           {tools.map(({ id, tool, mode, label, icon: ToolIcon }) => {
             const active = mode ? drawingTool === "none" && cursorMode === mode : drawingTool === tool;
+            const pick = () => mode ? onCursorMode(mode) : onDrawingTool(tool === "measure" && active ? "none" : tool);
             return (
               <button
                 key={id}
                 type="button"
+                data-starred-tool={id}
+                data-reordering={reorder?.id === id || undefined}
+                data-reorder-target={reorder?.target === id && reorder.id !== id || undefined}
                 aria-label={label}
-                title={label}
+                title={`${label} · Double-click and drag to reorder`}
                 aria-pressed={active}
-                onClick={() => mode ? onCursorMode(mode) : onDrawingTool(tool === "measure" && active ? "none" : tool)}
+                onClick={e => {
+                  if (suppressClick.current) { suppressClick.current = false; return; }
+                  clearPending();
+                  if (e.detail === 0) { pick(); return; }
+                  // Defer the first mouse click only long enough to distinguish
+                  // it from a second press-and-drag. Keyboard activation stays instant.
+                  pending.current = setTimeout(() => { pending.current = null; pick(); }, DOUBLE_PRESS_MS);
+                }}
                 className="nexus-starred-tool grid h-9 w-9 shrink-0 place-items-center rounded-md"
               >
                 <ToolIcon className="h-[28px] w-[28px]" />
