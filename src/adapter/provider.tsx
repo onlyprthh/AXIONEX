@@ -34,6 +34,8 @@ export interface OpenChartsProviderProps {
   children: ReactNode;
   /** Shown while the adapter's instruments and accounts load. */
   fallback?: ReactNode;
+  /** Optional notification when adapter initialization fails. */
+  onBootError?: () => void;
   /** Extra classes for the scoping element, e.g. to size it. */
   className?: string;
   style?: CSSProperties;
@@ -152,13 +154,16 @@ function Runtime({
   adapter,
   fallback,
   children,
+  onBootError,
 }: {
   adapter: OpenChartsAdapter;
   fallback: ReactNode;
   children: ReactNode;
+  onBootError?: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
   const boot = useBoot(adapter, attempt);
+  useEffect(() => { if (boot.status === "error") onBootError?.(); }, [boot.status, onBootError]);
 
   if (boot.status === "error") {
     return <BootError error={boot.error} onRetry={() => setAttempt((n) => n + 1)} />;
@@ -171,6 +176,7 @@ export function OpenChartsProvider({
   adapter,
   children,
   fallback = <DefaultFallback />,
+  onBootError,
   className,
   style,
   queryClient,
@@ -204,7 +210,7 @@ export function OpenChartsProvider({
             <>
               <MarketDataBridge />
               <ErrorBoundary>
-                <Runtime adapter={adapter} fallback={fallback}>
+                <Runtime adapter={adapter} fallback={fallback} onBootError={onBootError}>
                   {children}
                 </Runtime>
               </ErrorBoundary>
