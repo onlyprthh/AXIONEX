@@ -280,3 +280,98 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 @media(max-width:1250px){.nexus-quote-health{display:none}.nexus-command-launch span{display:none}}
 @media(max-width:767px){.nexus-command-launch{padding:0 5px}}
 @media(prefers-reduced-motion:reduce){.nexus-command-launch{transition:none}}
+
+
+/* NEXUS liquid glass palette — the hosted dark theme has one shared source of
+   truth for stationary chrome and detached settings portals. Solid chart pixels
+   and user-defined chart colors remain independent of this presentation layer. */
+.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark,
+.opencharts.nexus-settings-portal[data-theme="dark"]{
+  color-scheme:dark;
+  --background:220 10% 5%;--foreground:220 8% 89%;
+  --card:220 8% 7%;--card-foreground:220 8% 89%;
+  --popover:220 8% 10%;--popover-foreground:220 8% 89%;
+  --primary:220 8% 89%;--primary-foreground:220 10% 7%;
+  --secondary:220 6% 16%;--secondary-foreground:220 8% 92%;
+  --muted:220 6% 12%;--muted-foreground:220 5% 65%;
+  --accent:220 6% 75%;--accent-foreground:220 8% 8%;
+  --border:220 6% 19%;--input:220 7% 10%;--ring:220 5% 65%;
+  --panel-header:220 7% 9%;--pill:220 6% 15%;
+  --tv-active:220 6% 83%;--tv-active-foreground:220 8% 8%;
+  --nexus-surface:#0e1012;--nexus-sheen:#202225;--nexus-edge:#2a2d30;
+  --nexus-glass:#151719f2;--nexus-ink:#e4e6e9;
+  --nexus-glass-shell:linear-gradient(125deg,#ffffff0b 0%,transparent 38%),linear-gradient(160deg,#1b1e21f5 0%,#111315fa 54%,#0d0f11fa 100%);
+  --nexus-glass-deep:linear-gradient(145deg,#191b1e 0%,#101214 48%,#0e1012 100%);
+  --nexus-glass-raised:linear-gradient(135deg,#303337b3,#1b1d20e8 65%);
+  --nexus-glass-rim:inset 0 1px 0 #ffffff13,inset 0 0 0 1px #ffffff05;
+  --settings-surface:var(--nexus-surface);--settings-sheen:var(--nexus-sheen);
+  --settings-field:#181a1d;--settings-field-hover:#202326;
+  --settings-edge:var(--nexus-edge);--settings-ink:var(--nexus-ink);
+  --settings-muted:#a0a4aa;--settings-accent:#bdc1c6;
+  --settings-active:#26292c;--settings-action:#e4e6e9;
+  --settings-action-ink:#101214;--settings-shell:var(--nexus-glass-shell);
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell{
+  background:radial-gradient(ellipse at 18% 0%,#191b1e 0%,#090b0d 53%);
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-command,.nexus-chart-toolbar,.nexus-drawing-dock,.nexus-inspector-panel,.nexus-bottom-panel,.nexus-order-surface,.nexus-utility-rail){
+  background:var(--nexus-glass-deep);
+  border-color:var(--nexus-edge);
+  box-shadow:var(--nexus-glass-rim),0 2px 7px #0003;
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-watchlist-heading,.nexus-symbol-details,[data-testid="watchlist-header"]){
+  background:linear-gradient(130deg,#ffffff05,transparent 60%);
+  border-color:var(--nexus-edge);
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-workspace-nav button[aria-pressed="true"],[aria-label="Starred intervals"] button[aria-pressed="true"],.nexus-starred-tool[aria-pressed="true"]){
+  background:var(--nexus-glass-raised);
+  color:var(--nexus-ink);border-color:var(--nexus-edge);
+  box-shadow:inset 0 1px 0 #ffffff0d;
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell [data-nexus-watch-row][aria-current="true"]{
+  background:var(--nexus-glass-raised);
+  box-shadow:inset 2px 0 #b5b9be91;
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-command-launch,.nexus-sync-chip,.nexus-profile-trigger,.nexus-infrastructure-button,#header-toolbar-symbol-search){
+  background:linear-gradient(145deg,#ffffff06,#0000000d);
+  border-color:var(--nexus-edge);
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-command-launch,.nexus-sync-chip,.nexus-profile-trigger,.nexus-infrastructure-button,#header-toolbar-symbol-search):hover{
+  background:var(--nexus-glass-raised);
+}
+/* A glass appearance without compositing an actively moving chart. Only
+   standalone floating menus get a modest backdrop blur when supported. */
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) :is(.tv-plate,.nexus-drawing-settings,.nexus-starred-drawings),
+.opencharts.nexus-settings-portal[data-theme="dark"] :is(.nexus-chart-settings,.nexus-shared-dialog,[data-tv-popup],.tv-plate){
+  background:var(--nexus-glass-shell)!important;
+  color:var(--nexus-ink);
+  border-color:var(--nexus-edge)!important;
+  box-shadow:var(--nexus-glass-rim),0 16px 44px #0007;
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-starred-drawings{
+  box-shadow:var(--nexus-glass-rim),0 5px 16px #0006;
+}
+.opencharts.nexus-settings-portal[data-theme="dark"] :is(.nexus-settings-tab[aria-pressed="true"],.nexus-palette-results button[data-selected="true"],[role="option"][aria-selected="true"]){
+  background:var(--nexus-glass-raised);border-color:var(--nexus-edge);
+}
+.opencharts.nexus-settings-portal[data-theme="dark"] .nexus-settings-apply{
+  background:linear-gradient(180deg,#f0f1f3,#d5d8dc);color:#101214;
+}
+@supports (backdrop-filter:blur(8px)){
+  .opencharts.nexus-settings-portal[data-theme="dark"] [data-tv-popup]{
+    backdrop-filter:blur(8px)!important;-webkit-backdrop-filter:blur(8px)!important;
+  }
+}
+@media(prefers-reduced-transparency:reduce){
+  :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark,.opencharts.nexus-settings-portal[data-theme="dark"]){
+    --nexus-glass-shell:linear-gradient(150deg,#202225,#101214 70%);
+  }
+  .opencharts.nexus-settings-portal[data-theme="dark"] [data-tv-popup]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+}
+.nexus-atmosphere{
+  background:radial-gradient(ellipse at 18% 20%,#292b2e66,transparent 52%),radial-gradient(ellipse at 90% 80%,#292b2e44,transparent 48%),#090b0d;
+}
+.nexus-login-card{
+  background:linear-gradient(135deg,#ffffff10,transparent 44%),linear-gradient(155deg,#202225ed,#101214f5 68%);
+  border-color:#ffffff19;box-shadow:inset 0 1px 0 #ffffff19,0 32px 90px #0008;
+}
