@@ -2,7 +2,7 @@ import { Component, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { safeSession } from "../lib/safe-storage.ts";
+import { attemptChunkRecovery } from "../lib/chunk-recovery.ts";
 
 interface Props {
   children: ReactNode;
@@ -31,24 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error("[ErrorBoundary] Caught error:", error, info.componentStack);
 
-    // React's lazy() swallows the import() rejection and re-throws it during
-    // render, so window.unhandledrejection never fires. Detect chunk-load
-    // failures here and reload once to fetch fresh asset hashes. The same
-    // session-storage dedupe key as main.tsx prevents reload loops.
-    const message = error?.message || String(error);
-    const isChunkLoadError =
-      message.includes("Failed to fetch dynamically imported module") ||
-      message.includes("Importing a module script failed") ||
-      message.includes("ChunkLoadError") ||
-      /Failed to fetch.*\.(js|css)/.test(message);
-    if (isChunkLoadError) {
-      const RELOAD_KEY = "vite_chunk_reload_attempted";
-      const last = safeSession.getItem(RELOAD_KEY);
-      if (!last || Date.now() - Number(last) > 10_000) {
-        safeSession.setItem(RELOAD_KEY, String(Date.now()));
-        window.location.reload();
-      }
-    }
+    attemptChunkRecovery(error);
   }
 
   handleReset = () => {
