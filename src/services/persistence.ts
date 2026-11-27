@@ -409,6 +409,12 @@ export class SyncedCollection<T extends SyncRowBase> {
     return state.rows.filter((r) => r.deleted_at == null && !deleted.has(this.keyOf(r)));
   }
 
+  /** Retained tombstones prevent a renamed watchlist from returning as a local-only list. */
+  deletedKeys(): string[] {
+    const state = this.readState();
+    return [...new Set([...Object.keys(state.tombstones), ...state.rows.filter(r => r.deleted_at != null).map(this.keyOf)])];
+  }
+
   /** One cached row by key, or null. */
   get(key: string): T | null {
     return this.getAll().find((r) => this.keyOf(r) === key) ?? null;
@@ -460,7 +466,10 @@ export class SyncedCollection<T extends SyncRowBase> {
         // the row after the last sync — then the local edit is kept and
         // re-uploads on the next save with a higher revision.
         const synced = local?.syncedRevision ?? 0;
-        if (!local || local.revision <= synced) byKey.delete(key);
+        if (!local || local.revision <= synced) {
+          if (this.table === "watchlists") byKey.set(key, { ...row, syncedRevision: row.revision });
+          else byKey.delete(key);
+        }
         continue;
       }
       const tombstonedAt = state.tombstones[key];
@@ -544,6 +553,33 @@ export class SyncedCollection<T extends SyncRowBase> {
     if (idx < 0 || state.rows[idx]!.revision !== revision) return;
     state.rows[idx] = { ...state.rows[idx]!, syncedRevision: revision };
     this.writeState(state);
+  }
+
+  /** Rename a name-keyed watchlist with a single transactional batch:
+   * the old name is tombstoned and the new name gets its own row identity.
+   * The existing name-keyed conflict protocol remains compatible. */
+  async renameWatchlist(previousKey: string, source: T, renamed: T): Promise<boolean> {
+    const user = ownerId();
+    if (this.table !== "watchlists" || !user || source.user_id !== user || renamed.user_id !== user) return false;
+    const key = this.keyOf(renamed);
+    if (key === previousKey) return true;
+    const state = this.readState();
+    const previous = state.rows.find(r => this.keyOf(r) === previousKey);
+    const target = state.rows.find(r => this.keyOf(r) === key);
+    if (target && target.deleted_at == null && !state.tombstones[key]) return false;
+    const at = nowIso();
+    const old: T = { ...(previous ?? source), revision: (previous?.revision ?? 0) + 1, deleted_at: at, updated_at: at };
+    const next: T = { ...renamed, id: target?.id ?? renamed.id, revision: (target?.revision ?? 0) + 1, deleted_at: null, updated_at: at, syncedRevision: target?.syncedRevision ?? 0 };
+    const tombstones = { ...state.tombstones, [previousKey]: at };
+    delete tombstones[key];
+    const rows = [...state.rows.filter(r => this.keyOf(r) !== previousKey && this.keyOf(r) !== key), old, next];
+    if (!this.writeState({ rows, tombstones })) return false;
+    const ok = await this.queueUpsert([old, next]);
+    if (ok && ownerId() === user) {
+      this.markSynced(previousKey, old.revision);
+      this.markSynced(key, next.revision);
+    }
+    return ok && ownerId() === user;
   }
 
   /** Save several rows in one outbox write (one batch upsert). */

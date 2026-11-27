@@ -9,6 +9,8 @@ import {
   normaliseUploadedSymbol,
   parseUpload,
   readDisplayPrefs,
+  renameCatalogList,
+  renameCatalogSection,
 } from "../pages/chart/watchlistCatalog.ts";
 
 describe("watchlist catalogues", () => {
@@ -117,5 +119,26 @@ describe("Alerts settings defaults", () => {
     expect(DEFAULT_CHART_PREFS.alertVolumeEnabled).toBe(false);
     expect(DEFAULT_CHART_PREFS.alertVolume).toBe("50");
     expect(DEFAULT_CHART_PREFS.autoHideToasts).toBe(false);
+  });
+});
+
+
+describe("watchlist rename", () => {
+  it("renames a created list without losing its sections or active selection", () => {
+    const catalog = defaultCatalog();
+    const next = renameCatalogList(catalog, "forex", " FX Majors ")!;
+    expect(next.activeId).toBe("forex");
+    expect(next.lists.find(l => l.id === "forex")).toMatchObject({ name: "FX Majors", sections: [{ section: "SECTION 1", symbols: ["FX:EURUSD"] }] });
+    expect(catalog.lists.find(l => l.id === "forex")?.name).toBe("forex");
+    expect(renameCatalogList(catalog, "forex", "red list")).toBeNull();
+    expect(renameCatalogList(catalog, "forex", " ")).toBeNull();
+    expect(renameCatalogList(catalog, "red", "Other")).toBeNull();
+  });
+  it("renames a section in place and preserves its symbols", () => {
+    const catalog = defaultCatalog();
+    const next = renameCatalogSection(catalog, "forex", "SECTION 1", "Majors")!;
+    expect(next.lists.find(l => l.id === "forex")?.sections).toEqual([{ section: "Majors", symbols: ["FX:EURUSD"] }]);
+    expect(renameCatalogSection(catalog, "forex", "missing", "Majors")).toBeNull();
+    expect(renameCatalogSection(catalog, "forex", "SECTION 1", "")).toBeNull();
   });
 });

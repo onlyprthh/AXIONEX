@@ -13,13 +13,16 @@ import {
   nextCopyName,
   nextSectionName,
   readCatalog,
+  renameCatalogList,
+  renameCatalogSection,
+  renameCloudWatchlist,
   syncCatalogToCloud,
   writeCatalog,
   type WatchlistCatalog,
   type WatchlistList,
 } from "./watchlistCatalog.ts";
 import { SYNC_REMOTE_EVENT } from "../../services/persistence.ts";
-import { isPersistenceActive } from "../../services/persistence.ts";
+import { isPersistenceActive, ownerId } from "../../services/persistence.ts";
 
 /** Debounce for watchlist-catalog cloud writes (list edits come in bursts). */
 const CATALOG_SYNC_DEBOUNCE_MS = 800;
@@ -102,14 +105,15 @@ export function useWatchlist() {
     catalogRef.current = catalog;
   });
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const save = (next: WatchlistCatalog) => {
+  const renamingRef = useRef(false);
+  const save = (next: WatchlistCatalog, sync = true) => {
     catalogRef.current = next;
     setCatalog(next);
     writeCatalog(next);
     // The legacy single-list key stays in sync so an older build still sees the active list.
     safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(next).sections));
     // Sync the user's own lists to the cloud (debounced; hotlists never upload).
-    if (isPersistenceActive()) {
+    if (sync && isPersistenceActive()) {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
       syncTimerRef.current = setTimeout(() => {
         void syncCatalogToCloud(next);
@@ -123,7 +127,7 @@ export function useWatchlist() {
     let cancelled = false;
     void (async () => {
       const merged = await loadCatalogFromCloud(catalogRef.current);
-      if (cancelled) return;
+      if (cancelled || renamingRef.current) return;
       if (JSON.stringify(merged) !== JSON.stringify(catalogRef.current)) {
         setCatalog(merged);
         writeCatalog(merged);
@@ -141,8 +145,10 @@ export function useWatchlist() {
     const onRemote = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
       if (detail?.table !== "watchlists" && !detail?.poll) return;
-      if (!isPersistenceActive()) return;
-      void loadCatalogFromCloud(catalogRef.current).then((merged) => {
+      if (!isPersistenceActive() || renamingRef.current) return;
+      const before = catalogRef.current;
+      void loadCatalogFromCloud(before).then((merged) => {
+        if (renamingRef.current || catalogRef.current !== before) return;
         if (JSON.stringify(merged) === JSON.stringify(catalogRef.current)) return;
         setCatalog(merged);
         writeCatalog(merged);
@@ -190,10 +196,38 @@ export function useWatchlist() {
       };
       save({ lists: [...catalog.lists, copy], activeId: copy.id });
     },
-    renameList: (id: string, name: string) => {
-      const trimmed = name.trim();
-      if (!trimmed) return;
-      save({ ...catalog, lists: catalog.lists.map((l) => (l.id === id ? { ...l, name: trimmed } : l)) });
+    renameList: async (id: string, name: string): Promise<boolean> => {
+      if (renamingRef.current) return false;
+      const before = catalogRef.current;
+      const next = renameCatalogList(before, id, name);
+      if (!next) return false;
+      const previous = before.lists.find(l => l.id === id)!;
+      const renamed = next.lists.find(l => l.id === id)!;
+      if (previous.name === renamed.name) return true;
+      const owner = ownerId();
+      if (!owner) { save(next); return true; }
+      if (!isPersistenceActive()) return false;
+      renamingRef.current = true;
+      try {
+        if (syncTimerRef.current) { clearTimeout(syncTimerRef.current); syncTimerRef.current = null; }
+        // Flush pending section/symbol changes before changing the name key.
+        await syncCatalogToCloud(before);
+        if (ownerId() !== owner) return false;
+        const ok = await renameCloudWatchlist(previous, renamed, before.activeId === id);
+        if (!ok || ownerId() !== owner) return false;
+        const current = catalogRef.current;
+        const updated = renameCatalogList(current, id, name);
+        if (!updated) return false;
+        save(updated);
+        return true;
+      } finally { renamingRef.current = false; }
+    },
+    renameSection: (id: string, previous: string, name: string): boolean => {
+      if (renamingRef.current) return false;
+      const next = renameCatalogSection(catalogRef.current, id, previous, name);
+      if (!next) return false;
+      save(next);
+      return true;
     },
     addSection: (id: string) => {
       save({
@@ -232,7 +266,7 @@ export function useWatchlist() {
     },
     remove: (symbol: string) =>
       saveSections(
-        sections.map((s) => ({ ...s, symbols: s.symbols.filter((x) => x !== symbol) })).filter((s) => s.symbols.length > 0),
+        sections.map((s) => ({ ...s, symbols: s.symbols.filter((x) => x !== symbol) })),
       ),
   };
 }

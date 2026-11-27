@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import { uid } from "../../lib/uid.ts";
 import type { WatchlistSection } from "../../market/index.ts";
 import { displayTicker, parseId, toYahooTicker } from "../../market/symbols.ts";
 import { DEMO_SYMBOL_NAMES } from "../../services/demo/instruments.ts";
@@ -194,15 +195,45 @@ export async function syncCatalogToCloud(catalog: WatchlistCatalog): Promise<boo
 export async function loadCatalogFromCloud(local: WatchlistCatalog): Promise<WatchlistCatalog> {
   if (!ownerId()) return local;
   const rows = await watchlistsCollection.load();
-  if (!rows.length) return local;
+  const deleted = new Set(watchlistsCollection.deletedKeys());
+  if (!rows.length && !deleted.size) return local;
   const cloudLists = rows.map(rowToList);
   const cloudNames = new Set(cloudLists.map((l) => l.name));
   const hotlists = local.lists.filter((l) => l.kind === "hotlist");
-  const localOnly = local.lists.filter((l) => l.kind !== "hotlist" && !cloudNames.has(l.name));
+  const cloudIds = new Set(cloudLists.map(l => l.id));
+  const localOnly = local.lists.filter((l) => l.kind !== "hotlist" && !cloudNames.has(l.name) && !cloudIds.has(l.id) && !deleted.has(`name:${l.name}`));
   const lists = [...cloudLists, ...localOnly, ...hotlists];
   const defaultRow = rows.find((r) => r.is_default);
   const activeId = defaultRow && lists.some((l) => l.id === defaultRow.id) ? defaultRow.id : local.activeId;
   return { lists, activeId: lists.some((l) => l.id === activeId) ? activeId : (lists[0]?.id ?? local.activeId) };
+}
+
+/** Immutable rename operations; duplicate and blank names are rejected. */
+export function renameCatalogList(catalog: WatchlistCatalog, id: string, value: string): WatchlistCatalog | null {
+  const list = catalog.lists.find(l => l.id === id);
+  const name = value.trim();
+  if (!list || list.kind !== "created" || !name || catalog.lists.some(l => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) return null;
+  return { ...catalog, lists: catalog.lists.map(l => l.id === id ? { ...l, name } : l) };
+}
+
+export function renameCatalogSection(catalog: WatchlistCatalog, id: string, previous: string, value: string): WatchlistCatalog | null {
+  const list = catalog.lists.find(l => l.id === id);
+  const name = value.trim();
+  if (!list || list.kind !== "created" || !name || !list.sections.some(s => s.section === previous)
+    || list.sections.some(s => s.section !== previous && s.section.toLowerCase() === name.toLowerCase())) return null;
+  return { ...catalog, lists: catalog.lists.map(l => l.id === id ? { ...l, sections: l.sections.map(s => s.section === previous ? { ...s, section: name } : s) } : l) };
+}
+
+/** Rename a cloud list without accidentally creating a second active list.
+ * The old name is retained as a tombstone by the existing name-key protocol. */
+export async function renameCloudWatchlist(previous: WatchlistList, next: WatchlistList, isDefault: boolean): Promise<boolean> {
+  const owner = ownerId();
+  if (!owner) return false;
+  const rows = await watchlistsCollection.loadFromCloud();
+  if (rows === null || ownerId() !== owner) return false;
+  const old = rows.find(r => r.name === previous.name) ?? listToRow(previous, isDefault);
+  if (rows.some(r => r.name === next.name && r.name !== previous.name)) return false;
+  return watchlistsCollection.renameWatchlist(`name:${previous.name}`, old, listToRow({ ...next, id: uid() }, isDefault));
 }
 
 /** Next free "SECTION n" name inside a list. */

@@ -124,6 +124,24 @@ export function WatchlistPage({
     setWatchlistsOpen(true);
   };
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [sectionEdit, setSectionEdit] = useState<{ listId: string; previous: string; value: string } | null>(null);
+  const [listEdit, setListEdit] = useState<{ id: string; value: string } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const saveListName = async () => {
+    if (!listEdit || renaming) return;
+    setRenaming(true);
+    try {
+      if (await watchlist.renameList(listEdit.id, listEdit.value)) setListEdit(null);
+      else toast.warning("Rename not confirmed", "Use a unique non-empty name and check cloud connectivity.");
+    } finally { setRenaming(false); }
+  };
+  const saveSectionName = () => {
+    if (!sectionEdit) return;
+    if (watchlist.renameSection(sectionEdit.listId, sectionEdit.previous, sectionEdit.value)) {
+      setCollapsed(c => ({ ...c, [sectionEdit.value.trim()]: c[sectionEdit.previous] ?? false }));
+      setSectionEdit(null);
+    } else toast.warning("Could not rename section", "Use a unique non-empty section name.");
+  };
   const [display, setDisplay] = useWatchlistDisplay();
   const all = useMemo(() => [...new Set([...watchlist.symbols, selected])], [watchlist.symbols, selected]);
   useMarketInterest(all);
@@ -143,11 +161,12 @@ export function WatchlistPage({
           title="Watchlists"
           aria-label="Watchlists"
           onClick={openWatchlists}
-          className="flex items-center gap-1 rounded px-1 py-0.5 text-[14px] font-semibold hover:bg-secondary"
+          className="flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-[14px] font-semibold hover:bg-secondary"
         >
-          {watchlist.activeList.name} <ChevronDown className="h-4 w-4" />
+          <span className="truncate">{watchlist.activeList.name}</span> <ChevronDown className="h-4 w-4 shrink-0" />
         </button>
-        <div className="flex items-center">
+        <div className="flex shrink-0 items-center">
+          {watchlist.activeList.kind === "created" && <button type="button" title="Rename watchlist" aria-label="Rename watchlist" onClick={() => setListEdit({ id: watchlist.activeId, value: watchlist.activeList.name })} className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"><Pencil size={15}/></button>}
           <button
             type="button"
             title="Add symbols"
@@ -178,6 +197,13 @@ export function WatchlistPage({
         </div>
       </div>
 
+      {listEdit && listEdit.id === watchlist.activeId && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border p-2">
+          <input autoFocus aria-label="Watchlist name" value={listEdit.value} disabled={renaming} onFocus={e => e.currentTarget.select()} onChange={e => setListEdit({ ...listEdit, value: e.target.value })} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveListName(); } if (e.key === "Escape" && !renaming) { e.stopPropagation(); setListEdit(null); } }} className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs" />
+          <button type="button" disabled={renaming} onClick={() => void saveListName()} className="rounded bg-secondary px-2 py-1 text-xs">{renaming ? "Saving…" : "Save"}</button>
+          <button type="button" disabled={renaming} onClick={() => setListEdit(null)} className="rounded px-1 py-1 text-xs hover:bg-secondary">Cancel</button>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-auto">
         <div style={{minWidth:minTableWidth}}>
           <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground" style={{gridTemplateColumns}}>
@@ -193,14 +219,23 @@ export function WatchlistPage({
         {groups.map((group) => (
           <div key={`${display.groupBy}:${group.group}`}>
             {display.groupBy !== "none" && (
-              <button
-                type="button"
-                onClick={() => setCollapsed((c) => ({ ...c, [group.group]: !c[group.group] }))}
-                className="flex h-[38px] w-full items-center gap-1.5 pl-4 text-[11px] uppercase tracking-[0.4px] text-muted-foreground hover:bg-secondary"
-              >
-                <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", collapsed[group.group] && "-rotate-90")} />
-                {group.group}
-              </button>
+              <div className="group/section flex h-[38px] items-center pr-2 text-muted-foreground">
+                {sectionEdit?.listId === watchlist.activeId && sectionEdit.previous === group.group && display.groupBy === "custom" ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-1 pl-3">
+                    <input autoFocus aria-label="Section name" value={sectionEdit.value} onFocus={e => e.currentTarget.select()} onChange={e => setSectionEdit({ ...sectionEdit, value: e.target.value })} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); saveSectionName(); } if (e.key === "Escape") { e.stopPropagation(); setSectionEdit(null); } }} className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs" />
+                    <button type="button" onClick={saveSectionName} className="rounded bg-secondary px-2 py-1 text-xs">Save</button>
+                    <button type="button" onClick={() => setSectionEdit(null)} className="rounded px-1 py-1 text-xs hover:bg-secondary">Cancel</button>
+                  </div>
+                ) : (
+                  <>
+                    <button type="button" aria-expanded={!collapsed[group.group]} onClick={() => setCollapsed(c => ({ ...c, [group.group]: !c[group.group] }))} className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-4 text-left text-[11px] tracking-[0.4px] hover:bg-secondary">
+                      <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", collapsed[group.group] && "-rotate-90")} />
+                      <span className="truncate">{group.group}</span>
+                    </button>
+                    {display.groupBy === "custom" && watchlist.activeList.kind === "created" && <button type="button" title="Rename section" aria-label={`Rename section ${group.group}`} onClick={() => setSectionEdit({ listId: watchlist.activeId, previous: group.group, value: group.group })} className="flex h-7 w-7 shrink-0 items-center justify-center rounded opacity-0 hover:bg-secondary focus-visible:opacity-100 group-hover/section:opacity-100"><Pencil size={13}/></button>}
+                  </>
+                )}
+              </div>
             )}
             {!collapsed[group.group] &&
               group.symbols.map((s) => (
@@ -359,6 +394,7 @@ function WatchlistsDialog({
   const created = watchlist.lists.filter((l) => l.kind === "created");
   const hotlists = watchlist.lists.filter((l) => l.kind === "hotlist");
   const editable = active.kind !== "hotlist";
+  const [savingName, setSavingName] = useState(false);
   const countLabel = (l: { sections: { symbols: string[] }[] }) => {
     const n = l.sections.reduce((a, s) => a + s.symbols.length, 0);
     return `${n} symbol${n === 1 ? "" : "s"}`;
@@ -402,14 +438,17 @@ function WatchlistsDialog({
     else toast.warning("Nothing added", known.length === 0 ? "No symbols in the file are known to the app." : "Those symbols are already in the list.");
     if (skipped.length > 0) toast.warning("Some lines skipped", `${skipped.length} line${skipped.length === 1 ? "" : "s"} are not symbols the app knows.`);
   };
-  const saveEditing = () => {
-    if (!editing) return;
+  const saveEditing = async () => {
+    if (!editing || savingName) return;
     if (editing.mode === "create") {
       const id = watchlist.createList(editing.value);
       if (id) toast.success("Watchlist created", editing.value.trim());
-      else toast.warning("Could not create list", "Enter a name that is not already used.");
+      else { toast.warning("Could not create list", "Enter a name that is not already used."); return; }
     } else {
-      watchlist.renameList(active.id, editing.value);
+      setSavingName(true);
+      try {
+        if (!await watchlist.renameList(active.id, editing.value)) { toast.warning("Rename not confirmed", "Use a unique name and check cloud connectivity."); return; }
+      } finally { setSavingName(false); }
     }
     setEditing(null);
   };
@@ -464,7 +503,7 @@ function WatchlistsDialog({
           </MenuItem>
           <MenuItem
             icon={<Pencil className="h-4 w-4" />}
-            disabled={!editable}
+            disabled={active.kind !== "created"}
             onClick={() => { setEditing({ mode: "rename", value: active.name }); setMenuOpen(false); }}
           >
             Rename
@@ -516,18 +555,20 @@ function WatchlistsDialog({
             autoFocus
             aria-label={editing.mode === "create" ? "New list name" : "List name"}
             value={editing.value}
+            disabled={savingName}
+            onFocus={e => e.currentTarget.select()}
             placeholder="List name"
             onChange={(e) => setEditing({ ...editing, value: e.target.value })}
             onKeyDown={(e) => {
-              if (e.key === "Enter") saveEditing();
-              if (e.key === "Escape") setEditing(null);
+              if (e.key === "Enter") { e.preventDefault(); void saveEditing(); }
+              if (e.key === "Escape" && !savingName) { e.stopPropagation(); setEditing(null); }
             }}
             className="h-9 min-w-0 flex-1 rounded border border-border bg-background px-3 text-[14px] outline-none focus:border-foreground"
           />
-          <button type="button" onClick={saveEditing} className="flex h-9 items-center rounded bg-white px-4 text-[14px] font-medium text-black">
+          <button type="button" disabled={savingName} onClick={() => void saveEditing()} className="flex h-9 items-center rounded bg-white px-4 text-[14px] font-medium text-black">
             Save
           </button>
-          <button type="button" onClick={() => setEditing(null)} className="flex h-9 items-center rounded px-3 text-[14px] hover:bg-secondary">
+          <button type="button" disabled={savingName} onClick={() => setEditing(null)} className="flex h-9 items-center rounded px-3 text-[14px] hover:bg-secondary">
             Cancel
           </button>
         </div>
