@@ -109,52 +109,6 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-hosted .tv-plate{box-shadow:0 20px 60px #0006,inset 0 1px 0 #ffffff18}
 .nexus-shell button:focus-visible{outline:1px solid hsl(var(--ring));outline-offset:-2px}
 
-/* Settings portals sit outside the hosted chart tree. Use the same graphite
-   surfaces explicitly, including dropdowns and detached colour pickers. */
-.opencharts.nexus-settings-portal{
-  --settings-surface:#1c1f22;--settings-nav:#17191b;--settings-field:#232629;
-  --settings-edge:#303336;--settings-ink:#e0e5e8;--settings-muted:#a0a9ad;
-  --settings-accent:#79a89b;--settings-active:#283733;--settings-action:#a1c6ba;
-  color:var(--settings-ink);color-scheme:dark;
-}
-.opencharts.nexus-settings-portal[data-theme="light"]{
-  --settings-surface:#f6f6f7;--settings-nav:#ededf0;--settings-field:#fff;
-  --settings-edge:#d9dade;--settings-ink:#202124;--settings-muted:#60676b;
-  --settings-accent:#326d5b;--settings-active:#e1eee9;--settings-action:#326d5b;
-  color-scheme:light;
-}
-.opencharts.nexus-settings-portal .nexus-chart-settings{
-  background:var(--settings-surface);color:var(--settings-ink);border:1px solid var(--settings-edge);
-  border-radius:13px;box-shadow:0 24px 72px #0007,inset 0 1px 0 #ffffff0b;backdrop-filter:none;
-}
-.nexus-settings-header,.nexus-settings-footer{border-color:var(--settings-edge);background:var(--settings-surface)}
-.nexus-settings-header{border-bottom:1px solid var(--settings-edge)}
-.nexus-settings-footer{border-top:1px solid var(--settings-edge)}
-.nexus-settings-nav{background:var(--settings-nav);border-right:1px solid var(--settings-edge)}
-.nexus-settings-tab{color:var(--settings-muted);border:1px solid transparent}
-.nexus-settings-tab:hover{color:var(--settings-ink);background:var(--settings-field)}
-.nexus-settings-tab[aria-pressed="true"]{color:var(--settings-ink);background:var(--settings-active);border-color:var(--settings-edge);box-shadow:inset 2px 0 var(--settings-accent)}
-.nexus-settings-tab[aria-pressed="true"] svg{color:var(--settings-accent)}
-.nexus-settings-content{scrollbar-width:thin;scrollbar-color:var(--settings-edge) transparent}
-.nexus-settings-content section{padding-top:4px}
-.nexus-settings-content section h4{margin-bottom:6px}
-.nexus-settings-row{border-radius:5px}
-.nexus-settings-row:hover{background:color-mix(in srgb,var(--settings-field) 55%,transparent)}
-.nexus-settings-portal .tv-settings-v4 input:not([type="color"]):not([type="range"]):not([type="checkbox"]){color:var(--settings-ink)}
-.nexus-settings-portal .tv-settings-v4 .tv-check{border-color:var(--settings-muted);background:var(--settings-field)}
-.nexus-settings-portal .tv-settings-v4 .tv-check:checked{background:var(--settings-action);border-color:var(--settings-action)}
-.nexus-settings-apply{background:var(--settings-action);color:#101a17}
-.nexus-settings-portal[data-theme="light"] .nexus-settings-apply{color:#fff}
-.nexus-settings-apply:hover{filter:brightness(1.1)}
-.nexus-settings-cancel{border-color:var(--settings-edge);color:var(--settings-ink)}
-.nexus-settings-cancel:hover{background:var(--settings-field)}
-.nexus-settings-portal .tv-settings-v4 button:focus-visible{outline:1px solid var(--settings-accent);outline-offset:1px}
-@media(max-width:600px){
-  .nexus-settings-nav{width:50px!important;padding:6px!important}
-  .nexus-settings-tab{font-size:0!important;gap:0!important;padding:0!important;justify-content:center}
-  .nexus-settings-content{padding:12px!important}
-  .nexus-settings-row{grid-template-columns:minmax(0,1fr);gap:4px}
-}
 .nexus-starred-drawings{background:var(--nexus-surface,hsl(var(--popover)));border-color:var(--nexus-edge,hsl(var(--border)));box-shadow:0 4px 14px #0003;isolation:isolate}
 .nexus-starred-tool{color:hsl(var(--foreground));background:transparent;transition:background-color .12s ease,color .12s ease}
 .nexus-starred-tool:hover,.nexus-starred-tool[aria-pressed="true"]{background:hsl(var(--secondary));color:hsl(var(--foreground))}
@@ -162,38 +116,73 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-starred-grip{border-right:1px solid var(--nexus-edge,hsl(var(--border)));border-radius:0;padding-right:3px;opacity:.8}
 .nexus-starred-grip:hover{opacity:1}
 
-/* Unified settings surfaces, including standalone body portals and chart-local
-   drawing dialogs. Override legacy TradingView-like plate backgrounds. */
-.opencharts.nexus-settings-portal,
-.opencharts .nexus-drawing-settings{
-  --settings-surface:#191b1e;--settings-nav:#141618;--settings-field:#222528;
+.nexus-startup-retry{border:1px solid #303336;border-radius:6px;color:#c9cdd0;background:#191b1e;padding:8px 10px;font-size:11px;cursor:pointer}.nexus-startup-retry:hover{background:#232629}
+
+/* One shared liquid graphite surface for hosted settings, drawing panels and
+   detached menus. The portal inherits the very same palette as the workspace. */
+.opencharts.nexus-settings-portal,.opencharts.nexus-hosted{
+  --settings-surface:#141618;--settings-sheen:#202325;--settings-field:#191b1e;
   --settings-edge:#303336;--settings-ink:#e0e5e8;--settings-muted:#a0a9ad;
-  --settings-accent:#79a89b;--settings-active:#283733;--settings-action:#a1c6ba;
+  --settings-accent:#b8bec4;--settings-active:#272a2d;--settings-action:#e0e5e8;
+  --settings-shell:linear-gradient(125deg,var(--settings-sheen),var(--settings-surface) 60%);
+  --settings-field-hover:#24272a;--settings-action-ink:#141618;
 }
-.opencharts.nexus-settings-portal[data-theme="light"],
-.light .opencharts .nexus-drawing-settings{
-  --settings-surface:#f6f6f7;--settings-nav:#ededf0;--settings-field:#fff;
+.opencharts.nexus-settings-portal[data-theme="light"],html:not(.dark) .opencharts.nexus-hosted{
+  --settings-surface:#f6f6f7;--settings-sheen:#fff;--settings-field:#f0f0f2;
   --settings-edge:#d9dade;--settings-ink:#202124;--settings-muted:#60676b;
-  --settings-accent:#326d5b;--settings-active:#e1eee9;--settings-action:#326d5b;
+  --settings-accent:#61666a;--settings-active:#e6e7e9;--settings-action:#25282b;
+  --settings-field-hover:#e8e9eb;--settings-action-ink:#fff;
 }
 .opencharts.nexus-settings-portal :is(.nexus-chart-settings,.nexus-shared-dialog,[data-tv-popup]),
-.opencharts .nexus-drawing-settings{
-  background:var(--settings-surface)!important;color:var(--settings-ink)!important;
-  border:1px solid var(--settings-edge)!important;
-  border-radius:12px;box-shadow:0 18px 48px #0006;backdrop-filter:none!important;
+.opencharts.nexus-hosted :is(.nexus-drawing-settings,.tv-plate){
+  background:var(--settings-shell)!important;color:var(--settings-ink)!important;
+  border:1px solid var(--settings-edge)!important;border-radius:12px;
+  box-shadow:inset 0 1px 0 #ffffff0d,0 18px 48px #0005;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
 }
 .opencharts .nexus-dialog-grip{cursor:grab;touch-action:none;user-select:none}
 .opencharts .nexus-dialog-grip:active{cursor:grabbing}
 .opencharts .nexus-dialog-grip button{cursor:pointer}
-.opencharts .nexus-drawing-settings input:not([type="checkbox"]):not([type="color"]):not([type="range"]),
-.opencharts .nexus-drawing-settings select,.opencharts .nexus-drawing-settings textarea,
-.opencharts.nexus-settings-portal .nexus-shared-dialog input:not([type="checkbox"]):not([type="color"]):not([type="range"]){
+.opencharts .nexus-chart-settings{animation:none}
+.opencharts .nexus-settings-header,.opencharts .nexus-settings-footer,.opencharts .nexus-settings-nav{
+  background:transparent;border:0;
+}
+.opencharts .nexus-settings-header{border-bottom:1px solid var(--settings-edge)}
+.opencharts .nexus-settings-footer{border-top:1px solid var(--settings-edge)}
+.opencharts .nexus-settings-nav{border-right:1px solid var(--settings-edge)}
+.opencharts .nexus-settings-nav-caption{padding:8px 12px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--settings-muted)}
+.opencharts .nexus-settings-tab{color:var(--settings-muted);border:1px solid transparent}
+.opencharts .nexus-settings-tab:hover{color:var(--settings-ink);background:var(--settings-field-hover)}
+.opencharts .nexus-settings-tab[aria-pressed="true"]{color:var(--settings-ink);background:var(--settings-active);border-color:var(--settings-edge);box-shadow:none}
+.opencharts .nexus-settings-tab[aria-pressed="true"] svg{color:var(--settings-ink)}
+.opencharts .nexus-settings-content{scrollbar-width:thin;scrollbar-color:var(--settings-edge) transparent}
+.opencharts .nexus-settings-section-heading{padding:0 2px 13px}
+.opencharts .nexus-settings-section-heading p{font-size:12px;color:var(--settings-muted);margin-top:4px}
+.opencharts .nexus-settings-group{padding:12px 0 15px;border-top:1px solid var(--settings-edge)}
+.opencharts .nexus-settings-group-title{padding:0 8px 4px}
+.opencharts .nexus-settings-row{border-radius:6px}
+.opencharts .nexus-settings-row:hover{background:#8080800a}
+.opencharts.nexus-settings-portal :is(.nexus-settings-field, input:not([type="color"]):not([type="range"]):not([type="checkbox"]),select,textarea),
+.opencharts.nexus-hosted .nexus-drawing-settings :is(input:not([type="color"]):not([type="range"]):not([type="checkbox"]),select,textarea){
   background:var(--settings-field);border-color:var(--settings-edge);color:var(--settings-ink);
 }
-.opencharts .nexus-drawing-settings input[type="checkbox"]{accent-color:var(--settings-accent)}
-.opencharts .nexus-drawing-settings [role="tab"][aria-selected="true"]{color:var(--settings-ink);border-color:var(--settings-accent)}
-.opencharts .nexus-drawing-apply{background:var(--settings-action);color:#101a17}
-.light .opencharts .nexus-drawing-apply{color:white}
-.opencharts .nexus-drawing-apply:hover{filter:brightness(1.1)}
-
-.nexus-startup-retry{border:1px solid #303336;border-radius:6px;color:#c9cdd0;background:#191b1e;padding:8px 10px;font-size:11px;cursor:pointer}.nexus-startup-retry:hover{background:#232629}
+.opencharts.nexus-settings-portal :is(.nexus-settings-field,select):hover:not(:disabled){background:var(--settings-field-hover)}
+.opencharts.nexus-settings-portal .tv-settings-v4 input[type="checkbox"].tv-check{border-color:var(--settings-muted);background:var(--settings-field)}
+.opencharts.nexus-settings-portal .tv-settings-v4 input[type="checkbox"].tv-check:checked{background:var(--settings-action);border-color:var(--settings-action)}
+.opencharts.nexus-settings-portal .tv-settings-v4 input[type="checkbox"].tv-check:checked::before{background:var(--settings-action-ink)}
+.opencharts.nexus-settings-portal [role="option"][aria-selected="true"]{background:var(--settings-active);color:var(--settings-ink)}
+.opencharts.nexus-hosted .nexus-drawing-settings input[type="checkbox"]{accent-color:var(--settings-accent)}
+.opencharts.nexus-hosted .nexus-drawing-settings [role="tab"][aria-selected="true"]{color:var(--settings-ink);border-color:var(--settings-accent)}
+.opencharts :is(.nexus-settings-apply,.nexus-drawing-apply){background:var(--settings-action);color:var(--settings-action-ink);border:1px solid var(--settings-action)}
+.opencharts :is(.nexus-settings-apply,.nexus-drawing-apply):hover{filter:brightness(.94)}
+.opencharts .nexus-settings-cancel{border-color:var(--settings-edge);color:var(--settings-ink)}
+.opencharts .nexus-settings-cancel:hover{background:var(--settings-field-hover)}
+.opencharts .nexus-settings-live-note{font-size:11px;color:var(--settings-muted)}
+.opencharts.nexus-settings-portal .tv-settings-v4 button:focus-visible{outline:1px solid var(--settings-accent);outline-offset:1px}
+@media(max-width:600px){
+  .opencharts .nexus-settings-nav{width:50px!important;padding:6px!important}
+  .opencharts .nexus-settings-nav-caption,.opencharts .nexus-settings-live-note{display:none}
+  .opencharts .nexus-settings-tab{font-size:0!important;gap:0!important;padding:0!important;justify-content:center}
+  .opencharts .nexus-settings-content{padding:12px!important}
+  .opencharts .nexus-settings-row{grid-template-columns:minmax(0,1fr);gap:4px}
+}
