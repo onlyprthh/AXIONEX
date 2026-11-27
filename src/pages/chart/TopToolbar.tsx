@@ -448,10 +448,10 @@ export function TopToolbar(p: TopToolbarProps) {
 
       <ToolbarSeparator />
 
-      <HeaderButton title="Undo" onClick={p.onUndo}>
+      <HeaderButton title="Undo (Ctrl + Z)" onClick={p.onUndo}>
         <Undo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
-      <HeaderButton title="Redo" onClick={p.onRedo}>
+      <HeaderButton title="Redo (Ctrl + Shift + Z / Ctrl + Y)" onClick={p.onRedo}>
         <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
 
