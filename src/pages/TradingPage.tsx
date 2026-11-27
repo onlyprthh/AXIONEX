@@ -495,7 +495,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <NexusBrand compact />
           {mainMenu}
           <div className="nexus-command-divider" />
-          <div className="nexus-command-view"><span>WORKSPACE</span><strong>{displayTicker(t.selectedSymbol)} <small>{intervalShort(t.timeframe)}</small></strong></div>
+          <button type="button" className="nexus-command-view nexus-instrument-summary" title="Change active instrument" onClick={() => setSearch({ open: true, query: "", mode: "change" })}><span>ACTIVE INSTRUMENT</span><strong>{displayTicker(t.selectedSymbol)} <small>{intervalShort(t.timeframe)}</small></strong></button>
+          <div className="nexus-command-quote" aria-label="Latest instrument quote"><strong>{titlePrice != null && Number.isFinite(titlePrice) ? titlePrice.toFixed(t.pipDigits) : "—"}</strong><span data-direction={stats?.changePct == null || stats.changePct === 0 ? "flat" : stats.changePct > 0 ? "up" : "down"}>{stats?.changePct == null ? "—" : `${stats.changePct > 0 ? "+" : ""}${stats.changePct.toFixed(2)}%`}</span></div>
           <nav className="nexus-workspace-nav" aria-label="Workspace panels">
             <button type="button" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}>Markets</button>
             <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
