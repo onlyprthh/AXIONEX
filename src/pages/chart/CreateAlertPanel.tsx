@@ -4,6 +4,7 @@ import { alertsCollection,SYNC_REMOTE_EVENT,type AlertRow } from "../../services
 import { uid } from "../../lib/uid.ts";
 import { PRICE_ALERT_TYPES,PRICE_ALERT_NAMES,type PriceAlertType } from "../../lib/price-alerts.ts";
 import { enableAlertAudio,playPriceAlert } from "../../lib/alert-sound.ts";
+import { displayTicker } from "../../market/symbols.ts";
 import { ALERTS_CHANGED,readPriceAlerts } from "../../hooks/usePriceAlerts.ts";
 export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolean;onClose:()=>void;symbol:string;price?:number;digits:number}) {
   const [kind,setKind]=useState<PriceAlertType>("cross");
@@ -32,18 +33,18 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
   async function rearm(row:AlertRow){await enableAlertAudio();const p=alertsCollection.save({...row,enabled:true});refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));await p.catch(()=>false);}
   return <Modal open={open} title="Price alerts" onClose={onClose} width={440}>
     <div className="nexus-alert-form overflow-y-auto px-5 pb-5 text-sm">
-      <p className="mb-3 text-muted-foreground">{symbol.split(":").pop()} · Live price notification, not an order</p>
+      <p className="mb-3 text-muted-foreground">{displayTicker(symbol)} · Live price notification, not an order</p>
       <form className="space-y-3" onSubmit={e=>{e.preventDefault();void create();}}>
         <label className="block">Condition<select className="mt-1 block h-10 w-full rounded-md border border-border bg-background px-2" value={kind} onChange={e=>setKind(e.target.value as PriceAlertType)}>{PRICE_ALERT_TYPES.map(k=><option key={k} value={k}>{PRICE_ALERT_NAMES[k]}</option>)}</select></label>
         <label className="block">Target price<input className="mt-1 block h-10 w-full rounded-md border border-border bg-background px-3" inputMode="decimal" type="number" min="0" step="any" required value={level} onChange={e=>setLevel(e.target.value)} /></label>
-        <button type="button" className="h-9 rounded-md border border-border px-3 hover:bg-secondary" onClick={()=>{void enableAlertAudio().then(ok=>setMessage(ok&&playPriceAlert()?"Sound enabled.":"Browser blocked audio."));}}>Test alert sound</button>
+        <button type="button" className="h-9 rounded-md border border-border px-3 hover:bg-secondary" onClick={()=>{void enableAlertAudio().then(ok=>setMessage(ok&&playPriceAlert()?"Sound enabled.":"Browser blocked audio."));}}>Test sound (one chime)</button>
         <button type="submit" disabled={busy||!(Number(level)>0)} className="block h-10 w-full rounded-md bg-tv-active text-tv-active-foreground disabled:opacity-50">{busy?"Saving…":"Create alert"}</button>
       </form>
-      <p className="my-3 text-xs text-muted-foreground">One-shot alerts fire on new live quote crossings while this workstation is open. Order-style alerts use genuine bid/ask when available, otherwise the displayed indicative/last price. They do not place orders. Browser and system volume control actual loudness.</p>
+      <p className="my-3 text-xs text-muted-foreground">Alerts trigger once on a live price crossing. The alarm repeats until you manually stop it in the workspace. Closing this dialog does not silence it. Order-style alerts use genuine bid/ask when available, otherwise the displayed indicative/last price. They do not place orders. Browser and system volume control actual loudness.</p>
       {message&&<p role="status" className="my-2 text-xs">{message}</p>}
       <div className="border-t border-border pt-3 font-semibold">Saved alerts ({rows.length})</div>
       {rows.length===0&&<p className="py-3 text-xs text-muted-foreground">No price alerts yet.</p>}
-      {rows.map(row=><div key={row.id} className="flex items-center gap-2 border-b border-border py-3"><div className="min-w-0 flex-1"><div className="truncate">{row.symbol.split(":").pop()} · {PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} {String(row.condition.price)}</div><div className="text-xs text-muted-foreground">{row.enabled?"Armed":"Triggered"}</div></div>{!row.enabled&&<button type="button" onClick={()=>{void rearm(row);}} className="rounded px-2 py-1 hover:bg-secondary">Rearm</button>}<button type="button" onClick={()=>{void remove(row);}} className="rounded px-2 py-1 hover:bg-secondary">Remove</button></div>)}
+      {rows.map(row=><div key={row.id} className="flex items-center gap-2 border-b border-border py-3"><div className="min-w-0 flex-1"><div className="truncate">{displayTicker(row.symbol)} · {PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} {String(row.condition.price)}</div><div className="text-xs text-muted-foreground">{row.enabled?"Armed":"Triggered"}</div></div>{!row.enabled&&<button type="button" onClick={()=>{void rearm(row);}} className="rounded px-2 py-1 hover:bg-secondary">Rearm</button>}<button type="button" onClick={()=>{void remove(row);}} className="rounded px-2 py-1 hover:bg-secondary">Remove</button></div>)}
     </div>
   </Modal>;
 }

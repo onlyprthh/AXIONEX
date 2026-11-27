@@ -4,7 +4,8 @@ import { alertsCollection, ownerId, SYNC_REMOTE_EVENT, type AlertRow } from "../
 import { useTradingStore } from "../services/store.tsx";
 import { toast } from "../services/toast.ts";
 import { crossesPrice, belongsToAlertOwner, isPriceAlert, quoteIsFresh, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
-import { playPriceAlert } from "../lib/alert-sound.ts";
+import { raisePriceAlarm, stopAllPriceAlarms } from "../lib/alert-sound.ts";
+import { displayTicker } from "../market/symbols.ts";
 
 export const ALERTS_CHANGED = "nexus-price-alerts-changed";
 export function readPriceAlerts(){const owner=ownerId();return alertsCollection.getAll().filter(row=>isPriceAlert(row)&&belongsToAlertOwner(row,owner));}
@@ -18,7 +19,7 @@ export function usePriceAlerts() {
     void alertsCollection.load().then(refresh).catch(()=>undefined);
     window.addEventListener(ALERTS_CHANGED,refresh);
     window.addEventListener(SYNC_REMOTE_EVENT,refresh);
-    return()=>{cancelled=true;window.removeEventListener(ALERTS_CHANGED,refresh);window.removeEventListener(SYNC_REMOTE_EVENT,refresh);};
+    return()=>{cancelled=true;window.removeEventListener(ALERTS_CHANGED,refresh);window.removeEventListener(SYNC_REMOTE_EVENT,refresh);stopAllPriceAlarms();};
   },[]);
   useEffect(()=>{
     const prev=new Map<string,AlertQuote>();
@@ -39,8 +40,8 @@ export function usePriceAlerts() {
         const current=alertsCollection.get(row.id);
         if(!current?.enabled||current.revision!==row.revision||!belongsToAlertOwner(current,ownerId()))continue;
         firing.add(row.id);
-        const played=playPriceAlert();
-        toast.warning(row.symbol.split(":").pop()+" · Price alert",`${PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} ${row.condition.price}${q.priceBasis==="bid-ask"?"":" · Indicative/last quote"}${played?"":" · Sound not enabled"}`);
+        const played=raisePriceAlarm({id:row.id,symbol:displayTicker(row.symbol),detail:`${PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} ${row.condition.price}`});
+        toast.warning(displayTicker(row.symbol)+" · Price alert",`${PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} ${row.condition.price}${q.priceBasis==="bid-ask"?"":" · Indicative/last quote"}${played?"":" · Sound not enabled"}`);
         const saved=alertsCollection.save({...current,enabled:false,trigger_count:current.trigger_count+1,last_triggered_at:new Date().toISOString()});
         window.dispatchEvent(new Event(ALERTS_CHANGED));
         void saved.catch(()=>undefined);

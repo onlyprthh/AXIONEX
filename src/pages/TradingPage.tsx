@@ -1,3 +1,4 @@
+import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import { displayTicker } from "../market/symbols.ts";
 import type { IChartApi, Time } from "lightweight-charts";
@@ -501,6 +502,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           </div>
         </header>
       )}
+      <ActivePriceAlarm />
       <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar" : ""}`}>
         {!hosted && mainMenu}
         <TopToolbar
