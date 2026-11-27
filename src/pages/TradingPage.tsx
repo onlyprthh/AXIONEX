@@ -21,6 +21,7 @@ import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWat
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { OwnerProfile } from "../owner/OwnerProfile.tsx";
 import { NexusBrand } from "../owner/StartupScreen.tsx";
+import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
@@ -71,6 +72,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const theme = useTheme();
 
   const [chartApi, setChartApi] = useState<IChartApi | null>(null);
+  const [focusMode, setFocusMode] = useState(false);
   const [overview, setOverview] = useState(() => safeStorage.getItem("nexus_fx_overview") === "1");
   const [search, setSearch] = useState<{ open: boolean; query: string; mode: "change" | "add"; source?: string }>({
     open: false,
@@ -455,7 +457,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   );
 
   return (
-    <div className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
+    <div data-focus={hosted && focusMode} className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
       {hosted && (
         <header className="nexus-command">
           <NexusBrand compact />
@@ -463,12 +465,13 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <div className="nexus-command-divider" />
           <div className="nexus-command-view"><span>WORKSPACE</span><strong>{t.selectedSymbol.split(":").pop()} <small>{intervalShort(t.timeframe)}</small></strong></div>
           <nav className="nexus-workspace-nav" aria-label="Workspace panels">
-            <button type="button" aria-pressed={sidePage === "watchlist"} onClick={() => setSidePage(sidePage === "watchlist" ? null : "watchlist")}>Markets</button>
-            <button type="button" aria-pressed={sidePage === "objtree"} onClick={() => setSidePage(sidePage === "objtree" ? null : "objtree")}>Objects</button>
-            <button type="button" disabled={replayOn} aria-pressed={tradeOpen && !replayOn} onClick={() => setTradeOpen(v => !v)}>Paper trading</button>
+            <button type="button" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}>Markets</button>
+            <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
+            <button type="button" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}>Paper trading</button>
+            <button type="button" aria-pressed={focusMode} onClick={() => setFocusMode(v => !v)} title="Hide side panels for chart focus">{focusMode ? "Exit focus" : "Focus"}</button>
           </nav>
           <div className="nexus-command-end">
-            <div className="nexus-feed" title={activeProvider ? `Selected source: ${activeProvider}` : "No selected data source"}><i data-connected={t.isFeedConnected} /><span>{t.isFeedConnected ? "Feed connected" : "Feed disconnected"}</span></div>
+            <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
             <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
           </div>
         </header>
@@ -477,6 +480,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         {!hosted && mainMenu}
         <TopToolbar
           showProfile={!hosted}
+          showFeedStatus={!hosted}
           symbol={t.selectedSymbol}
           timeframe={t.timeframe}
           onTimeframe={t.setTimeframe}
@@ -634,7 +638,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               <div
                 onPointerDown={startResize}
                 // TradingView's bottom-widgetbar handle: the 4px gutter, ns-resize.
-                className="absolute -top-[4px] left-0 right-0 z-10 h-[4px] cursor-ns-resize"
+                className="nexus-resize-y absolute -top-[4px] left-0 right-0 z-10 h-[4px] cursor-ns-resize"
                 aria-label="Resize panel"
               />
               <Suspense fallback={null}>{replayOn ? (
@@ -680,7 +684,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               {/* TradingView's widgetbar handle: a 5px ew-resize strip over the gutter. */}
               <div
                 onPointerDown={startSideResize}
-                className="absolute -left-[4px] top-0 z-10 h-full w-[5px] cursor-ew-resize"
+                className="nexus-resize-x absolute -left-[4px] top-0 z-10 h-full w-[5px] cursor-ew-resize"
                 aria-label="Resize panel"
               />
               <div className="nexus-inspector-panel overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
@@ -688,9 +692,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               </div>
             </>
           )}
-          <div className="nexus-utility-rail w-[45px] border-l border-background bg-card">
+          {!hosted && <div className="nexus-utility-rail w-[45px] border-l border-background bg-card">
             <RightRail page={sidePage} onPage={setSidePage} />
-          </div>
+          </div>}
         </div>
       </div>
 

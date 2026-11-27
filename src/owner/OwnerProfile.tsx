@@ -32,12 +32,13 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
   return (
     <Popover open={open} onClose={() => { if (!busy) setOpen(false); }} align="right" className="w-[265px]" trigger={
       <button type="button" aria-label="Account profile" aria-haspopup="menu" aria-expanded={open} title="Account profile" onClick={() => setOpen(!open)}
-        className="mx-1 flex h-8 shrink-0 items-center gap-1 rounded px-1.5 text-foreground hover:bg-secondary">
+        className="nexus-profile-trigger mx-1 flex h-8 shrink-0 items-center gap-1 rounded px-1.5 text-foreground hover:bg-secondary">
         <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full border border-border bg-secondary text-xs font-semibold">
           {owner.avatar && failedAvatar !== owner.avatar
             ? <img src={owner.avatar} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailedAvatar(owner.avatar ?? "")} />
             : owner.name.slice(0, 1).toUpperCase() || <UserRound size={15} />}
         </span>
+        <span className="nexus-profile-name">{owner.name.split(" ")[0]}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
     }>

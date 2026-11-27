@@ -14,7 +14,6 @@ export function StartupScreen({ phase, leaving = false }: { phase: string; leavi
   return (
     <div className={`nexus-startup nexus-atmosphere${leaving ? " nexus-startup-exit" : ""}`} role="status" aria-live="polite">
       <div className="nexus-startup-content">
-        <div className="nexus-orbit" aria-hidden="true"><i /><i /><i /></div>
         <NexusBrand />
         <p className="nexus-eyebrow">SESSION INITIALIZATION</p>
         <p className="nexus-startup-phase">{phase}</p>

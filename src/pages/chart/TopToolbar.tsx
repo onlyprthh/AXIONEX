@@ -159,6 +159,7 @@ const PLUGIN_ITEMS: { id: string; label: string }[] = [
 
 export interface TopToolbarProps {
   showProfile?: boolean;
+  showFeedStatus?: boolean;
   symbol: string;
   timeframe: Timeframe;
   onTimeframe: (tf: Timeframe) => void;
@@ -457,7 +458,7 @@ export function TopToolbar(p: TopToolbarProps) {
         {/* Feed-status lights in the toolbar's empty right area (Phase 4
             issue 1, revised): dot + 3-letter code per source, TradeX's
             per-feed health behind them. The separate strip row is gone. */}
-        <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
+        {p.showFeedStatus !== false && <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />}
       </div>
 
       <HeaderButton title={p.overviewOn ? "Single chart layout" : "Four chart FX overview"} active={p.overviewOn} onClick={() => p.onToggleOverview ? p.onToggleOverview() : notAvailable("Multiple chart layouts")}>
