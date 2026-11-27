@@ -42,19 +42,22 @@ beforeEach(() => {
 // ── Manifests ─────────────────────────────────────────────────
 
 describe("feed manifests", () => {
-  it("lists all six sources, Deriv first, with unique 3-letter codes", () => {
+  it("lists all seven sources, Deriv first, with unique 3-letter codes", () => {
     expect(FEED_MANIFESTS.map((m) => m.id)).toEqual([
       "deriv",
+      "biquote",
       "bybit",
       "binance",
       "coinbase",
       "kraken",
       "okx",
     ]);
-    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["DER", "BYB", "BIN", "CB", "KRK", "OKX"]);
+    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["DER", "BIQ", "BYB", "BIN", "CB", "KRK", "OKX"]);
     for (const m of FEED_MANIFESTS) {
       expect(m.needs).toBe("none");
-      expect(m.official).toBe(true);
+      // Every TradeX feed is official; Biquote is the Deriv failover, not
+      // a TradeX plugin, and its provenance notice says so.
+      expect(m.official).toBe(m.id !== "biquote");
       expect(m.name.length).toBeGreaterThan(0);
       expect(m.markets.length).toBeGreaterThan(0);
     }

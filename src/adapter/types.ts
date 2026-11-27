@@ -45,6 +45,31 @@ export interface CandleRequest {
   signal?: AbortSignal;
 }
 
+/**
+ * A history load that came back shorter than asked for.
+ *
+ * Custom intervals are built by merging finer bars: a 67m chart needs
+ * (limit + 1) × 67 1m bars for a 5,000-bar window, but the feed answers at
+ * most `baseLimit` base bars per request, so aggregation only yields a
+ * fraction of the window. That is a fact about the request, not a data gap.
+ */
+export interface HistoryShortfall {
+  provider: string;
+  timeframe: string;
+  /** Target bars asked for. */
+  requested: number;
+  /** Target bars actually delivered. */
+  loaded: number;
+  /** The finer interval the target was built from. */
+  baseTimeframe: string;
+  /** Base bars the aggregation needed. */
+  baseRequested: number;
+  /** Base bars the feed actually returned. */
+  baseLoaded: number;
+  /** The provider's per-request base-bar limit, when known. */
+  baseLimit: number | null;
+}
+
 export type PriceBasis = "bid-ask" | "indicative" | "last";
 
 export interface Quote {
@@ -125,6 +150,12 @@ export interface MarketDataSource {
   /** Which underlying provider is serving a symbol now, for a status chip. */
   getActiveProvider?(symbol: string): string | null;
   onActiveProviderChange?(handler: () => void): Unsubscribe;
+  /**
+   * The shortfall of the last history load for `symbol` / `tf` / `limit`,
+   * when the feed returned fewer bars than asked for. Omitted by sources
+   * that do not report truncation (demo).
+   */
+  getHistoryShortfall?(symbol: string, timeframe: string, limit?: number): HistoryShortfall | null;
   /**
    * Start TradeX-style per-feed health checks (live composite only): every
    * provider's selftest is probed independently of the current symbol, so

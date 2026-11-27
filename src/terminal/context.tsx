@@ -19,6 +19,7 @@ import { canSyncToSupabase, supabasePrefs } from "../services/supabase.ts";
 import {
   useCancelOrder,
   useCandles,
+  useCandlesMetadata,
   useCloseAllPositions,
   useClosePosition,
   useCreateJournalEntry,
@@ -40,7 +41,7 @@ import {
 } from "../pages/trading/constants.ts";
 import { getPipDigits } from "../pages/trading/utils.ts";
 import type { ClosedTrade } from "../replay/paper.ts";
-import { useReplay } from "../replay/useReplay.ts";
+import { mergeReplayCandles, useReplay, type HistoricalExtra } from "../replay/useReplay.ts";
 import { readChartUrl, writeLastSymbol } from "../routing.ts";
 import type { ReplayTradeEvent } from "./use-terminal.ts";
 
@@ -455,12 +456,33 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   // placeholder; the replay must never rebase onto those.
   const confirmedCandles =
     candlesQuery.isPlaceholderData || candles.length === 0 ? null : candles;
+  // Whether the loaded window came back shorter than asked for (a custom
+  // interval built from finer bars hitting the provider's per-request cap).
+  // Same query as useCandles above, so this costs no second request.
+  const candlesMetaQuery = useCandlesMetadata(selectedSymbol, timeframe, candleLimit);
+  const historyShortfall = candlesMetaQuery.data?.historyShortfall ?? null;
 
   // ── Bar replay (browser-only, CheapTrader-style paper account)
+  // Scroll-loaded history lives here, not in the chart panel, so the replay
+  // can start on it too: the panel owns the loading, the context owns the
+  // bars, and the merge below is the replay's series.
+  const [historicalExtra, setHistoricalExtra] = useState<HistoricalExtra>({
+    view: chartKey,
+    bars: [],
+  });
+  // The bars a replay may start on: the loaded candles plus any older bars
+  // the user scroll-loaded for this view. Without the extra bars, picking
+  // one of them would start the replay at the oldest loaded bar instead —
+  // the wrong (much later) bar, with no warning. A running replay rebases
+  // onto the extended series the same way (see useReplay).
+  const replaySourceCandles = useMemo(
+    () => mergeReplayCandles(historicalExtra, chartKey, confirmedCandles),
+    [historicalExtra, chartKey, confirmedCandles],
+  );
   const replay = useReplay({
     symbol: selectedSymbol,
     timeframe,
-    candles: confirmedCandles,
+    candles: replaySourceCandles,
     contractSize: symbolInfo?.contractSize || 1,
     onClosed: notifyReplayCloses,
   });
@@ -642,6 +664,10 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
 
     candles,
     liveCandle,
+    historicalExtra,
+    setHistoricalExtra,
+    replaySourceCandles,
+    historyShortfall,
     replayCandles,
     replayTradeEvents,
     isReplaying,

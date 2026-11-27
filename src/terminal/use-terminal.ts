@@ -1,5 +1,5 @@
-import type { Quote } from "../adapter/types.ts";
-import { createContext, useContext } from "react";
+import type { HistoryShortfall, Quote } from "../adapter/types.ts";
+import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/indicators.ts";
 import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api/journal.ts";
 import type {
@@ -10,7 +10,7 @@ import type { Candle, Order, PlaceOrderInput, Position, Symbol } from "../servic
 import type { useTradingStore } from "../services/store.tsx";
 import type { useChartPreferences } from "../hooks/useChartPreferences.ts";
 import type { DrawingLine, DrawingTool, Timeframe } from "../pages/trading/constants.ts";
-import type { ReplayController } from "../replay/useReplay.ts";
+import type { HistoricalExtra, ReplayController } from "../replay/useReplay.ts";
 
 /**
  * The value `<TerminalProvider>` publishes and every panel consumes.
@@ -52,6 +52,17 @@ export interface TerminalContextValue {
   // Chart data
   candles: ReturnType<typeof useCandles>["data"];
   liveCandle: ReturnType<typeof useTradingStore.getState>["liveCandleUpdates"][string] | undefined;
+  /** Older bars the user scroll-loaded for this symbol/timeframe. */
+  historicalExtra: HistoricalExtra;
+  setHistoricalExtra: Dispatch<SetStateAction<HistoricalExtra>>;
+  /** The bars a replay may start on: loaded candles plus scroll-loaded bars. */
+  replaySourceCandles: Candle[] | null;
+  /**
+   * The loaded window came back shorter than asked for (a custom interval
+   * built from finer bars hitting the provider's per-request cap), or null
+   * when the window is complete. The chart shows this honestly.
+   */
+  historyShortfall: HistoryShortfall | null;
   /** Bars up to the replay cursor while a replay runs, else null. */
   replayCandles: Candle[] | null;
   /** Entry/exit markers for the replay's paper trades. */

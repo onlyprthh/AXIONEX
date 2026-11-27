@@ -96,12 +96,15 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
 
   // Persist the default avatar once, outside the auth callback (which must
   // not await another auth request). Existing custom choices are preserved.
+  // G9: a failed default write must be retried on the next authorized
+  // load — avatarAttempted is only set on success, never on failure.
   useEffect(() => {
     if (!auth || access !== "authorized" || !profile || profile.avatarStored || avatarAttempted.current) return;
     avatarAttempted.current = true;
     void auth.updateUser({ data: { workstation_avatar: "graphite" } }).then(({ error }) => {
-      if (!error) setProfile(p => p && p.avatarStyle === "graphite" ? { ...p, avatarStored: true } : p);
-    }).catch(() => undefined);
+      if (error) { avatarAttempted.current = false; return; }
+      setProfile(p => p && p.avatarStyle === "graphite" ? { ...p, avatarStored: true } : p);
+    }).catch(() => { avatarAttempted.current = false; });
   }, [access, profile]);
 
   // Normal Google sign-in: pick the Google account, come back signed in.
@@ -160,6 +163,12 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     if (!auth || access !== "authorized") throw new Error("Owner session required.");
     const { error } = await auth.updateUser({ data: { workstation_avatar: style } });
     if (error) throw new Error("Avatar could not be saved.");
+    // G9: updateUser succeeding does not prove the metadata stuck — re-read
+    // and only report the avatar as stored when the value matches.
+    const { data, error: readError } = await auth.getUser();
+    if (readError || data.user?.user_metadata?.workstation_avatar !== style) {
+      throw new Error("Avatar could not be verified. Try again.");
+    }
     setProfile(p => p ? { ...p, avatarStyle: style, avatarStored: true } : p);
   }
   if (access === "authorized" && profile) {

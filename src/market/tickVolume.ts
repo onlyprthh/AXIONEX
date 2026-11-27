@@ -1,0 +1,513 @@
+/**
+ * Genuine historical FX tick volume for fixed-range and anchored volume
+ * profiles (GitHub issue #20).
+ *
+ * Deriv's candle responses carry OHLC but no volume, so a volume profile
+ * over Deriv FX / metals has nothing to draw. Deriv's `ticks_history`
+ * with `style: "ticks"` returns the quote ticks themselves — one record
+ * per price change, irregular, no fixed sampling — and a tick count per
+ * price bin is a genuine observed quantity, unlike a fabricated volume.
+ *
+ * This module is pure: counting, coverage, provenance and labelling, plus
+ * the bounded backwards paging over an injected page fetcher. It never
+ * touches a socket, never writes into `Candle.volume` or the volume
+ * histogram, and never invents a value for a bar with no ticks — such a
+ * bar contributes nothing and is counted as uncovered.
+ *
+ * A "tick" here is a Deriv quote tick. Tick volume is a count of observed
+ * price changes, NOT traded volume: it must never be labelled "Volume"
+ * and must never be mixed with traded volume in one profile or one label.
+ */
+
+export interface DerivTick {
+  /** Epoch seconds (Deriv `history.times` are integer seconds). */
+  time: number;
+  price: number;
+}
+
+/** One page of `ticks_history` style "ticks", oldest first after sorting. */
+export interface DerivTickPage {
+  ticks: DerivTick[];
+  pipSize?: number;
+}
+
+export interface TickHistoryRequest {
+  /** Deriv underlying symbol, e.g. `frxEURUSD`. */
+  symbol: string;
+  /** Inclusive lower bound, epoch seconds. */
+  start: number;
+  /** Inclusive upper bound, epoch seconds. */
+  end: number;
+  /** Upper limit on ticks to receive in this page. */
+  count?: number;
+}
+
+/**
+ * One page fetcher: the Deriv provider implements this over its socket.
+ * The backfill walker below calls it once per page, in series, so a
+ * >60-day-old range stays inside Deriv's 30 req/min bucket.
+ */
+export type TickPageFetcher = (
+  req: TickHistoryRequest,
+  signal?: AbortSignal,
+) => Promise<DerivTickPage>;
+
+/** How many ticks one `ticks_history` page asks for (the legacy default). */
+export const TICK_PAGE_COUNT = 5000;
+/** At most this many pages per profile (mirrors the 10-page candle cap). */
+export const TICK_MAX_PAGES = 10;
+/** At most this many ticks per profile; past it the result is truncated. */
+export const TICK_MAX_TICKS = 50_000;
+
+export interface TickGap {
+  from: number;
+  to: number;
+  reason: string;
+}
+
+/**
+ * Provenance for a tick backfill, stored on the tick-cache entry and
+ * surfaced to the renderer. The persisted drawing keeps only its
+ * points/settings, per the existing model — provenance lives here.
+ */
+export interface TickVolumeProvenance {
+  source: "deriv-ticks";
+  derivSymbol: string;
+  rangeStart: number;
+  rangeEnd: number;
+  tickCount: number;
+  firstTickTime: number | null;
+  lastTickTime: number | null;
+  coveredBars: number;
+  rangeBars: number;
+  coveredSeconds: number;
+  rangeSeconds: number;
+  gaps: TickGap[];
+  requestsUsed: number;
+  truncated: boolean;
+  fetchedAt: number;
+}
+
+/** One price row of a volume profile. */
+export interface VolumeProfileShape {
+  hi: number;
+  lo: number;
+  rowH: number;
+  up: number[];
+  down: number[];
+  poc: number;
+  pocPrice: number;
+  vaLow: number;
+  vaHigh: number;
+  coveredBars: number;
+  rangeBars: number;
+}
+
+/** A profile built from Deriv quote ticks. `up`/`down` hold tick counts. */
+export interface TickVolumeProfile extends VolumeProfileShape {
+  kind: "tick";
+  /** Ticks counted per chart-timeframe bar, same order as `bars`. */
+  perBarTicks: number[];
+  provenance: TickVolumeProvenance;
+}
+
+/**
+ * What the renderer holds per profile drawing: the last good profile
+ * (kept stale while a refetch is in flight) plus the fetch state.
+ */
+export interface TickProfileSnapshot {
+  status: "loading" | "ready" | "error";
+  profile: TickVolumeProfile | null;
+  provenance: TickVolumeProvenance | null;
+  error?: string;
+}
+
+/** Exact labels. Tick-derived profiles say "Tick volume" — never "Volume". */
+export const TICK_VOLUME_TOOLTIP =
+  "Tick count from Deriv quote ticks — not traded volume.";
+
+export function tickVolumeTitle(provenance: TickVolumeProvenance): string {
+  return `Tick volume · ${provenance.tickCount} ticks`;
+}
+
+export function tickCoverageLine(provenance: TickVolumeProvenance): string {
+  const pct =
+    provenance.rangeSeconds > 0
+      ? Math.round((100 * provenance.coveredSeconds) / provenance.rangeSeconds)
+      : 0;
+  return `· ${provenance.coveredBars}/${provenance.rangeBars} bars · ${pct}% of range covered`;
+}
+
+export function tickPartialLine(provenance: TickVolumeProvenance): string | null {
+  if (!provenance.truncated && provenance.gaps.length === 0) return null;
+  return `Partial — ${provenance.tickCount} ticks, ${provenance.gaps.length} gaps`;
+}
+
+export interface ProfileBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+/**
+ * The time range a profile drawing covers, in unix seconds. Fixed-range
+ * profiles use their two points; anchored profiles run from their anchor
+ * to the last loaded bar. Null when the drawing has no usable points.
+ */
+export function profileRange(
+  drawing: { type: string; points?: { time: number }[] },
+  lastBarTime: number | null,
+): { start: number; end: number } | null {
+  const pts = drawing.points ?? [];
+  if (drawing.type === "avp") {
+    const anchor = pts[0]?.time;
+    if (anchor == null || lastBarTime == null || !Number.isFinite(anchor)) return null;
+    return { start: Math.min(anchor, lastBarTime), end: Math.max(anchor, lastBarTime) };
+  }
+  if (drawing.type === "frvp") {
+    const a = pts[0]?.time;
+    const b = pts[1]?.time;
+    if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return null;
+    return { start: Math.min(a, b), end: Math.max(a, b) };
+  }
+  return null;
+}
+
+/**
+ * The effective tick range for a drawn range: the bars it covers and the
+ * inclusive end second. A drawn end is a bar's open time (an avp ends at
+ * the last bar's open), but the traded profile covers that whole bar, so
+ * the tick range runs to the close of the last bar in range — otherwise
+ * the last bar could only ever be covered by a tick in its first second.
+ * The first bar is the one containing the drawn start, so a mid-bar
+ * start still counts that bar's in-range ticks.
+ */
+export function effectiveTickRange<B extends ProfileBar>(
+  range: { start: number; end: number },
+  bars: readonly B[],
+  timeframeSec: number,
+): { start: number; end: number; rangeBars: B[] } {
+  const tf = timeframeSec > 0 ? timeframeSec : 60;
+  const rangeBars = bars.filter((b) => b.time + tf > range.start && b.time <= range.end);
+  const last = rangeBars[rangeBars.length - 1];
+  return {
+    start: range.start,
+    end: last ? last.time + tf - 1 : range.end,
+    rangeBars,
+  };
+}
+
+/**
+ * True when at least one bar in the range carries real traded volume.
+ * A bar with volume 0 still counts: the provider supplied a value, so
+ * the range is a traded-volume range and tick backfill must never run
+ * for it — the two must never be mixed in one profile.
+ */
+export function rangeHasTradedVolume(
+  bars: readonly { volume?: number }[],
+): boolean {
+  return bars.some(
+    (b) =>
+      typeof b.volume === "number" &&
+      Number.isFinite(b.volume) &&
+      b.volume >= 0,
+  );
+}
+
+export interface BackfillDecision {
+  fetch: boolean;
+  reason: string;
+}
+/**
+ * The no-fetch gate, kept pure so it is unit-testable: fetch ticks only
+ * when the active provider is Deriv (the only tick-history source), the
+ * chart can actually fetch ticks, and the range bars carry no traded
+ * volume. Never on chart load, interval change, symbol change or a
+ * watchlist tick when no profile is active — the caller only invokes
+ * this for a profile drawing.
+ */
+export function decideProfileBackfill(args: {
+  activeProvider: string | null;
+  canFetchTicks: boolean;
+  rangeBarsHaveVolume: boolean;
+}): BackfillDecision {
+  if (args.rangeBarsHaveVolume)
+    return { fetch: false, reason: "range already carries traded volume" };
+  if (!args.canFetchTicks)
+    return { fetch: false, reason: "no tick-history fetcher for this feed" };
+  if (args.activeProvider !== null && args.activeProvider !== "deriv")
+    return { fetch: false, reason: `active provider is ${args.activeProvider}, not deriv` };
+  return { fetch: true, reason: "deriv range without traded volume" };
+}
+
+export interface BackfillResult {
+  /** All observed ticks in [start, end], ascending by time. */
+  ticks: DerivTick[];
+  requestsUsed: number;
+  /** True when the tick/page budget ran out before `start` was reached. */
+  truncated: boolean;
+}
+
+/**
+ * Walk a [start, end] range backwards in pages of TICK_PAGE_COUNT,
+ * chaining `end = oldestTick − 1` until `start` is reached or the budget
+ * (TICK_MAX_PAGES pages / TICK_MAX_TICKS ticks) is hit. Requests are
+ * serial, so a >60-day-old range stays inside Deriv's 30 req/min bucket.
+ *
+ * No `adjust_start_time`: the window is requested exactly as given, so a
+ * closed-market stretch comes back empty and is recorded as uncovered
+ * instead of silently shifting the window. A page that returns fewer
+ * ticks than asked for has returned everything in its window, so paging
+ * stops; a page that returns none ends the walk the same way. Any
+ * unreturned sub-range is missing coverage, never zero.
+ */
+export async function backfillTicks(
+  fetchPage: TickPageFetcher,
+  args: { symbol: string; start: number; end: number; signal?: AbortSignal },
+): Promise<BackfillResult> {
+  const all: DerivTick[] = [];
+  let pageEnd = args.end;
+  let requestsUsed = 0;
+  let truncated = false;
+  for (let page = 0; page < TICK_MAX_PAGES; page++) {
+    if (pageEnd < args.start) break;
+    args.signal?.throwIfAborted();
+    const { ticks } = await fetchPage(
+      { symbol: args.symbol, start: args.start, end: pageEnd, count: TICK_PAGE_COUNT },
+      args.signal,
+    );
+    requestsUsed++;
+    if (ticks.length === 0) break;
+    // The server returns the latest ticks in the window; keep the walk
+    // moving to strictly older ticks only.
+    const oldest = Math.min(...ticks.map((t) => t.time));
+    all.push(...ticks);
+    if (all.length >= TICK_MAX_TICKS) {
+      truncated = true;
+      break;
+    }
+    if (ticks.length < TICK_PAGE_COUNT) break;
+    if (oldest <= args.start) break;
+    pageEnd = oldest - 1;
+    if (page === TICK_MAX_PAGES - 1) truncated = true;
+  }
+  // Chronological order for the direction convention; Array.sort is
+  // stable, so ticks sharing one epoch second keep the server's order.
+  // Never dedupe by second: several ticks can share one second and each
+  // one counts.
+  all.sort((a, b) => a.time - b.time);
+  return { ticks: all.slice(0, TICK_MAX_TICKS), requestsUsed, truncated };
+}
+
+export interface TickProfileInput {
+  ticks: readonly DerivTick[];
+  /** Chart-timeframe bars covering the range, oldest first. */
+  bars: readonly ProfileBar[];
+  /** Chart timeframe in seconds — the bar step for coverage. */
+  timeframeSec: number;
+  rows?: number;
+  valueArea?: number;
+  tickSize?: number;
+  derivSymbol: string;
+  rangeStart: number;
+  rangeEnd: number;
+  requestsUsed: number;
+  truncated: boolean;
+  fetchedAt: number;
+}
+
+/**
+ * Count ticks into the profile's price rows over the chart-timeframe bars.
+ *
+ * Two levels: (1) time coverage — a bar is covered iff ≥ 1 tick falls in
+ * [barTime, barTime + tf); (2) price bins — each tick adds 1 to the row
+ * containing its price. Up/down follows the tick direction against the
+ * previous observed tick (up if the price rose, down if it fell; an
+ * unchanged price inherits the previous direction, and the first observed
+ * tick counts as up — a tick-count convention, not order flow). Ticks
+ * outside [rangeStart, rangeEnd] are excluded: they belong to the next
+ * fetch, not this profile (replay cutoff). Bars with zero ticks
+ * contribute nothing and are counted as uncovered.
+ *
+ * Returns a null profile (with full provenance) when no tick falls in the
+ * range, so the renderer can say so instead of fabricating a POC.
+ */
+export function tickVolumeProfile(input: TickProfileInput): {
+  profile: TickVolumeProfile | null;
+  provenance: TickVolumeProvenance;
+} {
+  const rows =
+    Number.isFinite(input.rows) && input.rows != null
+      ? Math.max(1, Math.min(500, Math.round(input.rows)))
+      : 24;
+  const vaPercent =
+    Number.isFinite(input.valueArea) && input.valueArea != null
+      ? Math.max(1, Math.min(100, input.valueArea))
+      : 70;
+  const valid = input.bars.filter(
+    (b) =>
+      [b.open, b.high, b.low, b.close].every(Number.isFinite) &&
+      b.high >= b.low &&
+      b.open >= b.low &&
+      b.open <= b.high &&
+      b.close >= b.low &&
+      b.close <= b.high,
+  );
+  const rangeBars = input.bars.length;
+  const rangeSeconds = Math.max(0, input.rangeEnd - input.rangeStart);
+  const perBarTicks = new Array<number>(rangeBars).fill(0);
+  const gaps: TickGap[] = [];
+  let coveredBars = 0;
+
+  // Time coverage first, from the bar grid alone: a bar is covered iff
+  // at least one in-range tick lands in its span.
+  const tf = input.timeframeSec > 0 ? input.timeframeSec : 60;
+  const inRange = input.ticks.filter(
+    (t) =>
+      Number.isFinite(t.time) &&
+      Number.isFinite(t.price) &&
+      t.time >= input.rangeStart &&
+      t.time <= input.rangeEnd,
+  );
+  const barIndex = (time: number): number => {
+    // Bars are ascending; find the bar whose [time, time + tf) holds it.
+    let lo = 0;
+    let hi = input.bars.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const start = input.bars[mid]!.time;
+      if (time < start) hi = mid - 1;
+      else if (time >= start + tf) lo = mid + 1;
+      else return mid;
+    }
+    return -1;
+  };
+  for (const t of inRange) {
+    const i = barIndex(t.time);
+    if (i >= 0) perBarTicks[i]!++;
+  }
+  // Covered time is the overlap of each covered bar's span with the
+  // range ([rangeStart, rangeEnd + 1) in continuous time — rangeEnd is
+  // the inclusive last second), so a partially covered edge bar only
+  // contributes its in-range seconds. Maximal runs of uncovered bars
+  // become the reported gaps, clipped to the range. A gap is "no ticks
+  // observed" — never a claim the market was closed.
+  let coveredSeconds = 0;
+  for (let i = 0; i < rangeBars; i++) {
+    if (perBarTicks[i]! <= 0) continue;
+    coveredBars++;
+    const spanStart = input.bars[i]!.time;
+    coveredSeconds +=
+      Math.min(spanStart + tf, input.rangeEnd + 1) - Math.max(spanStart, input.rangeStart);
+  }
+  let runStart = -1;
+  for (let i = 0; i < rangeBars; i++) {
+    if (perBarTicks[i]! > 0) {
+      if (runStart >= 0) {
+        gaps.push({
+          from: Math.max(input.bars[runStart]!.time, input.rangeStart),
+          to: Math.min(input.bars[i - 1]!.time + tf, input.rangeEnd + 1),
+          reason: "no ticks observed",
+        });
+        runStart = -1;
+      }
+    } else if (runStart < 0) {
+      runStart = i;
+    }
+  }
+  if (runStart >= 0) {
+    gaps.push({
+      from: Math.max(input.bars[runStart]!.time, input.rangeStart),
+      to: Math.min(input.bars[rangeBars - 1]!.time + tf, input.rangeEnd + 1),
+      reason: "no ticks observed",
+    });
+  }
+  const provenance: TickVolumeProvenance = {
+    source: "deriv-ticks",
+    derivSymbol: input.derivSymbol,
+    rangeStart: input.rangeStart,
+    rangeEnd: input.rangeEnd,
+    tickCount: inRange.length,
+    firstTickTime: inRange.length ? inRange[0]!.time : null,
+    lastTickTime: inRange.length ? inRange[inRange.length - 1]!.time : null,
+    coveredBars,
+    rangeBars,
+    coveredSeconds,
+    rangeSeconds,
+    gaps,
+    requestsUsed: input.requestsUsed,
+    truncated: input.truncated,
+    fetchedAt: input.fetchedAt,
+  };
+
+  if (!valid.length || inRange.length === 0) return { profile: null, provenance };
+
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (const b of valid) {
+    hi = Math.max(hi, b.high);
+    lo = Math.min(lo, b.low);
+  }
+  let rowCount = rows;
+  if (hi === lo) {
+    const step =
+      Number.isFinite(input.tickSize) && input.tickSize != null && input.tickSize > 0
+        ? input.tickSize
+        : Math.max(Math.abs(lo) * 1e-8, 1e-8);
+    lo -= step / 2;
+    hi += step / 2;
+    rowCount = 1;
+  }
+  const rowH = (hi - lo) / rowCount;
+  if (!(rowH > 0) || !Number.isFinite(rowH)) return { profile: null, provenance };
+  const up = new Array<number>(rowCount).fill(0);
+  const down = new Array<number>(rowCount).fill(0);
+  const index = (price: number) =>
+    Math.max(0, Math.min(rowCount - 1, Math.floor((price - lo) / rowH)));
+  let prevPrice: number | null = null;
+  let prevUp = true;
+  for (const t of inRange) {
+    let isUp: boolean;
+    if (prevPrice === null) isUp = true; // first observed tick: no prior price
+    else if (t.price > prevPrice) isUp = true;
+    else if (t.price < prevPrice) isUp = false;
+    else isUp = prevUp; // unchanged price inherits the previous direction
+    (isUp ? up : down)[index(t.price)]!++;
+    prevPrice = t.price;
+    prevUp = isUp;
+  }
+  const total = up.map((u, i) => u + down[i]!);
+  const sum = total.reduce((a, v) => a + v, 0);
+  if (!(sum > 0)) return { profile: null, provenance };
+  const poc = total.indexOf(Math.max(...total));
+  let va = total[poc]!;
+  let vaLow = poc;
+  let vaHigh = poc;
+  while (va < (sum * vaPercent) / 100 && (vaLow > 0 || vaHigh < rowCount - 1)) {
+    const below = vaLow > 0 ? total[vaLow - 1]! : -1;
+    const above = vaHigh < rowCount - 1 ? total[vaHigh + 1]! : -1;
+    if (above >= below) va += total[++vaHigh]!;
+    else va += total[--vaLow]!;
+  }
+  return {
+    profile: {
+      kind: "tick",
+      hi,
+      lo,
+      rowH,
+      up,
+      down,
+      poc,
+      pocPrice: lo + (poc + 0.5) * rowH,
+      vaLow,
+      vaHigh,
+      coveredBars,
+      rangeBars,
+      perBarTicks,
+      provenance,
+    },
+    provenance,
+  };
+}

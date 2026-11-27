@@ -137,7 +137,12 @@ export class ReplayEngine {
     }
     next.index = lo - 1;
     next.revealedThrough = cutoff;
-    next.lastObserved = this.lastObserved ?? this.bar;
+    // The settle price must be the bar the UI now shows under the cursor,
+    // not the old series' bar: end() settles at lastObserved, so refresh it
+    // to the rebased bar. With no rebased bar yet (index -1, the first
+    // higher-timeframe candle has not closed) there is nothing to show, so
+    // the old mark stays — the only price the account has.
+    next.lastObserved = next.bar ?? this.lastObserved ?? this.bar;
     return next;
   }
 

@@ -47,6 +47,8 @@ export interface TableAck {
   /** Total acknowledged writes / total failed attempts (this browser). */
   acks: number;
   errors: number;
+  /** Wall-clock ms from queueWrite to the database ack, for the last acked write (null = never acked). */
+  lastAckDurationMs: number | null;
 }
 
 export interface SyncLedger {
@@ -54,7 +56,7 @@ export interface SyncLedger {
 }
 
 function emptyTableAck(): TableAck {
-  return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0 };
+  return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0, lastAckDurationMs: null };
 }
 
 function readLedger(): SyncLedger {
@@ -157,6 +159,8 @@ export interface TableDiagnostic {
   lastLocalChangeAt: string | null;
   /** Last sync error (null when the last attempt acked). */
   lastError: string | null;
+  /** Wall-clock ms from queueWrite to the database ack, for the last acked write (null = never acked). */
+  lastAckDurationMs: number | null;
   /** Total acknowledged writes / failed attempts (this browser). */
   acks: number;
   errors: number;
@@ -199,6 +203,7 @@ export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED):
       lastAckAt: ack.lastAckAt,
       lastLocalChangeAt: ack.lastLocalChangeAt,
       lastError: ack.lastError,
+      lastAckDurationMs: ack.lastAckDurationMs ?? null,
       acks: ack.acks,
       errors: ack.errors,
       conflicts: tableConflicts,

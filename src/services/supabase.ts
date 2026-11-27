@@ -202,6 +202,8 @@ export interface TableAck {
   /** Total acknowledged writes / total failed attempts (this browser). */
   acks: number;
   errors: number;
+  /** Wall-clock ms from queueWrite to the database ack, for the last acked write (null = never acked). */
+  lastAckDurationMs: number | null;
 }
 
 export interface SyncLedger {
@@ -214,7 +216,7 @@ const SYNC_ACK_KEY = "nexus:sync:ack:v1";
 export const SYNC_ACK_STORAGE_KEY = SYNC_ACK_KEY;
 
 function emptyTableAck(): TableAck {
-  return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0 };
+  return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0, lastAckDurationMs: null };
 }
 
 function readLedger(): SyncLedger {
@@ -348,6 +350,8 @@ interface PendingWrite {
   failures?: number;
 }
 const writeTails = new Map<string, Promise<unknown>>();
+/** Enqueue time (epoch ms) per outbox entry id — the ack-latency clock (G12). */
+const writeEnqueuedAt = new Map<string, number>();
 /** Outbox bounds (shared with the lazy recovery module). */
 export const MAX_OUTBOX_WRITES = 256;
 export const MAX_OUTBOX_BYTES = 1_500_000;
@@ -631,6 +635,12 @@ function scheduleWrite(userId: string): Promise<boolean> {
 
 async function drainOutbox(userId: string): Promise<boolean> {
   const key = outboxKey(userId);
+  // G1: set when an entry is dead-lettered during this drain. The queue
+  // may still empty afterwards, but the drain must NOT resolve as success
+  // — the dead-lettered write's caller (SyncedCollection.save) would
+  // otherwise report "Saved to cloud" and mark the row synced while the
+  // cloud still holds the old state.
+  let deadLettered = false;
   while (syncUserId() === userId) {
     const rows = readOutbox(key);
     if (!rows) {
@@ -641,6 +651,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
     }
     let op = rows[0];
     if (!op) {
+      if (deadLettered) {
+        notifyDrainResult(false, "a write was permanently rejected — see dead letters in the sync panel");
+        return false;
+      }
       notifyDrainResult(true);
       return true;
     }
@@ -688,6 +702,8 @@ async function drainOutbox(userId: string): Promise<boolean> {
             return false;
           }
           deadLetterEntry(userId, op, status, failures);
+          writeEnqueuedAt.delete(op.id);
+          deadLettered = true;
           // Progress: the queue moved. Reset the consecutive-failure
           // counter so several poisoned entries cannot trip "stuck"
           // before they are all moved aside.
@@ -713,7 +729,14 @@ async function drainOutbox(userId: string): Promise<boolean> {
       notifyDrainResult(false, "outbox could not be updated");
       return false;
     }
-    if (table) updateLedger(table, { lastAckAt: nowIso(), lastError: null, acks: ((readLedger().tables[table]?.acks ?? 0) + 1) });
+    // G12: per-write ack latency — from queueWrite to this ack.
+    const startedAt = writeEnqueuedAt.get(op.id);
+    writeEnqueuedAt.delete(op.id);
+    if (table) {
+      const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readLedger().tables[table]?.acks ?? 0) + 1) };
+      if (startedAt !== undefined) ackPatch.lastAckDurationMs = Date.now() - startedAt;
+      updateLedger(table, ackPatch);
+    }
   }
   return false;
 }
@@ -722,18 +745,63 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
   const key = outboxKey(userId);
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
   const table = tableOfPath(path);
+  // G12: start the ack-latency clock for this write.
+  writeEnqueuedAt.set(id, Date.now());
   try {
     const queued = await withOutboxLock(key, () => {
       if (syncUserId() !== userId) return false;
       const rows = readOutbox(key);
       return rows != null && persistOutbox(key, [...rows, { id, path, method: init.method, body: init.body, prefer: init.headers?.Prefer }]);
     });
-    if (!queued) return false;
+    if (!queued) { writeEnqueuedAt.delete(id); return false; }
     // A new write is a reason to retry: reset a stuck backoff and drain now.
     if (table) updateLedger(table, { lastLocalChangeAt: nowIso() });
     resetRetryState();
     return scheduleWrite(userId);
   } catch {
+    writeEnqueuedAt.delete(id);
+    return false;
+  }
+}
+
+/**
+ * G4: synchronously enqueue a write into the durable outbox — same entry
+ * shape as `queueWrite`, but with NO lock and NO drain attempt, so it can
+ * run on `pagehide`/`beforeunload`/unmount and be back before the page
+ * dies. The async `queueWrite` awaits `navigator.locks.request` before
+ * it persists: on a fast reload/close the page can be discarded before
+ * the lock callback runs, so the pending write is never even queued — a
+ * drawing drag that ends right before a reload was lost exactly this
+ * way (verified live: the drag was in localStorage, the cloud stayed at
+ * 0 rows). The reloaded page's retry loop (`startSyncRetryLoop`) drains
+ * whatever this persisted, so the write still reaches the cloud.
+ * Trade-off: without the lock, two tabs appending in the same instant
+ * could clobber each other's read-modify-write. That window is a few
+ * microseconds on unload only, and the alternative is guaranteed loss
+ * on fast unload; the drain side still serializes under the lock.
+ * Only unload flushes use this — the normal path keeps the lock.
+ */
+export function enqueueWriteSync(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): boolean {
+  const key = outboxKey(userId);
+  const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
+  const table = tableOfPath(path);
+  // G12: start the ack-latency clock for this write (the drain reads it).
+  writeEnqueuedAt.set(id, Date.now());
+  try {
+    if (syncUserId() !== userId) { writeEnqueuedAt.delete(id); return false; }
+    const rows = readOutbox(key);
+    const persisted = rows != null && persistOutbox(key, [...rows, { id, path, method: init.method, body: init.body, prefer: init.headers?.Prefer }]);
+    if (!persisted) { writeEnqueuedAt.delete(id); return false; }
+    if (table) updateLedger(table, { lastLocalChangeAt: nowIso() });
+    // Best-effort drain: fire-and-forget — the entry is already durable,
+    // so it is safe for this to die with the page (the reloaded page's
+    // retry loop drains it). This keeps SPA navigations prompt: without
+    // it an unmount flush would sit until the next write or page load.
+    resetRetryState();
+    void scheduleWrite(userId);
+    return true;
+  } catch {
+    writeEnqueuedAt.delete(id);
     return false;
   }
 }
@@ -839,6 +907,28 @@ async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpse
   });
 }
 
+/** G4: the unload-flush twin of `saveDrawings` — enqueues synchronously (see `enqueueWriteSync`). */
+function saveDrawingsSync(symbol: string, timeframe: string, rows: DrawingUpsert[]): boolean {
+  const userId = syncUserId();
+  if (!userId) return false;
+  if (!rows.length) return true;
+  const updatedAt = new Date().toISOString();
+  return enqueueWriteSync(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
+    method: "POST",
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify(rows.map(({ drawing, revision }) => ({
+      user_id: userId,
+      symbol,
+      timeframe,
+      drawing_id: drawing.id,
+      drawing,
+      revision,
+      deleted_at: null,
+      updated_at: updatedAt,
+    }))),
+  });
+}
+
 export const supabaseDrawings = {
   /**
    * Load all drawings for a symbol, including tombstones (a tombstoned row
@@ -868,6 +958,16 @@ export const supabaseDrawings = {
   /** Commit a batch of debounced edits in one database statement. */
   upsertMany(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
     return saveDrawings(symbol, timeframe, rows);
+  },
+
+  /**
+   * G4: the unload-flush twin of `upsertMany` — enqueues synchronously
+   * (see `enqueueWriteSync`). Returns true when the write is durably in
+   * the outbox; the reloaded page's retry loop drains it. "Saved" here
+   * means queued, not acked — callers must not report it as cloud-saved.
+   */
+  upsertManySync(symbol: string, timeframe: string, rows: DrawingUpsert[]): boolean {
+    return saveDrawingsSync(symbol, timeframe, rows);
   },
 
   /**
@@ -954,6 +1054,31 @@ export const supabasePrefs = {
     const userId = syncUserId();
     if (!userId) return false;
     return queueWrite(userId,
+      "/chart_preferences?on_conflict=user_id,symbol",
+      {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+        body: JSON.stringify({
+          user_id: userId,
+          symbol,
+          prefs,
+          revision,
+          deleted_at: null,
+          updated_at: new Date().toISOString(),
+        }),
+      },
+    );
+  },
+
+  /**
+   * G4: the unload-flush twin of `save` — enqueues synchronously (see
+   * `enqueueWriteSync`). Returns true when the write is durably in the
+   * outbox; "saved" here means queued, not acked.
+   */
+  saveSync(symbol: string, prefs: Record<string, unknown>, revision = 1): boolean {
+    const userId = syncUserId();
+    if (!userId) return false;
+    return enqueueWriteSync(userId,
       "/chart_preferences?on_conflict=user_id,symbol",
       {
         method: "POST",

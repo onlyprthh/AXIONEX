@@ -35,6 +35,7 @@ import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { CHANGE_INTERVAL_EVENT, ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
+import { HistoryShortfallBanner } from "./trading/HistoryShortfallBanner.tsx";
 import type { CursorMode } from "./trading/constants.ts";
 
 // Heavy dialogs and trading panels load only when explicitly opened.
@@ -304,25 +305,35 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     t.setDrawingTool("none");
     replay.open();
   };
+  // A start can fail (no bars loaded yet — e.g. an instrument the feed has
+  // no history for): say so instead of silently leaving the picker open.
+  const startReplayAt = (s: number) => {
+    if (replay.startAt(s)) {
+      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      return;
+    }
+    toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
+  };
   const candleSec = (i: number) => {
-    const c = t.candles?.[i];
+    // First / random start from the replay's own series, so they can land on
+    // a scroll-loaded bar too — not just the deep-load window.
+    const rows = t.replaySourceCandles ?? t.candles;
+    const c = rows?.[i];
     return c ? (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time) : null;
   };
   const replayFirst = () => {
     const s = candleSec(0);
     if (s != null) {
-      replay.startAt(s);
-      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      startReplayAt(s);
     }
   };
   const replayRandom = () => {
-    const n = t.candles?.length ?? 0;
+    const n = (t.replaySourceCandles ?? t.candles)?.length ?? 0;
     if (n < 2) return;
     // Anywhere but the very start and the last stretch: context before, bars after.
     const s = candleSec(Math.floor(n * (0.05 + Math.random() * 0.85)));
     if (s != null) {
-      replay.startAt(s);
-      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      startReplayAt(s);
     }
   };
 
@@ -642,6 +653,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       {/* The feed-status lights live in the top toolbar's right area
           (Phase 4 issue 1, revised) — no separate strip row. */}
       {!replayOn && <MarketClosedBanner symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} />}
+      <HistoryShortfallBanner shortfall={t.historyShortfall} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
       <div className={`mt-[4px] flex min-h-0 flex-1 gap-[4px]${hosted ? " nexus-workspace-body" : ""}`}>
@@ -704,6 +716,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDraftExitDrag={(field,value) => changeDraft({...draftExits,[field]:String(value)})}
                 replayTradeEvents={t.replayTradeEvents}
                 isReplaying={t.isReplaying}
+                historicalExtra={t.historicalExtra}
+                setHistoricalExtra={t.setHistoricalExtra}
                 activePlugins={t.activePlugins}
                 onTogglePlugin={t.togglePlugin}
                 accountEquity={replay.snapshot?.metrics.equity ?? t.account?.equity ?? t.account?.balance ?? 0}
@@ -713,8 +727,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onClearIndicators={t.clearIndicators}
                 replayPicking={replayPicking}
                 onReplayPick={(s) => {
-                  replay.startAt(s);
-                  window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+                  startReplayAt(s);
                 }}
                 onMarketOrder={marketOrder}
                 onChartApi={setChartApi}
@@ -744,8 +757,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onFirst={replayFirst}
                 onRandom={replayRandom}
                 onDate={(s) => {
-                  replay.startAt(s);
-                  window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+                  startReplayAt(s);
                 }}
               />
             )}

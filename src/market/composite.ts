@@ -1,6 +1,7 @@
 import type {
   CandleRequest,
   ConnectionState,
+  HistoryShortfall,
   MarketDataSource,
   MarketEvent,
   Quote,
@@ -13,9 +14,11 @@ import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframe
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
 import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
+import { DERIV_HISTORY_BAR_LIMIT } from "./feeds/deriv.ts";
 import { startFeedHealth } from "./feeds/health.ts";
 import { HistoryCache } from "./historyCache.ts";
 import { diagnostics } from "./diagnostics.ts";
+import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 import { KNOWN_PROVIDERS } from "./config.ts";
 import {
   filterByCategory,
@@ -26,20 +29,57 @@ import {
 } from "./feeds/instrumentSearch.ts";
 
 /**
- * Bars at `req.timeframe` from one provider: asked for directly when it has
- * the interval, else built from its nearest finer native interval.
+ * Bars at `req.timeframe` from one provider, with the shortfall when the
+ * provider returned fewer base bars than the aggregation needed.
+ *
+ * Custom intervals are built by merging finer bars: a 67m chart needs
+ * (limit + 1) × 67 1m bars for a 5,000-bar window, but the feed answers at
+ * most DERIV_HISTORY_BAR_LIMIT base bars per request, so aggregation only
+ * yields ~149 bars. That is a fact about the request, not a data gap — the
+ * chart must say so instead of silently presenting 149 bars as the full
+ * 5,000-bar window. No shortfall is reported when the window came back
+ * complete, even if the feed returned fewer base bars than asked for but
+ * the buckets still covered the request (boundary alignment), and never for
+ * a windowed (scroll-back) request, which asks for a range, not a count.
  */
-export async function candlesFrom(p: MarketProvider, req: CandleRequest): Promise<Candle[]> {
+export async function candlesFromMeta(
+  p: MarketProvider,
+  req: CandleRequest,
+): Promise<{ candles: Candle[]; shortfall: HistoryShortfall | null }> {
   const base = baseTimeframe(req.timeframe, p.timeframes);
-  if (!base) return [];
-  if (base === req.timeframe) return p.getCandles(req);
+  if (!base) return { candles: [], shortfall: null };
+  if (base === req.timeframe) return { candles: await p.getCandles(req), shortfall: null };
   const factor = Math.ceil(timeframeSeconds(req.timeframe) / timeframeSeconds(base));
+  const baseRequested = req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : 0;
   const rows = await p.getCandles({
     ...req,
     timeframe: base,
     limit: req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : req.limit,
   });
-  return windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+  const aggregated = aggregateTimeframe(rows, req.timeframe);
+  const candles = windowCandles(aggregated, req);
+  const shortfall =
+    req.limit != null && req.limit > 0 && baseRequested > 0 && rows.length < baseRequested && aggregated.length < req.limit
+      ? {
+          provider: p.id,
+          timeframe: req.timeframe,
+          requested: req.limit,
+          loaded: candles.length,
+          baseTimeframe: base,
+          baseRequested,
+          baseLoaded: rows.length,
+          baseLimit: p.id === "deriv" ? DERIV_HISTORY_BAR_LIMIT : null,
+        }
+      : null;
+  return { candles, shortfall };
+}
+
+/**
+ * Bars at `req.timeframe` from one provider: asked for directly when it has
+ * the interval, else built from its nearest finer native interval.
+ */
+export async function candlesFrom(p: MarketProvider, req: CandleRequest): Promise<Candle[]> {
+  return (await candlesFromMeta(p, req)).candles;
 }
 
 /**
@@ -85,6 +125,23 @@ export interface LiveMarketData extends MarketDataSource {
   getQuoteStats(symbol: string): Promise<QuoteStats | null>;
   getActiveProvider(symbol: string): string | null;
   hasFreshQuote(symbol: string): boolean;
+  /**
+   * The shortfall of the last history load for `symbol` / `tf` / `limit`,
+   * when the feed returned fewer bars than asked for — a custom interval
+   * built from finer bars hitting the provider's per-request cap (67m on
+   * Deriv loads ~149 of 5,000 requested bars). Null when the last load for
+   * that key was complete, or when nothing was loaded yet. The chart shows
+   * this instead of silently presenting the short window as the full depth.
+   */
+  getHistoryShortfall(symbol: string, timeframe: string, limit?: number): HistoryShortfall | null;
+  /**
+   * One page of historical quote ticks from the provider serving `symbol`
+   * (issue #20). Only Deriv implements it; the request goes to the
+   * serving provider and to no other venue, so ticks are never mixed
+   * across providers. Throws when the serving provider has no
+   * tick history.
+   */
+  fetchTicks(symbol: string, request: TickHistoryRequest, signal?: AbortSignal): Promise<DerivTickPage>;
   /**
    * Symbol Search, TradeX-style: one row per instrument with a badge per
    * source that offers it. An empty query browses the feed index (the
@@ -188,6 +245,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   // while a feed retries; otherwise disconnected. Nothing here is hardcoded.
   const connListeners = new Set<(state: ConnectionState) => void>();
   let connState: ConnectionState = "disconnected";
+
+  /** Truncated history windows, by `symbol:timeframe:limit` — see getHistoryShortfall. */
+  const shortfalls = new Map<string, HistoryShortfall>();
+  const shortfallKey = (symbol: string, timeframe: string, limit?: number) =>
+    `${symbol}:${timeframe}:${limit ?? ""}`;
 
   const hasFreshQuote = (id: string): boolean => {
     const tick = lastQuote.get(id);
@@ -494,10 +556,28 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       // selects another provider-qualified symbol. Never splice venue histories.
       const pinned = options.hybrid ? active.get(req.symbol) : undefined;
       const candidates = pinned ? route(req.symbol).filter((p) => p.id === pinned) : route(req.symbol);
+      // The aggregation shortfall rides alongside the rows: candlesFromMeta
+      // reports it, and the loader unwraps the rows for the cache. A cached
+      // hit never calls the loader, so a stale result from another provider
+      // must never be recorded — only the winning provider's own result is
+      // kept, keyed by the exact request. A complete window clears a
+      // previously recorded shortfall for the same key. (A ref holder: the
+      // loader assigns it from a closure, which TS cannot narrow.)
+      const fetchedRef: { current: { provider: string; shortfall: HistoryShortfall | null } | null } = { current: null };
       const hit = await raceWithSignal(
         firstUsable(
           req.symbol,
-          (p, attemptSignal) => history ? history.read(p.id, { ...req, signal: attemptSignal ?? signal }, (upstreamSignal) => candlesFrom(p, { ...req, signal: upstreamSignal })) : candlesFrom(p, { ...req, signal }),
+          (p, attemptSignal) =>
+            history
+              ? history.read(p.id, { ...req, signal: attemptSignal ?? signal }, async (upstreamSignal) => {
+                  const m = await candlesFromMeta(p, { ...req, signal: upstreamSignal });
+                  fetchedRef.current = { provider: p.id, shortfall: m.shortfall };
+                  return m.candles;
+                })
+              : candlesFromMeta(p, { ...req, signal }).then((m) => {
+                  fetchedRef.current = { provider: p.id, shortfall: m.shortfall };
+                  return m.candles;
+                }),
           (rows) => rows.length > 0 || scrollBack,
           "history",
           candidates,
@@ -506,6 +586,16 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         signal,
       );
       if (!hit) return [];
+      const fetched = fetchedRef.current;
+      if (!windowed && fetched && fetched.provider === hit.provider) {
+        const key = shortfallKey(req.symbol, req.timeframe, req.limit);
+        if (fetched.shortfall) {
+          shortfalls.set(key, fetched.shortfall);
+          while (shortfalls.size > 256) shortfalls.delete(shortfalls.keys().next().value!);
+        } else {
+          shortfalls.delete(key);
+        }
+      }
       const chosen = active.get(req.symbol);
       if (options.hybrid && chosen && chosen !== hit.provider) {
         throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
@@ -637,6 +727,16 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     resolveSymbol,
 
     getActiveProvider: (symbol: string) => active.get(symbol) ?? null,
+
+    getHistoryShortfall: (symbol: string, timeframe: string, limit?: number) =>
+      shortfalls.get(shortfallKey(symbol, timeframe, limit)) ?? null,
+
+    async fetchTicks(symbol: string, request: TickHistoryRequest, signal?: AbortSignal): Promise<DerivTickPage> {
+      const provider = providerFor(symbol);
+      if (!provider?.fetchTicks)
+        throw new ProviderError("composite", `no tick history for ${provider?.id ?? "unknown provider"} serving ${symbol}`);
+      return provider.fetchTicks(request, signal);
+    },
 
     hasFreshQuote,
 

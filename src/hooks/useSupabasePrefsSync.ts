@@ -20,7 +20,7 @@ import { recordConflict } from "../services/persistence.ts";
  * Preferences in this repo are per user, not per symbol, so they sync under
  * one row per user (symbol ""). On mount, remote prefs — when a Supabase
  * session exists — win over the local copy; every later change is
- * debounce-saved (~800ms) after the local write. While there is no session
+ * debounce-saved (350ms) after the local write. While there is no session
  * the local store stays the store of record and nothing is sent.
  *
  * Phase 4: the retry is the exponential-backoff loop in supabase.ts
@@ -35,6 +35,7 @@ const PREFS_DEBOUNCE_MS = 350;
 export function useSupabasePrefsSync(): void {
   const applyingRemoteRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPrefsRef = useRef<{ owner: string | null; prefs: Record<string, unknown> } | null>(null);
 
   // Retry durable queued mutations while this browser is open. The loop
   // lives in supabase.ts: exponential backoff with jitter, capped, and a
@@ -108,14 +109,38 @@ export function useSupabasePrefsSync(): void {
 
   // Debounce-save every local preference change.
   useEffect(() => {
+    // Flush a pending debounced write immediately (G4): the 350 ms timer
+    // is lost on close/reload — without this the change never reaches
+    // the cloud, and the next mount's remote-prefs restore would revert
+    // it. A reload does not run React unmount cleanups, so pagehide /
+    // beforeunload flush too (same as the drawings flush). Synchronous
+    // (see `enqueueWriteSync`): the async save awaits
+    // `navigator.locks.request` before it persists, and a fast reload
+    // can discard the page first. "Saved" here means durably queued —
+    // the reloaded page's retry loop drains it — not cloud-acked.
+    const flushPending = () => {
+      if (!timerRef.current) return;
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+      const pending = pendingPrefsRef.current;
+      pendingPrefsRef.current = null;
+      if (!pending || pending.owner !== getSupabaseUserId()) return;
+      const revision = bumpRevision(prefsScope(""));
+      const ok = supabasePrefs.saveSync("", pending.prefs, revision);
+      if (ok) recordWritten(prefsScope(""), revision, pending.prefs);
+      dispatchSyncStatus("offline", ok ? "Saved locally — syncs on next load" : "Saved locally — Supabase sync failed");
+    };
     const onPrefsUpdated = () => {
       if (applyingRemoteRef.current) return;
       if (!canSyncToSupabase()) return;
       if (timerRef.current) clearTimeout(timerRef.current);
       const owner = getSupabaseUserId();
       const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
+      pendingPrefsRef.current = { owner, prefs };
       dispatchSyncStatus("saving", "Saving…");
       timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        pendingPrefsRef.current = null;
         if (owner !== getSupabaseUserId()) return;
         const revision = bumpRevision(prefsScope(""));
         void supabasePrefs.save("", prefs, revision).then((ok) => {
@@ -124,10 +149,15 @@ export function useSupabasePrefsSync(): void {
         });
       }, PREFS_DEBOUNCE_MS);
     };
+    const onPageHide = () => flushPending();
     window.addEventListener("chart-preferences-updated", onPrefsUpdated);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
     return () => {
       window.removeEventListener("chart-preferences-updated", onPrefsUpdated);
-      if (timerRef.current) clearTimeout(timerRef.current);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
+      flushPending();
     };
   }, []);
 }

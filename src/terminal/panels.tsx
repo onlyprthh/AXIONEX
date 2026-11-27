@@ -49,6 +49,8 @@ export function Chart() {
       onModifyPosition={t.modifyPositionLevels}
       replayTradeEvents={t.replayTradeEvents}
       isReplaying={t.isReplaying}
+      historicalExtra={t.historicalExtra}
+      setHistoricalExtra={t.setHistoricalExtra}
       activePlugins={t.activePlugins}
       onTogglePlugin={t.togglePlugin}
       accountEquity={t.account?.equity ?? t.account?.balance ?? 0}

@@ -14,6 +14,7 @@ import { renderEntry } from "./renderers";
 import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
 import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, type TimedVolumeBar } from "./volume-profile";
+import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
 
 class DrawingsPaneRenderer implements ISeriesPrimitivePaneRenderer {
   private readonly _entries: ResolvedEntry[];
@@ -375,7 +376,37 @@ export class DrawingsPrimitive extends PluginBase {
     tickSize: number;
     partialHistory: boolean;
     result: ReturnType<typeof calculateVolumeProfile>;
+    /** Exact "Tick volume · N ticks" lines when the profile is tick-derived (issue #20). */
+    tickLines?: string[];
   }>();
+
+  /** Tick-volume snapshots per profile drawing (issue #20). */
+  private _tickProfiles = new Map<string, TickProfileSnapshot>();
+
+  /**
+   * Store (or clear, with null) a drawing's tick-volume snapshot and
+   * repaint. Snapshots are render state only: the persisted drawing keeps
+   * just its points/settings, and a provider/instrument switch clears
+   * them (see clearTickProfiles) so ticks are never reused across
+   * instruments.
+   */
+  setTickProfile(id: string, snapshot: TickProfileSnapshot | null): void {
+    if (snapshot === null) {
+      if (!this._tickProfiles.has(id)) return;
+      this._tickProfiles.delete(id);
+    } else {
+      this._tickProfiles.set(id, snapshot);
+    }
+    this._profiles.delete(id);
+    this.requestUpdate();
+  }
+
+  clearTickProfiles(): void {
+    if (this._tickProfiles.size === 0) return;
+    this._tickProfiles.clear();
+    this._profiles.clear();
+    this.requestUpdate();
+  }
 
   private tickSize(): number {
     const format = this.series.options().priceFormat;
@@ -444,17 +475,52 @@ export class DrawingsPrimitive extends PluginBase {
     if (!cached || cached.start !== start.time || cached.end !== to ||
         cached.rows !== drawing.profileRows || cached.valueArea !== drawing.profileValueArea || cached.tickSize !== tickSize) {
       const range = profileRange(this.bars(), start.time, to, ctx.intervalSec, this._profileMonths);
+      let result = calculateVolumeProfile(range.bars, drawing.profileRows, drawing.profileValueArea, tickSize);
+      // A tick-count profile, counted from Deriv quote ticks (issue #20) —
+      // never traded volume, never mixed with it in one profile or label.
+      // Traded volume wins when both exist (the backfill never runs for a
+      // range that already carries it, but defence in depth costs nothing).
+      let tickLines: string[] | undefined;
+      const tickSnap = this._tickProfiles.get(drawing.id) ?? null;
+      if (result.kind !== "profile" && tickSnap?.profile) {
+        const tp = tickSnap.profile;
+        const maxRowVolume = Math.max(...tp.up.map((u, i) => u + tp.down[i]!));
+        result = {
+          kind: "profile",
+          profile: {
+            hi: tp.hi, lo: tp.lo, rowH: tp.rowH, up: tp.up, down: tp.down,
+            maxRowVolume, poc: tp.poc, pocPrice: tp.pocPrice,
+            vaLow: tp.vaLow, vaHigh: tp.vaHigh,
+            coveredBars: tp.coveredBars, rangeBars: tp.rangeBars,
+          },
+        };
+        // Tick-derived: exact labelling — "Tick volume · N ticks", never
+        // "Volume", with coverage and truncation/gap reporting. A stale
+        // profile stays visible during a refetch, marked "updating…".
+        const prov = tp.provenance;
+        tickLines = [tickVolumeTitle(prov), tickCoverageLine(prov)];
+        const partial = tickPartialLine(prov);
+        if (partial) tickLines.push(partial);
+        if (tickSnap.status === "loading") tickLines.push("updating…");
+        if (tickSnap.status === "error") tickLines.push("Tick volume unavailable — showing last fetch");
+      } else if (result.kind !== "profile" && tickSnap) {
+        // No usable profile yet, but a fetch is in flight or failed.
+        if (tickSnap.status === "loading") tickLines = ["Loading tick volume…"];
+        else if (tickSnap.status === "error") tickLines = ["Tick volume unavailable", (tickSnap.error ?? "fetch failed").slice(0, 60)];
+        else tickLines = ["No ticks observed in range", TICK_VOLUME_TOOLTIP];
+      }
       cached = {
         start: start.time, end: to, rows: drawing.profileRows, valueArea: drawing.profileValueArea, tickSize,
         partialHistory: range.partialHistory,
-        result: calculateVolumeProfile(range.bars, drawing.profileRows, drawing.profileValueArea, tickSize),
+        result,
+        tickLines,
       };
       this._profiles.set(drawing.id, cached);
     }
 
     // Only time anchors are authoritative. Derive their prices from the
     // currently displayed candles, including after replay and interval changes.
-    const { result, partialHistory } = cached;
+    const { result, partialHistory, tickLines } = cached;
     const profile = result.kind === "profile" ? result.profile : null;
     const first = { ...start, price: profile ? (anchored ? profile.pocPrice : profile.hi) : start.price };
     const second = end && { ...end, price: profile?.lo ?? end.price };
@@ -476,7 +542,7 @@ export class DrawingsPrimitive extends PluginBase {
     };
     const top = highY === null || lowY === null ? label.y - 14 : Math.min(highY, lowY);
     const bottom = highY === null || lowY === null ? label.y + 14 : Math.max(highY, lowY);
-    entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory };
+    entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory, tickLines };
     return entry;
   }
 

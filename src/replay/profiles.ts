@@ -73,6 +73,9 @@ export class ProfileStore {
     this.load();
     if (this.profiles.length === 0) this.create(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
     if (!this.profiles.some((p) => p.id === this.activeId)) this.activeId = this.profiles[0]!.id;
+    // A restore has no replay session, so positions still open in a stored
+    // profile are orphans — settle them here, at their last marked price.
+    this.settleOrphanedPositions();
     // Merge the remote profiles (authoritative) once. Only rebuild when
     // the user has not changed anything since construction, so a remote
     // load never discards in-progress replay state.
@@ -81,6 +84,8 @@ export class ProfileStore {
       this.load();
       if (this.profiles.length === 0) this.create(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
       if (!this.profiles.some((p) => p.id === this.activeId)) this.activeId = this.profiles[0]!.id;
+      // Rows merged from another device may carry orphans of their own.
+      this.settleOrphanedPositions();
     });
   }
 
@@ -118,9 +123,17 @@ export class ProfileStore {
   }
 
   create(name: string, balance: number): string {
+    const tidy = cleanName(name);
+    // The persistence identity is the name (key `name:<name>`, conflict on
+    // user_id,name): two profiles with the same name collapse into one row
+    // on reload, losing a profile. Reject the duplicate here, before any
+    // row exists — rekeying persistence by id would orphan existing rows.
+    if (this.profiles.some((p) => p.name === tidy)) {
+      throw new ProfileError(`A profile called "${tidy}" already exists.`);
+    }
     const id = uid();
     const account = new PaperAccount(checkBalance(balance));
-    this.profiles.push({ id, name: cleanName(name), createdAt: Date.now(), account: account.toJSON() });
+    this.profiles.push({ id, name: tidy, createdAt: Date.now(), account: account.toJSON() });
     this.accounts.set(id, account);
     this.activeId = id;
     this.save();
@@ -136,7 +149,13 @@ export class ProfileStore {
   rename(id: string, name: string): void {
     const p = this.profiles.find((x) => x.id === id);
     if (!p) throw new ProfileError("No such profile.");
-    p.name = cleanName(name);
+    const tidy = cleanName(name);
+    // Same collapse as creating a duplicate: the persistence identity is
+    // the name, so renaming onto an existing name would lose a profile.
+    if (this.profiles.some((x) => x.id !== id && x.name === tidy)) {
+      throw new ProfileError(`A profile called "${tidy}" already exists.`);
+    }
+    p.name = tidy;
     this.save();
   }
 
@@ -155,6 +174,31 @@ export class ProfileStore {
     }
     if (this.activeId === id) this.activeId = this.profiles[0]!.id;
     this.save();
+  }
+
+  /**
+   * A restore has no replay session, so a position still open in a stored
+   * profile is an orphan: the cursor that would have closed it is gone, and
+   * the next replay would silently settle it at its stale mark price inside
+   * a new session — P&L booked at a price from the previous session, for a
+   * trade the user never saw close. Close it now, at the price it was last
+   * marked at (the last price the user actually saw), so the trade is
+   * booked in the open, in this profile's history, instead of inside a
+   * later replay. The balance, the closed history and the running figures
+   * all survive; only the open position does not. Live sessions are never
+   * touched: the store is built once per mount, before any replay starts,
+   * and any save after that (including starting a replay) marks it dirty,
+   * so the remote merge above cannot settle a running session either.
+   */
+  private settleOrphanedPositions(): void {
+    let settled = false;
+    for (const p of this.profiles) {
+      const account = this.account(p.id);
+      if (account.positions.size === 0) continue;
+      account.settleAll(null, "session");
+      settled = true;
+    }
+    if (settled) this.save();
   }
 
   save(): void {

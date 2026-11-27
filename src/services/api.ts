@@ -180,7 +180,7 @@ function metricsFrom(account: Account): AccountMetricsResponse {
 
 const candlesPayload = (candles: Candle[]): MarketDataCandlesPayload => ({
   candles: candles.map((c) => ({ ...c, timestamp: c.time * 1000 })),
-  metadata: { isPartial: false, backfillQueued: false, historicalCoverageStart: null },
+  metadata: { isPartial: false, backfillQueued: false, historicalCoverageStart: null, historyShortfall: null },
 });
 
 const DEMO_USER = {
@@ -238,8 +238,17 @@ export const api = {
     limit?: number,
     range?: { fromMs?: number; toMs?: number },
     signal?: AbortSignal,
-  ): Promise<MarketDataCandlesPayload> =>
-    api.getCandles(symbol, timeframe, limit, range, signal).then(candlesPayload),
+  ): Promise<MarketDataCandlesPayload> => {
+    const candles = await api.getCandles(symbol, timeframe, limit, range, signal);
+    // The composite records a truncated window (custom interval built from
+    // finer bars hitting the provider's per-request cap) against the exact
+    // request; the demo and other sources omit it, so nothing is reported
+    // for them. isPartial stays false: a capped window is permanent, not a
+    // backfill in progress, and must not trigger the 3 s partial refetch.
+    const shortfall = getAdapter().marketData.getHistoryShortfall?.(symbol, timeframe, limit) ?? null;
+    const payload = candlesPayload(candles);
+    return { ...payload, metadata: { ...payload.metadata, historyShortfall: shortfall } };
+  },
 
   /**
    * Search instruments. Sources with an open universe search their providers;

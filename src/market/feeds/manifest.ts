@@ -7,7 +7,8 @@
  * copied code, and the licence notice lives in `src/market/feeds/NOTICE.md`.
  *
  * `short` is the 3-letter code the connection-status strip shows, exactly as
- * TradeX shows it (DER / BYB / BIN / CB / KRK / OKX).
+ * TradeX shows it (DER / BYB / BIN / CB / KRK / OKX). Biquote's BIQ is ours,
+ * not TradeX's — Biquote is the Deriv failover, not a TradeX plugin.
  */
 
 export interface FeedManifest {
@@ -46,6 +47,17 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
     markets: "forex, metals, crypto, volatility indices (free, no login)",
     terms: "https://deriv.com/terms-and-conditions/",
     notice: "",
+  },
+  {
+    id: "biquote",
+    name: "Biquote",
+    short: "BIQ",
+    needs: "none",
+    official: false,
+    default_on: true,
+    markets: "forex, metals, crypto (free, no key — Deriv failover)",
+    terms: "https://biquote.io/terms.html",
+    notice: "Single unnamed MT5 broker CFD feed — not exchange data; OHLC history partly bootstrapped from Yahoo Finance.",
   },
   {
     id: "bybit",
@@ -110,8 +122,9 @@ export const FEED_ORDER: readonly string[] = FEED_MANIFESTS.map((m) => m.id);
 /**
  * Poll-based fallback sources (not TradeX feed plugins): they serve history
  * and polled quotes, never a live stream. They are NOT in FEED_MANIFESTS —
- * that list is exactly the six TradeX feeds — but they are real data sources
- * the chart can be fed by, so the strip shows them after the six feeds
+ * that list is the six TradeX feeds plus Biquote (the Deriv failover, also
+ * not a TradeX plugin) — but they are real data sources
+ * the chart can be fed by, so the strip shows them after the feeds
  * instead of lying by omission (Phase 4 issue 1: every feed read
  * "Disconnected" while the chart had data, because the fallback that was
  * actually serving was invisible). Their strip state is "Cached" while

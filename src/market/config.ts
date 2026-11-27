@@ -8,10 +8,10 @@ import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
  * `demo` alone runs the bundled offline data instead of any live source.
  */
 
-export const KNOWN_PROVIDERS = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview", "demo"] as const;
+export const KNOWN_PROVIDERS = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview", "demo"] as const;
 export type ProviderId = (typeof KNOWN_PROVIDERS)[number];
 
-export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"];
+export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"];
 
 export function parseProviders(raw: string | undefined | null): ProviderId[] {
   if (!raw || !raw.trim()) return [...DEFAULT_PROVIDERS];
@@ -24,8 +24,8 @@ export function parseProviders(raw: string | undefined | null): ProviderId[] {
   return seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
 }
 
-/** Static cloud mode has no Vite middleware. Never call the local-only bridges. */
-export const BROWSER_PROVIDERS: readonly ProviderId[] = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx"];
+/** Static cloud mode has no Vite middleware. Never call the local-only bridges. Biquote is browser-native (REST + SignalR), so it stays in cloud mode as the Deriv failover. */
+export const BROWSER_PROVIDERS: readonly ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
 
 export function providersForMode(raw: string | undefined, mode: string): ProviderId[] {
   const configured = parseProviders(raw);

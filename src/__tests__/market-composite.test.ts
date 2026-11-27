@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CandleRequest } from "../adapter/types.ts";
 import { abortError } from "../market/abort.ts";
-import { candlesFrom, createCompositeMarketData } from "../market/composite.ts";
+import { candlesFrom, candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
 import { createYahooProvider } from "../market/providers/yahoo.ts";
@@ -657,5 +657,95 @@ describe("hybrid market routing", () => {
     const [a, b] = await Promise.all([md.getQuoteStats("FX:EURUSD"), md.getQuoteStats("FX:EURUSD")]);
     expect(a).toEqual(b);
     expect(provider.getStats).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("aggregation shortfall (issue #18 D4)", () => {
+  // A Deriv-like provider: Deriv's native intervals, answering at most
+  // 10,000 base bars per history request (10 pages × 1,000), from bars
+  // starting at the epoch so the bucket arithmetic is exact.
+  const SEC: Record<string, number> = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+  };
+  const cappedDeriv = fakeProvider("deriv", {
+    timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+    getCandles: async (r) => {
+      const sec = SEC[r.timeframe] ?? 60;
+      const n = Math.min(r.limit ?? 10_000, 10_000);
+      return Array.from({ length: n }, (_, i) => candle(i * sec, 100 + i));
+    },
+  });
+
+  it("reports a prime-minute interval's truncated window instead of silently shorting it", async () => {
+    // 67m needs (5,000 + 1) × 67 = 335,067 1m bars for the full window;
+    // Deriv answers 10,000, which aggregate to 153 day-anchored 67m bars.
+    const { candles, shortfall } = await candlesFromMeta(cappedDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "67m",
+      limit: 5000,
+    });
+    expect(candles).toHaveLength(153);
+    expect(shortfall).toMatchObject({
+      provider: "deriv",
+      timeframe: "67m",
+      requested: 5000,
+      loaded: 153,
+      baseTimeframe: "1m",
+      baseRequested: 335_067,
+      baseLoaded: 10_000,
+      baseLimit: 10_000,
+    });
+  });
+
+  it("reports the same truncation for a non-prime interval that still overflows the cap", async () => {
+    // 45m needs (5,000 + 1) × 3 = 15,003 15m bars; Deriv answers 10,000.
+    const { candles, shortfall } = await candlesFromMeta(cappedDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "45m",
+      limit: 5000,
+    });
+    expect(candles).toHaveLength(3334);
+    expect(shortfall).toMatchObject({
+      provider: "deriv",
+      timeframe: "45m",
+      requested: 5000,
+      loaded: 3334,
+      baseTimeframe: "15m",
+      baseRequested: 15_003,
+      baseLoaded: 10_000,
+      baseLimit: 10_000,
+    });
+  });
+
+  it("reports no shortfall when the window fits inside the cap", async () => {
+    const { candles, shortfall } = await candlesFromMeta(cappedDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "67m",
+      limit: 100,
+    });
+    expect(candles).toHaveLength(100);
+    expect(shortfall).toBeNull();
+  });
+
+  it("exposes the shortfall on the composite, and clears it when a load is complete", async () => {
+    const md = createCompositeMarketData([cappedDeriv]);
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toBeNull();
+    const rows = await md.getCandles({ symbol: "FX:EURUSD", timeframe: "67m", limit: 5000 });
+    expect(rows).toHaveLength(153);
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toMatchObject({
+      requested: 5000,
+      loaded: 153,
+      baseLoaded: 10_000,
+    });
+    // A complete load for another key clears only that key.
+    await md.getCandles({ symbol: "FX:EURUSD", timeframe: "67m", limit: 100 });
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 100)).toBeNull();
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toMatchObject({ loaded: 153 });
   });
 });

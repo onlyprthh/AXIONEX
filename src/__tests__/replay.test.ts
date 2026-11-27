@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ReplayEngine, lastIndexAtOrBefore } from "@/replay/engine";
 import { PaperAccount, type ReplayBar } from "@/replay/paper";
 import { ProfileStore } from "@/replay/profiles";
+import { mergeReplayCandles } from "@/replay/useReplay";
+import type { Candle } from "@/services/schemas";
+
+const candle = (time: number): Candle => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
 
 const bar = (time: number, open: number, high: number, low: number, close: number): ReplayBar => ({
   time,
@@ -172,6 +176,23 @@ describe("replay engine", () => {
     expect(lastIndexAtOrBefore(fiveMin, 299)).toBe(0);
   });
 
+  it("settles at the rebased bar after a timeframe rebase (issue #18 D5)", () => {
+    // 1m engine at bar t=300 (close 105), BUY 1, rebase onto 5m bars: the
+    // cursor bar is now the 5m bar at t=0 (close 104), so exiting must close
+    // at 104 @ t=0 — not at the old timeframe's 105 @ t=300.
+    const e = engineAt(5);
+    e.place({ side: "BUY", volume: 1 });
+    const next = e.rebase(
+      [bar(0, 100, 106, 99, 104), bar(300, 104, 110, 103, 109)],
+      "5m",
+    );
+    expect(next.index).toBe(0);
+    expect(next.bar?.close).toBe(104);
+    const closed = next.end();
+    expect(closed).toHaveLength(1);
+    expect(closed[0]).toMatchObject({ reason: "session", exitPrice: 104, exitTime: 0, pnl: -1 });
+  });
+
   it("does not reveal the first higher timeframe candle before its close", () => {
     const e = engineAt(1);
     const next = e.rebase([bar(0, 100, 106, 99, 104)], "5m");
@@ -192,6 +213,45 @@ describe("profiles", () => {
     store.active().balance = 12_345;
     store.save();
     expect(new ProfileStore().active().balance).toBe(12_345);
+  });
+
+  it("rejects a duplicate profile name instead of collapsing two profiles into one (issue #18 D3)", () => {
+    // The persistence identity is the name: two "Test" profiles save as one
+    // row, and a reload keeps only one of them. Creation must refuse.
+    const store = new ProfileStore();
+    store.create("Test", 10_000);
+    expect(() => store.create("Test", 50_000)).toThrow(/already exists/);
+    expect(store.list()).toHaveLength(2);
+    expect(store.list().map((p) => p.name)).toEqual(["Paper account", "Test"]);
+    store.save();
+    expect(new ProfileStore().list()).toHaveLength(2);
+    // Renaming onto an existing name is the same collapse, so it refuses too.
+    const other = store.create("Other", 1_000);
+    expect(() => store.rename(other, "Test")).toThrow(/already exists/);
+    expect(store.list()).toHaveLength(3);
+  });
+
+  it("settles an open position at its last marked price when the store is restored (issue #18 D2)", () => {
+    // Start a replay, open a BUY, step so the mark moves, then reload
+    // without exiting: the cursor is gone, so the orphan must not survive
+    // into the next replay, where it would be silently settled at its stale
+    // price inside a new session. It closes here, at the last price the
+    // user actually saw, in this profile's history.
+    const store = new ProfileStore();
+    const account = store.active();
+    account.place({ symbol: "TEST:X", side: "BUY", volume: 1 }, bar(0, 100, 100, 100, 100));
+    account.onBar(bar(60, 100, 106, 100, 105));
+    store.save();
+    const reloaded = new ProfileStore();
+    expect(reloaded.active().positions.size).toBe(0);
+    expect(reloaded.active().closed).toHaveLength(1);
+    expect(reloaded.active().closed[0]).toMatchObject({
+      reason: "session",
+      exitPrice: 105,
+      exitTime: 60,
+      pnl: 5,
+    });
+    expect(reloaded.active().balance).toBe(10_005);
   });
 
   it("creates, selects, resets and deletes", () => {
@@ -215,4 +275,33 @@ it("preserves the exact revealed time through consecutive timeframe changes", ()
   const fine = coarse.rebase(series(),"1m");
   expect(fine.index).toBe(5);
   expect(fine.visibleBars()).toHaveLength(6);
+});
+
+describe("mergeReplayCandles (issue #18 D1)", () => {
+  it("prepends scroll-loaded bars for the same view", () => {
+    const merged = mergeReplayCandles(
+      { view: "X:15m", bars: [candle(0), candle(60)] },
+      "X:15m",
+      [candle(120), candle(180)],
+    );
+    expect(merged?.map((c) => c.time)).toEqual([0, 60, 120, 180]);
+  });
+
+  it("drops bars for another view and de-duplicates the join", () => {
+    const otherView = mergeReplayCandles({ view: "Y:15m", bars: [candle(0)] }, "X:15m", [candle(120)]);
+    expect(otherView?.map((c) => c.time)).toEqual([120]);
+    const overlap = mergeReplayCandles(
+      { view: "X:15m", bars: [candle(0), candle(120)] },
+      "X:15m",
+      [candle(120), candle(180)],
+    );
+    expect(overlap?.map((c) => c.time)).toEqual([0, 120, 180]);
+  });
+
+  it("returns null without candles and the candles unchanged without extra bars", () => {
+    expect(mergeReplayCandles(null, "X:15m", null)).toBeNull();
+    const rows = [candle(120)];
+    expect(mergeReplayCandles(null, "X:15m", rows)).toBe(rows);
+    expect(mergeReplayCandles({ view: "X:15m", bars: [] }, "X:15m", rows)).toBe(rows);
+  });
 });

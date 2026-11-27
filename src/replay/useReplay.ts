@@ -84,6 +84,42 @@ function toBars(candles: Candle[]): ReplayBar[] {
   return out;
 }
 
+/** Bars the user scroll-loaded, tagged with the view they belong to. */
+export interface HistoricalExtra {
+  view: string;
+  bars: Candle[];
+}
+
+/**
+ * The bars a replay may start on: the chart's loaded candles plus any older
+ * bars the user scroll-loaded for the same symbol/timeframe. Those bars live
+ * only in the chart panel's scroll-back state, so a replay built from the
+ * context candles alone can never start on one — startAt would clamp to the
+ * oldest loaded bar and silently start the replay at the wrong (much later)
+ * bar. Bars for another view are dropped, never mixed in. The result is
+ * sorted ascending and de-duplicated by time, so an overlap at the join
+ * (the scroll-back window and the deep load can share a bar) keeps one copy.
+ */
+export function mergeReplayCandles(
+  extra: HistoricalExtra | null | undefined,
+  view: string,
+  candles: Candle[] | null,
+): Candle[] | null {
+  if (!candles) return null;
+  if (!extra || extra.view !== view || extra.bars.length === 0) return candles;
+  const sec = (c: Candle) => (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time);
+  const seen = new Set<number>();
+  const out: Candle[] = [];
+  for (const c of [...extra.bars, ...candles]) {
+    const t = sec(c);
+    if (seen.has(t)) continue;
+    seen.add(t);
+    out.push(c);
+  }
+  out.sort((a, b) => sec(a) - sec(b));
+  return out;
+}
+
 export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }: Options) {
   const [mode, setMode] = useState<ReplayMode>("off");
   const [playing, setPlaying] = useState(false);
@@ -128,7 +164,11 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
   const finish = useCallback(() => {
     const engine = engineRef.current;
     if (engine) {
-      engine.end();
+      // The close is real trading history, not a silent bookkeeping entry:
+      // route it through onClosed like any other close, so the user is told
+      // their positions closed at the cursor bar's price.
+      const closed = engine.end();
+      if (closed.length > 0) onClosedRef.current?.(closed);
       save(true);
     }
     setEngine(null);

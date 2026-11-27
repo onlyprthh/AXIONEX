@@ -39,6 +39,27 @@ import {
 import { bumpRevision, drawingScope, prefsScope } from "./revisions.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
+// ── Cross-tab cache refresh (G3) ──────────────────────────────────────────
+// SyncedCollection.save() is a read-modify-write of the whole cache blob,
+// and each tab reads the blob fresh at save time — but a tab's DISPLAYED
+// rows go stale when another tab writes. A `storage` event fires in every
+// OTHER tab when localStorage changes, so listen for it here (once, at
+// module scope) and re-broadcast as SYNC_REMOTE_EVENT: every collection
+// view already refreshes on that event, so tab B shows tab A's newer
+// alert without a reload. The writing tab gets no storage event for its
+// own write, so there is no echo loop. (The residual race — two tabs
+// saving the same blob in the same instant — is unchanged; the refresh
+// closes the stale-UI window that made it likely.)
+const CACHE_KEY_TO_TABLE = new Map<string, SyncTable>();
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (!event.key) return;
+    const table = CACHE_KEY_TO_TABLE.get(event.key);
+    if (!table) return;
+    window.dispatchEvent(new CustomEvent(SYNC_REMOTE_EVENT, { detail: { table, storage: true } }));
+  });
+}
+
 // ── Identity ──────────────────────────────────────────────────────────────
 
 /** The canonical owner id for all persistence: the Supabase Auth user id. */
@@ -265,6 +286,7 @@ export class SyncedCollection<T extends SyncRowBase> {
   constructor(config: CollectionConfig<T>) {
     this.table = config.table;
     this.cacheKey = config.cacheKey;
+    CACHE_KEY_TO_TABLE.set(config.cacheKey, config.table);
     this.conflict = config.conflict;
     this.keyOf = config.keyOf;
     this.toRow = config.toRow;

@@ -1,5 +1,6 @@
 import type { CandleRequest, Quote, QuoteStats, SymbolSearchResult } from "../adapter/types.ts";
 import type { FeedSymbol } from "./feeds/manifest.ts";
+import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 
 export type { QuoteStats, SymbolSearchResponse, SymbolSearchResult } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
@@ -26,6 +27,14 @@ export interface MarketProvider {
   listSymbols?(): Promise<FeedSymbol[]>;
   getCandles(request: CandleRequest): Promise<Candle[]>;
   getStats(id: string): Promise<QuoteStats | null>;
+  /**
+   * One page of historical quote ticks for a volume profile (issue #20).
+   * Only Deriv implements it: its candles carry no volume, so a profile
+   * over a Deriv range counts observed quote ticks per price bin instead.
+   * The ticks are never traded volume and are never written into
+   * `Candle.volume`. Omitted by every other provider.
+   */
+  fetchTicks?(request: TickHistoryRequest, signal?: AbortSignal): Promise<DerivTickPage>;
   /**
    * TradeX's plugin `selftest()`: a small independent health probe for this
    * feed — NOT the symbol it happens to be serving. Deriv / Bybit /

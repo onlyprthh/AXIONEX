@@ -19,6 +19,14 @@ import { abortError, raceWithSignal } from "../abort.ts";
 import { diagnostics } from "../diagnostics.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
+import {
+  TICK_PAGE_COUNT,
+  type DerivTick,
+  type DerivTickPage,
+  type TickHistoryRequest,
+} from "../tickVolume.ts";
+
+export type { DerivTick, DerivTickPage, TickHistoryRequest };
 
 /**
  * Deriv, straight from the browser — the primary feed.
@@ -58,6 +66,49 @@ const PAGE = 1000;
  * for how far back the chart can scroll.
  */
 const MAX_PAGES = 10;
+/**
+ * How many base bars one history request can ever return: 10 pages × 1,000.
+ * A custom interval built from finer bars (e.g. 67m from 1m) needs
+ * (limit + 1) × 67 base bars for a 5,000-bar window — 335,067 — so it can
+ * only ever reach ~149 bars through this cap. Callers that aggregate from
+ * Deriv use this to say so honestly instead of presenting the short window
+ * as the full depth.
+ */
+export const DERIV_HISTORY_BAR_LIMIT = MAX_PAGES * PAGE;
+/**
+ * One `ticks_history` style "ticks" page asks for this many ticks (the
+ * legacy default; the request schema sets no maximum). The backfill
+ * walker in tickVolume.ts pages backwards in these windows.
+ */
+export const DERIV_TICK_PAGE_COUNT = TICK_PAGE_COUNT;
+
+/**
+ * Parse a `ticks_history` style "ticks" `history` payload into ticks.
+ * Deriv returns parallel `prices[]` / `times[]` arrays (integer epoch
+ * seconds, 1-second resolution) plus `pip_size`, and NO volume field
+ * anywhere — a tick is a quote tick, one record per price change. Pairs
+ * are kept only when both halves are finite and the price is positive;
+ * a length mismatch truncates to the shorter array rather than pairing
+ * across it. The result is ascending by time (Array.sort is stable, so
+ * ticks sharing one second keep the server's order — they are never
+ * deduped by second).
+ */
+export function parseDerivTicksHistory(value: unknown): DerivTick[] {
+  if (!value || typeof value !== "object") return [];
+  const prices = (value as { prices?: unknown }).prices;
+  const times = (value as { times?: unknown }).times;
+  if (!Array.isArray(prices) || !Array.isArray(times)) return [];
+  const n = Math.min(prices.length, times.length);
+  const ticks: DerivTick[] = [];
+  for (let i = 0; i < n; i++) {
+    const price = Number(prices[i]);
+    const time = Number(times[i]);
+    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time) || time <= 0) continue;
+    ticks.push({ time: Math.floor(time), price });
+  }
+  ticks.sort((a, b) => a.time - b.time);
+  return ticks;
+}
 /** Symbol list refresh, like TradeX's hourly refresh. */
 const SYMBOLS_TTL_MS = 3_600_000;
 
@@ -501,9 +552,42 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     }
   };
 
+  /**
+   * One page of historical quote ticks (`ticks_history`, style "ticks").
+   * No auth, explicit start/end, no `adjust_start_time` — the window is
+   * requested exactly as given, so a closed-market stretch comes back
+   * empty instead of silently shifting. The caller (tickVolume's
+   * backfill walker) pages backwards from `end` in these windows.
+   * Accepts an app id (`FX:EURUSD`) or a raw underlying (`frxEURUSD`).
+   */
+  async function fetchTicks(
+    req: TickHistoryRequest,
+    signal?: AbortSignal,
+  ): Promise<DerivTickPage> {
+    const symbol = toDerivSymbol(req.symbol) ?? req.symbol;
+    const r = await rpc(
+      {
+        ticks_history: symbol,
+        style: "ticks",
+        start: Math.floor(req.start),
+        end: Math.floor(req.end),
+        count: req.count ?? TICK_PAGE_COUNT,
+      },
+      signal,
+    );
+    const err = r.error as { code?: string; message?: string } | undefined;
+    if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
+    const pip = Number(r.pip_size);
+    return {
+      ticks: parseDerivTicksHistory(r.history),
+      pipSize: Number.isFinite(pip) && pip > 0 ? pip : undefined,
+    };
+  }
+
   return {
     id: "deriv",
     timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+    fetchTicks,
 
     canHandle: (id) => toDerivSymbol(id) !== null,
 

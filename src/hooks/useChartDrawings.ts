@@ -155,6 +155,32 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     });
   }, [symbol, timeframe]);
 
+  // G4: the unload-flush twin of `flushSupabase`. The async flush awaits
+  // `navigator.locks.request` before it persists, and a fast reload can
+  // discard the page first — losing a drag that ended right before the
+  // reload (verified live). This one enqueues synchronously, so it is
+  // back before the page can die; the reloaded page's retry loop drains
+  // it. It also records the write (see `mergeRemoteDrawings`): without
+  // the record, the reload's load merge would take the older cloud row
+  // over the pending local edit. The status is honest — queued locally,
+  // not cloud-acked (the drain reports the ack when it lands).
+  const flushSupabaseSync = useCallback(() => {
+    if (supabaseTimerRef.current) {
+      clearTimeout(supabaseTimerRef.current);
+      supabaseTimerRef.current = null;
+    }
+    const pending = [...pendingSupabaseRef.current.values()];
+    pendingSupabaseRef.current.clear();
+    if (pending.length === 0) return;
+    if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
+    const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
+    const saved = supabaseDrawings.upsertManySync(symbol, timeframe, rows);
+    if (saved) {
+      for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
+    }
+    dispatchSyncStatus("offline", saved ? "Saved locally — syncs on next load" : "Saved locally — Supabase sync failed");
+  }, [symbol, timeframe]);
+
   const queueSupabaseUpsert = useCallback(
     (d: DrawingLine) => {
       if (!canSyncToSupabase()) return;
@@ -170,20 +196,33 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   );
 
   // Flush any pending Supabase write when the symbol changes or on unmount,
-  // so a drag that ends right before a switch is not lost.
+  // so a drag that ends right before a switch is not lost. Synchronous:
+  // an unmount during navigation has the same discard race as pagehide.
   useEffect(() => () => {
     if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === getSupabaseUserId()) {
       const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
-      void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
-        if (saved) {
-          for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
-        }
-      });
+      if (supabaseDrawings.upsertManySync(symbol, timeframe, rows)) {
+        for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
+      }
     }
   }, [symbol, timeframe]);
+
+  // G4: a reload does not run React unmount cleanups, so flush a pending
+  // debounced drawing write on pagehide/beforeunload too — a drag that
+  // ends right before a reload must survive it. The flush is synchronous
+  // (see `flushSupabaseSync`): the async flush can be discarded mid-lock.
+  useEffect(() => {
+    const onPageHide = () => flushSupabaseSync();
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
+    };
+  }, [flushSupabaseSync]);
 
   // Drawings load per symbol and are shared across timeframes (TradingView
   // behavior) — switching TF keeps them in place with no refetch.

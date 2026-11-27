@@ -161,6 +161,20 @@ export function useCandles(symbol: string, timeframe: string, limit?: number) {
   });
 }
 
+/**
+ * The metadata of the same candle load `useCandles` reads — same query key
+ * and fetch, so no second request. The chart reads `historyShortfall` from
+ * here to say when a window came back shorter than asked for.
+ */
+export function useCandlesMetadata(symbol: string, timeframe: string, limit?: number) {
+  return useQuery({
+    queryKey: [...queryKeys.market.candles(symbol, timeframe), limit ?? "auto"],
+    queryFn: ({ signal }) => api.getCandlesWithMeta(symbol, timeframe, limit, undefined, signal),
+    select: (data) => data.metadata,
+    staleTime: 30_000,
+  });
+}
+
 export function useAccountMetrics(accountId: string | null) {
   return useQuery({
     queryKey: ["account-metrics", accountId] as const,

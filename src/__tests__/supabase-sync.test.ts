@@ -3,6 +3,7 @@ import {
   canSyncToSupabase,
   getSupabaseUserId,
   isSupabaseConfigured,
+  outboxKeyFor,
   pendingSupabaseWrites,
   retrySupabaseWrites,
   supabaseDrawings,
@@ -24,6 +25,10 @@ afterEach(() => {
 
 describe("supabase autosave client", () => {
   it("is a safe no-op when Supabase is not configured", async () => {
+    // Explicitly clear the vars: a developer's .env.local may provide
+    // them, and this test is about the unconfigured state, not the machine.
+    vi.stubEnv("VITE_SUPABASE_URL", "");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "");
     expect(isSupabaseConfigured()).toBe(false);
     expect(canSyncToSupabase()).toBe(false);
     expect(await supabaseDrawings.list("FX:EURUSD")).toBeNull();
@@ -148,5 +153,60 @@ describe("durable sync recovery", () => {
     localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("first-user")}));
     expect(await retrySupabaseWrites()).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("synchronous unload enqueue (G4)", () => {
+  function signIn() {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
+  }
+
+  it("persists a drawing write synchronously, before any fetch runs", async () => {
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    // The call returns a plain boolean, not a promise: nothing async has
+    // run yet, so this is safe on pagehide/beforeunload, where the async
+    // queueWrite can be discarded before its lock callback runs.
+    const queued = supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" }, revision: 1 }] as never);
+    expect(queued).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(pendingSupabaseWrites()).toBe(1);
+    const rows = JSON.parse(localStorage.getItem(outboxKeyFor("user-123")) ?? "[]") as Array<{ path: string; method: string; body?: string }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.path).toBe("/drawings?on_conflict=user_id,symbol,drawing_id");
+    expect(rows[0]!.method).toBe("POST");
+    expect(JSON.parse(rows[0]!.body ?? "[]")[0]).toEqual(
+      expect.objectContaining({ user_id: "user-123", symbol: "BTCUSD", drawing_id: "d1", revision: 1, deleted_at: null }),
+    );
+    // A second sync enqueue appends instead of clobbering the first.
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d2" }, revision: 1 }] as never)).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(2);
+    // Let the best-effort drain finish so its fetch calls cannot leak
+    // into the next test's stubbed fetch.
+    await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("persists a prefs write synchronously and drains it best-effort", async () => {
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(supabasePrefs.saveSync("", { colorByPreviousClose: true }, 2)).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(pendingSupabaseWrites()).toBe(1);
+    await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toContain("/chart_preferences?on_conflict=user_id,symbol");
+  });
+
+  it("is a no-op without a signed-in owner", () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" }, revision: 1 }] as never)).toBe(false);
+    expect(supabasePrefs.saveSync("", {}, 1)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(0);
   });
 });

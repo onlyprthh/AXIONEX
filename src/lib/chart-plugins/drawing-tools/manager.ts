@@ -18,6 +18,7 @@ import { DemonstrationPrimitive } from "./demonstration";
 import { MeasurePrimitive, type MeasurePoint } from "./measure";
 import { regressionFit } from "./linetools";
 import { isVolumeProfile, profilePoints } from "./volume-profile";
+import type { TickProfileSnapshot } from "../../../market/tickVolume.ts";
 import { firstPatternPrice, lastPatternPrice } from "./barspattern";
 import { generateGhostBars, ghostSegmentSizes } from "./ghostfeed";
 import { alignGannIndex, alignGannPrice } from "./gann";
@@ -306,6 +307,16 @@ export class DrawingToolsManager {
   setVolumeSeries(series: ISeriesApi<SeriesType> | null): void {
     this.measure.setVolumeSeries(series);
     this.primitive.setVolumeSeries(series);
+  }
+
+  /** A profile drawing's tick-volume snapshot (issue #20), or null to clear it. */
+  setTickProfile(id: string, snapshot: TickProfileSnapshot | null): void {
+    this.primitive.setTickProfile(id, snapshot);
+  }
+
+  /** Drop every tick-volume snapshot (provider / instrument switch). */
+  clearTickProfiles(): void {
+    this.primitive.clearTickProfiles();
   }
 
   setStyleDefaults(defaults: Record<string, Partial<DrawingLine>>): void {

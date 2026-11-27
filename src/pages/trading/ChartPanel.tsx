@@ -1,3 +1,4 @@
+import { type HistoricalExtra } from "../../replay/useReplay.ts";
 import { displayTicker } from "../../market/symbols.ts";
 import { type DraftExits, DRAFT_POSITION_ID } from "./draft-exits.ts";
 import { useQueryClient } from "@tanstack/react-query";
@@ -146,6 +147,7 @@ import { DRAWING_STYLES_EVENT, getStyleDefaults } from "./drawingStyles.ts";
 import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
 import { useIndicators } from "./useIndicators.ts";
+import { useProfileTickBackfill } from "./useProfileTickBackfill.ts";
 import { ChartIndicatorRow, ChartIndicatorSettings } from "./ChartIndicatorControls.tsx";
 import { FIELDS } from "../../lib/indicator-fields.ts";
 import { useNewsOverlay } from "./useNewsOverlay.ts";
@@ -371,6 +373,16 @@ export interface ChartPanelProps {
    */
   replayPicking?: boolean;
   onReplayPick?: (timeSec: number) => void;
+  /**
+   * Scroll-triggered historical extension — older bars prepended as the user
+   * scrolls left past what the initial deep-fetch already loaded. When the
+   * host owns it (terminal context / TradingPage), the replay reads the
+   * same bars (see mergeReplayCandles), so picking a scroll-loaded bar
+   * starts the replay on that bar instead of clamping to the oldest loaded
+   * bar. When absent, the panel keeps its own local copy.
+   */
+  historicalExtra?: HistoricalExtra;
+  setHistoricalExtra?: Dispatch<SetStateAction<HistoricalExtra>>;
   /** Market order from the legend's SELL / BUY boxes. */
   onMarketOrder?: (side: "BUY" | "SELL") => void;
   /** The chart instance, for the layout's range bar, snapshot and zoom. */
@@ -1615,6 +1627,8 @@ export function ChartPanel({
   isReplaying = false,
   replayPicking = false,
   onReplayPick,
+  historicalExtra: historicalExtraProp,
+  setHistoricalExtra: setHistoricalExtraProp,
   onMarketOrder,
   onChartApi,
   snapshotLegendRef,
@@ -1630,11 +1644,16 @@ export function ChartPanel({
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
 
   // Scroll-triggered historical extension — older bars prepended as the user
-  // scrolls left past what the initial deep-fetch already loaded.
-  const [historicalExtra, setHistoricalExtra] = useState<{ view: string; bars: Candle[] }>({
+  // scrolls left past what the initial deep-fetch already loaded. When the
+  // host passes its own state (terminal context), scroll-loaded bars live
+  // there so the replay can start on them too (D1); otherwise the panel
+  // keeps a local copy, as before.
+  const [localHistoricalExtra, setLocalHistoricalExtra] = useState<{ view: string; bars: Candle[] }>({
     view: `${selectedSymbol}:${timeframe}`,
     bars: [],
   });
+  const historicalExtra = historicalExtraProp ?? localHistoricalExtra;
+  const setHistoricalExtra = setHistoricalExtraProp ?? setLocalHistoricalExtra;
   const loadMoreRef = useRef<LoadMoreState>({
     loading: false,
     noMoreData: false,
@@ -2047,6 +2066,19 @@ export function ChartPanel({
     chartPrefs.dateFormat,
     chartPrefs.showDayOfWeek,
   );
+
+  // Volume profiles over Deriv ranges count Deriv quote ticks (issue #20):
+  // on demand only — when a profile is created, dragged, or loaded and its
+  // range carries no traded volume. Never when Bybit/crypto already
+  // supplies real volume, and never on chart load or interval change.
+  useProfileTickBackfill({
+    drawings,
+    candles: allCandles,
+    selectedSymbol,
+    timeframe,
+    tickSize: symbolInfo?.tickSize,
+    managerRef: drawingManagerRef,
+  });
 
   // Previous-day close and today's high/low, for the legend's last-day-change
   // row and the Scales-and-lines price lines. Day boundaries follow the

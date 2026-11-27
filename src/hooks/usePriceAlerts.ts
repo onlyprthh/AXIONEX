@@ -4,15 +4,27 @@ import { useMarketInterest } from "../market/index.ts";
 import { alertsCollection, ownerId, SYNC_REMOTE_EVENT, type AlertRow } from "../services/persistence.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { toast } from "../services/toast.ts";
-import { crossesPrice, belongsToAlertOwner, isPriceAlert, quoteIsFresh, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
-import { raisePriceAlarm, stopAllPriceAlarms } from "../lib/alert-sound.ts";
+import { alreadyPastLevel, crossesPrice, belongsToAlertOwner, isPriceAlert, quoteIsFresh, quoteSeriesChanged, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
+import { raisePriceAlarm, readPersistedAlarms, stopLocalAlarms } from "../lib/alert-sound.ts";
+import { broadcastAlertFired, claimAlertFiring, newTabId, releaseAlertFiring, subscribeAlertFired } from "../lib/alert-firing.ts";
 import { displayTicker } from "../market/symbols.ts";
 
 export const ALERTS_CHANGED = "nexus-price-alerts-changed";
 
+/** One tab's id for the cross-tab firing claim (G2). */
+const tabId = newTabId();
+
 export function readPriceAlerts() {
   const owner = ownerId();
   return alertsCollection.getAll().filter(row => isPriceAlert(row) && belongsToAlertOwner(row, owner));
+}
+
+/** True when an armed alert's price is already past its level (G6): it waits for a round trip. */
+export function isAlertAlreadyPast(row: AlertRow): boolean {
+  if (!row.enabled) return false;
+  const q = useTradingStore.getState().ticks[row.symbol];
+  if (!q || !quoteIsFresh(q)) return false;
+  return alreadyPastLevel(row.condition.kind as PriceAlertType, Number(row.condition.price), q);
 }
 
 export function usePriceAlerts() {
@@ -24,11 +36,13 @@ export function usePriceAlerts() {
     void alertsCollection.load().then(refresh).catch(() => undefined);
     window.addEventListener(ALERTS_CHANGED, refresh);
     window.addEventListener(SYNC_REMOTE_EVENT, refresh);
+    // G5: an alarm the user has not stopped survives reload/logout — resume it on mount.
+    for (const alarm of readPersistedAlarms()) raisePriceAlarm(alarm);
     return () => {
       cancelled = true;
       window.removeEventListener(ALERTS_CHANGED, refresh);
       window.removeEventListener(SYNC_REMOTE_EVENT, refresh);
-      stopAllPriceAlarms();
+      stopLocalAlarms();
     };
   }, []);
   useEffect(() => {
@@ -43,13 +57,58 @@ export function usePriceAlerts() {
 
     const previous = new Map<string, AlertQuote & { source?: string }>();
     const firing = new Set<string>();
+    // G7: baseline kept across a feed/basis change so a flap back to the
+    // old feed can still be judged; otherwise the alert re-arms on the new feed.
+    const pendingRearm = new Map<string, AlertQuote & { source?: string }>();
     for (const symbol of bySymbol.keys()) {
       const quote = useTradingStore.getState().ticks[symbol];
       if (quote && quoteIsFresh(quote)) previous.set(symbol, quote);
     }
+
+    // G2: a firing in another tab must not fire here too — record it and refresh from the shared row.
+    const unsubscribeFired = subscribeAlertFired((message) => {
+      firing.add(message.alertId);
+      window.dispatchEvent(new Event(ALERTS_CHANGED));
+    });
+
+    async function fireAlert(row: AlertRow, q: AlertQuote): Promise<void> {
+      // G2: claim the crossing for this tab before sounding or saving —
+      // exactly one tab fires a given crossing. The claim waits one short
+      // beat so a competing tab's later write wins the read-back.
+      firing.add(row.id);
+      const claimed = await claimAlertFiring(row.id, tabId);
+      if (!claimed) { firing.delete(row.id); return; }
+      try {
+        // Re-read immediately before firing: a deleted or paused alert must
+        // not fire from an older in-memory definition.
+        const current = alertsCollection.get(row.id);
+        if (!current?.enabled || current.revision !== row.revision || !belongsToAlertOwner(current, ownerId())) return;
+        const kind = row.condition.kind as PriceAlertType;
+        const price = Number(row.condition.price);
+        const symbol = displayTicker(row.symbol);
+        const detail = `${PRICE_ALERT_NAMES[kind]} ${price}`;
+        const played = raisePriceAlarm({ id: row.id, symbol, detail });
+        broadcastAlertFired({ alertId: row.id, tabId, symbol, detail, at: new Date().toISOString() });
+        const basis = q.priceBasis === "bid-ask" ? "" : " · Indicative/last quote";
+        toast.warning(`${symbol} · Price alert`, `${detail}${basis}${played ? "" : " · Sound not enabled"}`);
+        // G2: re-read once more before saving, so two tabs racing the
+        // same crossing cannot both bump trigger_count from one base.
+        const fresh = alertsCollection.get(row.id) ?? current;
+        const saved = alertsCollection.save({ ...fresh, enabled: false, trigger_count: fresh.trigger_count + 1, last_triggered_at: new Date().toISOString() });
+        window.dispatchEvent(new Event(ALERTS_CHANGED));
+        // G10: a failed fire-time write is surfaced, never swallowed —
+        // the trigger is recorded locally either way, but the cloud
+        // write retries from the outbox (see the sync panel's dead letters).
+        const ok = await saved.catch(() => false);
+        if (!ok) toast.warning(`${symbol} · Price alert`, "Alert fired, but the trigger could not be saved to the cloud yet — it will retry. Check the sync panel if it stays pending.");
+      } finally {
+        releaseAlertFiring(row.id);
+      }
+    }
+
     // The UI coalesces store updates to animation frames. An alert must see
     // each accepted market tick to catch a crossing followed by a reversal.
-    return getAdapter().marketData.subscribe(event => {
+    const unsubscribe = getAdapter().marketData.subscribe(event => {
       if (event.type !== "tick" || event.timestamp == null) return;
       const watches = bySymbol.get(event.symbol);
       if (!watches) return;
@@ -57,6 +116,35 @@ export function usePriceAlerts() {
       if (!quoteIsFresh(quote)) return;
       const last = previous.get(event.symbol);
       if (last && last.source === quote.source && last.timestamp > quote.timestamp) return;
+      // G7: never compare prices across feeds as if they were one
+      // series. Keep the old baseline for one more tick; a flap back
+      // to the old feed is judged against it. A second consecutive tick
+      // on the new feed means the old feed is gone — re-arm on the new
+      // feed's baseline instead (the crossing across the change is not
+      // fired; the G6 "already past level" state shows if the new
+      // price is already past the level).
+      if (last && quoteSeriesChanged(last, quote)) {
+        if (pendingRearm.has(event.symbol)) {
+          pendingRearm.delete(event.symbol);
+          previous.set(event.symbol, quote);
+        } else {
+          pendingRearm.set(event.symbol, last);
+        }
+        return;
+      }
+      const kept = pendingRearm.get(event.symbol);
+      if (kept && quote.source === kept.source && quote.priceBasis === kept.priceBasis) {
+        pendingRearm.delete(event.symbol);
+        previous.set(event.symbol, quote);
+        for (const row of watches) {
+          if (firing.has(row.id)) continue;
+          const kind = row.condition.kind as PriceAlertType;
+          if (!crossesPrice(kind, Number(row.condition.price), kept, quote)) continue;
+          void fireAlert(row, quote);
+        }
+        return;
+      }
+      pendingRearm.delete(event.symbol);
       previous.set(event.symbol, quote);
       if (!last || last.source !== quote.source || !quoteIsFresh(last)) return;
 
@@ -65,19 +153,9 @@ export function usePriceAlerts() {
         const kind = row.condition.kind as PriceAlertType;
         const price = Number(row.condition.price);
         if (!crossesPrice(kind, price, last, quote)) continue;
-        // Re-read before firing: a deleted or paused alert may still be in the subscription.
-        const current = alertsCollection.get(row.id);
-        if (!current?.enabled || current.revision !== row.revision || !belongsToAlertOwner(current, ownerId())) continue;
-        firing.add(row.id);
-        const symbol = displayTicker(row.symbol);
-        const detail = `${PRICE_ALERT_NAMES[kind]} ${price}`;
-        const played = raisePriceAlarm({ id: row.id, symbol, detail });
-        const basis = quote.priceBasis === "bid-ask" ? "" : " · Indicative/last quote";
-        toast.warning(`${symbol} · Price alert`, `${detail}${basis}${played ? "" : " · Sound not enabled"}`);
-        const saved = alertsCollection.save({ ...current, enabled: false, trigger_count: current.trigger_count + 1, last_triggered_at: new Date().toISOString() });
-        window.dispatchEvent(new Event(ALERTS_CHANGED));
-        void saved.catch(() => undefined);
+        void fireAlert(row, quote);
       }
     });
+    return () => { unsubscribe(); unsubscribeFired(); };
   }, [rows]);
 }
