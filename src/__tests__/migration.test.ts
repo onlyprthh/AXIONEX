@@ -295,6 +295,66 @@ function installPostgrestMock() {
 }
 
 describe("runDataMigration", () => {
+  it("leaves local data alone and stays retryable when its backup fails", async () => {
+    stubSupabaseEnv();
+    signIn();
+    const { fetchMock } = installPostgrestMock();
+    const raw = JSON.stringify([drawing("keep")]);
+    localStorage.setItem("oc_drawings_EURUSD", raw);
+    const setItem = localStorage.setItem;
+    const fault = vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === "nexus:migration:backup:v1") throw new DOMException("Storage full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    expect((await runDataMigration()).status).toBe("partial");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(hasCompletedMigration(OWNER)).toBe(false);
+    expect(localStorage.getItem("oc_drawings_EURUSD")).toBe(raw);
+    fault.mockRestore();
+    expect((await runDataMigration()).status).toBe("completed");
+  });
+
+  it("does not write a snapshot when the drawing and preferences lookups fail", async () => {
+    stubSupabaseEnv();
+    signIn();
+    localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("keep")]));
+    localStorage.setItem("trader_prefs", JSON.stringify({ showGrid: "true" }));
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(
+      /\/(drawings|chart_preferences)\?/.test(url)
+        ? { ok: false, status: 503 }
+        : { ok: true, json: async () => [] },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await runDataMigration()).status).toBe("partial");
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+    expect(hasCompletedMigration(OWNER)).toBe(false);
+  });
+
+  it("does not copy drawings after the browser changes accounts during a lookup", async () => {
+    stubSupabaseEnv();
+    signIn();
+    localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("keep")]));
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => {
+      signIn("owner-2");
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await runDataMigration()).status).toBe("partial");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem("oc_drawings_user_owner-2_EURUSD")).toBeNull();
+  });
+
+  it("does not re-import already claimed anonymous drawings for a second owner", async () => {
+    stubSupabaseEnv();
+    signIn();
+    const { tables } = installPostgrestMock();
+    localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("guest-drawing")]));
+    expect((await runDataMigration()).drawings.migrated).toBe(1);
+    signIn("owner-2");
+    expect((await runDataMigration()).drawings.migrated).toBe(0);
+    expect(tables.get("drawings")?.map((row) => row.user_id)).toEqual([OWNER]);
+  });
+
   it("is deferred when not signed in and writes nothing", async () => {
     stubSupabaseEnv();
     localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("a1")]));

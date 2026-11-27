@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../services/api.ts";
 import { useAuthStore } from "../services/store.tsx";
 import { safeStorage } from "../lib/safe-storage.ts";
+import { toast } from "../services/toast.ts";
 
 export type TraderPrefs = Record<string, string>;
 
@@ -28,8 +29,8 @@ export function readTraderPrefs(userId?: string | null): TraderPrefs {
   return parsePrefs(safeStorage.getItem(LEGACY_TRADER_PREFS_KEY));
 }
 
-export function writeTraderPrefs(prefs: TraderPrefs, userId?: string | null): void {
-  safeStorage.setItem(getTraderPrefsStorageKey(userId), JSON.stringify(prefs));
+export function writeTraderPrefs(prefs: TraderPrefs, userId?: string | null): boolean {
+  return safeStorage.setJSON(getTraderPrefsStorageKey(userId), prefs);
 }
 
 export function applyAccentColorFromPrefs(prefs: TraderPrefs): void {
@@ -60,12 +61,14 @@ export function useTraderPreferences() {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
+    let active = true;
     const local = readTraderPrefs(userId);
     applyAccentColorFromPrefs(local);
 
     api
       .getPreferences()
       .then((serverPrefs: TraderPrefs | null) => {
+        if (!active || useAuthStore.getState().user?.id !== userId) return;
         if (serverPrefs && typeof serverPrefs === "object") {
           const merged = { ...serverPrefs, ...local };
           setStored({ userId, prefs: merged });
@@ -74,13 +77,17 @@ export function useTraderPreferences() {
         }
         setLoaded(true);
       })
-      .catch(() => setLoaded(true));
+      .catch(() => { if (active) setLoaded(true); });
+    return () => { active = false; };
   }, [userId]);
 
   const savePreferences = useMemo(
     () => (next: TraderPrefs) => {
+      if (!writeTraderPrefs(next, userId)) {
+        toast.warning("Settings could not be saved", "Browser storage rejected the change.");
+        return;
+      }
       setPrefs(next);
-      writeTraderPrefs(next, userId);
       applyAccentColorFromPrefs(next);
       dispatchChartPrefsUpdated();
       api.savePreferences(next).catch(() => {});

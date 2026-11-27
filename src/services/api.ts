@@ -81,14 +81,14 @@ async function readJSON<T>(key: string, fallback: T): Promise<T> {
   }
 }
 
-async function writeJSON(key: string, value: unknown): Promise<void> {
+async function writeJSON(key: string, value: unknown): Promise<boolean> {
   const storage = getAdapter().storage;
-  if (!storage) return;
+  if (!storage) return false;
   try {
     await storage.set(key, JSON.stringify(value));
+    return true;
   } catch {
-    // A full or unavailable store must not break the interaction that
-    // triggered the write; the value simply does not persist.
+    return false;
   }
 }
 
@@ -97,14 +97,16 @@ const DRAW_KEY = (symbol: string) => {
   return owner ? "oc_drawings_user_" + encodeURIComponent(owner) + "_" + symbol : "oc_drawings_" + symbol;
 };
 const drawingWrites = new Map<string, Promise<unknown>>();
-function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[]): Promise<void> {
+function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[] | null): Promise<boolean> {
   const prior = drawingWrites.get(key) ?? Promise.resolve();
   const next = prior.catch(() => undefined).then(async () => {
     const list = await readJSON<DrawingLine[]>(key, []);
-    await writeJSON(key, update(Array.isArray(list) ? list : []));
+    const updated = update(Array.isArray(list) ? list : []);
+    return updated !== null && writeJSON(key, updated);
   });
   drawingWrites.set(key, next);
-  void next.finally(() => { if (drawingWrites.get(key) === next) drawingWrites.delete(key); });
+  const release = () => { if (drawingWrites.get(key) === next) drawingWrites.delete(key); };
+  void next.then(release, release);
   return next;
 }
 const chartDrawings = {
@@ -115,13 +117,13 @@ const chartDrawings = {
     return Array.isArray(list) ? list : [];
   },
   save: async (symbol: string, _timeframe: string, drawing: DrawingLine) => {
-    await mutateDrawingList(DRAW_KEY(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
-    return { saved: true };
+    const saved = await mutateDrawingList(DRAW_KEY(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
+    return { saved };
   },
   remove: async (drawingId: string, symbol?: string) => {
     const keys = symbol ? [DRAW_KEY(symbol)] : (await api.getSymbols()).map((s) => DRAW_KEY(s.name));
-    await Promise.all(keys.map((key) => mutateDrawingList(key, (rows) => rows.filter((d) => d.id !== drawingId))));
-    return { deleted: true };
+    const results = await Promise.all(keys.map((key) => mutateDrawingList(key, (rows) => rows.filter((d) => d.id !== drawingId))));
+    return { deleted: results.every(Boolean) };
   },
   /**
    * Replace the whole drawing list for a symbol in one serialized write.
@@ -131,13 +133,16 @@ const chartDrawings = {
    * then on. Serialized through the same per-key queue as save/remove, so
    * it cannot interleave with a drawing edit.
    */
-  replaceAll: async (symbol: string, drawings: DrawingLine[]) => {
-    await mutateDrawingList(DRAW_KEY(symbol), () => [...drawings]);
-    return { saved: true };
+  replaceAll: async (symbol: string, drawings: DrawingLine[], expected: DrawingLine[]) => {
+    const owner = getSupabaseUserId();
+    const saved = await mutateDrawingList(DRAW_KEY(symbol), (current) =>
+      getSupabaseUserId() === owner && JSON.stringify(current) === JSON.stringify(expected) ? [...drawings] : null,
+    );
+    return { saved };
   },
   clear: async (symbol: string) => {
-    await mutateDrawingList(DRAW_KEY(symbol), () => []);
-    return { cleared: true };
+    const cleared = await mutateDrawingList(DRAW_KEY(symbol), () => []);
+    return { cleared };
   },
 };
 

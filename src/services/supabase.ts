@@ -1086,14 +1086,14 @@ export interface DrawingUpsert {
   revision: number;
 }
 
-async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
+async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpsert[], onlyMissing = false): Promise<boolean> {
   const userId = syncUserId();
   if (!userId) return false;
   if (!rows.length) return true;
   const updatedAt = new Date().toISOString();
   return queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
     method: "POST",
-    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    headers: { Prefer: onlyMissing ? "resolution=ignore-duplicates,return=minimal" : "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify(rows.map(({ drawing, revision }) => ({
       user_id: userId,
       symbol,
@@ -1146,8 +1146,8 @@ export const supabaseDrawings = {
       `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=id,user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at,updated_at&order=updated_at.asc`,
       { method: "GET" },
     );
-    if (!result.ok || syncUserId() !== userId) return null;
-    return result.data ?? [];
+    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
+    return result.data;
   },
 
   /** Upsert one drawing (insert or overwrite by user+symbol+drawing_id). */
@@ -1158,6 +1158,10 @@ export const supabaseDrawings = {
   /** Commit a batch of debounced edits in one database statement. */
   upsertMany(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
     return saveDrawings(symbol, timeframe, rows);
+  },
+
+  insertMissing(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
+    return saveDrawings(symbol, timeframe, rows, true);
   },
 
   /**
@@ -1238,26 +1242,32 @@ export interface SupabasePrefsRow {
 export const supabasePrefs = {
   /** Load saved chart preferences for a symbol, with its revision. Null when unavailable. */
   async load(symbol: string): Promise<SupabasePrefsRow | null> {
+    return (await supabasePrefs.lookup(symbol)) ?? null;
+  },
+
+  /** Undefined means the lookup failed or was deferred. Null means no row exists. */
+  async lookup(symbol: string): Promise<SupabasePrefsRow | null | undefined> {
     const userId = syncUserId();
-    if (!userId || hasPending(userId)) return null;
+    if (!userId || hasPending(userId)) return undefined;
     const result = await postgrest<{ prefs: Record<string, unknown>; revision: number; deleted_at: string | null }[]>(
       `/chart_preferences?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=prefs,revision,deleted_at`,
       { method: "GET" },
     );
-    if (!result.ok || syncUserId() !== userId || hasPending(userId) || !result.data?.length) return null;
+    if (!result.ok || syncUserId() !== userId || hasPending(userId) || !Array.isArray(result.data)) return undefined;
+    if (result.data.length === 0) return null;
     const row = result.data[0]!;
     return { prefs: row.prefs ?? {}, revision: typeof row.revision === "number" ? row.revision : 1, deleted_at: row.deleted_at ?? null };
   },
 
   /** Save chart preferences for a symbol (upsert by user+symbol), with its revision. */
-  async save(symbol: string, prefs: Record<string, unknown>, revision = 1): Promise<boolean> {
+  async save(symbol: string, prefs: Record<string, unknown>, revision = 1, onlyMissing = false): Promise<boolean> {
     const userId = syncUserId();
     if (!userId) return false;
     return queueWrite(userId,
       "/chart_preferences?on_conflict=user_id,symbol",
       {
         method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+        headers: { Prefer: onlyMissing ? "resolution=ignore-duplicates,return=minimal" : "resolution=merge-duplicates,return=representation" },
         body: JSON.stringify({
           user_id: userId,
           symbol,

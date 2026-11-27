@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { CursorMode, MagnetMode } from "../pages/trading/constants.ts";
 import { isTimeframe } from "../market/timeframes.ts";
 import { useAuthStore } from "../services/store.tsx";
+import { dispatchSyncStatus } from "../services/supabase.ts";
+import { toast } from "../services/toast.ts";
 import {
   readTraderPrefs as readScopedTraderPrefs,
   writeTraderPrefs as writeScopedTraderPrefs,
@@ -246,7 +248,7 @@ export interface ChartPreferences {
 
 type TraderPrefs = Record<string, string>;
 
-const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
+export const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
 
 export const DEFAULT_CHART_PREFS: ChartPreferences = {
   // TradingView shows one last-price label, not bid/ask lines.
@@ -851,7 +853,11 @@ export function updateChartPreferences(patch: Partial<ChartPreferences>): Trader
   }
 
   const userId = useAuthStore.getState().user?.id;
-  writeScopedTraderPrefs(next, userId);
+  if (!writeScopedTraderPrefs(next, userId)) {
+    dispatchSyncStatus("offline", "Chart preferences could not be saved to browser storage");
+    toast.warning("Chart settings could not be saved", "Browser storage rejected the change.");
+    return readTraderPrefs();
+  }
   dispatchChartPrefsUpdated();
   return next;
 }
