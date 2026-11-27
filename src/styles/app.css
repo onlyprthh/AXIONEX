@@ -333,3 +333,23 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   background:linear-gradient(135deg,#ffffff10,transparent 44%),linear-gradient(155deg,#202225ed,#101214f5 68%);
   border-color:#ffffff19;box-shadow:inset 0 1px 0 #ffffff19,0 32px 90px #0008;
 }
+
+/* Single hosted chart toolbar; workspace navigation lives beside the inspector. */
+.nexus-shell .nexus-unified-toolbar{height:42px;min-height:42px;gap:4px;padding:0 5px}
+.nexus-shell .nexus-toolbar-brand{display:flex;align-items:center;flex-shrink:0;padding:0 3px}
+.nexus-shell .nexus-toolbar-brand .nexus-brand-compact{gap:4px}
+.nexus-shell .nexus-toolbar-brand .nexus-brand-compact>span{display:none}
+.nexus-shell .nexus-unified-toolbar>.nexus-command-end{flex:0 1 auto;min-width:0;max-width:32%;gap:4px;padding-left:4px;border-left:1px solid var(--nexus-edge)}
+.nexus-shell .nexus-unified-toolbar .nexus-command-end>.nexus-command-feeds{flex:1 1 auto;min-width:48px}
+.nexus-shell .nexus-unified-toolbar .nexus-command-end>.nexus-profile-trigger,.nexus-shell .nexus-unified-toolbar .nexus-sync-chip{flex-shrink:0}
+.nexus-shell .nexus-unified-toolbar .nexus-infrastructure-button span{display:none}
+.nexus-shell .nexus-mobile-commands{display:none}
+.nexus-shell .nexus-workspace-rail{display:flex;flex-direction:column;align-items:center;flex:0 0 43px;width:43px;gap:3px;padding:4px 2px;overflow-y:auto;scrollbar-width:none}
+.nexus-shell .nexus-workspace-rail button{display:flex;align-items:center;justify-content:center;width:37px;height:39px;flex-shrink:0;border:1px solid transparent;border-radius:7px;color:hsl(var(--muted-foreground));transition:background-color .14s,color .14s}
+.nexus-shell .nexus-workspace-rail button:hover,.nexus-shell .nexus-workspace-rail button[aria-pressed="true"]{color:hsl(var(--foreground));background:hsl(var(--secondary));border-color:var(--nexus-edge)}
+.nexus-shell .nexus-workspace-rail button:disabled{opacity:.4;cursor:not-allowed}
+.nexus-shell .nexus-rail-divider{height:1px;width:25px;background:var(--nexus-edge);margin:2px 0;flex-shrink:0}
+.nexus-shell[data-focus="true"] .nexus-workspace-rail button:not([aria-label="Exit focus"]):not([aria-label="Open workspace commands"]),.nexus-shell[data-focus="true"] .nexus-rail-divider{display:none}
+@media(max-width:1500px){.nexus-shell .nexus-unified-toolbar .nexus-quote-health{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:26%}}
+@media(max-width:1100px){.nexus-shell .nexus-unified-toolbar .nexus-profile-name{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:23%}.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{min-width:24px;padding:0 3px}}
+@media(max-width:767px){.nexus-shell .nexus-workspace-rail{display:none}.nexus-shell .nexus-mobile-commands{display:flex;align-items:center;justify-content:center;width:30px;height:32px;flex-shrink:0}.nexus-shell .nexus-toolbar-brand{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:27%}.nexus-shell .nexus-unified-toolbar .nexus-sync-chip{display:none}}

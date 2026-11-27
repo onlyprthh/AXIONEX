@@ -594,3 +594,30 @@ test("session restore keeps alarms", async ({ page, context, baseURL }) => {
   await page.getByRole("alert", { name: "Active price alarms" }).getByRole("button", { name: "Stop alarm" }).click();
   await expect(page.getByRole("alert", { name: "Active price alarms" })).toHaveCount(0);
 });
+
+
+test("hosted workstation uses one toolbar and a functional right navigation rail", async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await mockHosted(context, baseURL!);
+  await openHosted(page);
+  await expect(page.locator(".nexus-unified-toolbar")).toHaveCount(1);
+  await expect(page.locator(".nexus-command")).toHaveCount(0);
+  const rail = page.getByRole("navigation", { name: "Workspace panels" });
+  await expect(rail).toBeVisible();
+  const market = rail.getByRole("button", { name: "Markets", exact: true });
+  const objects = rail.getByRole("button", { name: "Objects", exact: true });
+  await objects.click();
+  await expect(objects).toHaveAttribute("aria-pressed", "true");
+  await market.click();
+  await expect(market).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".nexus-inspector-panel")).toBeVisible();
+  const inspector = (await page.locator(".nexus-inspector-panel").boundingBox())!;
+  const railBox = (await rail.boundingBox())!;
+  expect(railBox.x).toBeGreaterThanOrEqual(inspector.x + inspector.width - 1);
+  await rail.getByRole("button", { name: "Focus", exact: true }).click();
+  await expect(page.locator(".nexus-inspector-panel")).toBeHidden();
+  await rail.getByRole("button", { name: "Exit focus" }).click();
+  await expect(page.locator(".nexus-inspector-panel")).toBeVisible();
+  await rail.getByRole("button", { name: "Open workspace commands" }).click();
+  await expect(page.getByRole("combobox", { name: "Search workspace commands" })).toBeVisible();
+});

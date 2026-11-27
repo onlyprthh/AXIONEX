@@ -1,8 +1,7 @@
 import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
-import { displayTicker } from "../market/symbols.ts";
 import type { IChartApi, Time } from "lightweight-charts";
-import { ChevronDown, ChevronUp, Command, Maximize2, Menu, Rewind } from "lucide-react";
+import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
@@ -610,32 +609,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
 
   return (
     <div data-focus={hosted && focusMode} className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
-      {hosted && (
-        <header className="nexus-command">
-          <NexusBrand compact />
-          {mainMenu}
-          <div className="nexus-command-divider" />
-          <button type="button" className="nexus-command-view nexus-instrument-summary" title="Change active instrument" onClick={() => setSearch({ open: true, query: "", mode: "change" })}><span>ACTIVE INSTRUMENT</span><strong>{displayTicker(t.selectedSymbol)} <small>{intervalShort(t.timeframe)}</small></strong></button>
-          <div className="nexus-command-quote" aria-label="Latest instrument quote"><strong>{titlePrice != null && Number.isFinite(titlePrice) ? titlePrice.toFixed(t.pipDigits) : "—"}</strong><span data-direction={currentStats?.changePct == null || currentStats.changePct === 0 ? "flat" : currentStats.changePct > 0 ? "up" : "down"}>{currentStats?.changePct == null ? "—" : `${currentStats.changePct > 0 ? "+" : ""}${currentStats.changePct.toFixed(2)}%`}</span></div>
-          <nav className="nexus-workspace-nav" aria-label="Workspace panels">
-            <button type="button" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}>Markets</button>
-            <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
-            <button type="button" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}>Paper trading</button>
-            <button type="button" aria-pressed={alertPanelOpen} onClick={addAlert}>Alerts</button>
-            <button type="button" aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")} title="Hide side panels for chart focus">{focusMode ? "Exit focus" : "Focus"}</button>
-          </nav>
-          <button type="button" className="nexus-command-launch" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={13}/><span>Commands</span><kbd>Ctrl K</kbd></button>
-          <div className="nexus-command-end">
-            <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
-            <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
-            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
-            <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
-          </div>
-        </header>
-      )}
       <ActivePriceAlarm />
-      <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar" : ""}`}>
-        {!hosted && mainMenu}
+      <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
+        {hosted && <div className="nexus-toolbar-brand"><NexusBrand compact /></div>}
+        {mainMenu}
+        {hosted && <button type="button" className="nexus-mobile-commands" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={18}/></button>}
         <TopToolbar
           showProfile={!hosted}
           showFeedStatus={!hosted}
@@ -671,6 +649,14 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           feedCurrentSource={activeProvider}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
+        {hosted && (
+          <div className="nexus-command-end">
+            <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
+            <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
+            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
+            <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
+          </div>
+        )}
         <ChangeIntervalBox symbol={t.selectedSymbol} onTimeframe={t.setTimeframe} />
       </div>
 
@@ -864,6 +850,17 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             <RightRail page={sidePage} onPage={setSidePage} />
           </div>}
         </div>
+        {hosted && (
+          <nav className="nexus-utility-rail nexus-workspace-rail" aria-label="Workspace panels">
+            <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
+            <button type="button" title="Alerts" aria-label="Alerts" aria-pressed={alertPanelOpen} onClick={addAlert}><AlarmClock size={22} strokeWidth={1.4}/></button>
+            <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
+            <div className="nexus-rail-divider" />
+            <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}><Wallet size={21} strokeWidth={1.4}/></button>
+            <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
+            <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={21} strokeWidth={1.4}/></button>
+          </nav>
+        )}
       </div>
 
       <Suspense fallback={null}>
