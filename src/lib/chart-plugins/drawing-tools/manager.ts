@@ -12,7 +12,7 @@ import { hitTest } from "./hit-test";
 import { makeResolveCtx, type ResolveCtx, resolveEntry, timeToX, xToTime } from "./resolve";
 import type { DataPoint, DrawingCallbacks, Hit, ResolvedEntry } from "./types";
 import { uid } from "../../uid.ts";
-import { ANNOTATION_TOOLS, type AnnotationToolType } from "./annotationtools";
+import { ANNOTATION_TOOLS, textBoxes, type AnnotationToolType } from "./annotationtools";
 import { pointToolSpec } from "./point-tools";
 import { DemonstrationPrimitive } from "./demonstration";
 import { MeasurePrimitive, type MeasurePoint } from "./measure";
@@ -572,8 +572,24 @@ export class DrawingToolsManager {
       this.placementStart(pos, e);
       return;
     }
+    // A selected rectangle's text area edits inline (TradingView's "+ Add
+    // text"): the first click selects, a click on the text opens the editor
+    // instead of starting a move. Dragging still works from anywhere else.
+    if (this.tool === "none") {
+      const hit = hitTest(this.resolveAll(), pos);
+      if (hit && this.selectedIds.includes(hit.id) && this.inTextBox(hit.id, pos)) {
+        this.cb.onEditText?.(hit.id);
+        return;
+      }
+    }
     this.selectionStart(pos, e, false);
   };
+
+  /** Whether a pane point falls inside a drawing's registered text box. */
+  private inTextBox(id: string, pos: Pt): boolean {
+    const b = textBoxes.get(id);
+    return !!b && pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h;
+  }
 
   private handleMouseLeave = (): void => {
     this.hoverPosition = null;
@@ -677,6 +693,9 @@ export class DrawingToolsManager {
       this.cb.onEditText?.(hit.id, target.type === "table" ? this.tableCellAt(target, pos) : undefined);
       return;
     }
+    // Double-clicking a drawing opens its settings (TradingView) — even on
+    // a rectangle's text area. Inline text editing is the single-click
+    // interaction on that area; a double-click is a settings gesture.
     this.cb.onRequestSettings?.(hit.id);
   };
 

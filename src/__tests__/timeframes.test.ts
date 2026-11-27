@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aggregateTimeframe,
+  barEndSec,
   futureBarTimes,
   baseTimeframe,
   liveBucket,
@@ -32,6 +33,41 @@ describe("timeframes", () => {
     expect(baseTimeframe("6M", ["1m", "1d"])).toBe("1d");
     expect(baseTimeframe("7m", ["5m"])).toBeNull();
     expect(baseTimeframe("45m", undefined)).toBe("45m");
+  });
+
+  it("never builds a day-multiple interval from week bars", () => {
+    // Weeks are Monday-anchored while day buckets are epoch-aligned
+    // (Thursdays); a whole week bar would land in the wrong 7D bucket.
+    const deriv = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"];
+    expect(baseTimeframe("7d", deriv)).toBe("1d");
+    expect(baseTimeframe("2d", deriv)).toBe("1d");
+    expect(baseTimeframe("1w", deriv)).toBe("1w");
+    expect(baseTimeframe("2w", deriv)).toBe("1w");
+    expect(baseTimeframe("67m", deriv)).toBe("1m");
+    expect(baseTimeframe("90m", deriv)).toBe("30m");
+  });
+
+  it("ends monthly bars at the calendar month end, not after 30 days", () => {
+    // January has 31 days: a 1M bar starting 1 Jan closes 1 Feb.
+    expect(barEndSec(Date.UTC(2026, 0, 1) / 1000, "1M")).toBe(Date.UTC(2026, 1, 1) / 1000);
+    // February 2026 has 28 days: closes 1 Mar, not 2 Mar.
+    expect(barEndSec(Date.UTC(2026, 1, 1) / 1000, "1M")).toBe(Date.UTC(2026, 2, 1) / 1000);
+    expect(barEndSec(Date.UTC(2026, 0, 1) / 1000, "3M")).toBe(Date.UTC(2026, 3, 1) / 1000);
+    // Non-monthly bars close one interval after they open.
+    expect(barEndSec(1_000_000, "1h")).toBe(1_000_000 + 3600);
+  });
+
+  it("aggregates 7D from daily bars on Thursday boundaries", () => {
+    // 14 consecutive daily bars starting Thu 1 Jan 2026.
+    const day = 86_400;
+    const start = Date.UTC(2026, 0, 1) / 1000; // a Thursday
+    const rows = Array.from({ length: 14 }, (_, i) => bar(start + i * day, i));
+    const out = aggregateTimeframe(rows, "7d");
+    expect(out).toHaveLength(2);
+    expect(out[0]!.time).toBe(start);
+    expect(out[0]!.close).toBe(6);
+    expect(out[1]!.time).toBe(start + 7 * day);
+    expect(out[1]!.close).toBe(13);
   });
 
   it("starts intraday buckets at each day's session open, as TradingView does", () => {

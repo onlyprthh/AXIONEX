@@ -89,7 +89,7 @@ function measureLines(ctx: CanvasRenderingContext2D, text: string): { lines: str
 }
 
 /** A padded, rounded text label placed by alignment around `at`. */
-function textLabel(
+export function textLabel(
   ctx: CanvasRenderingContext2D,
   at: P,
   text: string,

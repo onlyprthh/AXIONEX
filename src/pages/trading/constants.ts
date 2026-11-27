@@ -256,6 +256,44 @@ export type DrawingLineStyle = "solid" | "dashed" | "dotted";
 /** Magnet snapping mode: off, weak (snap within a few px), or strong (always). */
 export type MagnetMode = "none" | "weak" | "strong";
 
+/** Per-interval visibility ranges (TradingView's Visibility tab). */
+export interface VisibilityRanges {
+  ticks?: boolean;
+  seconds?: [number, number];
+  minutes?: [number, number];
+  hours?: [number, number];
+  days?: [number, number];
+  weeks?: [number, number];
+  months?: [number, number];
+  ranges?: boolean;
+}
+
+/**
+ * Drawing tools that genuinely support a text label on TradingView — a
+ * settings Text tab plus a label drawn on the chart. Grounded in the live
+ * inspection of 27 Nov 2026 (trendline: Text tab only, no inline editing;
+ * rectangle: Text tab plus inline "+ Add text") and the reference
+ * platform's tool settings for the rest. Ray / extended line store as
+ * "trendline", so they are covered by it. Everything else — arrow,
+ * position tools, fibonacci tools, patterns, gann, measure, brush/path,
+ * icons/images — has no free-text label on TradingView and stays
+ * unchanged; annotation tools already edit text their own way.
+ */
+export const TEXT_TOOLS: ReadonlySet<DrawingType> = new Set([
+  "trendline",
+  "horizontal",
+  "horzray",
+  "vertical",
+  "crossline",
+  "rectangle",
+  "rotatedrect",
+  "ellipse",
+  "triangle",
+  "channel",
+  "flatbottom",
+  "disjointchannel",
+]);
+
 export interface DrawingLine {
   id: string;
   type: DrawingType;
@@ -349,6 +387,14 @@ export interface DrawingLine {
   /** Optional text-box border (text drawings). */
   textBorder?: boolean;
   textBorderColor?: string;
+  /** Label alignment for tools in TEXT_TOOLS (Text tab). */
+  textAlignH?: "left" | "center" | "right";
+  textAlignV?: "top" | "middle" | "bottom";
+  /** Per-interval visibility ranges (Visibility tab). A range [min, max] is
+   * the interval counts on which the drawing shows; absent = TV's defaults
+   * (visible everywhere). Seconds/ticks/ranges have no chart in this
+   * terminal, so they are stored but never hide anything here. */
+  visibilityRanges?: VisibilityRanges;
   /** Trend line Δprice / % / bars / angle readout (TradingView default off). */
   showStats?: boolean;
   /** Custom fibonacci levels (fractions); defaults applied when absent. */

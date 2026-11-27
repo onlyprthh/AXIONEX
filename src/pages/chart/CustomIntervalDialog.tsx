@@ -70,19 +70,19 @@ function DialogBody({
           role="dialog"
           aria-label="Change interval"
           data-name="change-interval-dialog"
-          className="tv-plate w-[440px] max-w-[calc(100vw-32px)] rounded-[12px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
+          className="tv-plate w-[300px] max-w-[calc(100vw-32px)] rounded-[12px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
         >
           <form
-            className="flex flex-col items-center px-6 pb-7 pt-6"
+            className="flex flex-col items-center px-5 pb-5 pt-5"
             onSubmit={(e) => {
               e.preventDefault();
               submit();
             }}
           >
-            <h2 className="flex items-center gap-2 text-[20px] font-semibold">
+            <h2 className="flex items-center gap-2 text-[17px] font-semibold">
               Change interval
-              <span title="Type minutes (45), or 2h, 1D, 2w, 1M — in this box m means months" className="flex">
-                <Info aria-hidden="true" className="h-[18px] w-[18px] text-muted-foreground" />
+              <span title="Type the interval number for minute charts (i.e. 5 if it's going to be a five minute chart). Or number of days, weeks, months, years if it's going to be a daily, weekly, monthly or yearly chart." className="flex">
+                <Info aria-hidden="true" className="h-[16px] w-[16px] text-muted-foreground" />
               </span>
             </h2>
             <input
@@ -92,16 +92,16 @@ function DialogBody({
               maxLength={6}
               spellCheck={false}
               onChange={(e) => setValue(e.target.value)}
-              className="mt-5 h-[56px] w-[340px] max-w-full rounded-[8px] border border-border bg-transparent px-3 text-center text-[20px] outline-none focus:border-[#2962ff]"
+              className="mt-4 h-[44px] w-[240px] max-w-full rounded-[8px] border border-border bg-transparent px-3 text-center text-[17px] outline-none focus:border-[#2962ff]"
             />
             <p
               aria-live="polite"
               className={
                 value.trim() === ""
-                  ? "mt-3 min-h-[20px] text-center text-[14px] text-muted-foreground"
+                  ? "mt-3 min-h-[18px] text-center text-[13px] text-muted-foreground"
                   : parsed && servable
-                    ? "mt-3 min-h-[20px] text-center text-[14px] text-muted-foreground"
-                    : "mt-3 min-h-[20px] text-center text-[14px] text-[#f23645]"
+                    ? "mt-3 min-h-[18px] text-center text-[13px] text-muted-foreground"
+                    : "mt-3 min-h-[18px] text-center text-[13px] text-[#f23645]"
               }
             >
               {value.trim() === ""

@@ -1,6 +1,7 @@
 import { safeStorage } from "../lib/safe-storage.ts";
 import { DEMO_CHANNELS, subscribeChannel } from "../services/demo/bus.ts";
-import { getHistory } from "../services/demo/candles.ts";
+import { DEMO_TIMEFRAMES, getHistory } from "../services/demo/candles.ts";
+import { baseTimeframe } from "../market/timeframes.ts";
 import * as engine from "../services/demo/engine.ts";
 import { startDemoFeed, stopDemoFeed } from "../services/demo/feed.ts";
 import { DEMO_SYMBOLS } from "../services/demo/instruments.ts";
@@ -88,6 +89,11 @@ export function createDemoAdapter(): OpenChartsAdapter {
           limit,
           fromMs != null || toMs != null ? { fromMs, toMs } : undefined,
         ),
+
+      // Servable exactly when a bundled series can build the interval
+      // (natively or by aggregating finer bars) — otherwise the Change
+      // interval dialog says so instead of showing an empty chart.
+      canServeTimeframe: (_symbol: string, tf: string) => baseTimeframe(tf, DEMO_TIMEFRAMES) !== null,
 
       getQuote: (symbol: string) => {
         const price = engine.getLastPrice(symbol);

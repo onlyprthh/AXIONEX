@@ -267,16 +267,29 @@ function readIntervals(key: string, fallback: Timeframe[]): Timeframe[] {
  * so they follow the owner across devices. The legacy
  * `tv_custom_intervals` key is imported once and then ignored.
  */
+/** Broadcast when any useCustomIntervals instance writes, so the toolbar's
+ * interval menu and the keyboard Change interval box stay in sync. */
+const CUSTOM_INTERVALS_EVENT = "tvclone:custom-intervals-changed";
+
 export function useCustomIntervals(): [Timeframe[], (next: Timeframe[]) => void] {
   const [list, setList] = useState(() => {
     const fromPrefs = getChartPreferencesFromStorage().customIntervals.filter(isTimeframe);
     if (fromPrefs.length > 0) return fromPrefs;
     return readIntervals(CUSTOM_INTERVALS_KEY, []);
   });
+  useEffect(() => {
+    const onChange = (e: Event) => {
+      const next = (e as CustomEvent<Timeframe[]>).detail;
+      if (Array.isArray(next)) setList(next.filter(isTimeframe));
+    };
+    window.addEventListener(CUSTOM_INTERVALS_EVENT, onChange);
+    return () => window.removeEventListener(CUSTOM_INTERVALS_EVENT, onChange);
+  }, []);
   const update = (next: Timeframe[]) => {
     setList(next);
     updateChartPreferences({ customIntervals: next });
     safeStorage.setItem(CUSTOM_INTERVALS_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(CUSTOM_INTERVALS_EVENT, { detail: next }));
   };
   return [list, update];
 }

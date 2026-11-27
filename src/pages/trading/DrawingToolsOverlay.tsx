@@ -4,7 +4,6 @@ import {
   ChevronsDown,
   ChevronsUp,
   Copy,
-  GripVertical,
   Lock,
   LockOpen,
   type LucideIcon,
@@ -13,14 +12,16 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { FIB_EXT_LEVELS, FIB_LEVELS } from "../../lib/chart-plugins/drawing-tools/resolve.ts";
 import { cn } from "../../lib/utils.ts";
 import {
   DRAWING_WIDTHS,
+  TEXT_TOOLS,
   type DrawingLine,
   type DrawingLineStyle,
+  type VisibilityRanges,
 } from "./constants.ts";
+import { VISIBILITY_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import {
   type DrawingTemplate,
   getTemplates,
@@ -528,15 +529,14 @@ function LineStyleSection({
 }
 
 // Save the drawing's look as the per-type default (new drawings inherit it) or
-// as a named template that can be re-applied to any drawing.
+// as a named template (applied from the dialog footer's Template dropdown).
 function StyleTools({
   drawing,
-  patch,
+  onTemplatesChanged,
 }: {
   drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
+  onTemplatesChanged: () => void;
 }) {
-  const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplates());
   const btn = "px-2 py-1 rounded text-xs bg-secondary hover:bg-secondary/70";
   return (
     <div className="space-y-2 pt-1 border-t border-border/60">
@@ -551,35 +551,247 @@ function StyleTools({
             const name = window.prompt("Template name")?.trim();
             if (name) {
               saveTemplate(name, drawing);
-              setTemplates(getTemplates());
+              onTemplatesChanged();
             }
           }}
         >
           Save template
         </button>
       </div>
-      {templates.length > 0 && (
-        <SettingsRow label="Template">
-          <select
-            value=""
-            onChange={(e) => {
-              const t = templates.find((x) => x.name === e.target.value);
-              if (t) patch(t.style);
-            }}
-            className="bg-secondary text-xs rounded px-1.5 py-1 border border-border"
-          >
-            <option value="">Apply…</option>
-            {templates.map((t) => (
-              <option key={t.name} value={t.name}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-      )}
     </div>
   );
 }
+
+// TradingView's Text tab, in order: text-colour swatch, font size, Bold /
+// Italic, multi-line "Add text" box, Text alignment (vertical, horizontal).
+function TextTab({
+  drawing,
+  patch,
+}: {
+  drawing: DrawingLine;
+  patch: (p: Partial<DrawingLine>) => void;
+}) {
+  const defaultH =
+    drawing.type === "trendline" || drawing.type === "horizontal" || drawing.type === "horzray"
+      ? "right"
+      : drawing.type === "crossline"
+        ? "left"
+        : "center";
+  const toggle =
+    "h-7 w-7 rounded border border-border flex items-center justify-center text-sm hover:bg-secondary";
+  const on = "bg-primary/20 text-primary border-primary/40";
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <input
+          type="color"
+          value={drawing.textColor ?? drawing.color}
+          onChange={(e) => patch({ textColor: e.target.value })}
+          title="Text color"
+          className="h-7 w-9 cursor-default rounded bg-transparent border border-border p-0.5"
+        />
+        <select
+          value={drawing.fontSize ?? 12}
+          onChange={(e) => patch({ fontSize: Number.parseInt(e.target.value, 10) })}
+          className="h-7 rounded border border-border bg-secondary px-1.5 text-xs"
+          title="Font size"
+        >
+          {FONT_SIZES.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          title="Bold"
+          onClick={() => patch({ bold: !drawing.bold })}
+          className={cn(toggle, "font-bold", drawing.bold && on)}
+        >
+          B
+        </button>
+        <button
+          type="button"
+          title="Italic"
+          onClick={() => patch({ italic: !drawing.italic })}
+          className={cn(toggle, "italic font-serif", drawing.italic && on)}
+        >
+          I
+        </button>
+      </div>
+      <textarea
+        value={drawing.text ?? ""}
+        onChange={(e) => patch({ text: e.target.value })}
+        placeholder="Add text"
+        rows={5}
+        style={{
+          fontWeight: drawing.bold ? 700 : 400,
+          fontStyle: drawing.italic ? "italic" : "normal",
+        }}
+        className="min-h-[120px] w-full resize-y rounded-md border border-border bg-secondary px-2.5 py-2 text-sm leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary/40"
+      />
+      <div className="space-y-1.5">
+        <span className="text-xs text-muted-foreground">Text alignment</span>
+        <div className="flex gap-2">
+          <select
+            value={drawing.textAlignV ?? "middle"}
+            onChange={(e) => patch({ textAlignV: e.target.value as NonNullable<DrawingLine["textAlignV"]> })}
+            className="h-7 rounded border border-border bg-secondary px-1.5 text-xs"
+            title="Vertical alignment"
+          >
+            <option value="top">Top</option>
+            <option value="middle">Middle</option>
+            <option value="bottom">Bottom</option>
+          </select>
+          <select
+            value={drawing.textAlignH ?? defaultH}
+            onChange={(e) => patch({ textAlignH: e.target.value as NonNullable<DrawingLine["textAlignH"]> })}
+            className="h-7 rounded border border-border bg-secondary px-1.5 text-xs"
+            title="Horizontal alignment"
+          >
+            <option value="left">Left</option>
+            <option value="center">Center</option>
+            <option value="right">Right</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// One min–max interval row of the Visibility tab.
+function RangeRow({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: [number, number];
+  onChange: (v: [number, number]) => void;
+}) {
+  const num = "w-16 rounded border border-border bg-secondary px-1.5 py-1 text-xs text-right";
+  return (
+    <SettingsRow label={label}>
+      <div className="flex items-center gap-1.5">
+        <input
+          type="number"
+          value={value[0]}
+          onChange={(e) => {
+            const v = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(v)) onChange([Math.min(v, value[1]), value[1]]);
+          }}
+          className={num}
+        />
+        <span className="text-xs text-muted-foreground">–</span>
+        <input
+          type="number"
+          value={value[1]}
+          onChange={(e) => {
+            const v = Number.parseInt(e.target.value, 10);
+            if (Number.isFinite(v)) onChange([value[0], Math.max(v, value[0])]);
+          }}
+          className={num}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+// TradingView's Visibility tab: scope plus the per-interval ranges the
+// drawing shows on. Rows at TradingView's defaults are not stored, so a
+// drawing with no visibilityRanges behaves exactly as before.
+function VisibilityTab({
+  drawing,
+  currentTf,
+  patch,
+}: {
+  drawing: DrawingLine;
+  currentTf: string;
+  patch: (p: Partial<DrawingLine>) => void;
+}) {
+  const ranges: VisibilityRanges = drawing.visibilityRanges ?? {};
+  const setRanges = (next: VisibilityRanges) => {
+    const pruned: VisibilityRanges = { ...next };
+    (Object.keys(VISIBILITY_DEFAULTS) as (keyof VisibilityRanges)[]).forEach((k) => {
+      const def = VISIBILITY_DEFAULTS[k];
+      const val = pruned[k];
+      const same = Array.isArray(def)
+        ? Array.isArray(val) && val[0] === def[0] && val[1] === def[1]
+        : val === def;
+      if (same) delete pruned[k];
+    });
+    patch({ visibilityRanges: Object.keys(pruned).length ? pruned : undefined });
+  };
+  const setRange = <K extends keyof VisibilityRanges>(key: K, value: VisibilityRanges[K]) =>
+    setRanges({ ...ranges, [key]: value });
+  return (
+    <div className="space-y-2.5">
+      <SettingsRow label="Show on">
+        <select
+          value={drawing.visibility === "tf" ? "tf" : "all"}
+          onChange={(e) =>
+            patch(
+              e.target.value === "tf"
+                ? { visibility: "tf", createdTf: drawing.createdTf ?? currentTf }
+                : { visibility: "all" },
+            )
+          }
+          className="bg-secondary text-xs rounded px-1.5 py-1 border border-border"
+        >
+          <option value="all">All timeframes</option>
+          <option value="tf">Only {drawing.createdTf ?? currentTf}</option>
+        </select>
+      </SettingsRow>
+      {drawing.visibility === "tf" && (
+        <p className="text-[11px] text-muted-foreground">
+          Scoped to {drawing.createdTf ?? currentTf} — the ranges below apply when shown on all
+          timeframes.
+        </p>
+      )}
+      <div className="pt-1 border-t border-border/60" />
+      <SettingsRow label="Ticks">
+        <input
+          type="checkbox"
+          checked={ranges.ticks ?? true}
+          onChange={(e) => setRange("ticks", e.target.checked)}
+        />
+      </SettingsRow>
+      <RangeRow label="Seconds" value={ranges.seconds ?? [0, 59]} onChange={(v) => setRange("seconds", v)} />
+      <RangeRow label="Minutes" value={ranges.minutes ?? [1, 59]} onChange={(v) => setRange("minutes", v)} />
+      <RangeRow label="Hours" value={ranges.hours ?? [1, 24]} onChange={(v) => setRange("hours", v)} />
+      <RangeRow label="Days" value={ranges.days ?? [1, 366]} onChange={(v) => setRange("days", v)} />
+      <RangeRow label="Weeks" value={ranges.weeks ?? [1, 52]} onChange={(v) => setRange("weeks", v)} />
+      <RangeRow label="Months" value={ranges.months ?? [1, 12]} onChange={(v) => setRange("months", v)} />
+      <SettingsRow label="Ranges">
+        <input
+          type="checkbox"
+          checked={ranges.ranges ?? true}
+          onChange={(e) => setRange("ranges", e.target.checked)}
+        />
+      </SettingsRow>
+      <p className="text-[11px] text-muted-foreground">
+        Seconds, ticks and ranges have no chart in this terminal; those rows are stored but do not
+        hide the drawing here.
+      </p>
+    </div>
+  );
+}
+
+const DRAWING_DISPLAY_NAMES: Partial<Record<DrawingLine["type"], string>> = {
+  trendline: "Trendline",
+  horizontal: "Horizontal line",
+  horzray: "Horizontal ray",
+  vertical: "Vertical line",
+  crossline: "Cross line",
+  rectangle: "Rectangle",
+  rotatedrect: "Rotated rectangle",
+  ellipse: "Ellipse",
+  triangle: "Triangle",
+  channel: "Parallel channel",
+  flatbottom: "Flat top/bottom",
+  disjointchannel: "Disjoint channel",
+  text: "Text",
+};
 
 export function DrawingSettingsDialog({
   drawing,
@@ -588,73 +800,91 @@ export function DrawingSettingsDialog({
   onRemove,
   onClose,
 }: DrawingSettingsProps) {
-  const patch = (p: Partial<DrawingLine>) => onUpdate({ ...drawing, ...p });
-  const drag = useDragOffset();
   const isText = drawing.type === "text";
-  // Phase 6 issue 9: a drawing's settings is a SIDE panel, not the old
-  // full black centred dialog. It docks to the right edge of the chart and
-  // slides in from the side, in the same transparent .tv-plate as Settings
-  // / Symbol Search (rgba(39,39,42,0.82), blur 18px) — the chart stays
-  // fully visible around it, no dimming overlay. The header is still a
-  // drag handle, so it can be moved off the dock. All controls are
-  // unchanged (colour, width, style, extend, arrows, price, visibility,
-  // defaults, templates, delete, Done).
+  const hasTextTab = isText || TEXT_TOOLS.has(drawing.type);
+  type SettingsTab = "style" | "text" | "coordinates" | "visibility";
+  const tabs: { id: SettingsTab; label: string }[] = [
+    ...(!isText ? [{ id: "style" as const, label: "Style" }] : []),
+    ...(hasTextTab ? [{ id: "text" as const, label: "Text" }] : []),
+    { id: "coordinates" as const, label: "Coordinates" },
+    { id: "visibility" as const, label: "Visibility" },
+  ];
+  // Edits are a draft until Ok — Cancel (or Escape, or the X) reverts, as on
+  // TradingView. The old docked side panel did not match TradingView's
+  // centred tabbed dialog, so it is replaced by this one.
+  const [draft, setDraft] = useState(drawing);
+  const [tab, setTab] = useState<SettingsTab>(isText ? "text" : "style");
+  const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplates());
+  const patch = (p: Partial<DrawingLine>) => setDraft((prev) => ({ ...prev, ...p }));
+  const title =
+    DRAWING_DISPLAY_NAMES[drawing.type] ??
+    drawing.type.charAt(0).toUpperCase() + drawing.type.slice(1);
   return (
-    <div className="pointer-events-none absolute inset-0 z-30">
-      <div className="pointer-events-auto absolute right-3 top-16 animate-slide-in-right">
-        <div
-          className={cn(
-            "tv-plate space-y-3 rounded-lg p-3 shadow-2xl",
-            isText ? "w-80" : "w-64",
-          )}
-          style={drag.style}
-        >
-          <div
-            onPointerDown={drag.onPointerDown}
-            className="flex cursor-grab select-none items-center justify-between active:cursor-grabbing"
+    <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+      <div
+        role="dialog"
+        aria-label={`${title} settings`}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+        className="tv-plate pointer-events-auto w-[380px] max-w-[calc(100%-2rem)] rounded-lg p-4 shadow-2xl"
+      >
+        <div className="flex select-none items-center justify-between">
+          <span className="text-sm font-semibold">{title}</span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="p-1 rounded hover:bg-secondary text-muted-foreground"
           >
-            <span className="flex items-center gap-1.5 text-sm font-semibold capitalize">
-              <GripVertical className="h-3.5 w-3.5 text-muted-foreground/60" />
-              {drawing.type} settings
-            </span>
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2 flex gap-1 border-b border-border" role="tablist">
+          {tabs.map((t) => (
             <button
+              key={t.id}
               type="button"
-              onClick={onClose}
-              className="p-1 rounded hover:bg-secondary text-muted-foreground"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={cn(
+                "px-2.5 py-1.5 text-xs border-b-2 -mb-px",
+                tab === t.id
+                  ? "border-primary text-foreground font-medium"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
             >
-              <X className="h-3.5 w-3.5" />
+              {t.label}
             </button>
-          </div>
+          ))}
+        </div>
 
-          {isText ? (
-            <TextSettings drawing={drawing} patch={patch} />
-          ) : (
-            <LineStyleSection drawing={drawing} patch={patch} />
+        <div className="py-3">
+          {tab === "style" && (
+            <div className="space-y-3">
+              <LineStyleSection drawing={draft} patch={patch} />
+              <StyleTools drawing={draft} onTemplatesChanged={() => setTemplates(getTemplates())} />
+            </div>
           )}
+          {tab === "text" &&
+            (isText ? (
+              <TextSettings drawing={draft} patch={patch} />
+            ) : (
+              <TextTab drawing={draft} patch={patch} />
+            ))}
+          {tab === "coordinates" && <CoordinateInputs drawing={draft} patch={patch} />}
+          {tab === "visibility" && (
+            <VisibilityTab drawing={draft} currentTf={currentTf} patch={patch} />
+          )}
+        </div>
 
-          <div className="pt-1 border-t border-border/60" />
-          <CoordinateInputs drawing={drawing} patch={patch} />
-
-          <SettingsRow label="Visibility">
-            <select
-              value={drawing.visibility === "tf" ? "tf" : "all"}
-              onChange={(e) =>
-                patch(
-                  e.target.value === "tf"
-                    ? { visibility: "tf", createdTf: drawing.createdTf ?? currentTf }
-                    : { visibility: "all" },
-                )
-              }
-              className="bg-secondary text-xs rounded px-1.5 py-1 border border-border"
-            >
-              <option value="all">All timeframes</option>
-              <option value="tf">Only {drawing.createdTf ?? currentTf}</option>
-            </select>
-          </SettingsRow>
-
-          <StyleTools drawing={drawing} patch={patch} />
-
-          <div className="flex items-center justify-between pt-1 border-t border-border">
+        <div className="flex items-center justify-between pt-3 border-t border-border">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -666,12 +896,42 @@ export function DrawingSettingsDialog({
               <Trash2 className="h-3 w-3" />
               Delete
             </button>
+            {templates.length > 0 && (
+              <select
+                value=""
+                onChange={(e) => {
+                  const t = templates.find((x) => x.name === e.target.value);
+                  if (t) patch(t.style);
+                }}
+                aria-label="Template"
+                className="bg-secondary text-xs rounded px-1.5 py-1 border border-border max-w-28"
+              >
+                <option value="">Template…</option>
+                {templates.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1 rounded text-xs bg-primary text-primary-foreground hover:opacity-90"
+              className="px-3 py-1 rounded text-xs border border-border hover:bg-secondary"
             >
-              Done
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onUpdate(draft);
+                onClose();
+              }}
+              className="px-3 py-1 rounded text-xs bg-white text-black hover:opacity-90"
+            >
+              Ok
             </button>
           </div>
         </div>
@@ -747,6 +1007,7 @@ export function DrawingContextMenu({
         onClick={onClose}
       />
       <div
+        role="menu"
         className="fixed z-40 w-44 rounded-md bg-card border border-border shadow-2xl py-1"
         style={{ left: x, top: y }}
       >

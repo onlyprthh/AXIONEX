@@ -1,4 +1,8 @@
+import { aggregateTimeframe, baseTimeframe } from "../../market/timeframes.ts";
 import type { Candle } from "../schemas.ts";
+
+/** Intervals with a bundled series file. Everything else is built from these. */
+export const DEMO_TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"] as const;
 
 /**
  * Loads the bundled REAL OHLC history and serves it to the chart / feed.
@@ -110,6 +114,11 @@ export interface HistoryRange {
  * Real history for a symbol/timeframe, shifted so the last bar is the current
  * period. `range` narrows to a window (used by the chart's scroll-back
  * pagination); `limit` keeps the most recent N bars of whatever remains.
+ *
+ * Intervals with no bundled series are built from genuine finer bars
+ * (TradingView builds custom intervals the same way) — never the nearest
+ * timeframe, never fabricated. An interval no bundled series can build
+ * returns [] so the caller can say so honestly.
  */
 export async function getHistory(
   symbol: string,
@@ -118,10 +127,20 @@ export async function getHistory(
   range?: HistoryRange,
 ): Promise<Candle[]> {
   const raw = await loadSeries(symbol, timeframe);
-  if (raw.length === 0) return [];
-
-  const delta = shiftDelta(raw, timeframe);
-  let bars = raw.map((c) => ({ ...c, time: c.time + delta }));
+  let bars: Candle[];
+  if (raw.length === 0) {
+    const base = baseTimeframe(timeframe, DEMO_TIMEFRAMES);
+    // A native interval with no bundled series for this symbol (e.g. EURUSD
+    // in demo mode) has base === timeframe: recursing would loop forever
+    // and freeze the page. Return [] so the caller can say so honestly.
+    if (!base || base === timeframe) return [];
+    const baseBars = await getHistory(symbol, base);
+    if (baseBars.length === 0) return [];
+    bars = aggregateTimeframe(baseBars, timeframe);
+  } else {
+    const delta = shiftDelta(raw, timeframe);
+    bars = raw.map((c) => ({ ...c, time: c.time + delta }));
+  }
 
   if (range) {
     const fromSec = range.fromMs != null ? Math.floor(range.fromMs / 1000) : null;

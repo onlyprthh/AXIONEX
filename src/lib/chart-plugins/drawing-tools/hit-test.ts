@@ -6,7 +6,7 @@ import { hitIconTool } from "./icontools";
 import { curvePath, sampleCurve } from "./shapetools";
 import { hitSector } from "./measuretools";
 import { hitForecast } from "./forecast";
-import type { Hit, PriceKey, ResolvedEntry, TimeKey } from "./types";
+import type { Hit, HitRegion, PriceKey, ResolvedEntry, TimeKey } from "./types";
 
 // TradingView's interaction tolerances (mouse / touch): an anchor is hit
 // within its radius (6 / 13) plus 2 / 13; a line or curve within 3 / 13 plus
@@ -382,7 +382,38 @@ function hitRectangle(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
   const corner = rectCornerHit(e, p, tol);
   if (corner) return corner;
+  const edge = rectEdgeHit(e, p, tol);
+  if (edge) return edge;
   return pointInBox(p, e.x1, e.y1, e.x2, e.y2, tol.line) ? bodyHit(e) : null;
+}
+
+// Edge-midpoint handles: each moves ONE side only, so the hit region carries
+// a single key (the other stays null). Which stored key an edge is resolved
+// at hit time, so dragging past the opposite edge inverts the rectangle
+// naturally — the dragged key stays the dragged edge.
+function rectEdgeHit(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
+  const left = Math.min(e.x1!, e.x2!);
+  const right = Math.max(e.x1!, e.x2!);
+  const top = Math.min(e.y1!, e.y2!);
+  const bottom = Math.max(e.y1!, e.y2!);
+  const midX = (left + right) / 2;
+  const midY = (top + bottom) / 2;
+  const topKey: PriceKey = e.y1! <= e.y2! ? "price" : "price2";
+  const bottomKey: PriceKey = e.y1! <= e.y2! ? "price2" : "price";
+  const leftKey: TimeKey = e.x1! <= e.x2! ? "time" : "time2";
+  const rightKey: TimeKey = e.x1! <= e.x2! ? "time2" : "time";
+  const edges: { x: number; y: number; region: HitRegion }[] = [
+    { x: midX, y: top, region: { kind: "point", timeKey: null, priceKey: topKey } },
+    { x: midX, y: bottom, region: { kind: "point", timeKey: null, priceKey: bottomKey } },
+    { x: left, y: midY, region: { kind: "point", timeKey: leftKey, priceKey: null } },
+    { x: right, y: midY, region: { kind: "point", timeKey: rightKey, priceKey: null } },
+  ];
+  for (const edge of edges) {
+    if (dist(p, edge) <= tol.handle) {
+      return { id: e.d.id, region: edge.region };
+    }
+  }
+  return null;
 }
 
 // Each corner maps to the time/price keys it controls, so dragging a derived

@@ -20,6 +20,7 @@ import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.ts
 import { toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
 import type { LegendLine } from "../lib/chart-snapshot.ts";
 import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
+import { ChangeIntervalBox } from "./chart/ChangeIntervalBox.tsx";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { OwnerProfile } from "../owner/OwnerProfile.tsx";
 import { NexusBrand } from "../owner/StartupScreen.tsx";
@@ -27,7 +28,7 @@ import { useSyncStatus } from "../hooks/useSyncStatus.ts";
 import { usePriceAlerts } from "../hooks/usePriceAlerts.ts";
 import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
-import { ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
+import { CHANGE_INTERVAL_EVENT, ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
 import type { CursorMode } from "./trading/constants.ts";
 
@@ -332,10 +333,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   };
 
   // ── Keyboard: TradingView's page-level shortcuts
-  const keyStateRef = useRef({ replay, t, search });
+  const keyStateRef = useRef({ replay, t, search, indicatorsOpen, alertPanelOpen, shortcutsOpen, tradeOpen, replayPanelOpen });
   const chartApiRef = useRef<IChartApi | null>(null);
   useEffect(() => {
-    keyStateRef.current = { replay, t, search };
+    keyStateRef.current = { replay, t, search, indicatorsOpen, alertPanelOpen, shortcutsOpen, tradeOpen, replayPanelOpen };
     chartApiRef.current = chartApi;
   });
   useEffect(() => {
@@ -369,8 +370,23 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         window.dispatchEvent(new Event(RESET_VIEW_EVENT));
         return;
       }
-      // Start typing a ticker anywhere on the page to search for it.
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-z0-9]$/i.test(e.key)) {
+      // Typing a digit opens the Change interval box, prefilled with that
+      // digit (TradingView) — never while typing in a field, while search
+      // is open, or while another dialog or menu is open.
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) {
+        const s = keyStateRef.current;
+        if (s.search.open || s.indicatorsOpen || s.alertPanelOpen || s.shortcutsOpen || s.tradeOpen || s.replayPanelOpen) return;
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent(CHANGE_INTERVAL_EVENT, { detail: { initialValue: e.key } }));
+        return;
+      }
+      // Start typing a ticker anywhere on the page to search for it — but
+      // never while another dialog or menu is open: a letter typed in the
+      // gap before the Change interval box focuses its input (e.g. the "M"
+      // of a fast "3M") must not pop Symbol Search on top of it.
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[a-z]$/i.test(e.key)) {
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return;
         e.preventDefault();
         setSearch({ open: true, query: e.key.toUpperCase(), mode: "change" });
       }
@@ -524,6 +540,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           feedCurrentSource={activeProvider}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
+        <ChangeIntervalBox symbol={t.selectedSymbol} onTimeframe={t.setTimeframe} />
       </div>
 
       {/* The feed-status lights live in the top toolbar's right area
@@ -837,7 +854,8 @@ function MainMenu({
 }
 
 const SHORTCUTS: [string, string][] = [
-  ["Symbol search", "Start typing"],
+  ["Symbol search", "Type a letter"],
+  ["Change interval", "Type a number"],
   ["Keyboard shortcuts", "Ctrl + /"],
   ["Reset chart view", "Alt + R"],
   ["Trend line", "Alt + T"],

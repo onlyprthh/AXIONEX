@@ -3,6 +3,7 @@ import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawingLineStyle } from "../../../pages/trading/constants";
 import { formatQty, positionOutcome, positionSizing, trimNumber } from "./position-math";
 import type { DrawCtxInfo, ResolvedEntry, ResolvedFibLevel } from "./types";
+import { renderDrawingLabel } from "./drawingtext";
 import { renderFibTool } from "./fibtools";
 import { renderLineTool } from "./linetools";
 import { renderMeasureTool } from "./measuretools";
@@ -12,12 +13,17 @@ import { renderIconTool } from "./icontools";
 import { renderPattern } from "./patterns";
 
 /**
- * Drawing anchor/handle radius. Real TradingView's selected-drawing anchors
- * measure 9px across (blue ring, white centre — measured live 26 Nov 2026
- * from the anchor at (141..149, 252..260) on real TV EURUSD 1h); 4.5px
- * radius reproduces that exactly. The old 5px radius read a touch heavy.
+ * The one handle system for every drawing tool. Real TradingView's
+ * selected-drawing handles measure 9-11px across with a ~2px bright-blue
+ * outline and a pale (near-white) fill — measured live 26 Nov 2026 (anchor
+ * at (141..149, 252..260) on real TV EURUSD 1h) and again 27 Nov 2026 on a
+ * rectangle (4 corner circles + 4 edge-midpoint squares). Every handle is
+ * the same blue whatever the drawing's own colour is. Hover produces no
+ * visible change on real TV, so there is deliberately no hover variant.
  */
 const HANDLE_RADIUS = 4.5;
+const HANDLE_COLOR = "#2962ff";
+const HANDLE_LINE_WIDTH = 2;
 const LINE_WIDTH = 2;
 // TradingView fills fib bands at transparency 80.
 const FIB_BAND_ALPHA = 0.2;
@@ -79,15 +85,15 @@ function strokeLine(
   ctx.restore();
 }
 
-function drawHandle(scope: BitmapCoordinatesRenderingScope, p: BPt, color: string): void {
+function drawHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void {
   const ctx = scope.context;
   ctx.save();
   ctx.beginPath();
   ctx.arc(p.x, p.y, HANDLE_RADIUS * scope.horizontalPixelRatio, 0, Math.PI * 2);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
-  ctx.lineWidth = 1.5 * scope.horizontalPixelRatio;
-  ctx.strokeStyle = color;
+  ctx.lineWidth = HANDLE_LINE_WIDTH * scope.horizontalPixelRatio;
+  ctx.strokeStyle = HANDLE_COLOR;
   ctx.stroke();
   ctx.restore();
 }
@@ -150,7 +156,7 @@ export function renderEntry(
     case "elliottdouble":
     case "elliotttriple":
       renderPattern(scope, e, e.state === "preview");
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y), "#2962ff");
+      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     case "horzray":
     case "crossline":
@@ -166,7 +172,7 @@ export function renderEntry(
     case "timecycles":
     case "sineline":
       renderLineTool(scope, e, info);
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y), "#2962ff");
+      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     case "fibextension3":
     case "fibchannel":
@@ -187,7 +193,7 @@ export function renderEntry(
         const pts = e.pts ?? [];
         // The Gann box also has handles on its other two corners.
         const handles = e.d.type === "gannbox" && pts.length === 2 ? [...pts, { x: pts[0]!.x, y: pts[1]!.y }, { x: pts[1]!.x, y: pts[0]!.y }] : pts;
-        for (const p of handles) drawHandle(scope, toBitmap(scope, p.x, p.y), "#2962ff");
+        for (const p of handles) drawHandle(scope, toBitmap(scope, p.x, p.y));
       }
       break;
     case "forecast":
@@ -201,7 +207,7 @@ export function renderEntry(
     case "daterange":
     case "datepricerange":
       renderMeasureTool(scope, e, info);
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y), "#2962ff");
+      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     case "arrowmarker":
     case "arrowup":
@@ -214,7 +220,7 @@ export function renderEntry(
     case "curve":
     case "doublecurve":
       renderShapeTool(scope, e);
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y), "#2962ff");
+      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     case "textnote":
     case "pricenote":
@@ -226,23 +232,26 @@ export function renderEntry(
     case "signpost":
     case "flagmark":
       renderAnnotationTool(scope, e, info);
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y), "#2962ff");
+      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     case "image": {
       renderAnnotationTool(scope, e, info);
       const c = e.pts?.[0];
       if (e.state === "selected" && c && e.d.cssWidth && e.d.cssHeight) {
-        for (const q of imageCorners(c, e.d.cssWidth, e.d.cssHeight)) drawHandle(scope, toBitmap(scope, q.x, q.y), "#2962ff");
+        for (const q of imageCorners(c, e.d.cssWidth, e.d.cssHeight)) drawHandle(scope, toBitmap(scope, q.x, q.y));
       }
       break;
     }
     case "icon":
     case "emoji":
-      for (const p of renderIconTool(scope, e, info)) drawHandle(scope, toBitmap(scope, p.x, p.y), "#2962ff");
+      for (const p of renderIconTool(scope, e, info)) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     default:
       break;
   }
+  // Text tools draw their label on top (trendline at its right end,
+  // rectangle centred, "+ Add text" when a selected rectangle is empty).
+  renderDrawingLabel(scope, e);
 }
 
 // ── Parity tools: vertical / channel / shapes / text ─────────────────────────
@@ -269,9 +278,9 @@ function renderBrush(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): 
   ctx.stroke();
   ctx.restore();
   if (showHandles(e)) {
-    drawHandle(scope, first, "#2962ff");
+    drawHandle(scope, first);
     const last = pts[pts.length - 1]!;
-    drawHandle(scope, toBitmap(scope, last.x, last.y), "#2962ff");
+    drawHandle(scope, toBitmap(scope, last.x, last.y));
   }
 }
 
@@ -287,7 +296,7 @@ function renderVertical(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry
     dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH),
   );
   if (showHandles(e)) {
-    drawHandle(scope, { x, y: Math.round(scope.bitmapSize.height / 2) }, e.d.color);
+    drawHandle(scope, { x, y: Math.round(scope.bitmapSize.height / 2) });
   }
 }
 
@@ -316,9 +325,9 @@ function renderChannel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry)
   strokeLine(scope, a1, b1, e.d.color, e.d.width ?? LINE_WIDTH, dash);
   strokeLine(scope, a2, b2, e.d.color, e.d.width ?? LINE_WIDTH, dash);
   if (showHandles(e)) {
-    drawHandle(scope, a1, e.d.color);
-    drawHandle(scope, b1, e.d.color);
-    drawHandle(scope, a2, e.d.color);
+    drawHandle(scope, a1);
+    drawHandle(scope, b1);
+    drawHandle(scope, a2);
   }
 }
 
@@ -339,7 +348,7 @@ function renderEllipse(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry)
   applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
   ctx.stroke();
   ctx.restore();
-  if (showHandles(e)) drawRectHandles(scope, a, b, e.d.color);
+  if (showHandles(e)) drawRectHandles(scope, a, b);
 }
 
 function renderArrow(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
@@ -349,8 +358,8 @@ function renderArrow(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): 
   strokeLine(scope, a, b, e.d.color, e.d.width ?? LINE_WIDTH, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
   drawArrowhead(scope, a, b, e.d.color);
   if (showHandles(e)) {
-    drawHandle(scope, a, e.d.color);
-    drawHandle(scope, b, e.d.color);
+    drawHandle(scope, a);
+    drawHandle(scope, b);
   }
 }
 
@@ -394,8 +403,8 @@ function renderTriangle(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry
   ctx.stroke();
   ctx.restore();
   if (showHandles(e)) {
-    drawHandle(scope, a, e.d.color);
-    drawHandle(scope, b, e.d.color);
+    drawHandle(scope, a);
+    drawHandle(scope, b);
   }
 }
 
@@ -511,10 +520,10 @@ function renderPosition(
   // drag handles on top of everything.
   if (e.state !== "normal") renderPositionLabels(scope, e, info, input, outcome, { xa, xb, y1, yTarget, yStop });
   if (showHandles(e)) {
-    drawSquareHandle(scope, toBitmap(scope, xa, yTarget), "#2962ff");
-    drawSquareHandle(scope, toBitmap(scope, xa, yStop), "#2962ff");
-    drawHandle(scope, toBitmap(scope, xa, y1), "#2962ff");
-    drawHandle(scope, toBitmap(scope, xb, y1), "#2962ff");
+    drawSquareHandle(scope, toBitmap(scope, xa, yTarget));
+    drawSquareHandle(scope, toBitmap(scope, xa, yStop));
+    drawHandle(scope, toBitmap(scope, xa, y1));
+    drawHandle(scope, toBitmap(scope, xb, y1));
   }
 }
 
@@ -583,7 +592,7 @@ function posFill(
   ctx.restore();
 }
 
-function drawSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt, color: string): void {
+function drawSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void {
   const ctx = scope.context;
   const r = HANDLE_RADIUS * scope.horizontalPixelRatio;
   ctx.save();
@@ -591,8 +600,8 @@ function drawSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt, color:
   ctx.roundRect(p.x - r, p.y - r, r * 2, r * 2, 2 * scope.horizontalPixelRatio);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
-  ctx.lineWidth = 1.5 * scope.horizontalPixelRatio;
-  ctx.strokeStyle = color;
+  ctx.lineWidth = HANDLE_LINE_WIDTH * scope.horizontalPixelRatio;
+  ctx.strokeStyle = HANDLE_COLOR;
   ctx.stroke();
   ctx.restore();
 }
@@ -667,8 +676,8 @@ function renderTrendline(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntr
   if (e.d.arrowEnd) drawArrowhead(scope, sa, sb, e.d.color);
   if (e.d.arrowStart) drawArrowhead(scope, sb, sa, e.d.color);
   if (showHandles(e)) {
-    drawHandle(scope, a, e.d.color);
-    drawHandle(scope, b, e.d.color);
+    drawHandle(scope, a);
+    drawHandle(scope, b);
   }
   if (e.d.alertEnabled) {
     const right = a.x >= b.x ? a : b;
@@ -725,7 +734,7 @@ function renderHorizontal(scope: BitmapCoordinatesRenderingScope, e: ResolvedEnt
     dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH),
   );
   if (showHandles(e))
-    drawHandle(scope, { x: Math.round(scope.bitmapSize.width / 2), y }, e.d.color);
+    drawHandle(scope, { x: Math.round(scope.bitmapSize.width / 2), y });
   if (e.d.alertEnabled) {
     drawAlertBadge(scope, scope.bitmapSize.width - 14 * scope.horizontalPixelRatio, y);
   }
@@ -759,19 +768,40 @@ function renderRectangle(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntr
   applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
   ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
   ctx.restore();
-  if (showHandles(e)) drawRectHandles(scope, a, b, e.d.color);
+  if (showHandles(e)) drawRectangleHandles(scope, a, b);
 }
 
-function drawRectHandles(
-  scope: BitmapCoordinatesRenderingScope,
-  a: BPt,
-  b: BPt,
-  color: string,
-): void {
-  drawHandle(scope, a, color);
-  drawHandle(scope, b, color);
-  drawHandle(scope, { x: a.x, y: b.y }, color);
-  drawHandle(scope, { x: b.x, y: a.y }, color);
+/**
+ * The four corners of a bounding box (ellipse keeps these — its edge
+ * midpoints were not verified on live TradingView, so they stay unchanged).
+ */
+function drawRectHandles(scope: BitmapCoordinatesRenderingScope, a: BPt, b: BPt): void {
+  drawHandle(scope, a);
+  drawHandle(scope, b);
+  drawHandle(scope, { x: a.x, y: b.y });
+  drawHandle(scope, { x: b.x, y: a.y });
+}
+
+/**
+ * A rectangle's eight handles, exactly as on live TradingView (verified
+ * 27 Nov 2026): four corner CIRCLES plus four edge-midpoint SQUARES, no
+ * centre handle.
+ */
+function drawRectangleHandles(scope: BitmapCoordinatesRenderingScope, a: BPt, b: BPt): void {
+  const left = Math.min(a.x, b.x);
+  const right = Math.max(a.x, b.x);
+  const top = Math.min(a.y, b.y);
+  const bottom = Math.max(a.y, b.y);
+  const midX = (left + right) / 2;
+  const midY = (top + bottom) / 2;
+  drawHandle(scope, { x: left, y: top });
+  drawHandle(scope, { x: right, y: top });
+  drawHandle(scope, { x: left, y: bottom });
+  drawHandle(scope, { x: right, y: bottom });
+  drawSquareHandle(scope, { x: midX, y: top });
+  drawSquareHandle(scope, { x: midX, y: bottom });
+  drawSquareHandle(scope, { x: left, y: midY });
+  drawSquareHandle(scope, { x: right, y: midY });
 }
 
 function renderFibonacci(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
@@ -830,7 +860,7 @@ function renderFibConnector(scope: BitmapCoordinatesRenderingScope, e: ResolvedE
   // The trend line: cold grey, 2px, dashed.
   strokeLine(scope, a, b, "#808080", 2, [6, 4]);
   if (showHandles(e)) {
-    drawHandle(scope, a, "#2962ff");
-    drawHandle(scope, b, "#2962ff");
+    drawHandle(scope, a);
+    drawHandle(scope, b);
   }
 }

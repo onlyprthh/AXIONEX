@@ -45,6 +45,7 @@ import {
   playAlertBeep,
 } from "../../lib/chart-plugins/drawing-tools/line-alerts.ts";
 import { DrawingToolsManager } from "../../lib/chart-plugins/drawing-tools/manager.ts";
+import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import { CrosshairHighlightPrimitive } from "../../lib/chart-plugins/highlight-bar-crosshair/highlight-bar-crosshair.ts";
 import { SessionBreaks } from "../../lib/chart-plugins/session-breaks/session-breaks.ts";
 import { SessionHighlighting } from "../../lib/chart-plugins/session-highlighting/session-highlighting.ts";
@@ -85,7 +86,7 @@ import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
 import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
-import { futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, timeframeSeconds } from "../../market/timeframes.ts";
+import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, timeframeSeconds } from "../../market/timeframes.ts";
 import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
@@ -445,6 +446,17 @@ function liveBarAt(last: CandlestickData<Time>, prevClose: number | null, volume
 
 /** Window event that resets the chart view (Alt + R). */
 export const RESET_VIEW_EVENT = "tvclone:reset-view";
+
+/**
+ * Window event that opens the Change interval dialog, prefilled with the
+ * typed digit: `new CustomEvent(CHANGE_INTERVAL_EVENT, { detail: { initialValue: "4" } })`.
+ * Dispatched by TradingPage when a bare digit is typed while the chart is
+ * focused (TradingView); ChangeIntervalBox opens the dialog.
+ */
+export const CHANGE_INTERVAL_EVENT = "tvclone:change-interval";
+
+/** Window event that hands keyboard focus back to the chart (after the Change interval dialog confirms). */
+export const FOCUS_CHART_EVENT = "tvclone:focus-chart";
 
 // ── Chart plugin overlays ─────────────────────────────────────────────────────
 
@@ -1172,7 +1184,11 @@ function ReplayPickOverlay({ x }: { x: PickLine }) {
 }
 
 const TF_LABEL: Record<string, string> = {
-  "1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "1h", "4h": "4h", "1d": "1D", "1w": "1W",
+  "1m": "1", "2m": "2", "3m": "3", "5m": "5", "10m": "10", "15m": "15", "30m": "30", "45m": "45", "67m": "67", "90m": "90",
+  "1h": "1h", "2h": "2h", "3h": "3h", "4h": "4h",
+  "1d": "1D", "2d": "2D", "7d": "7D",
+  "1w": "1W", "2w": "2W",
+  "1M": "1M", "3M": "3M", "6M": "6M", "12M": "12M",
 };
 
 type LegendPreferences = Pick<ChartPreferences,
@@ -1837,10 +1853,10 @@ export function ChartPanel({
     [drawings, selectedDrawingIds],
   );
 
-  // Drawings actually shown on this chart: not hidden, and either visible on
-  // all timeframes or scoped to the current one.
+  // Drawings actually shown on this chart: not hidden, and visible on this
+  // timeframe (scope + the Visibility tab's per-interval ranges).
   const visibleDrawings = useMemo(
-    () => drawings.filter((d) => !d.hidden && (d.visibility !== "tf" || d.createdTf === timeframe)),
+    () => drawings.filter((d) => !d.hidden && isDrawingVisibleOn(d, timeframe)),
     [drawings, timeframe],
   );
 
@@ -2293,14 +2309,28 @@ export function ChartPanel({
     const tick = () => {
       const last = lastCandleRef.current;
       if (!last) return label.setState(null);
-      const left = fromChartTime(last.time as number) + intervalSec - Date.now() / 1000;
-      if (left <= 0 || left > intervalSec) return label.setState(null);
+      // Monthly bars close at the calendar month end (barEndSec), not after
+      // a nominal 30 days — otherwise the countdown is days off. The guard
+      // uses the bar's true length, since a 31-day month is longer than the
+      // nominal 30-day interval.
+      const start = fromChartTime(last.time as number);
+      const barLen = barEndSec(start, timeframe) - start;
+      const left = barEndSec(start, timeframe) - Date.now() / 1000;
+      if (left <= 0 || left > barLen) return label.setState(null);
       label.setState({ text: countdownText(left) });
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [timeframe, showBarCountdown, chartEpoch]);
+
+  // After the Change interval dialog confirms, hand keyboard focus back to
+  // the chart so typing another interval (or any shortcut) works at once.
+  useEffect(() => {
+    const onFocusChart = () => containerRef.current?.focus();
+    window.addEventListener(FOCUS_CHART_EVENT, onFocusChart);
+    return () => window.removeEventListener(FOCUS_CHART_EVENT, onFocusChart);
+  }, []);
 
   // ── Create / destroy the chart instance ────────────────────
   useEffect(() => {
@@ -2649,6 +2679,7 @@ export function ChartPanel({
         },
         onRequestSettings: (id) => {
           setSelectedDrawingIds([id]);
+          setTextEdit(null);
           setShowDrawingSettings(true);
         },
         onEditText: (id, cell) => setTextEdit({ id, cell }),
@@ -3652,7 +3683,7 @@ export function ChartPanel({
     .filter((drawing): drawing is DrawingLine & { type: "frvp" | "avp" } =>
       drawing.type === "frvp" || drawing.type === "avp",
     )
-    .filter((drawing) => drawing.visibility !== "tf" || drawing.createdTf === timeframe);
+    .filter((drawing) => isDrawingVisibleOn(drawing, timeframe));
   const editedIndicator = indicatorEditor?.kind === "indicator"
     ? indicators.find(({ type }) => type === indicatorEditor.type)
     : undefined;
@@ -3921,8 +3952,19 @@ export function ChartPanel({
         initialSection={settingsInitialSection}
       /></Suspense>}
 
-      {/* Chart container — cursor is managed imperatively by DrawingToolsManager */}
-      <div ref={containerRef} className="w-full h-full" onContextMenu={handleChartContextMenu} onDoubleClick={handleCandleDoubleClick} />
+      {/* Chart container — cursor is managed imperatively by DrawingToolsManager.
+          Focusable (but not in the tab order) so the chart can hold keyboard
+          focus: clicking the chart focuses it, and the Change interval dialog
+          hands focus back here after confirming. */}
+      <div
+        ref={containerRef}
+        tabIndex={-1}
+        aria-label="Chart"
+        className="w-full h-full outline-none"
+        onMouseDown={() => containerRef.current?.focus()}
+        onContextMenu={handleChartContextMenu}
+        onDoubleClick={handleCandleDoubleClick}
+      />
 
       {/* TradingView's time-scale settings gear: a hexagon outline with a
           circular centre, at the far right of the time axis (15x13px,

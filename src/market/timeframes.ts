@@ -45,6 +45,22 @@ export function timeframeSeconds(tf: string): number {
   return p ? p.n * UNIT_SECONDS[p.unit] : 0;
 }
 
+/**
+ * Epoch second at which the bar starting at `barTime` closes. Monthly bars
+ * close at the calendar month end, not after a nominal 30 days — the
+ * countdown to bar close (and any bar-lifetime check) must use this, or a
+ * 1M bar "closes" days early in short months and days late in long ones.
+ */
+export function barEndSec(barTime: number, tf: string): number {
+  const p = parseTimeframe(tf);
+  if (!p) return barTime;
+  if (p.unit === "M") {
+    const d = new Date(barTime * 1000);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + p.n, 1) / 1000;
+  }
+  return barTime + timeframeSeconds(tf);
+}
+
 export function isIntraday(tf: string): boolean {
   const s = timeframeSeconds(tf);
   return s > 0 && s < 86_400;
@@ -65,6 +81,11 @@ export function baseTimeframe(tf: string, native: readonly string[] | undefined)
     .filter(({ p: q }) => {
       if (p.unit === "M") return q.unit === "M" ? p.n % q.n === 0 : q.unit === "d" && q.n === 1;
       if (q.unit === "M") return false;
+      // A day-multiple target must never build from week bars: weeks are
+      // Monday-anchored while day buckets are epoch-aligned (Thursdays), so
+      // a whole week bar would land in the wrong 7D bucket and mix days
+      // from two different weeks. 7D builds from 1D instead.
+      if (p.unit === "d" && q.unit === "w") return false;
       const s = timeframeSeconds(tf);
       const qs = q.n * UNIT_SECONDS[q.unit];
       return qs <= s && s % qs === 0;
