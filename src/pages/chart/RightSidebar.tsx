@@ -149,8 +149,8 @@ export function WatchlistPage({
   const groups = useMemo(() => groupSymbols(watchlist.sections, display.groupBy), [watchlist.sections, display.groupBy]);
   const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
   // Identical tracks for header and rows; reserve the final track for actions.
-  const gridTemplateColumns = ["minmax(112px,1fr)", ...enabledColumns.map(c=>`${c.width}px`), "32px"].join(" ");
-  const minTableWidth = 112 + enabledColumns.reduce((n,c)=>n+c.width,0) + 32;
+  const gridTemplateColumns = ["minmax(106px,1fr)", ...enabledColumns.map(c=>`${c.width}px`), "26px"].join(" ");
+  const minTableWidth = 106 + enabledColumns.reduce((n,c)=>n+c.width,0) + 26;
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
 
   return (
@@ -219,7 +219,7 @@ export function WatchlistPage({
         {groups.map((group) => (
           <div key={`${display.groupBy}:${group.group}`}>
             {display.groupBy !== "none" && (
-              <div className="group/section flex h-[38px] items-center pr-2 text-muted-foreground">
+              <div className="nexus-watch-section group/section flex h-[32px] items-center pr-2 text-muted-foreground">
                 {sectionEdit?.listId === watchlist.activeId && sectionEdit.previous === group.group && display.groupBy === "custom" ? (
                   <div className="flex min-w-0 flex-1 items-center gap-1 pl-3">
                     <input autoFocus aria-label="Section name" value={sectionEdit.value} onFocus={e => e.currentTarget.select()} onChange={e => setSectionEdit({ ...sectionEdit, value: e.target.value })} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); saveSectionName(); } if (e.key === "Escape") { e.stopPropagation(); setSectionEdit(null); } }} className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs" />
@@ -257,7 +257,7 @@ export function WatchlistPage({
         </div>
       </div>
 
-      <div className="h-[4px] shrink-0 bg-background" />
+      <div className="nexus-watchlist-separator h-[4px] shrink-0 bg-background" />
       <SymbolDetails symbol={selected} stat={stats[selected]} symbolInfo={symbolInfo} />
       <WatchlistsDialog key={wlSession} open={watchlistsOpen} onClose={() => setWatchlistsOpen(false)} watchlist={watchlist} />
     </div>
@@ -652,7 +652,7 @@ function WatchRow({
   const prefetch = () => {
     if (!active && ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"].includes(ticker)) onPrefetch?.(symbol);
   };
-  const tone = !stat || stat.change === 0 ? "" : stat.change > 0 ? "text-success" : "text-destructive";
+  const tone = (value: number | undefined) => value == null || value === 0 ? "" : value > 0 ? "text-success" : "text-destructive";
   const d = stat ? priceDigits(stat.last) : 2;
   const label = display.symbolMode === "name" ? displayNameFor(symbol) : ticker;
   const cell = (key: ColumnKey) => {
@@ -692,14 +692,15 @@ function WatchRow({
       )}
     >
       <span className="flex min-w-0 items-center gap-1.5 pl-3">
-        {display.showLogo && <SymbolFlags symbol={symbol} />}
-        <span className="truncate">{label}</span>
+        {display.showLogo && <SymbolFlags symbol={symbol} size={18} />}
+        <span className="nexus-watch-symbol truncate" title={label}>{label}</span>
         {stat?.delayed && <span className="-mt-2 text-[10px] font-bold text-warning">D</span>}
       </span>
       {enabledColumns.map((c) => (
         <span
           key={c.key}
-          className={cn("min-w-0 truncate pr-2 text-right", c.key === "last" || c.key === "volume" ? "" : tone)}
+          className={cn("nexus-watch-value min-w-0 truncate pr-2 text-right", c.key === "change" ? tone(stat?.change) : c.key === "changePct" ? tone(stat?.changePct) : "")}
+          title={c.key === "last" && stat ? fmt(stat.last, d) : typeof cell(c.key) === "string" ? String(cell(c.key)) : undefined}
         >
           {cell(c.key)}
         </span>
@@ -743,22 +744,22 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
   const statusLabel = status === "open" ? "Market open" : status === "pre" ? "Pre-market" : status === "post" ? "Post-market" : status === "holiday" ? "Market holiday" : status === "overnight" ? "Overnight session" : status ? "Market closed" : null;
   const statusDot = status === "open" ? "bg-success" : status === "pre" || status === "post" || status === "overnight" ? "bg-warning" : "bg-destructive";
   return (
-    <div className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto px-4 pb-4 pt-3">
+    <div className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto px-3 pb-3 pt-3">
       <div className="flex items-center gap-2">
-        <SymbolFlags symbol={symbol} size={26} />
-        <span className="text-[16px] font-semibold">{ticker}</span>
+        <SymbolFlags symbol={symbol} size={24} category={symbolInfo?.category} />
+        <span className="nexus-detail-ticker text-[16px] font-semibold">{ticker}</span>
       </div>
-      <div className="mt-2 text-[14px]">
+      <div className="nexus-detail-description mt-2 text-[14px]">
         {symbolInfo?.displayName ?? ticker}
         {exchange && <span className="text-muted-foreground"> · {exchange}</span>}
       </div>
       {symbolInfo?.category && (
         <div className="mt-0.5 text-[13px] capitalize text-muted-foreground">{symbolInfo.category.toLowerCase()}</div>
       )}
-      <div className="mt-3 flex items-baseline gap-2">
-        <span className="text-[28px] font-semibold tabular-nums leading-none">{stat ? fmt(stat.last, d) : "—"}</span>
+      <div className="nexus-detail-price mt-3 flex flex-col items-start gap-1">
+        <span className="nexus-detail-last text-[28px] font-semibold tabular-nums leading-none">{stat ? fmt(stat.last, d) : "—"}</span>
         {stat && (
-          <span className={cn("text-[16px] tabular-nums", tone)}>
+          <span className={cn("nexus-detail-change text-[14px] tabular-nums", tone)}>
             {stat.change < 0 ? "−" : "+"}
             {fmt(Math.abs(stat.change), d)} {stat.changePct < 0 ? "−" : "+"}
             {Math.abs(stat.changePct).toFixed(2)}%
@@ -778,10 +779,10 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
         </div>
       )}
       {stat && (
-        <div className="mt-4 grid grid-cols-2 gap-y-2 text-[13px]">
+        <div className="nexus-detail-stats mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px]">
           <DetailCell label="Volume" value={stat.volume != null && Number.isFinite(stat.volume) ? compact(stat.volume) : "N/A"} />
           <DetailCell label="Prev. close" value={stat.prevClose != null ? fmt(stat.prevClose, d) : "—"} right />
-          <DetailCell label="Day's range" value={stat.low != null && stat.high != null ? `${fmt(stat.low, d)} – ${fmt(stat.high, d)}` : "—"} />
+          <DetailCell label="Day's range" value={stat.low != null && stat.high != null ? `${fmt(stat.low, d)} – ${fmt(stat.high, d)}` : "—"} wide />
           <DetailCell label="Open" value={stat.open != null ? fmt(stat.open, d) : "—"} right />
         </div>
       )}
@@ -789,9 +790,9 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
   );
 }
 
-function DetailCell({ label, value, right }: { label: string; value: ReactNode; right?: boolean }) {
+function DetailCell({ label, value, right, wide }: { label: string; value: ReactNode; right?: boolean; wide?: boolean }) {
   return (
-    <div className={cn("flex flex-col", right && "items-end text-right")}>
+    <div className={cn("flex min-w-0 flex-col", right && "items-end text-right", wide && "col-span-2")}>
       <span className="text-muted-foreground">{label}</span>
       <span className="tabular-nums">{value}</span>
     </div>

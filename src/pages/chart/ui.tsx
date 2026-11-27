@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useDismiss } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
 import { Star } from "lucide-react";
+import { displayTicker } from "../../market/symbols.ts";
 
 /**
  * Small building blocks shared by the TradingView-style chart page: toolbar
@@ -488,8 +489,7 @@ function coinHue(s: string): number {
 
 /** Letter-code of a symbol with provider/pair noise stripped. */
 function baseCode(symbol: string): string {
-  const raw = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
-  return raw.replace(/^frx/i, "").replace(/[^A-Za-z]/g, "").toUpperCase();
+  return displayTicker(symbol).replace(/[^A-Za-z]/g, "").toUpperCase();
 }
 
 interface CoinSpec {
@@ -516,7 +516,7 @@ function coinFor(symbol: string, category?: string): CoinSpec | null {
   if (/NGAS|NATGAS/.test(code) || code === "GAS") return { text: "Gas", bg: "#5b5146" };
 
   if (cat === "crypto" || code.startsWith("BTC") || code.startsWith("ETH")) {
-    if (code.startsWith("BTC")) return { text: "₿", bg: "#c77a1e" };
+    if (code.startsWith("BTC")) return { text: "₿", bg: "#d98516" };
     if (code.startsWith("ETH")) return { text: "Ξ", bg: "#5a6bb0" };
     // Crypto base is the part before the quote (USDT/USDC/BTC/ETH/USD).
     const base = code.replace(/(USDT|USDC|BTC|ETH|USD|EUR)$/, "") || code;

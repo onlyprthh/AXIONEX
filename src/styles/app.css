@@ -353,3 +353,50 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 @media(max-width:1500px){.nexus-shell .nexus-unified-toolbar .nexus-quote-health{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:26%}}
 @media(max-width:1100px){.nexus-shell .nexus-unified-toolbar .nexus-profile-name{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:23%}.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{min-width:24px;padding:0 3px}}
 @media(max-width:767px){.nexus-shell .nexus-workspace-rail{display:none}.nexus-shell .nexus-mobile-commands{display:flex;align-items:center;justify-content:center;width:30px;height:32px;flex-shrink:0}.nexus-shell .nexus-toolbar-brand{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:27%}.nexus-shell .nexus-unified-toolbar .nexus-sync-chip{display:none}}
+
+/* Precision terminal: restrained stationary chrome, readable information hierarchy.
+ * Do not override canvas colours, chart preferences, or the embedded library. */
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell{
+  --nexus-surface:#101113;--nexus-sheen:#18191b;--nexus-edge:#2b2d30;--nexus-ink:#e7e9ec;
+  --foreground:220 9% 91%;--card-foreground:220 9% 91%;--muted-foreground:220 6% 70%;
+  --secondary:220 6% 18%;--border:220 5% 19%;
+  background:#090a0b;
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-unified-toolbar,.nexus-drawing-dock,.nexus-inspector-panel,.nexus-bottom-panel,.nexus-order-surface,.nexus-utility-rail){
+  background:#101113;box-shadow:inset 0 0 0 1px var(--nexus-edge);border-radius:4px;
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-watchlist-heading,.nexus-symbol-details,[data-testid="watchlist-header"]){background:#101113;border-color:var(--nexus-edge)}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is([aria-label="Starred intervals"] button[aria-pressed="true"],.nexus-starred-tool[aria-pressed="true"]){background:#2b2d30;box-shadow:none}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell [data-nexus-watch-row][aria-current="true"]{background:#25272a;box-shadow:inset 2px 0 #a5aab1}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell .nexus-starred-drawings{background:#17181b;box-shadow:0 3px 9px #0007;border-radius:5px}
+.nexus-shell{font-family:Inter,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums;font-kerning:normal;padding:3px;gap:3px}
+.nexus-shell .nexus-unified-toolbar{height:40px;min-height:40px;gap:3px;padding:0 4px}
+.nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"]{font-weight:500}
+.nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"]>button{font-size:13px}
+.nexus-shell .nexus-unified-toolbar #header-toolbar-symbol-search{font-size:14px;font-weight:650;letter-spacing:0;width:112px}
+.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{font-size:13px;min-width:27px;font-weight:500;letter-spacing:0;color:hsl(var(--foreground)/.88)}
+.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button[aria-pressed="true"]{color:hsl(var(--foreground));font-weight:650}
+.nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"] svg:not([fill="currentColor"]),.nexus-shell .nexus-workspace-rail button svg{stroke-width:1.6}
+.nexus-shell .nexus-workspace-rail{flex-basis:42px;width:42px;gap:2px}
+.nexus-shell .nexus-workspace-rail button{width:36px;height:38px;border-radius:5px;color:hsl(var(--foreground)/.83)}
+.nexus-shell .nexus-drawing-dock button{color:hsl(var(--foreground)/.88)}
+.nexus-shell .nexus-drawing-dock button:hover,.nexus-shell .nexus-workspace-rail button:hover{color:hsl(var(--foreground))}
+.nexus-shell .nexus-chart-surface{border-radius:4px}
+.nexus-shell .nexus-watchlist-heading{height:38px;padding-left:8px}
+.nexus-shell .nexus-watchlist-heading [aria-label="Watchlists"]{font-size:14px;font-weight:650;letter-spacing:0}
+.nexus-shell [data-testid="watchlist-header"]{font-size:12px;font-weight:500;letter-spacing:0;border-bottom:1px solid var(--nexus-edge)}
+.nexus-shell [data-testid="watchlist-header"]>span{border-left:0}
+.nexus-shell .nexus-watch-section{font-size:12px;border-bottom:1px solid hsl(var(--border)/.55)}
+.nexus-shell .nexus-watch-section>button:first-child{font-size:12px;font-weight:550;letter-spacing:0}
+.nexus-shell [data-nexus-watch-row]{font-size:13px;line-height:1.25;border-bottom:1px solid hsl(var(--border)/.45)}
+.nexus-shell .nexus-watch-symbol{font-weight:550;letter-spacing:0}
+.nexus-shell .nexus-watch-value{font-weight:500;font-variant-numeric:tabular-nums}
+.nexus-shell .nexus-watchlist-separator{height:1px;background:var(--nexus-edge)}
+.nexus-shell .nexus-symbol-details{border-top:0;padding:12px;line-height:1.4}
+.nexus-shell .nexus-detail-ticker{font-size:15px;font-weight:650}
+.nexus-shell .nexus-detail-description{font-size:13px;overflow-wrap:anywhere}
+.nexus-shell .nexus-detail-last{font-size:27px;font-weight:650;letter-spacing:-.025em;max-width:100%;overflow-wrap:anywhere}
+.nexus-shell .nexus-detail-change{font-size:14px;font-weight:550;line-height:1.4}
+.nexus-shell .nexus-detail-stats{border-top:1px solid var(--nexus-edge);padding-top:10px;font-size:12px;line-height:1.5}
+.nexus-shell .nexus-detail-stats>div>span:last-child{font-weight:500;overflow-wrap:anywhere}
+@media(max-width:1100px){.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{font-size:12px;min-width:24px}}

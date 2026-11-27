@@ -646,3 +646,18 @@ test("renames a watchlist and section and keeps the renamed catalog after reload
   await panel.getByRole("button", { name: "Watchlists", exact: true }).click();
   await expect(page.getByRole("button", { name: /^forex(?:\s|$)/i })).toHaveCount(0);
 });
+
+
+test("precision terminal keeps readable watchlist typography and a single toolbar", async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await mockHosted(context, baseURL!);
+  await openHosted(page);
+  await expect(page.locator(".nexus-unified-toolbar")).toHaveCount(1);
+  const header = page.getByTestId("watchlist-header");
+  await expect(header).toHaveCSS("font-size", "12px");
+  const symbol = page.locator(".nexus-watch-symbol").first();
+  await expect(symbol).toBeVisible();
+  await expect(symbol).toHaveCSS("font-weight", "550");
+  await expect(page.locator(".nexus-detail-price")).toHaveCSS("flex-direction", "column");
+  await expect(page.locator(".nexus-workspace-rail")).toBeVisible();
+});
