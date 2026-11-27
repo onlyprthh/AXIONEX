@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
+import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { FIB_COLORS, FIB_EXT_LEVELS, FIB_LEVELS } from "../../lib/chart-plugins/drawing-tools/resolve.ts";
 import { POSITION_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/position-math.ts";
 import { cn } from "../../lib/utils.ts";
@@ -854,6 +855,7 @@ export function DrawingSettingsDialog({
   onRemove,
   onClose,
 }: DrawingSettingsProps) {
+  const drag = useDragOffset();
   const isText = drawing.type === "text";
   const hasTextTab = isText || TEXT_TOOLS.has(drawing.type);
   const isPosition = drawing.type === "position";
@@ -879,6 +881,7 @@ export function DrawingSettingsDialog({
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
       <div
         role="dialog"
+        style={drag.style}
         aria-label={`${title} settings`}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -886,9 +889,9 @@ export function DrawingSettingsDialog({
             onClose();
           }
         }}
-        className="tv-plate pointer-events-auto flex max-h-[calc(100%-2rem)] w-[440px] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl"
+        className="tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] w-[440px] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl"
       >
-        <div className="flex select-none items-center justify-between">
+        <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip flex items-center justify-between pb-2">
           <span className="text-sm font-semibold">{title}</span>
           <button
             type="button"
@@ -986,7 +989,7 @@ export function DrawingSettingsDialog({
                 onUpdate(draft);
                 onClose();
               }}
-              className="px-4 py-1.5 rounded text-xs bg-[#2962ff] text-white hover:bg-[#1e53e5]"
+              className="nexus-drawing-apply px-4 py-1.5 rounded-md text-xs font-medium"
             >
               Ok
             </button>
