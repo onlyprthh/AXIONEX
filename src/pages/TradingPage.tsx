@@ -641,6 +641,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               />
               <FavoriteDrawingToolbar
                 favorites={drawingFavorites.favorites}
+                onMoveFavorite={drawingFavorites.move}
                 drawingTool={t.drawingTool}
                 onDrawingTool={t.setDrawingTool}
                 cursorMode={t.chartPrefs.cursorMode}
