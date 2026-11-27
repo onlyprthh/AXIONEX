@@ -10,7 +10,7 @@ import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout, WORKSPACE_LAYOUT_KEY, type WorkspaceMode } from "../lib/workspace-layout.ts";
 import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
-import { WorkspaceCommands, type WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
+import type { WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
 import { useMarketInterest, useQuoteStats, useActiveProvider } from "../market/index.ts";
 import { chartTitle } from "../routing.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
@@ -37,6 +37,7 @@ import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
 import type { CursorMode } from "./trading/constants.ts";
 
 // Heavy dialogs and trading panels load only when explicitly opened.
+const WorkspaceCommands = lazy(() => import("./chart/WorkspaceCommands.tsx").then(m => ({ default: m.WorkspaceCommands })));
 const ObjectTreePage = lazy(() => import("./chart/ObjectTreePage.tsx").then((m) => ({ default: m.ObjectTreePage })));
 const MarketOverviewPane = lazy(() => import("./trading/MarketOverviewPane.tsx").then((m) => ({ default: m.MarketOverviewPane })));
 const FX_OVERVIEW = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"];
@@ -60,8 +61,6 @@ const OrderTicketPanel = lazy(() => import("./chart/OrderTicketPanel.tsx").then(
 const BOTTOM_H_KEY = "bottomPanelHeight";
 const SIDE_PAGE_KEY = "tv_side_page";
 const SIDE_W_KEY = "tv_side_width";
-/** TradingView's widget page cannot be narrower than this. */
-const SIDE_MIN = 202;
 
 function readSidePage(): SidePage | null {
   const v = safeStorage.getItem(SIDE_PAGE_KEY);
@@ -827,7 +826,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         onClose={() => setIndicatorsOpen(false)}
       />}
       </Suspense>
-      {commandsOpen && <WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} />}
+      {commandsOpen && <Suspense fallback={null}><WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} /></Suspense>}
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <NotAvailableDialog />
     </div>
