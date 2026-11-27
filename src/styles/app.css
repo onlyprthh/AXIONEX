@@ -191,3 +191,10 @@ body{background:#ebebeb}html.dark body{background:#08090a}
    The chart stays undimmed and receives its native crosshair events. */
 .opencharts.nexus-modeless-settings,.opencharts.nexus-modeless-settings .nexus-modeless-backdrop{pointer-events:none!important;background:transparent!important}
 .opencharts.nexus-modeless-settings .nexus-chart-settings{pointer-events:auto!important}
+
+/* Floating favorites: drag grip or empty surface; double-press a tool to reorder. */
+.nexus-starred-drawings{touch-action:none;user-select:none;cursor:grab}
+.nexus-starred-tool{cursor:pointer}
+.nexus-starred-moving,.nexus-starred-moving *{cursor:grabbing!important}
+.nexus-starred-tool[data-reordering="true"]{opacity:.45;cursor:grabbing}
+.nexus-starred-tool[data-reorder-target="true"]{outline:1px solid #a0a9ad;outline-offset:-2px;background:#ffffff0a}
