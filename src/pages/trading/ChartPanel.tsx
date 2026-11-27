@@ -1709,7 +1709,8 @@ export function ChartPanel({
   const [volumeHidden, setVolumeHidden] = useState(false);
   const [volumeHeight, setVolumeHeight] = useState(25);
   const chartPrefs = useChartPreferences();
-  const displayDigits = chartPrefs.pricePrecision === "" ? pipDigits : Number(chartPrefs.pricePrecision);
+  const configuredDigits = chartPrefs.pricePrecision === "integer" ? 0 : Number(chartPrefs.pricePrecision);
+  const displayDigits = chartPrefs.pricePrecision !== "" && Number.isInteger(configuredDigits) && configuredDigits >= 0 && configuredDigits <= 15 ? configuredDigits : pipDigits;
   const rightMargin = rightMarginBars(timeframe, chartPrefs.rightMargin);
   const rightMarginRef = useRef(rightMargin);
   const showVolume = chartPrefs.showVolume && !volumeHidden;
@@ -2989,17 +2990,25 @@ export function ChartPanel({
   useEffect(() => {
     const ticker = displayTicker(selectedSymbol);
     const mode = chartPrefs.watermarkMode;
+    const parts = new Set(mode.split(",").map(value => value.trim().toLowerCase()));
+    const description = symbolInfo?.displayName ?? ticker;
+    const watermarkText = [
+      parts.has("ticker") ? ticker : "",
+      parts.has("interval") ? TF_LABEL[timeframe] ?? timeframe : "",
+      parts.has("description") && (!parts.has("ticker") || description !== ticker) ? description : "",
+      parts.has("replay mode") && isReplaying ? "Replay" : "",
+    ].filter(Boolean).join(" · ");
     chartRef.current?.applyOptions({
       watermark: {
-        visible: chartPrefs.showWatermark && mode !== "Hidden",
-        text: mode === "Ticker" ? ticker : `${ticker}, ${TF_LABEL[timeframe] ?? timeframe}`,
+        visible: chartPrefs.showWatermark && !!watermarkText,
+        text: watermarkText,
         fontSize: Number(chartPrefs.watermarkFontSize) || 64,
         color: colors.watermark,
         horzAlign: "center",
         vertAlign: "center",
       },
     });
-  }, [selectedSymbol, timeframe, colors.watermark, chartPrefs.showWatermark, chartPrefs.watermarkMode, chartPrefs.watermarkFontSize, chartEpoch]);
+  }, [selectedSymbol, timeframe, symbolInfo?.displayName, isReplaying, colors.watermark, chartPrefs.showWatermark, chartPrefs.watermarkMode, chartPrefs.watermarkFontSize, chartEpoch]);
 
   // ── Live appearance settings (no chart recreation) ──
   // The candle colours are chart-type aware: while an alternate series is
@@ -3172,7 +3181,7 @@ export function ChartPanel({
   const { showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels, colorScaleLines, scalesPlacement, gridLineStyle } = chartPrefs;
   useEffect(() => {
     const chart = chartRef.current;
-    const left = scalesPlacement === "Left";
+    const left = scalesPlacement === "Left" || scalesPlacement === "Stack on the left";
     const timeBorderVisible = showAxisBorders || colorScaleLines !== "";
     const priceBorderColor = colorScaleLines || colors.text;
     const margins = { top: Number(topMargin) / 100, bottom: Number(bottomMargin) / 100 };
