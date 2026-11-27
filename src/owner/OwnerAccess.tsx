@@ -1,10 +1,10 @@
-import { GoTrueClient } from "@supabase/auth-js";
+import { GoTrueClient, type Session } from "@supabase/auth-js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { NexusBrand, StartupScreen } from "./StartupScreen.tsx";
+import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
 
-type AccessState = "checking" | "authorized" | "required" | "denied";
+type AccessState = "checking" | "authorized" | "required" | "denied" | "error";
 
 function createOwnerAuth(): GoTrueClient | null {
   const url = import.meta.env.VITE_SUPABASE_URL?.replace(/\/$/, "");
@@ -17,6 +17,9 @@ function createOwnerAuth(): GoTrueClient | null {
       url: url + "/auth/v1",
       headers: { apikey: key },
       storageKey: "sb-" + host.hostname.split(".")[0] + "-auth-token",
+      // Keep the refresh token in the same persistent, origin-scoped store
+      // used by the database sync service. Never copy it into URL parameters.
+      storage: window.localStorage,
       autoRefreshToken: true,
       persistSession: true,
       detectSessionInUrl: true,
@@ -33,13 +36,17 @@ const auth = createOwnerAuth();
 export function OwnerAccess({ children }: { children: ReactNode }) {
   const [access, setAccess] = useState<AccessState>("checking");
   const [signingIn, setSigningIn] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [message, setMessage] = useState("");
   const avatarAttempted = useRef(false);
   const [profile, setProfile] = useState<Omit<OwnerProfileValue, "signOut"> | null>(null);
 
   useEffect(() => {
     if (!auth) return;
-    const { data: { subscription } } = auth.onAuthStateChange((_event, session) => {
+    let active = true;
+    let restored = false;
+    const applySession = (session: Session | null) => {
+      if (!active) return;
       if (!session) {
         avatarAttempted.current = false;
         setProfile(null);
@@ -53,9 +60,31 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       const avatarStyle = metadata?.workstation_avatar === "silver" || metadata?.workstation_avatar === "google" ? metadata.workstation_avatar : "graphite";
       setProfile({ name, email: user.email ?? "", avatar, avatarStyle, avatarStored: metadata?.workstation_avatar === avatarStyle });
       setAccess(user.app_metadata.nexus_owner === true ? "authorized" : "denied");
+      setMessage("");
+    };
+    const { data: { subscription } } = auth.onAuthStateChange((event, session) => {
+      // Initialization can emit a null session while refresh or PKCE recovery
+      // is still running. getSession is the authoritative startup result.
+      if (event === "INITIAL_SESSION" || !restored) return;
+      applySession(session);
     });
-    return () => subscription.unsubscribe();
-  }, []);
+    void auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      restored = true;
+      if (error) {
+        setAccess("error");
+        setMessage("Your saved session could not be restored. Retry before signing in again.");
+        return;
+      }
+      applySession(data.session);
+    }).catch(() => {
+      if (!active) return;
+      restored = true;
+      setAccess("error");
+      setMessage("Session verification is temporarily unavailable. Retry when connected.");
+    });
+    return () => { active = false; subscription.unsubscribe(); };
+  }, [restoreAttempt]);
 
   // Persist the default avatar once, outside the auth callback (which must
   // not await another auth request). Existing custom choices are preserved.
@@ -119,10 +148,11 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   if (access === "authorized" && profile) {
     return <OwnerProfileProvider value={{ ...profile, signOut, saveAvatar }}>{children}</OwnerProfileProvider>;
   }
-  if (auth && access === "checking") return <StartupScreen phase="Checking your session…" />;
+  if (auth && access === "checking") return <StartupStage phase="Checking your session…" />;
 
   return (
     <main className="nexus-login nexus-atmosphere">
+      <StartupStage phase={null} />
       <header className="nexus-login-header"><NexusBrand /><span className="nexus-eyebrow">PRIVATE ACCESS</span></header>
       <div className="nexus-login-grid">
         <section className="nexus-login-hero">
@@ -141,8 +171,9 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
           <p className="nexus-eyebrow">OWNER AUTHENTICATION</p>
           <h2>Welcome back.</h2>
           <p>Sign in to restore your private workspace.</p>
-          {!auth ? <p role="alert" className="nexus-login-error">Owner access configuration is missing.</p> : (
+          {!auth ? <p role="alert" className="nexus-login-error">Owner access configuration is missing or persistent browser storage is unavailable.</p> : (
             <>
+              {access === "error" && <button type="button" className="nexus-google" onClick={() => { setAccess("checking"); setMessage(""); setRestoreAttempt(n => n + 1); }}>Retry saved session</button>}
               {access === "denied" && <p role="alert" className="nexus-login-error">This Google account has no workstation access.</p>}
               <button type="button" onClick={() => { void signInWithGoogle(); }} disabled={signingIn} className="nexus-google">
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
