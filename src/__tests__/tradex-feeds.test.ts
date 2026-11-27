@@ -694,6 +694,61 @@ describe("deriv provider over a fake socket", () => {
     }
   });
 
+  it("continues past a short history page and keeps strictly older unique bars", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const result = p.getCandles({ symbol: "FX:GBPUSD", timeframe: "15m", limit: 4 });
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const first = lastSent(ws);
+      const bar = (epoch: number) => ({ epoch, open: 1.1, high: 1.2, low: 1, close: 1.15 });
+      ws.receive({ req_id: first.req_id, candles: [bar(1760001800), bar(1760000900)] });
+      await flush();
+      const second = lastSent(ws);
+      expect(second.end).toBe(1760000899);
+      expect(second.count).toBe(2);
+      ws.receive({ req_id: second.req_id, candles: [bar(1760000900), bar(1760000000), bar(1759999100)] });
+      expect((await result).map(b => b.time)).toEqual([1759999100, 1760000000, 1760000900, 1760001800]);
+    } finally { p.dispose?.(); }
+  });
+
+  it("preserves received history when an older page fails", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const result = p.getCandles({ symbol: "FX:USDJPY", timeframe: "15m", limit: 3 });
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const first = lastSent(ws);
+      ws.receive({ req_id: first.req_id, candles: [{ epoch: 1760000900, open: 150, high: 151, low: 149, close: 150.5 }] });
+      await flush();
+      const second = lastSent(ws);
+      expect(second.req_id).not.toBe(first.req_id);
+      ws.receive({ req_id: second.req_id, error: { code: "RateLimit", message: "Retry later" } });
+      await expect(result).resolves.toMatchObject([{ time: 1760000900, close: 150.5 }]);
+    } finally { p.dispose?.(); }
+  });
+
+  it("uses genuine daily closes as a delayed snapshot when live quotes are closed", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const result = p.getStats("FX:XAUUSD");
+      const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
+      ws.open();
+      await flush();
+      const requests = ws.sent.map(s => JSON.parse(s) as Record<string, unknown>);
+      const quote = requests.find(r => r.ticks === "frxXAUUSD")!;
+      const daily = requests.find(r => r.ticks_history === "frxXAUUSD")!;
+      ws.receive({ req_id: quote.req_id, error: { code: "MarketIsClosed", message: "Market closed" } });
+      ws.receive({ req_id: daily.req_id, candles: [
+        { epoch: 1760000000, open: 2600, high: 2610, low: 2590, close: 2605 },
+        { epoch: 1760086400, open: 2605, high: 2620, low: 2600, close: 2615 },
+      ] });
+      await expect(result).resolves.toMatchObject({ last: 2615, prevClose: 2605, change: 10, delayed: true, asOfMs: undefined });
+    } finally { p.dispose?.(); }
+  });
+
   it("requests past candle history when Deriv reports a closed market", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {

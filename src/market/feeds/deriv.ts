@@ -15,7 +15,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
-import { abortError, raceWithSignal } from "../abort.ts";
+import { abortError, combineSignals, raceWithSignal } from "../abort.ts";
 import { diagnostics } from "../diagnostics.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
@@ -64,6 +64,8 @@ const PAGE = 1000;
  * for how far back the chart can scroll.
  */
 const MAX_PAGES = 10;
+/** Return valid pages before the composite history deadline. */
+const HISTORY_BUDGET_MS = 9_500;
 /**
  * How many base bars one history request can ever return: 10 pages × 1,000.
  * A custom interval built from finer bars (e.g. 67m from 1m) needs
@@ -708,9 +710,10 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const want = barsWanted(req);
       const endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
       const startMs = req.fromMs != null ? Math.floor(req.fromMs) : undefined;
+      const deadline = Date.now() + HISTORY_BUDGET_MS;
       let confirmedClosed = false;
       try {
-        const rows = await fetchWindow(symbol, sec, want, endMs, startMs, req.signal);
+        const rows = await fetchWindow(symbol, sec, want, endMs, startMs, req.signal, deadline);
         if (rows.length > 0 || endMs != null) return windowCandles(rows, req);
       } catch (err) {
         if (endMs != null || !(err instanceof ProviderError) || !/MarketIsClosed/i.test(err.message)) throw err;
@@ -720,7 +723,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       // withhold "latest" history. Ask for the same instrument at a bounded
       // explicit end, letting adjust_start_time find the last traded bars.
       const backfillEnd = Date.now() - 60_000;
-      const rows = await fetchWindow(symbol, sec, want, backfillEnd, startMs, req.signal);
+      const rows = await fetchWindow(symbol, sec, want, backfillEnd, startMs, req.signal, deadline);
       // These are frozen pre-closure bars, not live data: record the same
       // notice the subscribe path records so the MarketClosedBanner can
       // say so instead of leaving the chart to look live.
@@ -732,14 +735,27 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const symbol = toDerivSymbol(id);
       if (!symbol) return null;
       try {
-        const [tickRes, daily] = await Promise.all([
+        const [tickRes, dailyResult] = await Promise.all([
           rpc({ ticks: symbol }),
           fetchCandles(symbol, 86400, 2, "latest").catch(() => [] as Candle[]),
         ]);
         const tick = tickRes.tick as { quote?: number | string; epoch?: number | string } | undefined;
-        const last = Number(tick?.quote);
+        const error = tickRes.error as { code?: string; message?: string } | undefined;
+        const closed = error?.code === "MarketIsClosed";
+        let daily = cleanCandles(dailyResult);
+        if (closed) {
+          diagnostics.marketClosed("deriv", id, error?.message || "Market closed");
+          if (daily.length < 2) {
+            daily = cleanCandles(await fetchCandles(symbol, 86400, 2, Math.floor(Date.now() / 1000) - 60).catch(() => [] as Candle[]));
+          }
+        }
+        const snapshot = closed && (!Number.isFinite(Number(tick?.quote)) || Number(tick?.quote) <= 0);
+        // A candle close is historical, not a quote. Do not assign it a
+        // fabricated tick timestamp or use an unknown previous close.
+        if (snapshot && daily.length < 2) return null;
+        const last = snapshot ? daily[daily.length - 1]!.close : Number(tick?.quote);
         const epoch = Number(tick?.epoch);
-        const asOfMs = Number.isFinite(epoch) && epoch > 0 ? epoch * 1000 : undefined;
+        const asOfMs = !snapshot && Number.isFinite(epoch) && epoch > 0 ? epoch * 1000 : undefined;
         if (!Number.isFinite(last) || last <= 0) return null;
         const prevClose = daily.length > 1 ? daily[daily.length - 2]!.close : daily[0]?.open;
         const change = prevClose != null ? last - prevClose : 0;
@@ -747,6 +763,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           symbol: `DERIV:${symbol}`,
           last,
           asOfMs,
+          ...(snapshot ? { delayed: true } : {}),
           change,
           changePct: prevClose ? (change / prevClose) * 100 : 0,
           open: daily[daily.length - 1]?.open,
@@ -820,30 +837,49 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     want: number,
     endMs?: number,
     startMs?: number,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    deadline: number,
   ): Promise<Candle[]> {
-    // One page covers the usual chart load; scroll-back walks backwards.
-    const pages: Candle[][] = [];
-    let got = 0;
-    let end: number | "latest" | undefined = endMs != null ? Math.floor(endMs / 1000) : "latest";
-    for (let i = 0; i < MAX_PAGES && got < want; i++) {
-      // Stop between pages: the socket reply for the next page may already
-      // be in flight, but no further page is ever requested after an abort.
+    const rows = new Map<number, Candle>();
+    let end: number | "latest" = endMs != null ? Math.ceil(endMs / 1000) - 1 : "latest";
+    for (let i = 0; i < MAX_PAGES && rows.size < want; i++) {
       signal?.throwIfAborted();
-      const asked = Math.min(PAGE, want - got);
-      const batch = await fetchCandles(symbol, sec, asked, end, startMs != null && i === 0 ? Math.floor(startMs / 1000) : undefined, signal);
-      if (batch.length === 0) break;
-      pages.unshift(batch);
-      got += batch.length;
-      const oldest = batch[0]!.time;
-      if (batch.length < asked) break;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        if (rows.size) break;
+        throw new ProviderError("deriv", "history deadline exceeded");
+      }
+      const pageController = new AbortController();
+      const timer = setTimeout(() => pageController.abort(), remaining);
+      let batch: Candle[];
+      try {
+        batch = cleanCandles(await fetchCandles(symbol, sec, Math.min(PAGE, want - rows.size), end,
+          startMs != null && i === 0 ? Math.floor(startMs / 1000) : undefined,
+          combineSignals(signal, pageController.signal)));
+      } catch (error) {
+        // Caller cancellation is never converted into a successful load.
+        signal?.throwIfAborted();
+        if (!rows.size) {
+          if (pageController.signal.aborted) throw new ProviderError("deriv", "history deadline exceeded");
+          throw error;
+        }
+        // Preserve only real, already received bars; the composite exposes
+        // any count shortfall. An older page must not erase usable history.
+        break;
+      } finally { clearTimeout(timer); pageController.abort(); }
+      const bounded = batch.filter(bar => (end === "latest" || bar.time <= end)
+        && (startMs == null || bar.time * 1000 >= startMs));
+      if (!bounded.length) break;
+      let added = 0;
+      for (const bar of bounded) if (!rows.has(bar.time)) { rows.set(bar.time, bar); added++; }
+      if (!added) break;
+      const oldest = bounded[0]!.time;
       if (startMs != null && oldest * 1000 <= startMs) break;
-      end = oldest - sec;
+      // Short pages are normal across session gaps or provider-side limits.
+      // Continue only backwards, with a strictly decreasing exclusive cursor.
+      end = oldest - 1;
     }
-    const rows = cleanCandles(pages.flat());
-    // `fetchCandles` already applied the window via `end`/`start`; the
-    // request-level window still applies for the MarketIsClosed retry path.
-    return rows;
+    return cleanCandles([...rows.values()]);
   }
 }
 

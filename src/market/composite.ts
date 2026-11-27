@@ -48,7 +48,15 @@ export async function candlesFromMeta(
 ): Promise<HistoryPage> {
   const base = baseTimeframe(req.timeframe, p.timeframes);
   if (!base) return { candles: [], shortfall: null };
-  if (base === req.timeframe) return { candles: await p.getCandles(req), shortfall: null };
+  if (base === req.timeframe) {
+    const candles = await p.getCandles(req);
+    const requested = req.limit ?? 0;
+    const shortfall = p.id === "deriv" && req.fromMs == null && req.toMs == null && requested > 0 && candles.length < requested
+      ? { provider: p.id, timeframe: req.timeframe, requested, loaded: candles.length,
+          baseTimeframe: base, baseRequested: requested, baseLoaded: candles.length, baseLimit: DERIV_HISTORY_BAR_LIMIT }
+      : null;
+    return { candles, shortfall };
+  }
   const factor = Math.ceil(timeframeSeconds(req.timeframe) / timeframeSeconds(base));
   const baseRequested = req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : 0;
   const rows = await p.getCandles({
@@ -421,7 +429,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const attempt = new AbortController();
       const signal = callerSignal ? combineSignals(callerSignal, attempt.signal) : attempt.signal;
       try {
-        const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, 6000) : FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`), callerSignal);
+        const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, what === "history" && p.id === "deriv" ? 11_000 : 6000) : FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`), callerSignal);
         if (what === "history") diagnostics.history(p.id, true);
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
