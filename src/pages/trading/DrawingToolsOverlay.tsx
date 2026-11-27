@@ -12,7 +12,8 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { FIB_EXT_LEVELS, FIB_LEVELS } from "../../lib/chart-plugins/drawing-tools/resolve.ts";
+import { FIB_COLORS, FIB_EXT_LEVELS, FIB_LEVELS } from "../../lib/chart-plugins/drawing-tools/resolve.ts";
+import { POSITION_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/position-math.ts";
 import { cn } from "../../lib/utils.ts";
 import {
   DRAWING_WIDTHS,
@@ -217,32 +218,89 @@ function ArrowheadToggles({
   );
 }
 
-// Comma-separated custom fibonacci levels (commits on blur).
-function FibLevelsRow({
-  drawing,
-  patch,
-}: {
-  drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
-}) {
-  const defaults = drawing.type === "fibextension" ? FIB_EXT_LEVELS : FIB_LEVELS;
-  const current = drawing.fibLevels ?? [...defaults];
-  return (
-    <SettingsRow label="Levels">
-      <input
-        type="text"
-        defaultValue={current.join(", ")}
-        onBlur={(e) => {
-          const levels = e.target.value
-            .split(",")
-            .map((s) => Number.parseFloat(s.trim()))
-            .filter((n) => Number.isFinite(n));
-          if (levels.length > 0) patch({ fibLevels: levels });
-        }}
-        className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-36"
-      />
-    </SettingsRow>
-  );
+// Tool-specific settings: only expose controls the renderer consumes.
+type DrawingEditorProps = { drawing: DrawingLine; patch: (p: Partial<DrawingLine>) => void };
+
+function ToggleRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
+}
+
+function ColorRow({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return <SettingsRow label={label}><input aria-label={label} type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>;
+}
+
+function OpacityRow({ drawing, patch }: DrawingEditorProps) {
+  return <SettingsRow label="Background opacity"><div className="flex items-center gap-2"><input aria-label="Background opacity" type="range" min={0} max={1} step={0.05} value={drawing.fillOpacity ?? 0.2} onChange={(e) => patch({ fillOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.fillOpacity ?? 0.2) * 100)}%</span></div></SettingsRow>;
+}
+
+function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
+  const defaults: readonly number[] = drawing.type === "fibextension" ? FIB_EXT_LEVELS : FIB_LEVELS;
+  const active = drawing.fibLevels ?? [...defaults];
+  const [custom, setCustom] = useState("");
+  const [extra, setExtra] = useState<number[]>(() => active.filter((n) => !defaults.includes(n)));
+  const levels = [...new Set([...defaults, ...extra, ...active])].sort((a, b) => a - b);
+  const setActive = (next: number[]) => patch({ fibLevels: [...new Set(next)].sort((a, b) => a - b) });
+  const changeRatio = (old: number, raw: string) => {
+    if (!raw.trim()) return;
+    const ratio = Number(raw);
+    if (!Number.isFinite(ratio) || ratio === old) return;
+    setExtra((prev) => [...new Set([...prev.filter((v) => v !== old), ratio])]);
+    const colors = { ...drawing.fibLevelColors };
+    colors[String(ratio)] = colors[String(old)] ?? FIB_COLORS[FIB_LEVELS.findIndex((v) => v === old)] ?? "#2962ff";
+    patch({ fibLevelColors: colors, fibLevels: active.includes(old) ? [...new Set(active.map((v) => v === old ? ratio : v))].sort((a, b) => a - b) : active });
+  };
+  return <div className="space-y-3">
+    <div className="grid grid-cols-2 gap-2">
+      <ToggleRow label="Trend line" checked={drawing.fibShowConnector !== false} onChange={(fibShowConnector) => patch({ fibShowConnector })} />
+      <ToggleRow label="Reverse" checked={drawing.reverse ?? false} onChange={(reverse) => patch({ reverse })} />
+      <ToggleRow label="Levels" checked={drawing.fibShowLevels !== false} onChange={(fibShowLevels) => patch({ fibShowLevels })} />
+      <ToggleRow label="Prices" checked={drawing.fibShowPrices !== false} onChange={(fibShowPrices) => patch({ fibShowPrices })} />
+    </div>
+    <ExtendToggles drawing={drawing} patch={patch} />
+    <SettingsRow label="Label position"><select aria-label="Label position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelSide ?? "left"} onChange={(e) => patch({ fibLabelSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
+    <OpacityRow drawing={drawing} patch={patch} />
+    <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border pt-3">
+      {levels.map((level) => <div key={level} className="flex min-w-0 items-center gap-2">
+        <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))} />
+        <input aria-label={`Ratio ${level}`} type="number" step="any" defaultValue={level} onBlur={(e) => changeRatio(level, e.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs tabular-nums" />
+        <input aria-label={`Color level ${level}`} type="color" value={drawing.fibLevelColors?.[String(level)] ?? FIB_COLORS[FIB_LEVELS.findIndex((v) => v === level)] ?? "#2962ff"} onChange={(e) => patch({ fibLevelColors: { ...drawing.fibLevelColors, [String(level)]: e.target.value } })} className="h-6 w-7 shrink-0 cursor-pointer bg-transparent border-0 p-0" />
+      </div>)}
+    </div>
+    <div className="flex gap-2"><input aria-label="Custom Fibonacci level" type="number" step="any" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Custom level" className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs" /><button type="button" className="rounded border border-border px-3 py-1 text-xs hover:bg-secondary disabled:opacity-40" disabled={!custom.trim() || !Number.isFinite(Number(custom))} onClick={() => { const ratio = Number(custom); setExtra((prev) => [...new Set([...prev, ratio])]); setActive([...active, ratio]); setCustom(""); }}>Add level</button></div>
+  </div>;
+}
+
+function PositionInputs({ drawing, patch }: DrawingEditorProps) {
+  const long = drawing.side !== "short";
+  const updateEntry = (price: number) => {
+    const delta = price - drawing.price;
+    patch({ price, stopPrice: drawing.stopPrice === undefined ? undefined : drawing.stopPrice + delta, targetPrice: drawing.targetPrice === undefined ? undefined : drawing.targetPrice + delta });
+  };
+  return <div className="space-y-3">
+    <NumRow label="Account size" value={drawing.accountSize ?? POSITION_DEFAULTS.accountSize} onChange={(v) => { if (v > 0) patch({ accountSize: v }); }} />
+    <NumRow label="Lot size" value={drawing.lotSize ?? POSITION_DEFAULTS.lotSize} onChange={(v) => { if (v > 0) patch({ lotSize: v }); }} />
+    <NumRow label="Risk %" value={drawing.riskPct ?? POSITION_DEFAULTS.riskPct} onChange={(v) => { if (v >= 0 && v <= 100) patch({ riskPct: v }); }} />
+    <NumRow label="Leverage" value={drawing.leverage ?? POSITION_DEFAULTS.leverage} onChange={(v) => { if (v > 0) patch({ leverage: v }); }} />
+    <div className="border-t border-border pt-3 space-y-3">
+      <NumRow label="Entry price" value={drawing.price} onChange={updateEntry} />
+      <NumRow label="Profit level" value={drawing.targetPrice} onChange={(v) => { if (long ? v > drawing.price : v < drawing.price) patch({ targetPrice: v }); }} />
+      <NumRow label="Stop level" value={drawing.stopPrice} onChange={(v) => { if (long ? v < drawing.price : v > drawing.price) patch({ stopPrice: v }); }} />
+    </div>
+  </div>;
+}
+
+const RANGE_TYPES = new Set(["daterange", "pricerange", "datepricerange"]);
+
+function RangeSettings({ drawing, patch }: DrawingEditorProps) {
+  return <div className="space-y-3">
+    <ColorRow label="Background" value={drawing.fillColor ?? drawing.color} onChange={(fillColor) => patch({ fillColor })} />
+    <OpacityRow drawing={drawing} patch={patch} />
+    <ToggleRow label="Border" checked={drawing.rangeShowBorder ?? false} onChange={(rangeShowBorder) => patch({ rangeShowBorder })} />
+    <ToggleRow label="Show statistics" checked={drawing.rangeShowStats !== false} onChange={(rangeShowStats) => patch({ rangeShowStats })} />
+    {drawing.type !== "pricerange" && <ToggleRow label="Volume" checked={drawing.rangeShowVolume !== false} onChange={(rangeShowVolume) => patch({ rangeShowVolume })} />}
+    <ColorRow label="Statistics background" value={drawing.rangeLabelColor ?? "#252a34"} onChange={(rangeLabelColor) => patch({ rangeLabelColor })} />
+    <ColorRow label="Statistics text" value={drawing.rangeTextColor ?? "#e4e7ed"} onChange={(rangeTextColor) => patch({ rangeTextColor })} />
+  </div>;
 }
 
 function NumRow({
@@ -258,6 +316,7 @@ function NumRow({
     <SettingsRow label={label}>
       <input
         type="number"
+        aria-label={label}
         step="any"
         value={value != null && Number.isFinite(value) ? value : ""}
         onChange={(e) => {
@@ -270,48 +329,36 @@ function NumRow({
   );
 }
 
-// Precise numeric coordinate entry (TradingView "Coordinates" tab).
-function CoordinateInputs({
-  drawing,
-  patch,
-}: {
-  drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
-}) {
+// Point-list tools must update their real geometry, not just legacy mirrors.
+function CoordinateInputs({ drawing, patch }: DrawingEditorProps) {
   const isPos = drawing.type === "position";
-  return (
-    <>
-      <NumRow
-        label={isPos ? "Entry" : "Price"}
-        value={drawing.price}
-        onChange={(price) => patch({ price })}
-      />
-      {drawing.price2 != null && !isPos && (
-        <NumRow label="Price 2" value={drawing.price2} onChange={(price2) => patch({ price2 })} />
-      )}
-      {isPos && (
-        <NumRow
-          label="Stop"
-          value={drawing.stopPrice}
-          onChange={(stopPrice) => patch({ stopPrice })}
-        />
-      )}
-      {isPos && (
-        <NumRow
-          label="Target"
-          value={drawing.targetPrice}
-          onChange={(targetPrice) => patch({ targetPrice })}
-        />
-      )}
-      {isPos && (
-        <NumRow
-          label="Risk %"
-          value={drawing.riskPct ?? 1}
-          onChange={(riskPct) => patch({ riskPct })}
-        />
-      )}
-    </>
-  );
+  const setPoint = (index: number, p: Partial<{ time: number; price: number }>) => {
+    if (!drawing.points?.length) return;
+    const points = drawing.points.map((point, i) => i === index ? { ...point, ...p } : point);
+    const first = points[0]!;
+    const last = points[points.length - 1]!;
+    patch({ points, time: first.time, price: first.price, time2: last.time, price2: last.price });
+  };
+  if (drawing.points?.length) return <div className="space-y-3">
+    {drawing.points.map((point, index) => <div key={index} className="space-y-2 border-b border-border/50 pb-2">
+      <div className="text-xs font-medium">Point {index + 1}</div>
+      <NumRow label={`Price ${index + 1}`} value={point.price} onChange={(price) => setPoint(index, { price })} />
+      <NumRow label={`Time ${index + 1} (Unix seconds)`} value={point.time} onChange={(time) => setPoint(index, { time: Math.round(time) })} />
+    </div>)}
+  </div>;
+  return <div className="space-y-3">
+    <NumRow label={isPos ? "Entry" : "Price 1"} value={drawing.price} onChange={(price) => {
+      if (isPos) {
+        const delta = price - drawing.price;
+        patch({ price, stopPrice: drawing.stopPrice === undefined ? undefined : drawing.stopPrice + delta, targetPrice: drawing.targetPrice === undefined ? undefined : drawing.targetPrice + delta });
+      } else patch({ price });
+    }} />
+    {drawing.time != null && <NumRow label="Time 1 (Unix seconds)" value={drawing.time} onChange={(time) => patch({ time: Math.round(time) })} />}
+    {drawing.price2 != null && !isPos && <NumRow label="Price 2" value={drawing.price2} onChange={(price2) => patch({ price2 })} />}
+    {drawing.time2 != null && <NumRow label="Time 2 (Unix seconds)" value={drawing.time2} onChange={(time2) => patch({ time2: Math.round(time2) })} />}
+    {drawing.price3 != null && <NumRow label="Price 3" value={drawing.price3} onChange={(price3) => patch({ price3 })} />}
+    {drawing.time3 != null && <NumRow label="Time 3 (Unix seconds)" value={drawing.time3} onChange={(time3) => patch({ time3: Math.round(time3) })} />}
+  </div>;
 }
 
 const FONT_SIZES = [8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
@@ -521,6 +568,8 @@ function LineStyleSection({
         <ArrowheadToggles drawing={drawing} patch={patch} />
       )}
       {FILLABLE.has(drawing.type) && <FillControls drawing={drawing} patch={patch} />}
+      {drawing.type === "position" && <><ColorRow label="Profit zone" value={drawing.positionProfitColor ?? "#089981"} onChange={(positionProfitColor) => patch({ positionProfitColor })} /><ColorRow label="Stop zone" value={drawing.positionStopColor ?? "#f23645"} onChange={(positionStopColor) => patch({ positionStopColor })} /><OpacityRow drawing={drawing} patch={patch} /><ToggleRow label="Always show statistics" checked={drawing.alwaysShowStats ?? false} onChange={(alwaysShowStats) => patch({ alwaysShowStats })} /></>}
+      {RANGE_TYPES.has(drawing.type) && <RangeSettings drawing={drawing} patch={patch} />}
       {(drawing.type === "fibonacci" || drawing.type === "fibextension") && (
         <FibLevelsRow drawing={drawing} patch={patch} />
       )}
@@ -791,6 +840,11 @@ const DRAWING_DISPLAY_NAMES: Partial<Record<DrawingLine["type"], string>> = {
   flatbottom: "Flat top/bottom",
   disjointchannel: "Disjoint channel",
   text: "Text",
+  fibonacci: "Fib retracement",
+  fibextension: "Fib extension",
+  daterange: "Date range",
+  pricerange: "Price range",
+  datepricerange: "Date and price range",
 };
 
 export function DrawingSettingsDialog({
@@ -802,8 +856,10 @@ export function DrawingSettingsDialog({
 }: DrawingSettingsProps) {
   const isText = drawing.type === "text";
   const hasTextTab = isText || TEXT_TOOLS.has(drawing.type);
-  type SettingsTab = "style" | "text" | "coordinates" | "visibility";
+  const isPosition = drawing.type === "position";
+  type SettingsTab = "inputs" | "style" | "text" | "coordinates" | "visibility";
   const tabs: { id: SettingsTab; label: string }[] = [
+    ...(isPosition ? [{ id: "inputs" as const, label: "Inputs" }] : []),
     ...(!isText ? [{ id: "style" as const, label: "Style" }] : []),
     ...(hasTextTab ? [{ id: "text" as const, label: "Text" }] : []),
     { id: "coordinates" as const, label: "Coordinates" },
@@ -813,11 +869,11 @@ export function DrawingSettingsDialog({
   // TradingView. The old docked side panel did not match TradingView's
   // centred tabbed dialog, so it is replaced by this one.
   const [draft, setDraft] = useState(drawing);
-  const [tab, setTab] = useState<SettingsTab>(isText ? "text" : "style");
+  const [tab, setTab] = useState<SettingsTab>(isPosition ? "inputs" : isText ? "text" : "style");
   const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplates());
   const patch = (p: Partial<DrawingLine>) => setDraft((prev) => ({ ...prev, ...p }));
   const title =
-    DRAWING_DISPLAY_NAMES[drawing.type] ??
+    (isPosition ? drawing.side === "short" ? "Short position" : "Long position" : DRAWING_DISPLAY_NAMES[drawing.type]) ??
     drawing.type.charAt(0).toUpperCase() + drawing.type.slice(1);
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
@@ -830,7 +886,7 @@ export function DrawingSettingsDialog({
             onClose();
           }
         }}
-        className="tv-plate pointer-events-auto w-[380px] max-w-[calc(100%-2rem)] rounded-lg p-4 shadow-2xl"
+        className="tv-plate pointer-events-auto flex max-h-[calc(100%-2rem)] w-[440px] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl"
       >
         <div className="flex select-none items-center justify-between">
           <span className="text-sm font-semibold">{title}</span>
@@ -864,7 +920,8 @@ export function DrawingSettingsDialog({
           ))}
         </div>
 
-        <div className="py-3">
+        <div className="min-h-0 overflow-y-auto py-3 pr-1">
+          {tab === "inputs" && <PositionInputs drawing={draft} patch={patch} />}
           {tab === "style" && (
             <div className="space-y-3">
               <LineStyleSection drawing={draft} patch={patch} />
@@ -929,7 +986,7 @@ export function DrawingSettingsDialog({
                 onUpdate(draft);
                 onClose();
               }}
-              className="px-3 py-1 rounded text-xs bg-white text-black hover:opacity-90"
+              className="px-4 py-1.5 rounded text-xs bg-[#2962ff] text-white hover:bg-[#1e53e5]"
             >
               Ok
             </button>
