@@ -1,16 +1,10 @@
 import {
-  AlarmClock,
-  CalendarDays,
   CandlestickChart,
   ChevronDown,
-  CircleHelp,
-  Info,
   Layers3,
   List,
   Paintbrush,
   Plus,
-  TrendingUp,
-  VolumeX,
   X,
 } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -82,9 +76,6 @@ const SECTIONS = [
   { id: "status", label: "Status line", Icon: List },
   { id: "scales", label: "Scales and lines", Icon: Layers3 },
   { id: "canvas", label: "Canvas", Icon: Paintbrush },
-  { id: "trading", label: "Trading", Icon: TrendingUp },
-  { id: "alerts", label: "Alerts", Icon: AlarmClock },
-  { id: "events", label: "Events", Icon: CalendarDays },
 ] as const;
 type Section = (typeof SECTIONS)[number]["id"];
 export type ChartSettingsSection = Section;
@@ -92,9 +83,9 @@ type BooleanPreference = { [K in keyof ChartPreferences]: ChartPreferences[K] ex
 type Patch = Partial<ChartPreferences>;
 type SettingsFields = { prefs: ChartPreferences; set: (patch: Patch) => void; setLocal: (patch: Patch) => void };
 
-const rowClass = "nexus-settings-row grid min-h-10 grid-cols-[minmax(120px,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-1 py-0.5";
+const rowClass = "nexus-settings-row grid min-h-10 grid-cols-[minmax(150px,1fr)_minmax(0,1.1fr)] items-center gap-x-4 gap-y-2 px-2 py-1";
 const labelClass = "text-[14px] text-[var(--settings-ink)]";
-const fieldClass = "h-9 w-[240px] max-w-full truncate rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white disabled:opacity-50";
+const fieldClass = "nexus-settings-field h-9 w-[240px] max-w-full truncate rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white disabled:opacity-50";
 
 // ── Option lists (TradingView's own lists, verified live) ──────────────────
 type Option = { value: string; label: string };
@@ -104,7 +95,6 @@ const PRECISION_OPTIONS: Option[] = [
   opt("", "Default"),
   opt("integer", "Integer"),
   ...Array.from({ length: 16 }, (_, i) => opt(String(i))),
-  ...["1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/128", "1/320"].map((f) => opt(f)),
 ];
 
 // Settings > Symbol, LINE section (live on real TradingView): which OHLC
@@ -158,16 +148,10 @@ const TIMEZONE_OPTIONS: Option[] = [
 
 const TITLE_MODE_OPTIONS = ["Name", "Symbol", "Symbol and name"];
 const VISIBILITY_OPTIONS = ["Always visible", "Visible on mouse over", "Always invisible"];
-const PRICE_LABEL_SCALE_OPTIONS = ["Price and percentage value", "Value according to scale"];
 const BACKGROUND_STYLE_OPTIONS = ["Solid", "Gradient"];
 const SCALES_PLACEMENT_OPTIONS = ["Auto", "Stack on the left", "Stack on the right"];
 const SCALE_FONT_SIZE_OPTIONS = ["8", "10", "11", "12", "14", "16", "18", "20", "22", "24", "28", "32", "40"];
 const TIME_HOURS_FORMAT_OPTIONS = ["24-hours", "12-hours"];
-const TRADING_CONTROLS_OPTIONS = ["Visible on mouse over", "Always visible"];
-const MONEY_OPTIONS = ["Money", "Ticks", "%"];
-const ALIGNMENT_OPTIONS = ["Left", "Center", "Right"];
-const SOUND_OPTIONS = ["3 Notes Reverb", "Alarm Clock", "Beep-beep", "Calling", "Chirpy", "Fault", "Hand Bell", "Thin"];
-const IDEAS_OPTIONS = ["All ideas", "Ideas of followed users", "My ideas only"];
 const LINE_WIDTH_OPTIONS = ["1", "2", "3", "4"];
 const LINE_STYLE_OPTIONS: { value: string; label: string }[] = [
   { value: "solid", label: "Solid" },
@@ -368,8 +352,8 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
 // ── Basic controls ──────────────────────────────────────────────────────────
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-2">
-      <h4 className="border-b border-[var(--settings-edge)] pb-1 text-[13px] font-semibold uppercase tracking-[0.08em] text-[var(--settings-muted)]">{title}</h4>
+    <section className="nexus-settings-group space-y-2">
+      <h4 className="nexus-settings-group-title text-[12px] font-semibold tracking-[0.03em] text-[var(--settings-muted)]">{title}</h4>
       <div>{children}</div>
     </section>
   );
@@ -409,22 +393,6 @@ function Toggle({ label, pref, prefs, set, disabled }: SettingsFields & {
   );
 }
 
-function HelpIcon({ title }: { title: string }) {
-  return (
-    <span title={title}>
-      <CircleHelp aria-hidden="true" className="h-4 w-4 shrink-0 text-[#8a8f9a]" />
-    </span>
-  );
-}
-
-function InfoIcon({ title }: { title: string }) {
-  return (
-    <span title={title}>
-      <Info aria-hidden="true" className="h-4 w-4 shrink-0 text-[#8a8f9a]" />
-    </span>
-  );
-}
-
 /** Thin TradingView slider: blue fill for the status-line Background slider, plain grey elsewhere. */
 function Slider({ label, value, onChange, disabled, blue }: {
   label: string;
@@ -444,7 +412,7 @@ function Slider({ label, value, onChange, disabled, blue }: {
       disabled={disabled}
       onChange={(event) => onChange(Number(event.target.value))}
       className="tv-slider"
-      style={blue ? { background: `linear-gradient(to right, #787b86 0%, #787b86 ${value}%, #2962ff ${value}%, #2962ff 100%)` } : undefined}
+      style={blue ? { background: `linear-gradient(to right, #aeb2b8 0%, #aeb2b8 ${value}%, #34373b ${value}%, #34373b 100%)` } : undefined}
     />
   );
 }
@@ -1157,11 +1125,9 @@ const WATERMARK_MENU_OPTIONS = [
   { value: "Replay mode", label: "Replay mode" },
 ];
 
-function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins, onTogglePlugin }: SettingsFields & {
+function SettingsSection({ section, prefs, set, setLocal, isDark }: SettingsFields & {
   section: Section;
   isDark: boolean;
-  activePlugins: string[];
-  onTogglePlugin?: (id: string) => void;
 }) {
   const fields: SettingsFields = { prefs, set, setLocal };
   const theme = isDark ? CHART_COLORS.dark : CHART_COLORS.light;
@@ -1216,7 +1182,7 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
             {STATUS_ROWS.map(({ pref, label, description }) => (
               <div key={pref} className={rowClass}>
                 <div className={cn("flex flex-col gap-1", pref !== "showSymbolTitle" && "col-span-2")}>
-                  <Check label={label} checked={prefs[pref]} onChange={(checked) => set({ [pref]: checked })} />
+                  <Check label={label} checked={prefs[pref]} onChange={(checked) => set(pref === "showQuoteButtons" ? { showQuoteButtons: checked, tradingBuySellButtons: checked } : { [pref]: checked })} />
                   {description && <span className="text-[13px] text-[#8a8f9a]">{description}</span>}
                 </div>
                 {pref === "showSymbolTitle" && (
@@ -1242,32 +1208,10 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
       return (
         <>
           <Group title="Price scale">
-            <Dropdown label="Currency and Unit" value={prefs.currencyUnitVisibility} options={VISIBILITY_OPTIONS} onChange={(value) => set({ currencyUnitVisibility: value })} />
-            <Dropdown label="Scale modes (A and L)" value={prefs.scaleModesVisibility} options={VISIBILITY_OPTIONS} onChange={(value) => set({ scaleModesVisibility: value })} />
-            <div className={rowClass}>
-              <Check label="Lock price to bar ratio" checked={prefs.lockPriceToBarRatio} onChange={(checked) => set({ lockPriceToBarRatio: checked })} />
-              <input
-                type="text"
-                inputMode="decimal"
-                aria-label="Price to bar ratio"
-                value={prefs.priceToBarRatio}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (value === "" || /^\d*\.?\d*$/.test(value)) setLocal({ priceToBarRatio: value });
-                }}
-                className="h-9 w-24 rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white"
-              />
-            </div>
             <Dropdown label="Scales placement" value={prefs.scalesPlacement} options={SCALES_PLACEMENT_OPTIONS} onChange={(value) => set({ scalesPlacement: value })} />
           </Group>
           <Group title="Price labels & lines">
             <Toggle {...fields} pref="alignPriceLabels" label="No overlapping labels" />
-            <div className={rowClass}>
-              <span className="inline-flex items-center gap-1.5">
-                <Check label="Plus button" checked={prefs.showPlusButton} onChange={(checked) => set({ showPlusButton: checked })} />
-                <HelpIcon title="Adds a + button to the price scale" />
-              </span>
-            </div>
             <Toggle {...fields} pref="showCountdown" label="Countdown to bar close" />
             <div className={rowClass}>
               <span className={labelClass}>Symbol</span>
@@ -1284,10 +1228,6 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
                   showLineSample
                 />
               </span>
-            </div>
-            <div className={rowClass}>
-              <span aria-hidden="true" />
-              <DropdownField label="Symbol price label scale" value={prefs.symbolPriceLabelScale} options={PRICE_LABEL_SCALE_OPTIONS} onChange={(value) => set({ symbolPriceLabelScale: value })} />
             </div>
             <div className={rowClass}>
               <span className={labelClass}>Previous day close</span>
@@ -1357,8 +1297,6 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
             <Toggle {...fields} pref="showDayOfWeek" label="Day of week on labels" />
             <Dropdown label="Date format" value={prefs.dateFormat} options={DATE_FORMAT_OPTIONS} onChange={(value) => set({ dateFormat: value })} />
             <Dropdown label="Time hours format" value={prefs.timeHoursFormat} options={TIME_HOURS_FORMAT_OPTIONS} onChange={(value) => set({ timeHoursFormat: value })} />
-            <Toggle {...fields} pref="saveLeftEdgePosition" label="Save chart left edge position when changing interval" />
-            <Toggle {...fields} pref="allowExtendedZoomOut" label="Allow extended zoom out" />
           </Group>
         </>
       );
@@ -1451,209 +1389,7 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
           </Group>
         </>
       );
-    case "trading":
-      return (
-        <>
-          <Group title="General">
-            <div className={rowClass}>
-              <div className="col-span-2 flex flex-col gap-1">
-                <Check label="Buy/sell buttons" checked={prefs.tradingBuySellButtons} onChange={(checked) => set({ tradingBuySellButtons: checked })} />
-                <span className="text-[13px] text-[#8a8f9a]">Displays buy and sell buttons directly on the chart</span>
-              </div>
-            </div>
-            <div className={rowClass}>
-              <div className="col-span-2 flex flex-col gap-1">
-                <span className="inline-flex items-center gap-1.5">
-                  <Check label="One-click trading" checked={prefs.oneClickTrading} onChange={(checked) => set({ oneClickTrading: checked })} />
-                  <HelpIcon title="Instantly place, edit, cancel orders, or close positions without confirmation" />
-                </span>
-                <span className="text-[13px] text-[#8a8f9a]">Instantly place, edit, cancel orders, or close positions without confirmation</span>
-              </div>
-            </div>
-            <div className={rowClass}>
-              <Check label="Execution sound" checked={prefs.executionSound} onChange={(checked) => set({ executionSound: checked })} />
-              <span className="flex items-center gap-3">
-                <VolumeX aria-hidden="true" className="h-5 w-5 text-[#8a8f9a]" />
-                <Slider label="Execution sound volume" value={Number(prefs.executionSoundVolume) || 0} disabled={!prefs.executionSound} onChange={(value) => set({ executionSoundVolume: String(value) })} />
-              </span>
-            </div>
-            <div className={rowClass}>
-              <span aria-hidden="true" />
-              <DropdownField label="Execution sound" value={prefs.executionSoundName} options={SOUND_OPTIONS} disabled={!prefs.executionSound} onChange={(value) => set({ executionSoundName: value })} />
-            </div>
-            <Toggle {...fields} pref="showOnlyRejectionNotifications" label="Show only rejection notifications" />
-          </Group>
-          <Group title="Appearance">
-            <div className={rowClass}>
-              <span className="inline-flex items-center gap-1.5">
-                <Check label="Positions and orders" checked={prefs.showPositionsAndOrders} onChange={(checked) => set({ showPositionsAndOrders: checked })} />
-                <InfoIcon title="Show open positions and working orders on the chart" />
-              </span>
-            </div>
-            <div className={rowClass}>
-              <div className="col-span-2 flex flex-col gap-1 pl-14">
-                <Check label="Reverse position button" checked={prefs.reversePositionButton} onChange={(checked) => set({ reversePositionButton: checked })} />
-                <span className="text-[13px] text-[#8a8f9a]">Adds the reverse button next to the open position on the chart</span>
-              </div>
-            </div>
-            <div className={rowClass}>
-              <div className="flex flex-col gap-1">
-                <span className={labelClass}>Trading controls</span>
-                <span className="text-[13px] text-[#8a8f9a]">Sets visibility of elements for trade actions</span>
-              </div>
-              <DropdownField label="Trading controls" value={prefs.tradingControlsVisibility} options={TRADING_CONTROLS_OPTIONS} onChange={(value) => set({ tradingControlsVisibility: value })} />
-            </div>
-            <div className={rowClass}>
-              <div className="col-span-2 flex flex-col gap-1">
-                <Check label="Project order for market orders" checked={prefs.projectOrderForMarketOrders} onChange={(checked) => set({ projectOrderForMarketOrders: checked })} />
-                <span className="text-[13px] text-[#8a8f9a]">Shows a project order on the chart before sending a market order</span>
-              </div>
-            </div>
-            <div className={rowClass}>
-              <span className="inline-flex items-center gap-1.5">
-                <Check label="Profit and loss value" checked={prefs.profitLossValue} onChange={(checked) => set({ profitLossValue: checked })} />
-                <HelpIcon title="Show the profit and loss value on positions and orders" />
-              </span>
-            </div>
-            <div className={rowClass}>
-              <div className="pl-10">
-                <Check label="Positions" checked={prefs.showProfitLossPositions} disabled={!prefs.profitLossValue} onChange={(checked) => set({ showProfitLossPositions: checked })} />
-              </div>
-              <DropdownField label="Positions" value={prefs.positionsMode} options={MONEY_OPTIONS} disabled={!prefs.profitLossValue} onChange={(value) => set({ positionsMode: value })} />
-            </div>
-            <div className={rowClass}>
-              <div className="pl-10">
-                <Check label="Brackets" checked={prefs.showProfitLossBrackets} disabled={!prefs.profitLossValue} onChange={(checked) => set({ showProfitLossBrackets: checked })} />
-              </div>
-              <DropdownField label="Brackets" value={prefs.bracketsMode} options={MONEY_OPTIONS} disabled={!prefs.profitLossValue} onChange={(value) => set({ bracketsMode: value })} />
-            </div>
-            <div className={rowClass}>
-              <span className="inline-flex items-center gap-1.5">
-                <Check label="Execution marks" checked={prefs.executionMarks} onChange={(checked) => set({ executionMarks: checked })} />
-                <InfoIcon title="Show execution marks on the chart" />
-              </span>
-            </div>
-            <Toggle {...fields} pref="executionLabels" label="Execution labels" />
-            <Toggle {...fields} pref="extendedPriceLines" label="Extended price lines across the entire chart width" />
-          </Group>
-          <div className={rowClass}>
-            <span className={labelClass}>Order and position alignment</span>
-            <DropdownField label="Order and position alignment" value={prefs.orderPositionAlignment} options={ALIGNMENT_OPTIONS} onChange={(value) => set({ orderPositionAlignment: value })} />
-          </div>
-          <div className={rowClass}>
-            <div className="col-span-2 flex flex-col gap-1">
-              <Check label="Orders, executions, and positions in chart snapshots" checked={prefs.snapshotTrades} onChange={(checked) => set({ snapshotTrades: checked })} />
-              <span className="text-[13px] text-[#8a8f9a]">Shows your trades on the chart in snapshots</span>
-            </div>
-          </div>
-        </>
-      );
-    case "alerts":
-      return (
-        <>
-          <Group title="Chart line visibility">
-            <div className={rowClass}>
-              <Check label="Alert lines" checked={prefs.showAlertLines} onChange={(checked) => set({ showAlertLines: checked })} />
-              <Swatch label="Alert line color" color={prefs.alertLineColor} fallback="#787b86" variant="fill" disabled={!prefs.showAlertLines} onPick={(color) => set({ alertLineColor: color })} />
-            </div>
-            <Toggle {...fields} pref="onlyActiveAlerts" label="Only active alerts" />
-          </Group>
-          <Group title="Notifications">
-            <div className={rowClass}>
-              <Check label="Alert volume" checked={prefs.alertVolumeEnabled} onChange={(checked) => set({ alertVolumeEnabled: checked })} />
-              <span className="flex items-center gap-3">
-                <VolumeX aria-hidden="true" className="h-5 w-5 text-[#8a8f9a]" />
-                <Slider label="Alert volume" value={Number(prefs.alertVolume) || 0} disabled={!prefs.alertVolumeEnabled} onChange={(value) => set({ alertVolume: String(value) })} />
-              </span>
-            </div>
-            <div className={rowClass}>
-              <span className="inline-flex items-center gap-1.5">
-                <Check label="Automatically hide toasts" checked={prefs.autoHideToasts} onChange={(checked) => set({ autoHideToasts: checked })} />
-                <HelpIcon title="Hide alert notification toasts automatically" />
-              </span>
-            </div>
-          </Group>
-        </>
-      );
-    case "events": {
-      const sessionBreaksOn = activePlugins.includes("session-breaks");
-      return (
-        <>
-          <Group title="Events">
-            <div className={rowClass}>
-              <div className="flex flex-col gap-1">
-                <Check label="Ideas" checked={prefs.showIdeas} onChange={(checked) => set({ showIdeas: checked })} />
-              </div>
-              <span className="flex items-center gap-3">
-                <DropdownField label="Ideas" value={prefs.ideasMode} options={IDEAS_OPTIONS} disabled={!prefs.showIdeas} onChange={(value) => set({ ideasMode: value })} />
-                {/*
-                  Real TradingView has NO visible "learn more" text link here:
-                  the control is a grey "?" in a circle next to the "All ideas"
-                  dropdown; hovering shows "Click here to learn more".
-                */}
-                <a
-                  href="https://www.tradingview.com/support/solutions/43000694285/"
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Click here to learn more"
-                  aria-label="Learn more about events"
-                  className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full text-[#8a8f9a] hover:text-white"
-                >
-                  <CircleHelp aria-hidden="true" className="h-[18px] w-[18px]" />
-                </a>
-              </span>
-            </div>
-            <div className={rowClass}>
-              <Check
-                label="Session breaks"
-                checked={sessionBreaksOn}
-                onChange={(checked) => {
-                  onTogglePlugin?.("session-breaks");
-                  set({ sessionBreaks: checked });
-                }}
-              />
-              <span className="flex items-center gap-3">
-                <Swatch
-                  label="Session breaks color"
-                  color={prefs.sessionBreaksColor}
-                  fallback="#2962ff"
-                  variant="line"
-                  disabled={!sessionBreaksOn}
-                  line={{ width: prefs.sessionBreaksLineWidth, style: prefs.sessionBreaksLineStyle }}
-                  onPick={(color) => set({ sessionBreaksColor: color })}
-                  onLineChange={(line) => set({ sessionBreaksLineWidth: line.width, sessionBreaksLineStyle: line.style })}
-                  showLineSample
-                />
-              </span>
-            </div>
-            <Toggle {...fields} pref="showEconomicEvents" label="Economic events" />
-            <div className="pl-10">
-              <Toggle {...fields} pref="onlyFutureEvents" label="Only future events" disabled={!prefs.showEconomicEvents} />
-            </div>
-            <div className="pl-10">
-              <div className={rowClass}>
-                <Check label="Events breaks" checked={prefs.eventsBreaks} disabled={!prefs.showEconomicEvents} onChange={(checked) => set({ eventsBreaks: checked })} />
-                <span className="flex items-center gap-3">
-                  <Swatch
-                    label="Events breaks color"
-                    color={prefs.eventsBreaksColor}
-                    fallback="#787b86"
-                    variant="line"
-                    disabled={!prefs.showEconomicEvents || !prefs.eventsBreaks}
-                    line={{ width: prefs.eventsBreaksLineWidth, style: prefs.eventsBreaksLineStyle }}
-                    onPick={(color) => set({ eventsBreaksColor: color })}
-                    onLineChange={(line) => set({ eventsBreaksLineWidth: line.width, eventsBreaksLineStyle: line.style })}
-                    showLineSample
-                  />
-                </span>
-              </div>
-            </div>
-            <Toggle {...fields} pref="showLatestNews" label="Latest news" />
-            <Toggle {...fields} pref="newsNotification" label="News notification" />
-          </Group>
-        </>
-      );
-    }
+
   }
 }
 
@@ -1825,11 +1561,10 @@ export function ChartSettingsDialog(props: ChartSettingsDialogProps) {
   return props.open ? <SettingsEditor {...props} /> : null;
 }
 
-function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose, initialSection }: ChartSettingsDialogProps) {
+function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSettingsDialogProps) {
   const drag = useDragOffset();
-  const [section, setSection] = useState<Section>(initialSection ?? "symbol");
+  const [section, setSection] = useState<Section>(SECTIONS.some(s => s.id === initialSection) ? initialSection! : "symbol");
   const [draft, setDraft] = useState<Patch>({});
-  const [pluginChanges, setPluginChanges] = useState<string[]>([]);
   const [error, setError] = useState("");
   // The prefs as they were when the dialog opened — Cancel restores these.
   const originalRef = useRef(prefs);
@@ -1857,17 +1592,13 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
     setLocal(patch);
     updateChartPreferences(patch);
   };
-  const togglePlugin = (id: string) => {
-    onTogglePlugin?.(id);
-    setPluginChanges((ids) => (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]));
-  };
-
   const cancel = useCallback(() => {
     // Revert every live-applied change, then close.
-    updateChartPreferences({ ...originalRef.current });
-    for (const id of pluginChanges) onTogglePlugin?.(id);
+    const original = originalRef.current;
+    const restore = Object.fromEntries(Object.keys(draft).map(key => [key, original[key as keyof ChartPreferences]])) as Patch;
+    if (Object.keys(restore).length) updateChartPreferences(restore);
     onClose();
-  }, [pluginChanges, onTogglePlugin, onClose]);
+  }, [draft, onClose]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -1915,11 +1646,6 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
       setSection("symbol");
       return;
     }
-    if (settings.lockPriceToBarRatio && !(Number(settings.priceToBarRatio) > 0)) {
-      setError("Price to bar ratio must be a number greater than 0.");
-      setSection("scales");
-      return;
-    }
     // Flush anything that was only in the draft (e.g. the ratio textbox).
     if (Object.keys(draft).length) updateChartPreferences(draft);
     onClose();
@@ -1938,8 +1664,8 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
-          style={{ ...drag.style, background: "var(--settings-surface)", color: "var(--settings-ink)", borderColor: "var(--settings-edge)" }}
-          className="tv-plate tv-settings-v4 nexus-chart-settings flex h-[min(640px,calc(100dvh-32px))] w-[min(850px,calc(100vw-32px))] flex-col overflow-hidden"
+          style={drag.style}
+          className="tv-plate tv-settings-v4 nexus-chart-settings flex h-[min(670px,calc(100dvh-32px))] w-[min(870px,calc(100vw-32px))] flex-col overflow-hidden"
         >
           <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[64px] shrink-0 items-center justify-between px-5">
             <div><h2 className="text-[18px] font-semibold">Settings</h2><p className="text-[11px] text-[var(--settings-muted)]">Chart appearance and workspace preferences · Build {document.querySelector<HTMLMetaElement>('meta[name="workstation-build"]')?.content ?? "development"}</p></div>
@@ -1953,7 +1679,8 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
             </button>
           </header>
           <div className="flex min-h-0 flex-1">
-            <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[205px] shrink-0 flex-col gap-1 overflow-y-auto p-3">
+            <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[200px] shrink-0 flex-col gap-1 overflow-y-auto p-3">
+              <span className="nexus-settings-nav-caption">Chart configuration</span>
               {SECTIONS.map(({ id, label, Icon }) => (
                 <button
                   key={id}
@@ -1971,31 +1698,24 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
               ))}
             </nav>
             <div key={section} className="tv-scroll nexus-settings-content min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
-              <h3 className="text-[15px] font-semibold">{SECTIONS.find((item) => item.id === section)?.label}</h3>
+              <div className="nexus-settings-section-heading"><h3 className="text-[17px] font-semibold">{SECTIONS.find((item) => item.id === section)?.label}</h3><p>{({symbol:"Chart style, price precision and timezone",status:"Instrument and indicator information",scales:"Price labels, scale placement and time format",canvas:"Chart surface, watermark, axes and spacing"})[section]}</p></div>
               {error && (
                 <p role="alert" className="text-[14px] text-[#f23645]">
                   {error}
                 </p>
               )}
-              {/* The section reads the LIVE plugin list: toggling applies
-                  immediately via onTogglePlugin (Cancel re-toggles to
-                  revert), so a symmetric-difference view of the pending
-                  changes would cancel the live toggle out and the checkbox
-                  would never appear checked while the dialog is open. */}
               <SettingsSection
                 section={section}
                 prefs={settings}
                 set={set}
                 setLocal={setLocal}
                 isDark={isDark}
-                activePlugins={activePlugins}
-                onTogglePlugin={onTogglePlugin ? togglePlugin : undefined}
               />
             </div>
           </div>
           <footer className="nexus-settings-footer flex h-[62px] shrink-0 items-center justify-between px-5">
             <TemplateMenu settings={settings} set={set} />
-            <div className="ml-auto flex items-center gap-3">
+            <div className="ml-auto flex items-center gap-3"><span className="nexus-settings-live-note">Live preview · Cancel reverts</span>
               <button
                 type="button"
                 onClick={cancel}
@@ -2004,7 +1724,7 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
                 Cancel
               </button>
               <button type="button" onClick={apply} className="nexus-settings-apply rounded-md px-5 py-2 text-[13px] font-semibold">
-                Ok
+                Apply
               </button>
             </div>
           </footer>
