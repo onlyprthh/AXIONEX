@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { labelCenterY, measureText, tvVolume } from "../lib/chart-plugins/drawing-tools/measure";
 import { renderMeasureTool } from "../lib/chart-plugins/drawing-tools/measuretools";
-import type { DrawCtxInfo, ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types";
+import type { ISeriesApi, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
+import { DrawingsPrimitive } from "../lib/chart-plugins/drawing-tools/drawings-primitive";
+import { hitTest } from "../lib/chart-plugins/drawing-tools/hit-test";
+import { toChartTime } from "../lib/chart-time.ts";
+import type { DrawingLine } from "../pages/trading/constants";
 
 describe("Measure", () => {
   it("writes TradingView's three lines", () => {
@@ -45,14 +49,25 @@ describe("volume profile drawing settings", () => {
       { time: 1, open: 10, low: 10, high: 20, close: 20, volume: 40 },
       { time: 2, open: 20, low: 10, high: 20, close: 10, volume: 40 },
     ];
-    const info: DrawCtxInfo = {
-      accountEquity: 0,
-      priceFormat: String,
-      tickSize: 1,
-      bars: () => bars,
-      timeToX: (time) => time * 20,
-      priceToY: (price) => 30 - price,
+    const getPriceY = (price: number) => 30 - price;
+    const chart = {
+      timeScale: () => ({ timeToCoordinate: (time: number) => (time - toChartTime(0)) * 20 }),
+      paneSize: () => ({ width: 640, height: 480 }),
+      options: () => ({ layout: { background: { type: "solid", color: "#101113" } } }),
     };
+    const series = {
+      subscribeDataChanged: vi.fn(),
+      data: () => bars.map(bar => ({ ...bar, time: toChartTime(bar.time) })),
+      options: () => ({ priceFormat: { minMove: 1 } }),
+      priceToCoordinate: getPriceY,
+    };
+    const primitive = new DrawingsPrimitive();
+    primitive.attached({ chart, series, requestUpdate: vi.fn() } as unknown as SeriesAttachedParameter<Time>);
+    primitive.setVolumeSeries({
+      subscribeDataChanged: vi.fn(),
+      data: () => bars.map(bar => ({ time: toChartTime(bar.time), value: bar.volume })),
+    } as unknown as ISeriesApi<SeriesType>);
+    const info = primitive.drawInfo();
     const fills: string[] = [];
     const context = {
       fillStyle: "",
@@ -71,29 +86,23 @@ describe("volume profile drawing settings", () => {
       horizontalPixelRatio: 1,
       verticalPixelRatio: 1,
     } as unknown as BitmapCoordinatesRenderingScope;
-    const entry: ResolvedEntry = {
-      d: {
-        id: "profile",
-        type,
-        price: 20,
-        color: "#2962ff",
-        points: [{ time: 1, price: 20 }],
-        profileRows: 4,
-        profileValueArea: 100,
-      },
-      pts: [{ x: 20, y: 10 }],
-      x1: 20,
-      y1: 10,
-      x2: null,
-      y2: null,
-      state: "normal",
+    const drawing: DrawingLine = {
+      id: "profile", type, price: 20, color: "#2962ff",
+      points: [{ time: 1, price: 20 }],
+      profileRows: 4, profileValueArea: 100,
     };
-    if (type === "frvp") entry.d.points!.push({ time: 2, price: 10 });
+    if (type === "frvp") drawing.points!.push({ time: 2, price: 10 });
+    const ctx = primitive.resolveContext();
+    const entry = primitive.resolveDrawing(drawing, ctx, "normal");
+    const area = entry.volumeProfile!;
+    expect(hitTest([entry], { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 })).toMatchObject({
+      id: drawing.id, region: { kind: "body" },
+    });
     renderMeasureTool(scope, entry, info);
     expect(fills).toHaveLength(9);
     expect(fills.slice(1).every((color) => color.endsWith("0.75)"))).toBe(true);
     fills.length = 0;
-    renderMeasureTool(scope, { ...entry, d: { ...entry.d, profileRows: 8, profileValueArea: 1 } }, info);
+    renderMeasureTool(scope, primitive.resolveDrawing({ ...drawing, profileRows: 8, profileValueArea: 1 }, ctx, "normal"), info);
     expect(fills).toHaveLength(17);
     expect(fills.slice(1).filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
   });

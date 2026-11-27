@@ -214,7 +214,10 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
     w.kind === "trade" ? `publicTrade.${w.symbol}` : `tickers.${w.symbol}`;
 
   const openCategory = (cat: BybitCategory) => {
-    if (sockets.has(cat) || !SocketImpl) return;
+    if (sockets.has(cat) || !SocketImpl || ![...wanted.values()].some(item => item.category === cat)) return;
+    const pending = timers.get(cat);
+    if (pending) clearTimeout(pending);
+    timers.delete(cat);
     feedStatus.report("bybit", "connecting", "connecting");
     const ws = new SocketImpl(`${WS}${cat}`);
     sockets.set(cat, ws);
@@ -264,10 +267,14 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
     const schedule = () => {
       if (pingTimer) clearInterval(pingTimer);
       pingTimer = null;
-      if (sockets.get(cat) === ws) sockets.delete(cat);
-      if (wanted.size === 0) return;
+      if (sockets.get(cat) !== ws) return;
+      sockets.delete(cat);
+      if (![...wanted.values()].some(item => item.category === cat)) return;
       feedStatus.report("bybit", "reconnecting", "reconnecting");
-      const t = setTimeout(() => openCategory(cat), RECONNECT_MS);
+      const t = setTimeout(() => {
+        timers.delete(cat);
+        openCategory(cat);
+      }, RECONNECT_MS);
       timers.set(cat, t);
     };
     ws.onclose = schedule;
@@ -437,8 +444,11 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
       for (const cat of prevCats) {
         if (!cats.has(cat)) {
           const ws = sockets.get(cat);
-          try { ws?.close(); } catch { /* already closed */ }
           sockets.delete(cat);
+          const pending = timers.get(cat);
+          if (pending) clearTimeout(pending);
+          timers.delete(cat);
+          try { ws?.close(); } catch { /* already closed */ }
         }
       }
     },

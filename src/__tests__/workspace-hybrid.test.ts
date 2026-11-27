@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout } from "../lib/workspace-layout.ts";
-import { classifyQuote, quoteAgeMs } from "../lib/workspace-health.ts";
+import { classifyQuote, quoteAgeMs, scheduledClosure } from "../lib/workspace-health.ts";
+import { readWorkspaceFile } from "../lib/workspace-transfer.ts";
 describe("hybrid workspace layout", () => {
   it("rejects corrupt or impossible stored layout values", () => {
     expect(normalizeWorkspaceLayout({ mode: "bad", sideWidth: Infinity, bottomHeight: -40 }, 1200, 800)).toEqual({ mode: "analysis", sideWidth: 260, bottomHeight: 120 });
@@ -30,5 +31,49 @@ describe("truthful quote health", () => {
   it("distinguishes replay and network loss", () => {
     expect(classifyQuote({ ...base, replay: true, networkOnline: false })).toBe("replay");
     expect(classifyQuote({ ...base, networkOnline: false, timestamp: now })).toBe("offline");
+  });
+});
+
+describe("portable workspace", () => {
+  const layout = { mode: "focus", sideWidth: 320, bottomHeight: 240 } as const;
+  it("only restores allowlisted appearance and clamps layout to the viewport", () => {
+    const input = {
+      format: "nexus-workspace", version: 1, layout: { ...layout, sideWidth: 900 }, theme: "dark",
+      appearance: { colorBackground: "#171818", showWicks: false, alertSound: "another", userId: "private" },
+      token: "fixture",
+    };
+    expect(readWorkspaceFile(JSON.stringify(input), 1000, 800)).toEqual({
+      format: "nexus-workspace", version: 1, layout: { ...layout, sideWidth: 400 }, theme: "dark",
+      appearance: { colorBackground: "#171818", showWicks: false },
+    });
+  });
+
+  it("rejects invalid versions, layout and unsafe appearance", () => {
+    const valid = { format: "nexus-workspace", version: 1, layout, theme: "dark", appearance: {} };
+    expect(readWorkspaceFile("x".repeat(20_000), 1000, 800)).toBeNull();
+    expect(readWorkspaceFile(JSON.stringify({ ...valid, version: 2 }), 1000, 800)).toBeNull();
+    expect(readWorkspaceFile(JSON.stringify({ ...valid, appearance: { colorBackground: "url(https://example.test)" } }), 1000, 800)).toBeNull();
+    expect(readWorkspaceFile(JSON.stringify({ ...valid, layout: { ...layout, sideWidth: "10" } }), 1000, 800)).toBeNull();
+  });
+});
+
+describe("market closure", () => {
+  it("distinguishes the FX weekend from outages across New York daylight saving time", () => {
+    const fridaySummer = Date.parse("2026-07-10T21:00:00Z");
+    const fridayWinter = Date.parse("2026-11-27T21:00:00Z");
+    expect(scheduledClosure(null, "forex", fridaySummer)).toContain("FX weekend");
+    expect(scheduledClosure(null, "forex", fridayWinter)).toBeNull();
+    expect(scheduledClosure(null, "forex", fridayWinter + 3_600_000)).toContain("FX weekend");
+    expect(scheduledClosure(null, "commodity", fridaySummer)).toBeNull();
+    const base = { replay: false, networkOnline: true, now: fridaySummer };
+    expect(classifyQuote({ ...base, feedState: "disconnected", closed: true })).toBe("closed");
+    expect(classifyQuote({ ...base, feedState: "reconnecting", timestamp: fridaySummer })).toBe("reconnecting");
+    expect(classifyQuote({ ...base, networkOnline: false, closed: true })).toBe("offline");
+  });
+
+  it("gives instrument sessions priority and identifies exchange holidays", () => {
+    const sessions = { timezone: "America/New_York", session: "0930-1600", holidays: "20261126" };
+    expect(scheduledClosure(sessions, "stock", Date.parse("2026-11-26T16:00:00Z"))).toBe("Exchange holiday");
+    expect(scheduledClosure(sessions, "stock", Date.parse("2026-11-27T16:00:00Z"))).toBeNull();
   });
 });

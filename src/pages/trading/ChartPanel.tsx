@@ -51,7 +51,8 @@ import { SessionBreaks } from "../../lib/chart-plugins/session-breaks/session-br
 import { SessionHighlighting } from "../../lib/chart-plugins/session-highlighting/session-highlighting.ts";
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
 import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
-import { MEASURE_TOOLS, VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
+import { MEASURE_TOOLS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
+import { VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import { cn } from "../../lib/utils.ts";
 import { api } from "../../services/api.ts";
 import { recordAlertFired } from "../../services/persistence.ts";
@@ -2309,6 +2310,7 @@ export function ChartPanel({
       return;
     }
     const tick = () => {
+      if (countdownRef.current !== label) return;
       const last = lastCandleRef.current;
       if (!last) return label.setState(null);
       // Monthly bars close at the calendar month end (barEndSec), not after
@@ -2911,21 +2913,32 @@ export function ChartPanel({
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRangeChange);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       candleSeries.unsubscribeDataChanged(onData);
-      futureSeriesRef.current = null;
       ro.disconnect();
       drawingManager.destroy();
-      drawingManagerRef.current = null;
-      setSelectedDrawingIds([]);
-      setShowDrawingSettings(false);
-      onChartApiRef.current?.(null);
-      chart.remove();
+      detachPlugins(candleSeries, [...chartPluginsRef.current, countdownLabel, boldTicks]);
+      // A symbol change can run effects that read these handles before the
+      // replacement chart is created. Clear them before disposing the canvas.
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      futureSeriesRef.current = null;
+      lineSeriesRef.current = null;
+      areaSeriesRef.current = null;
+      barSeriesRef.current = null;
+      baselineSeriesRef.current = null;
+      haSeriesRef.current = null;
+      countdownRef.current = null;
+      boldTicksRef.current = null;
+      volumeLabelRef.current = null;
+      drawingManagerRef.current = null;
       bidLineRef.current = null;
       askLineRef.current = null;
       midLineRef.current = null;
       chartPluginsRef.current = [];
+      setSelectedDrawingIds([]);
+      setShowDrawingSettings(false);
+      onChartApiRef.current?.(null);
+      chart.remove();
       // Clear per-chart state so it doesn't bleed into the recreated chart
       // (theme toggle also destroys/recreates the chart instance).
       lastCandleRef.current = null;

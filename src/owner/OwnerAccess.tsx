@@ -59,7 +59,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       const avatar = typeof metadata?.avatar_url === "string" && metadata.avatar_url.startsWith("https://") ? metadata.avatar_url : null;
       const avatarStyle = metadata?.workstation_avatar === "silver" || metadata?.workstation_avatar === "google" ? metadata.workstation_avatar : "graphite";
       setProfile({ name, email: user.email ?? "", avatar, avatarStyle, avatarStored: metadata?.workstation_avatar === avatarStyle });
-      setAccess(user.app_metadata.nexus_owner === true ? "authorized" : "denied");
+      setAccess(user.app_metadata?.nexus_owner === true ? "authorized" : "denied");
       setMessage("");
     };
     const { data: { subscription } } = auth.onAuthStateChange((event, session) => {

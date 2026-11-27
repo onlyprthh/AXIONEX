@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { getCurrentSyncStatus, SUPABASE_SYNC_EVENT, type SupabaseSyncState } from "../services/supabase.ts";
 
 export interface SyncStatus {
@@ -6,17 +6,12 @@ export interface SyncStatus {
   detail: string;
 }
 
-/** Tiny, unobtrusive autosave status for the chart legend area. */
+function subscribe(onChange: () => void) {
+  window.addEventListener(SUPABASE_SYNC_EVENT, onChange);
+  return () => window.removeEventListener(SUPABASE_SYNC_EVENT, onChange);
+}
+
+/** Include changes between render and subscription, including late mounts. */
 export function useSyncStatus(): SyncStatus {
-  const [status, setStatus] = useState<SyncStatus>(getCurrentSyncStatus);
-  useEffect(() => {
-    const onStatus = (event: Event) => {
-      const detail = (event as CustomEvent<SyncStatus>).detail;
-      if (detail?.state) setStatus(detail);
-    };
-    window.addEventListener(SUPABASE_SYNC_EVENT, onStatus);
-    setStatus(getCurrentSyncStatus());
-    return () => window.removeEventListener(SUPABASE_SYNC_EVENT, onStatus);
-  }, []);
-  return status;
+  return useSyncExternalStore(subscribe, getCurrentSyncStatus, getCurrentSyncStatus);
 }

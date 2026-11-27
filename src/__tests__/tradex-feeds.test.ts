@@ -381,6 +381,19 @@ describe("groupSearchResults", () => {
     expect(rankGroups(groups, "")[0]!.key).toBe("EURUSD"); // forex sorts before crypto
   });
 
+  it("ranks an exact trade ticker ahead of index and mark variants", () => {
+    const groups = groupSearchResults([
+      ...results,
+      { id: "BYBIT:BTCUSDT.INDEX", symbol: "BTCUSDT.INDEX", exchange: "BYBIT", type: "crypto", provider: "bybit", description: "BTC index" },
+      { id: "BYBIT:BTCUSDT.MARK", symbol: "BTCUSDT.MARK", exchange: "BYBIT", type: "crypto", provider: "bybit", description: "BTC mark" },
+    ]);
+    const exact = rankGroups(groups, "BTCUSDT")[0]!;
+    expect(pickIdForGroup(exact, "kraken", "BTCUSDT")).toBe("BYBIT:BTCUSDT");
+    expect(pickIdForGroup(exact, "bybit", "KRAKEN:XBTUSD")).toBe("KRAKEN:XBTUSD");
+    const mark = rankGroups(groups, "BYBIT:BTCUSDT.MARK")[0]!;
+    expect(pickIdForGroup(mark, "kraken", "BYBIT:BTCUSDT.MARK")).toBe("BYBIT:BTCUSDT.MARK");
+  });
+
   it("maps a symbol id back to its provider", () => {
     expect(providerIdOfSymbolId("DERIV:frxEURUSD")).toBe("deriv");
     expect(providerIdOfSymbolId("BYBIT:S_BTCUSDT")).toBe("bybit");

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CHART_PREFS, getChartPreferencesFromStorage, useChartPreferences } from "../hooks/useChartPreferences.ts";
 import { IndicatorsDialog } from "../pages/chart/IndicatorsDialog.tsx";
@@ -13,6 +13,11 @@ afterEach(() => {
   localStorage.removeItem("opencharts_chart_templates");
   localStorage.removeItem("opencharts_chart_settings_preset");
 });
+
+function PreviewProbe({ field }: { field: keyof typeof DEFAULT_CHART_PREFS }) {
+  return <output aria-label={`Preview ${field}`}>{String(useChartPreferences()[field])}</output>;
+}
+const preview = (field: keyof typeof DEFAULT_CHART_PREFS) => screen.getByLabelText(`Preview ${field}`);
 
 describe("chart settings and indicator library", () => {
   it("uses the graphite dark palette and applies candle overrides by direction", () => {
@@ -43,32 +48,32 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("checkbox", { name: "Color bars based on previous close" })).not.toBeChecked();
     expect(screen.getByRole("combobox", { name: "Precision" })).toHaveTextContent("Default");
     expect(screen.getByRole("combobox", { name: "Timezone" })).toHaveTextContent("(UTC+5:30) Kolkata");
-    // Live-apply: the change reaches storage at once, while the dialog is open.
+    // Draft changes remain local until Apply.
     fireEvent.click(screen.getByRole("checkbox", { name: "Color bars based on previous close" }));
-    expect(getChartPreferencesFromStorage().colorByPreviousClose).toBe(true);
+    expect(getChartPreferencesFromStorage().colorByPreviousClose).toBe(false);
     // Colour picker: open the Borders swatch, type a hex colour in the custom panel.
     fireEvent.click(screen.getByRole("button", { name: "Rising candle borders" }));
     fireEvent.click(screen.getByRole("button", { name: "Add custom color" }));
     fireEvent.change(screen.getByLabelText("Hex color"), { target: { value: "#234567" } });
-    expect(getChartPreferencesFromStorage().candleBorderUpColor).toBe("#234567");
+    expect(getChartPreferencesFromStorage().candleBorderUpColor).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Canvas" }));
     expect(screen.getByRole("checkbox", { name: "Vertical grid lines" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Horizontal grid lines" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("checkbox", { name: "Vertical grid lines" }));
-    expect(getChartPreferencesFromStorage().showVerticalGrid).toBe(true);
+    expect(getChartPreferencesFromStorage().showVerticalGrid).toBe(false);
     const margin = screen.getByRole("spinbutton", { name: "Top" });
     // TradingView's scale margins, measured live 26 Nov 2026: 7% top.
     expect(margin).toHaveValue(7);
     fireEvent.change(margin, { target: { value: "18" } });
-    expect(getChartPreferencesFromStorage().topMargin).toBe("18");
+    expect(getChartPreferencesFromStorage().topMargin).toBe("7");
     fireEvent.click(screen.getByRole("button", { name: "Status line" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Bar change values" }));
-    expect(getChartPreferencesFromStorage().showBarChange).toBe(true);
+    expect(getChartPreferencesFromStorage().showBarChange).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Canvas" }));
     fireEvent.click(screen.getByRole("combobox", { name: "Scale text size" }));
     fireEvent.click(screen.getByRole("option", { name: "16" }));
-    expect(getChartPreferencesFromStorage().scaleFontSize).toBe("16");
-    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(getChartPreferencesFromStorage().scaleFontSize).toBe("12");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(getChartPreferencesFromStorage()).toMatchObject({
       showVerticalGrid: true,
       showHorizontalGrid: false,
@@ -81,20 +86,14 @@ describe("chart settings and indicator library", () => {
     });
   });
 
-  it("matches TradingView's Scales and lines defaults", () => {
+  it("shows defaults for the supported Scales and lines controls", () => {
     const noop = () => {};
     render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
     fireEvent.click(screen.getByRole("button", { name: "Scales and lines" }));
-    expect(screen.getByRole("combobox", { name: "Currency and Unit" })).toHaveTextContent("Always visible");
-    expect(screen.getByRole("combobox", { name: "Scale modes (A and L)" })).toHaveTextContent("Visible on mouse over");
-    expect(screen.getByRole("checkbox", { name: "Lock price to bar ratio" })).not.toBeChecked();
-    expect(screen.getByLabelText("Price to bar ratio")).toHaveValue("0.000299");
     expect(screen.getByRole("combobox", { name: "Scales placement" })).toHaveTextContent("Auto");
     expect(screen.getByRole("checkbox", { name: "No overlapping labels" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Plus button" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Countdown to bar close" })).toBeChecked();
     expect(screen.getByRole("combobox", { name: "Symbol" })).toHaveTextContent("Value, line");
-    expect(screen.getByRole("combobox", { name: "Symbol price label scale" })).toHaveTextContent("Value according to scale");
     expect(screen.getByRole("combobox", { name: "Previous day close" })).toHaveTextContent("Hidden");
     expect(screen.getByRole("combobox", { name: "Indicators and financials" })).toHaveTextContent("Value");
     expect(screen.getByRole("combobox", { name: "High and low" })).toHaveTextContent("Hidden");
@@ -130,20 +129,21 @@ describe("chart settings and indicator library", () => {
 
   it("live-applies changes and reverts them on cancel", () => {
     const onClose = vi.fn();
-    render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={onClose} onOpenNewsConfig={() => {}} />);
+    render(<><PreviewProbe field="showWicks" /><ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={onClose} onOpenNewsConfig={() => {}} /></>);
     fireEvent.click(screen.getByRole("checkbox", { name: "Wick" }));
     expect(screen.getByRole("checkbox", { name: "Wick" })).not.toBeChecked();
     // Live: the chart already sees the change while the dialog is open.
-    expect(getChartPreferencesFromStorage().showWicks).toBe(false);
+    expect(preview("showWicks")).toHaveTextContent("false");
+    expect(getChartPreferencesFromStorage().showWicks).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
-    // Cancel reverts everything back to the state at open.
+    expect(preview("showWicks")).toHaveTextContent("true");
     expect(getChartPreferencesFromStorage().showWicks).toBe(true);
   });
 
   it("Bid and ask checkbox turns the lines on, enables its colours, and Cancel reverts", () => {
     const onClose = vi.fn();
-    render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={onClose} onOpenNewsConfig={() => {}} />);
+    render(<><PreviewProbe field="showBidAsk" /><ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={onClose} onOpenNewsConfig={() => {}} /></>);
     fireEvent.click(screen.getByRole("button", { name: "Scales and lines" }));
     const box = screen.getByRole("checkbox", { name: "Bid and ask" });
     expect(box).not.toBeChecked();
@@ -154,30 +154,24 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("button", { name: "Bid line color" })).not.toBeDisabled();
     expect(screen.getByRole("button", { name: "Ask line color" })).not.toBeDisabled();
     // Live: the chart already sees the change while the dialog is open.
-    expect(getChartPreferencesFromStorage().showBidAsk).toBe(true);
+    expect(preview("showBidAsk")).toHaveTextContent("true");
+    expect(getChartPreferencesFromStorage().showBidAsk).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
-    // Cancel reverts everything back to the state at open.
+    expect(preview("showBidAsk")).toHaveTextContent("false");
     expect(getChartPreferencesFromStorage().showBidAsk).toBe(false);
   });
 
-  it("renders transparent single-colour glass like TradingView: no drag handle, no blue buttons", () => {
+  it("uses a modeless dialog with shared surface and keyboard-recognizable controls", () => {
     const noop = () => {};
-    const { container } = render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
+    render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
     const dialog = screen.getByRole("dialog", { name: "Settings" });
-    expect(dialog).toHaveClass("tv-settings-v4");
-    expect(dialog).not.toHaveClass("tv-settings-plain");
-    expect(dialog).not.toHaveClass("tv-glass-dialog");
-    expect(container.querySelector(".tv-settings-plain")).toBeNull();
-    // Plain title with no drag handle next to it.
-    expect(dialog.querySelector("header")?.textContent).toBe("Settings");
-    // White/black checkboxes, not the blue accent ones.
-    for (const box of Array.from(container.querySelectorAll('input[type="checkbox"]'))) {
-      expect(box).toHaveClass("tv-check");
-    }
-    // Ok is a white pill, Cancel a dark outlined pill — no primary-blue button.
-    expect(screen.getByRole("button", { name: "Ok" }).className).toContain("bg-white");
-    expect(screen.getByRole("button", { name: "Ok" }).className).not.toContain("bg-primary");
+    expect(dialog).toHaveAttribute("aria-modal", "false");
+    expect(dialog).toHaveClass("nexus-chart-settings");
+    expect(dialog.querySelector("header")).toHaveClass("nexus-dialog-grip");
+    for (const box of within(dialog).getAllByRole("checkbox")) expect(box).toHaveClass("tv-check");
+    expect(screen.getByRole("button", { name: "Apply" })).toHaveClass("nexus-settings-apply");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("nexus-settings-cancel");
   });
 
   it("opens the colour picker with an 80-swatch grid, opacity and a custom panel", () => {
@@ -220,16 +214,19 @@ describe("chart settings and indicator library", () => {
     expect(screen.queryByText("Thickness")).toBeNull();
     // Picking a colour keeps the 20% opacity; moving the slider changes it.
     fireEvent.click(screen.getByRole("button", { name: "Pick color #ff0000" }));
-    expect(getChartPreferencesFromStorage().colorGrid).toBe("#ff000033");
+    expect(screen.getByRole("button", { name: "Vertical grid lines color" })).toBeInTheDocument();
+    expect(getChartPreferencesFromStorage().colorGrid).toBe("");
     fireEvent.change(screen.getByLabelText("Opacity"), { target: { value: "50" } });
     expect(screen.getByLabelText("Opacity percent")).toHaveValue("50%");
-    expect(getChartPreferencesFromStorage().colorGrid).toBe("#ff000080");
+    expect(getChartPreferencesFromStorage().colorGrid).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Line style Dashed" }));
-    expect(getChartPreferencesFromStorage().gridLineStyle).toBe("dashed");
+    expect(screen.getByRole("button", { name: "Line style Dashed" })).toHaveAttribute("aria-pressed", "true");
     // Unchecking a grid direction greys out that row's button.
     fireEvent.click(screen.getByRole("checkbox", { name: "Vertical grid lines" }));
     expect(screen.getByRole("button", { name: "Vertical grid lines color" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Horizontal grid lines color" })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(getChartPreferencesFromStorage()).toMatchObject({ colorGrid: "#ff000080", gridLineStyle: "dashed" });
   });
 
   it("opens the crosshair picker at 51% with thickness, and the background picker with no opacity", () => {
@@ -247,33 +244,14 @@ describe("chart settings and indicator library", () => {
     expect(screen.getAllByRole("button", { name: /Pick color #/ })).toHaveLength(80);
   });
 
-  it("shows the Events help as a '?' link, not a text link, with the verified rows", () => {
+  it("keeps settings templates scoped to visual preferences", () => {
+    localStorage.setItem("trader_prefs", JSON.stringify({ showNewsNotification: "true" }));
     const noop = () => {};
-    render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
-    fireEvent.click(screen.getByRole("button", { name: "Events" }));
-    expect(screen.queryByText("Click here to learn more about events")).toBeNull();
-    const help = screen.getByRole("link", { name: "Learn more about events" });
-    expect(help).toHaveAttribute("href", "https://www.tradingview.com/support/solutions/43000694285/");
-    expect(help).toHaveAttribute("title", "Click here to learn more");
-    expect(screen.getByRole("checkbox", { name: "Ideas" })).not.toBeChecked();
-    expect(screen.getByRole("combobox", { name: "Ideas" })).toHaveTextContent("All ideas");
-    expect(screen.getByRole("combobox", { name: "Ideas" })).toBeDisabled();
-    // The news/economic-events overlay is on by default (its own config
-    // defaults to enabled), so the Events defaults are checked — the
-    // Settings checkboxes mirror the overlay, they do not start it off.
-    expect(screen.getByRole("checkbox", { name: "Session breaks" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Economic events" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Only future events" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Only future events" })).not.toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Events breaks" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Events breaks" })).not.toBeDisabled();
-    expect(screen.getByRole("button", { name: "Events breaks color" })).not.toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Latest news" })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "News notification" })).not.toBeChecked();
-    // Disabling Economic events disables its sub-rows.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Economic events" }));
-    expect(screen.getByRole("checkbox", { name: "Only future events" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Events breaks" })).toBeDisabled();
+    render(<ChartSettingsDialog open prefs={getChartPreferencesFromStorage()} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply defaults" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(JSON.parse(localStorage.getItem("trader_prefs")!).showNewsNotification).toBe("true");
   });
 
   it("opens dropdown lists with the selected item as a white pill", () => {
@@ -284,6 +262,8 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("option", { name: "Default" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("option", { name: "Integer" }));
     expect(screen.getByRole("combobox", { name: "Precision" })).toHaveTextContent("Integer");
+    expect(getChartPreferencesFromStorage().pricePrecision).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(getChartPreferencesFromStorage().pricePrecision).toBe("integer");
   });
 

@@ -1680,7 +1680,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
           className="tv-plate tv-settings-v4 nexus-chart-settings pointer-events-auto flex h-[min(670px,calc(100dvh-32px))] w-[min(870px,calc(100vw-32px))] flex-col overflow-hidden"
         >
           <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[64px] shrink-0 items-center justify-between px-5">
-            <div><h2 className="text-[18px] font-semibold">Settings</h2><p className="text-[11px] text-[var(--settings-muted)]">Chart appearance and workspace preferences · Build {document.querySelector<HTMLMetaElement>('meta[name="workstation-build"]')?.content ?? "development"}</p></div>
+            <h2 className="text-[18px] font-semibold">Settings</h2>
             <button
               type="button"
               aria-label="Close settings"
@@ -1692,7 +1692,6 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
           </header>
           <div className="flex min-h-0 flex-1">
             <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[200px] shrink-0 flex-col gap-1 overflow-y-auto p-3">
-              <span className="nexus-settings-nav-caption">Chart configuration</span>
               {SECTIONS.map(({ id, label, Icon }) => (
                 <button
                   key={id}
@@ -1710,7 +1709,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
               ))}
             </nav>
             <div key={section} className="tv-scroll nexus-settings-content min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
-              <div className="nexus-settings-section-heading"><h3 className="text-[17px] font-semibold">{SECTIONS.find((item) => item.id === section)?.label}</h3><p>{({symbol:"Chart style, price precision and timezone",status:"Instrument and indicator information",scales:"Price labels, scale placement and time format",canvas:"Chart surface, watermark, axes and spacing"})[section]}</p></div>
+              <h3 className="nexus-settings-section-heading text-[17px] font-semibold">{SECTIONS.find((item) => item.id === section)?.label}</h3>
               {error && (
                 <p role="alert" className="text-[14px] text-[#f23645]">
                   {error}

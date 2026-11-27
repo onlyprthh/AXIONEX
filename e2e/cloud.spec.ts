@@ -59,6 +59,7 @@ test("cloud chart remains responsive during the configured soak", async ({ page,
   const chart = page.locator("canvas").first();
   const cdp = await context.newCDPSession(page);
   const deadline = Date.now() + duration;
+  const sampleEvery = Math.min(5 * 60_000, duration / 5);
   let firstBytes = 0;
   let peakBytes = 0;
   let samples = 0;
@@ -69,7 +70,7 @@ test("cloud chart remains responsive during the configured soak", async ({ page,
     if (samples === 0) firstBytes = usedSize;
     peakBytes = Math.max(peakBytes, usedSize);
     samples++;
-    const delay = Math.min(5 * 60_000, deadline - Date.now());
+    const delay = Math.min(sampleEvery, deadline - Date.now());
     if (delay <= 0) break;
     await new Promise((resolve) => setTimeout(resolve, delay));
   } while (true);

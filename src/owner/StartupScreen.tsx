@@ -1,6 +1,5 @@
-import { createContext, useContext, useLayoutEffect } from "react";
-
-export const StartupPhaseContext = createContext<((phase: string | null) => void) | null>(null);
+import { useContext, useLayoutEffect } from "react";
+import { StartupPhaseContext } from "./startup-context.ts";
 
 /** Report progress to the single hosted startup overlay instead of remounting it. */
 export function StartupStage({ phase }: { phase: string | null }) {

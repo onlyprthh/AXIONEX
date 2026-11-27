@@ -70,3 +70,50 @@ No replacement of the production chart engine, no automatic trading, no auth byp
 - Review the complete diff and data migration implications. Make changes reversible; document a known-good commit and safe rollback path. Do not force-push main or delete production deployments.
 - Verify a READY deployment of the exact intended commit, the short production domain alias, and its served build marker. Confirm actual authenticated browser behavior separately. If any check is unavailable, say which and why. A successful compilation alone is not a successful product release.
 - Deliver a concise report: implemented systems, changed files, test commands/results, screenshots where possible, measured performance, unresolved bugs, release SHA and domain status. Keep this roadmap updated with completed vs remaining work, and distinguish planned features from implemented ones.
+
+## 27 Nov 2026 — local release candidate
+
+The checkout started clean on `main` at `0cb4be34170361a3e5b78a2d15f61b581aaff103`. The baseline cloud browser smoke and library package check passed. Baseline typecheck failed on a stale favorite-toolbar test harness, strict lint reported seven warnings, and Vitest reported 650 passed, 12 failed and one skipped. The failing component tests were checked against the current settings and session contracts.
+
+### Implemented
+
+- The hosted shell and detached settings share Dark Liquid Glass surface tokens. The chart keeps its independent color preferences and canvas. Focus and overview keep the primary chart mounted. Symbol switches release old series and timers before the canvas is disposed.
+- The workspace palette supports keyboard and mouse selection, skips unavailable actions, traps focus while open and restores focus on dismissal. Panel resizing rolls back a cancelled drag. Portable workspace files contain a versioned layout, theme and allowlisted visual preferences. Import applies after preview and confirmation.
+- Fixed-range and anchored volume profiles share geometry for painting and hit-testing. Time anchors retain their existing persistence format. Interval changes map endpoints to actual loaded candles, including calendar-month boundaries. Profiles conserve reported volume, distinguish missing and recorded zero, and label partial coverage. Candle-based price allocation is an OHLCV estimate.
+- Status uses active-source quote timestamps, explicit provider notices and known sessions. The FX weekend estimate follows New York time. The watchlist labels provider statistics as snapshots. A derived candle with missing constituent volume reports N/A. Bybit reconnects only categories that still have active subscriptions. Symbol search ranks an exact trade ticker above mark and index variants, and respects exact provider IDs.
+- Risk sizing rejects invalid legacy levels and zero-distance stops. Alerts read individual accepted ticks, including crossings that reverse within a display frame. The alarm indicates unavailable audio and stays active until dismissed.
+- Added hosted Chromium fixture coverage and a disposable PostgreSQL RLS test to CI. Fixture tests use a local origin, synthetic identities and intercepted feed and sync traffic.
+
+### Release status and recovery
+
+- The permanent Vercel alias returned HTTP 200 in Chromium with build `f36c1275`, the public Google sign-in gate and no uncaught browser errors. Vercel identifies `f36c1275a4bed96fd87cd15ed2f645425eff1a96` as READY in production. The 402 daily-quota response in the handoff is historical. The candidate is a local release on `main`.
+- The release uses the existing sync schema and stored drawing format. For a production regression after release, the verified READY deployment is the rollback point. Reverting the release commit on `main` restores the prior source while preserving account storage, drawings and the recovery queue.
+- Production Google sign-in, live Supabase behavior and provider session coverage still require a release-window check. Long-duration soak, render attribution with a React profiling build, modular docking, named layouts and opt-in cloud layout sync remain open. A missing-volume or unavailable provider state should remain visible wherever the corresponding feed offers limited data.
+
+### Measured baseline and candidate
+
+The same local hosted fixture supplied five fresh Chromium contexts per build at 1440×900. Startup ends when the overlay is gone and the chart canvas is visible. Crosshair p95 uses 150 consecutive pointer moves. The switch sample covers six watchlist and interval transitions through the toolbar change and a nonempty canvas frame. Tick paint uses three WebSocket messages and the canvas text event for the expected price. Heap is measured after explicit GC before and after the sequence. This is a short fixture comparison with warm data caches during the switches.
+
+| Measurement | Baseline | Candidate |
+| --- | ---: | ---: |
+| Median startup | 2,609 ms | 2,705 ms |
+| Crosshair frame p95 | 16.8 ms | 16.7 ms |
+| Median symbol and interval transition | 298 ms | 324 ms |
+| Median quote-to-label paint | 19.5 ms | 20.9 ms |
+| Collected JavaScript heap growth | 5.83 MiB | 5.84 MiB |
+| Uncaught disposed-canvas errors during switches | 4 | 0 |
+| Desktop plot dimensions | 1040 × 732 px | 1040 × 732 px |
+
+Desktop, 1024px and 390px captures were taken in Chromium. Computed settings styles use the shared tokens and the plot has no CSS filter. The 390px run had no document-level horizontal overflow. The headless numbers describe this fixture run and leave longer-duration performance open.
+
+The first-load budget measured 271.7 KiB gzip on the baseline and 272.6 KiB on the candidate. Both candidate builds measured 920.8 KiB raw, under the 1,300 KiB raw and 380 KiB gzip limits. Sampled settings token contrast was 12.89:1 for primary dark text, 6.43:1 for muted dark text and 5.33:1 for muted light text against their respective surface colors.
+
+The profile reference splits 100 units of rising volume and 40 units of falling volume into row totals of 35, 45, 35 and 25. Its point of control is 2.5 and the 70% value area covers the first three rows. The independent position reference uses a 5,000 account, 2% risk and 5-unit lots with entry 100, stop 98 and target 106. The result is 10 lots, risk/reward of 3 and projected balances of 4,900 and 5,300.
+
+### Verification
+
+- Ran `npm ci`, typecheck, strict lint, the dev and cloud builds, both first-load budget checks, the library build, package check and browser-test TypeScript checking.
+- All 10 owner-enabled Chromium scenarios passed. They cover all palette actions, owner renewal and denial, modeless chart settings, layout transfer, profile rendering and persistence, replay, alert dismissal, outbox recovery, watchlist selection and paper-order confirmation.
+- The cloud deep-link smoke and 54-second Chromium soak passed. The soak checked six samples with no uncaught page exceptions. The default 72-hour soak remains a separate exercise.
+- Disposable PostgreSQL 17 applied the repository migrations and verified 15 RLS-enabled tables, 15 restrictive owner policies and role and tenant isolation. The opt-in Binance conformance suite passed all 14 checks with the managed proxy enabled. The dependency audit reported zero advisories at run time.
+- The final default Vitest run passed 672 tests with the opt-in live integration skipped by default. The live integration was exercised separately.

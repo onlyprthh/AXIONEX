@@ -8,10 +8,12 @@ import type {
 } from "lightweight-charts";
 import type { DrawingLine } from "../../../pages/trading/constants";
 import { PluginBase } from "../plugin-base";
+import { parseTimeframe } from "../../../market/timeframes.ts";
 import { fromChartTime, toChartTime } from "../../chart-time.ts";
 import { renderEntry } from "./renderers";
-import { makeResolveCtx, resolveEntry, timeToX } from "./resolve";
+import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
+import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, type TimedVolumeBar } from "./volume-profile";
 
 class DrawingsPaneRenderer implements ISeriesPrimitivePaneRenderer {
   private readonly _entries: ResolvedEntry[];
@@ -41,7 +43,8 @@ class DrawingsPaneView implements ISeriesPrimitivePaneView {
     this._entries = this._source.resolveEntries();
   }
 
-  renderer(): ISeriesPrimitivePaneRenderer {
+  renderer(): ISeriesPrimitivePaneRenderer | null {
+    if (!this._entries.length) return null;
     return new DrawingsPaneRenderer(this._entries, this._source.drawInfo());
   }
 }
@@ -271,6 +274,8 @@ export class DrawingsPrimitive extends PluginBase {
   private _selectedIds: Set<string> = new Set();
   private _hoveredId: string | null = null;
   private _intervalSec = 60;
+  private _profileMonths = 0;
+  private _seriesData: ResolveCtx["data"] | null = null;
   private _accountEquity = 0;
   private readonly _paneViews = [new DrawingsPaneView(this)];
   private readonly _priceBand = [new AxisBandView(this, "price")];
@@ -302,7 +307,7 @@ export class DrawingsPrimitive extends PluginBase {
     }
     const times = spanTimes(d);
     if (times.length < 2) return null;
-    const ctx = makeResolveCtx(this.chart, this.series, this._intervalSec);
+    const ctx = this.resolveContext();
     const xs = times.map((t) => timeToX(ctx, t));
     if (xs.some((x) => x === null)) return null;
     return [Math.min(...(xs as number[])), Math.max(...(xs as number[]))];
@@ -310,11 +315,16 @@ export class DrawingsPrimitive extends PluginBase {
 
   setDrawings(drawings: DrawingLine[]): void {
     this._drawings = drawings;
+    if (this._profiles.size) {
+      const ids = new Set(drawings.map(drawing => drawing.id));
+      for (const id of this._profiles.keys()) if (!ids.has(id)) this._profiles.delete(id);
+    }
     this._rebuildAxisViews();
     this.requestUpdate();
   }
 
   setPreview(d: DrawingLine | null): void {
+    if (this._preview) this._profiles.delete(this._preview.id);
     this._preview = d;
     this.requestUpdate();
   }
@@ -340,27 +350,15 @@ export class DrawingsPrimitive extends PluginBase {
   /** Account context the position tool reads for its $-risk / size readout. */
   drawInfo(): DrawCtxInfo {
     const series = this.series;
-    const format = series.options().priceFormat;
+    const ctx = this.resolveContext();
     return {
       accountEquity: this._accountEquity,
       priceFormat: (p: number) => series.priceFormatter().format(p),
-      tickSize: "minMove" in format && format.minMove ? format.minMove : 0.01,
+      tickSize: this.tickSize(),
       paneWidth: this.chart.paneSize().width,
       paneHeight: this.chart.paneSize().height,
-      // In real UTC, like the drawings' own times, with each bar's volume.
-      bars: () => {
-        const vol = new Map<number, number>();
-        for (const v of this._volumeSeries?.data() ?? []) {
-          if ("value" in v) vol.set(v.time as number, v.value as number);
-        }
-        return series
-          .data()
-          .filter((b): b is typeof b & { open: number; high: number; low: number; close: number } => "close" in b)
-          .map((b) => ({ ...b, volume: vol.get(b.time as number), time: fromChartTime(b.time as number) })) as unknown as ReturnType<
-          DrawCtxInfo["bars"]
-        >;
-      },
-      timeToX: (t: number) => timeToX(makeResolveCtx(this.chart, series, this._intervalSec), t),
+      bars: () => this.bars(),
+      timeToX: (time) => timeToX(ctx, time),
       priceToY: (p: number) => series.priceToCoordinate(p),
       yToPrice: (y: number) => series.coordinateToPrice(y),
       background: backgroundOf(this.chart.options().layout.background),
@@ -368,15 +366,127 @@ export class DrawingsPrimitive extends PluginBase {
   }
 
   private _volumeSeries: ISeriesApi<SeriesType> | null = null;
+  private _bars: TimedVolumeBar[] | null = null;
+  private _profiles = new Map<string, {
+    start: number;
+    end: number | undefined;
+    rows: number | undefined;
+    valueArea: number | undefined;
+    tickSize: number;
+    partialHistory: boolean;
+    result: ReturnType<typeof calculateVolumeProfile>;
+  }>();
 
-  /** The volume histogram, read by the volume-based tools (VWAP, profiles). */
-  setVolumeSeries(series: ISeriesApi<SeriesType> | null): void {
-    this._volumeSeries = series;
+  private tickSize(): number {
+    const format = this.series.options().priceFormat;
+    return "minMove" in format && format.minMove ? format.minMove : 0.01;
   }
 
-  setIntervalSec(intervalSec: number): void {
-    if (this._intervalSec === intervalSec) return;
+  resolveContext(): ResolveCtx {
+    if (!this._seriesData) {
+      const ctx = makeResolveCtx(this.chart, this.series, this._intervalSec);
+      this._seriesData = ctx.data;
+      return ctx;
+    }
+    return { chart: this.chart, series: this.series, intervalSec: this._intervalSec, data: this._seriesData };
+  }
+
+  private bars(): readonly TimedVolumeBar[] {
+    if (this._bars) return this._bars;
+    const volumes = new Map<number, number>();
+    for (const bar of this._volumeSeries?.data() ?? []) {
+      if ("value" in bar) volumes.set(bar.time as number, bar.value as number);
+    }
+    const bars: TimedVolumeBar[] = [];
+    for (const bar of this.resolveContext().data) {
+      if (!("open" in bar && "high" in bar && "low" in bar && "close" in bar)) continue;
+      const { open, high, low, close, time } = bar as unknown as TimedVolumeBar;
+      bars.push({ open, high, low, close, time: fromChartTime(time), volume: volumes.get(time) });
+    }
+    this._bars = bars;
+    return bars;
+  }
+
+  protected dataUpdated(): void {
+    this._seriesData = null;
+    this.invalidateVolume();
+  }
+
+  private invalidateVolume = (): void => {
+    this._bars = null;
+    this._profiles.clear();
+  };
+
+  detached(): void {
+    this.setVolumeSeries(null);
+    this._seriesData = null;
+    super.detached();
+  }
+
+  /** The volume histogram also carries the volume available to drawing tools. */
+  setVolumeSeries(series: ISeriesApi<SeriesType> | null): void {
+    if (series === this._volumeSeries) return;
+    this._volumeSeries?.unsubscribeDataChanged(this.invalidateVolume);
+    this._volumeSeries = series;
+    series?.subscribeDataChanged(this.invalidateVolume);
+    this.invalidateVolume();
+  }
+
+  resolveDrawing(drawing: DrawingLine, ctx: ResolveCtx, state: EntryState): ResolvedEntry {
+    if (!isVolumeProfile(drawing) || drawing.hidden) return resolveEntry(drawing, ctx, state);
+
+    const [start, end] = profilePoints(drawing);
+    if (!start) return resolveEntry(drawing, ctx, state);
+    const anchored = drawing.type === "avp";
+    const to = anchored ? undefined : (end?.time ?? start.time);
+    const tickSize = this.tickSize();
+    let cached = this._profiles.get(drawing.id);
+    if (!cached || cached.start !== start.time || cached.end !== to ||
+        cached.rows !== drawing.profileRows || cached.valueArea !== drawing.profileValueArea || cached.tickSize !== tickSize) {
+      const range = profileRange(this.bars(), start.time, to, ctx.intervalSec, this._profileMonths);
+      cached = {
+        start: start.time, end: to, rows: drawing.profileRows, valueArea: drawing.profileValueArea, tickSize,
+        partialHistory: range.partialHistory,
+        result: calculateVolumeProfile(range.bars, drawing.profileRows, drawing.profileValueArea, tickSize),
+      };
+      this._profiles.set(drawing.id, cached);
+    }
+
+    // Only time anchors are authoritative. Derive their prices from the
+    // currently displayed candles, including after replay and interval changes.
+    const { result, partialHistory } = cached;
+    const profile = result.kind === "profile" ? result.profile : null;
+    const first = { ...start, price: profile ? (anchored ? profile.pocPrice : profile.hi) : start.price };
+    const second = end && { ...end, price: profile?.lo ?? end.price };
+    const entry = resolveEntry({ ...drawing, time: first.time, price: first.price,
+      time2: second?.time, price2: second?.price, points: second ? [first, second] : [first] }, ctx, state);
+    // Keep the original data in the interaction entry and derived prices in pixel coordinates.
+    entry.d = drawing;
+    if (entry.x1 === null || entry.y1 === null) return entry;
+
+    const { width, height } = ctx.chart.paneSize();
+    const otherX = entry.x2 ?? entry.x1;
+    const left = anchored ? Math.max(0, width - Math.min(170, width * 0.28)) : Math.min(entry.x1, otherX);
+    const right = anchored ? width : Math.max(left + 12, entry.x1, otherX);
+    const highY = profile ? ctx.series.priceToCoordinate(profile.hi) : null;
+    const lowY = profile ? ctx.series.priceToCoordinate(profile.lo) : null;
+    const label = {
+      x: Math.max(Math.min(112, width / 2), Math.min(width - 112, (left + right) / 2)),
+      y: Math.max(38, Math.min(height - 38, entry.y1 + 25)),
+    };
+    const top = highY === null || lowY === null ? label.y - 14 : Math.min(highY, lowY);
+    const bottom = highY === null || lowY === null ? label.y + 14 : Math.max(highY, lowY);
+    entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory };
+    return entry;
+  }
+
+  setTimeframe(timeframe: string, intervalSec: number): void {
+    const parsed = parseTimeframe(timeframe);
+    const months = parsed?.unit === "M" ? parsed.n : 0;
+    if (this._intervalSec === intervalSec && this._profileMonths === months) return;
     this._intervalSec = intervalSec;
+    this._profileMonths = months;
+    this._profiles.clear();
     // The interval drives whitespace extrapolation of anchors past either data
     // edge — repaint so a timeframe switch re-resolves drawings immediately
     // rather than waiting for the next unrelated chart paint.
@@ -412,9 +522,10 @@ export class DrawingsPrimitive extends PluginBase {
   }
 
   resolveEntries(): ResolvedEntry[] {
-    const ctx = makeResolveCtx(this.chart, this.series, this._intervalSec);
-    const entries = this._drawings.map((d) => resolveEntry(d, ctx, this._stateFor(d.id)));
-    if (this._preview) entries.push(resolveEntry(this._preview, ctx, "preview"));
+    if (!this._drawings.length && !this._preview) return [];
+    const ctx = this.resolveContext();
+    const entries = this._drawings.map((d) => this.resolveDrawing(d, ctx, this._stateFor(d.id)));
+    if (this._preview) entries.push(this.resolveDrawing(this._preview, ctx, "preview"));
     return entries;
   }
 

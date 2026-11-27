@@ -160,11 +160,12 @@ export function filterByCategory(groups: InstrumentGroup[], category: string): I
 function matchScore(g: InstrumentGroup, q: string): number {
   const key = g.key.toUpperCase();
   const name = g.name.toUpperCase();
-  if (key === q) return 0;
-  if (key.startsWith(q)) return 1;
-  if (key.includes(q)) return 2;
-  if (name.includes(q)) return 3;
-  return 4;
+  if (g.sources.some(({ id, ticker }) => id.toUpperCase() === q || ticker.toUpperCase() === q)) return 0;
+  if (key === q) return 1;
+  if (key.startsWith(q)) return 2;
+  if (key.includes(q)) return 3;
+  if (name.includes(q)) return 4;
+  return 5;
 }
 
 /**
@@ -189,13 +190,12 @@ export function rankGroups(groups: InstrumentGroup[], query: string): Instrument
   });
 }
 
-/** The id to open for a group: the current source when it offers it, else its first source. */
-export function pickIdForGroup(g: InstrumentGroup, currentSource?: string | null): string {
-  if (currentSource) {
-    const hit = g.sources.find((s) => s.source === currentSource);
-    if (hit) return hit.id;
-  }
-  return g.sources[0]?.id ?? "";
+/** Prefer the exact requested ticker or ID, then the current source. */
+export function pickIdForGroup(g: InstrumentGroup, currentSource?: string | null, query = ""): string {
+  const requested = query.trim().toUpperCase();
+  const exact = g.sources.filter(s => s.id.toUpperCase() === requested || s.ticker.toUpperCase() === requested);
+  const candidates = exact.length ? exact : g.sources;
+  return candidates.find(s => s.source === currentSource)?.id ?? candidates[0]?.id ?? "";
 }
 
 /** `DERIV:frxEURUSD` → provider id `deriv` (for badges and the row click). */

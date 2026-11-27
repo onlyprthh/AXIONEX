@@ -1,6 +1,6 @@
 import { GripVertical, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "../../lib/utils.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
@@ -452,29 +452,27 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
   const clearPending = () => { if (pending.current !== null) clearTimeout(pending.current); pending.current = null; };
   useEffect(() => () => { if (pending.current !== null) clearTimeout(pending.current); }, []);
 
-  const clampOffset = (next: ToolbarOffset): ToolbarOffset => {
+  const moveToolbar = useCallback((next: ToolbarOffset) => {
     const el = toolbar.current;
     const bounds = el?.parentElement?.parentElement;
-    if (!el || !bounds) return next;
+    if (!el || !bounds) return;
     const rect = el.getBoundingClientRect(), area = bounds.getBoundingClientRect();
     // Read the transform actually painted by the browser: a pending React
     // render may not yet reflect offsetRef during a fast pointer move.
     const transform = getComputedStyle(el).transform;
-    const matrix = transform === "none" ? null : new DOMMatrixReadOnly(transform);
-    const baseX = rect.left - (matrix?.m41 ?? 0), baseY = rect.top - (matrix?.m42 ?? 0);
+    const matrix = transform !== "none" && typeof DOMMatrixReadOnly !== "undefined" ? new DOMMatrixReadOnly(transform) : null;
+    const baseX = rect.left - (matrix?.m41 ?? offsetRef.current.x);
+    const baseY = rect.top - (matrix?.m42 ?? offsetRef.current.y);
     const left = Math.max(0, area.left) + 4, top = Math.max(0, area.top) + 4;
     const right = Math.min(window.innerWidth, area.right) - 4, bottom = Math.min(window.innerHeight, area.bottom) - 4;
-    return {
+    const clamped = {
       x: Math.max(left - baseX, Math.min(Math.max(left - baseX, right - baseX - rect.width), next.x)),
       y: Math.max(top - baseY, Math.min(Math.max(top - baseY, bottom - baseY - rect.height), next.y)),
     };
-  };
-  const moveToolbar = (next: ToolbarOffset) => {
-    const clamped = clampOffset(next);
     if (clamped.x === offsetRef.current.x && clamped.y === offsetRef.current.y) return;
     offsetRef.current = clamped;
     setOffset(clamped);
-  };
+  }, []);
   useLayoutEffect(() => {
     const el = toolbar.current;
     if (!el) return;
@@ -485,7 +483,7 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
     if (el.parentElement?.parentElement) observer?.observe(el.parentElement.parentElement);
     window.addEventListener("resize", keepInView);
     return () => { observer?.disconnect(); window.removeEventListener("resize", keepInView); };
-  }, [tools.length]);
+  }, [moveToolbar, tools.length]);
 
   const start = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || gesture.current) return;
@@ -493,7 +491,7 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
     const button = (e.target as Element).closest<HTMLElement>("[data-starred-tool]");
     const id = button?.dataset.starredTool;
     if (id) {
-      const prev = lastPress.current, now = performance.now();
+      const prev = lastPress.current, now = e.timeStamp;
       lastPress.current = { id, at: now, x: e.clientX, y: e.clientY };
       if (!prev || prev.id !== id || now - prev.at > DOUBLE_PRESS_MS || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 12) return;
       clearPending();

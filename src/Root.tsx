@@ -1,38 +1,36 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { StartupPhaseContext, StartupScreen, StartupStage } from "./owner/StartupScreen.tsx";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { StartupScreen, StartupStage } from "./owner/StartupScreen.tsx";
+import { StartupPhaseContext } from "./owner/startup-context.ts";
 
 const OwnerAccess = lazy(() => import("./owner/OwnerAccess.tsx").then(m => ({ default: m.OwnerAccess })));
 const Workstation = lazy(() => import("./Workstation.tsx").then(m => ({ default: m.Workstation })));
 
 /** A single overlay stays mounted across auth, imports, adapter boot and chart history. */
 export function Root() {
-  const [phase, setPhase] = useState<string | null>("Initializing workspace…");
-  const [visible, setVisible] = useState(true);
-  const [stalled, setStalled] = useState(false);
-  const [lastPhase, setLastPhase] = useState("Initializing workspace…");
+  const [startup, setStartup] = useState({ phase: "Initializing workspace…", leaving: false, visible: true, stalled: false });
+  const report = useCallback((phase: string | null) => {
+    setStartup(current => {
+      if (phase === null) return current.leaving ? current : { ...current, leaving: true, stalled: false };
+      if (phase === current.phase && !current.leaving) return current;
+      return { phase, leaving: false, visible: true, stalled: false };
+    });
+  }, []);
+  // Keep the overlay while a stage is still active and discard timers from earlier stages.
   useEffect(() => {
-    if (phase !== null) {
-      setLastPhase(phase);
-      setVisible(true);
-      return;
-    }
-    const timer = window.setTimeout(() => setVisible(false), 400);
+    if (!startup.visible || startup.stalled) return;
+    const timer = window.setTimeout(() => {
+      setStartup(current => current !== startup ? current : startup.leaving
+        ? { ...current, visible: false }
+        : { ...current, stalled: true });
+    }, startup.leaving ? 400 : 25_000);
     return () => window.clearTimeout(timer);
-  }, [phase]);
-  // Do not uncover a blank Suspense fallback on a slow network. Offer a
-  // recovery action if a stage stops progressing instead of auto-reloading.
-  useEffect(() => {
-    setStalled(false);
-    if (phase === null) return;
-    const timer = window.setTimeout(() => setStalled(true), 25000);
-    return () => window.clearTimeout(timer);
-  }, [phase]);
+  }, [startup]);
   const workspace = <Suspense fallback={<StartupStage phase="Preparing workspace…" />}><Workstation /></Suspense>;
   return (
-    <StartupPhaseContext.Provider value={setPhase}>
+    <StartupPhaseContext.Provider value={report}>
       {import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1" ? workspace :
         <Suspense fallback={<StartupStage phase="Checking workstation access…" />}><OwnerAccess>{workspace}</OwnerAccess></Suspense>}
-      {visible && <StartupScreen phase={phase ?? lastPhase} leaving={phase === null} stalled={stalled && phase !== null} />}
+      {startup.visible && <StartupScreen phase={startup.phase} leaving={startup.leaving} stalled={startup.stalled} />}
     </StartupPhaseContext.Provider>
   );
 }

@@ -9,7 +9,7 @@ import type {
 import { DrawingsPrimitive } from "./drawings-primitive";
 import { dist, type Pt, snapAngle } from "./geometry";
 import { hitTest, drawingInteractionCursor, type DrawingInteractionCursor } from "./hit-test";
-import { makeResolveCtx, type ResolveCtx, resolveEntry, timeToX, xToTime } from "./resolve";
+import { type ResolveCtx, timeToX, xToTime } from "./resolve";
 import type { DataPoint, DrawingCallbacks, Hit, ResolvedEntry } from "./types";
 import { uid } from "../../uid.ts";
 import { ANNOTATION_TOOLS, textBoxes, type AnnotationToolType } from "./annotationtools";
@@ -17,7 +17,7 @@ import { pointToolSpec } from "./point-tools";
 import { DemonstrationPrimitive } from "./demonstration";
 import { MeasurePrimitive, type MeasurePoint } from "./measure";
 import { regressionFit } from "./linetools";
-import { volumeProfile } from "./measuretools";
+import { isVolumeProfile, profilePoints } from "./volume-profile";
 import { firstPatternPrice, lastPatternPrice } from "./barspattern";
 import { generateGhostBars, ghostSegmentSizes } from "./ghostfeed";
 import { alignGannIndex, alignGannPrice } from "./gann";
@@ -191,7 +191,6 @@ export class DrawingToolsManager {
   private cursorMode: CursorMode = "cross";
   private readonly demo = new DemonstrationPrimitive();
   private offIconAsset: () => void = () => undefined;
-  private volumeSeries: ISeriesApi<SeriesType> | null = null;
   private drawings: DrawingLine[] = [];
   private placing: PlacingState | null = null;
   /** Brush stroke in progress: its points and the last pixel sampled. */
@@ -230,7 +229,7 @@ export class DrawingToolsManager {
     this.intervalSec = opts.intervalSec;
     this.timeframe = opts.timeframe;
     this.primitive = new DrawingsPrimitive();
-    this.primitive.setIntervalSec(opts.intervalSec);
+    this.primitive.setTimeframe(opts.timeframe, opts.intervalSec);
     this.primitive.setAccountEquity(opts.accountEquity ?? 0);
     this.series.attachPrimitive(this.primitive);
     this.series.attachPrimitive(this.demo);
@@ -305,7 +304,6 @@ export class DrawingToolsManager {
 
   /** The volume series, for the volume-based tools. */
   setVolumeSeries(series: ISeriesApi<SeriesType> | null): void {
-    this.volumeSeries = series;
     this.measure.setVolumeSeries(series);
     this.primitive.setVolumeSeries(series);
   }
@@ -331,7 +329,7 @@ export class DrawingToolsManager {
   updateTimeframe(timeframe: string, intervalSec: number): void {
     this.timeframe = timeframe;
     this.intervalSec = intervalSec;
-    this.primitive.setIntervalSec(intervalSec);
+    this.primitive.setTimeframe(timeframe, intervalSec);
   }
 
   /** External selection (e.g. object tree row click). Unknown ids are dropped. */
@@ -352,7 +350,7 @@ export class DrawingToolsManager {
   // ── Coordinate helpers ─────────────────────────────────────────────
 
   private ctx(): ResolveCtx {
-    return makeResolveCtx(this.chart, this.series, this.intervalSec);
+    return this.primitive.resolveContext();
   }
 
   /** Pointer position relative to the chart pane, or null when outside it. */
@@ -379,11 +377,12 @@ export class DrawingToolsManager {
   }
 
   private resolveAll(): ResolvedEntry[] {
+    if (!this.drawings.length) return [];
     const ctx = this.ctx();
     // Hit tests see the selection state: some anchors exist only while selected.
     const selected = new Set(this.selectedIds);
     return this.drawings.map((d) =>
-      resolveEntry(d, ctx, selected.has(d.id) ? "selected" : d.id === this.hoveredId ? "hovered" : "normal"),
+      this.primitive.resolveDrawing(d, ctx, selected.has(d.id) ? "selected" : d.id === this.hoveredId ? "hovered" : "normal"),
     );
   }
 
@@ -1098,7 +1097,6 @@ export class DrawingToolsManager {
     let d = raw.type === "signpost" ? this.withSignpostPosition(raw) : raw;
     if (d.type === "trendangle") d = this.withScreenAngle(d);
     if (d.type === "regression") d = this.withRegressionAnchors(d);
-    if (d.type === "frvp" || d.type === "avp") d = this.withProfileAnchors(d);
     if (d.type === "anchoredvwap") d = this.withVwapAnchor(d);
     if (d.type === "barspattern" && !d.pattern) d = this.withBarsPattern(d);
     if (d.type === "ghostfeed" && !d.ghostBars) d = this.withGhostBars(d);
@@ -1164,30 +1162,6 @@ export class DrawingToolsManager {
     const diff = lastPatternPrice(pattern, mode, false) - firstPatternPrice(pattern, mode, false);
     const p1 = { time: bars[bars.length - 1]!.time, price: p0.price + diff };
     return { ...d, pattern, points: [p0, p1], time: p0.time, price: p0.price, time2: p1.time, price2: p1.price };
-  }
-
-  /**
-   * Volume profiles: a fixed range's anchors sit on the range's high (first)
-   * and low (second); an anchored profile's on its POC.
-   */
-  private withProfileAnchors(d: DrawingLine): DrawingLine {
-    const [p, q] = d.points ?? [];
-    if (!p) return d;
-    const all = this.series.data().map((b) => ({ time: fromChartTime(b.time as number), bar: asOhlc(b), volume: (b as { volume?: number }).volume }));
-    const end = d.type === "frvp" ? q?.time ?? p.time : all[all.length - 1]?.time ?? p.time;
-    const from = Math.min(p.time, end);
-    const to = Math.max(p.time, end);
-    const volumes = new Map((this.volumeSeries?.data() ?? []).map((v) => [fromChartTime(v.time as number), (v as { value?: number }).value]));
-    const range = all.filter((x) => x.time >= from && x.time <= to && x.bar).map((x) => ({ ...x.bar!, volume: volumes.get(x.time) ?? x.volume }));
-    const vp = volumeProfile(range, d.profileRows, d.profileValueArea);
-    if (!vp) return d;
-    if (d.type === "avp") return { ...d, points: [{ time: p.time, price: vp.pocPrice }], price: vp.pocPrice };
-    if (!q) return d;
-    const pts = [
-      { time: p.time, price: vp.hi },
-      { time: q.time, price: vp.lo },
-    ];
-    return { ...d, points: pts, price: vp.hi, price2: vp.lo };
   }
 
   /** Anchored VWAP: the anchor sits on the VWAP's first value (the anchor bar's hlc3). */
@@ -1319,7 +1293,7 @@ export class DrawingToolsManager {
   /** Curves get their control points as real anchors once both ends are placed. */
   private curveControls(tool: string, pts: DataPoint[]): DataPoint[] {
     if (pts.length < 2) return [];
-    const ctx = makeResolveCtx(this.chart, this.series, this.intervalSec);
+    const ctx = this.ctx();
     const px = (p: DataPoint) => {
       const x = timeToX(ctx, p.time);
       const y = this.series.priceToCoordinate(p.price);
@@ -1475,7 +1449,7 @@ export class DrawingToolsManager {
     }
     if (drag.hit.region.kind === "vertex") {
       const raw = this.pointFor(pos, shiftKey, null);
-      const pts = drag.origin.points ? [...drag.origin.points] : null;
+      const pts = isVolumeProfile(drag.origin) ? [...profilePoints(drag.origin)] : drag.origin.points?.slice();
       if (!raw || !pts) return null;
       const index = drag.hit.region.index;
       if (drag.origin.type === "gannbox" && pts.length === 2) {
@@ -1512,7 +1486,7 @@ export class DrawingToolsManager {
       }
       if (drag.origin.type === "frvp" || drag.origin.type === "avp") {
         pts[index] = raw;
-        return this.withProfileAnchors({ ...drag.origin, points: pts, time: pts[0]!.time, time2: pts[1]?.time });
+        return { ...drag.origin, points: pts, time: pts[0]!.time, price: pts[0]!.price, time2: pts[1]?.time, price2: pts[1]?.price };
       }
       if (drag.origin.type === "regression") {
         pts[index] = raw;
@@ -1555,6 +1529,7 @@ export class DrawingToolsManager {
       return p ? { ...origin, time: p.time } : null;
     }
     if (origin.type === "position") return this.shiftPosition(origin, entry, dx, dy);
+    if (isVolumeProfile(origin)) return this.shiftBrush({ ...origin, points: [...profilePoints(origin)] }, entry, dx, 0);
     if (origin.points) return this.shiftBrush(origin, entry, dx, dy);
     if (origin.type === "channel") return this.shiftChannel(origin, entry, dx, dy);
     const p1 = this.shiftPoint(entry.x1, entry.y1, dx, dy);

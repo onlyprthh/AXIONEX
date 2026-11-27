@@ -8,7 +8,8 @@ import { Terminal } from "./terminal/Terminal.tsx";
 import { TerminalProvider } from "./terminal/context.tsx";
 import { useTerminal } from "./terminal/use-terminal.ts";
 import { TradingPage } from "./pages/TradingPage.tsx";
-import { StartupPhaseContext, StartupStage } from "./owner/StartupScreen.tsx";
+import { StartupStage } from "./owner/StartupScreen.tsx";
+import { StartupPhaseContext } from "./owner/startup-context.ts";
 
 /**
  * The hosted app's root.

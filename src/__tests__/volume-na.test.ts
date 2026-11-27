@@ -6,7 +6,7 @@
 // covered headlessly by scripts/verify-volume-v13.mjs.
 import { describe, expect, it } from "vitest";
 import { measureText } from "../lib/chart-plugins/drawing-tools/measure.ts";
-import { volumeProfile } from "../lib/chart-plugins/drawing-tools/measuretools.ts";
+import { calculateVolumeProfile } from "../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import { axisVolume, compactVolume } from "../lib/volume-format.ts";
 import { aggregateCandles, cleanCandles } from "../market/symbols.ts";
 import { aggregateTimeframe } from "../market/timeframes.ts";
@@ -62,11 +62,12 @@ describe("volume N/A — cleaning and aggregation", () => {
     expect(out[0]!.volume).toBeUndefined();
   });
 
-  it("aggregateCandles sums only the bars that have volume", () => {
+  it("aggregateCandles leaves incomplete bucket volume unavailable", () => {
     const h = 3600;
     const out = aggregateCandles([bar(0, 10, 3), bar(h, 11), bar(2 * h, 12, 4)], 4 * h);
     expect(out).toHaveLength(1);
-    expect(out[0]!.volume).toBe(7);
+    expect(out[0]!.volume).toBeUndefined();
+    expect(aggregateCandles([bar(0, 10, 3), bar(h, 11, 4)], 4 * h)[0]!.volume).toBe(7);
   });
 
   it("aggregateTimeframe keeps a bucket missing when no bar in it has volume", () => {
@@ -75,10 +76,11 @@ describe("volume N/A — cleaning and aggregation", () => {
     expect(out[0]!.volume).toBeUndefined();
   });
 
-  it("aggregateTimeframe sums only the bars that have volume", () => {
+  it("aggregateTimeframe leaves incomplete bucket volume unavailable", () => {
     const out = aggregateTimeframe([bar(0, 10, 2), bar(60, 11), bar(120, 12, 3)], "5m");
     expect(out).toHaveLength(1);
-    expect(out[0]!.volume).toBe(5);
+    expect(out[0]!.volume).toBeUndefined();
+    expect(aggregateTimeframe([bar(0, 10, 2), bar(60, 11, 3)], "5m")[0]!.volume).toBe(5);
   });
 });
 
@@ -107,12 +109,12 @@ describe("volume N/A — drawing tools", () => {
     expect(lines.some((l) => l.startsWith("Vol"))).toBe(true);
   });
 
-  it("volumeProfile returns null when the range has no volume at all", () => {
+  it("profile distinguishes a recorded zero from missing volume", () => {
     const bars = [
       { high: 12, low: 10, open: 11, close: 11 },
       { high: 13, low: 11, open: 12, close: 12, volume: 0 },
     ];
-    expect(volumeProfile(bars)).toBeNull();
+    expect(calculateVolumeProfile(bars)).toEqual({ kind: "zero" });
   });
 
   it("volumeProfile still builds a profile when volume exists", () => {
@@ -120,8 +122,7 @@ describe("volume N/A — drawing tools", () => {
       { high: 12, low: 10, open: 11, close: 11, volume: 100 },
       { high: 13, low: 11, open: 12, close: 12, volume: 50 },
     ];
-    const vp = volumeProfile(bars);
-    expect(vp).not.toBeNull();
-    expect(vp!.poc).toBeGreaterThanOrEqual(0);
+    const result = calculateVolumeProfile(bars);
+    expect(result.kind === "profile" && result.profile.poc).toBeGreaterThanOrEqual(0);
   });
 });

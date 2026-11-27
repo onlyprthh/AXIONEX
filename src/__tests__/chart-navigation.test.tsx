@@ -114,7 +114,7 @@ describe("chart navigation", () => {
             onTogglePositions={noop}
             onZoomIn={noop}
           />
-          <FavoriteDrawingToolbar {...sharedProps} />
+          <FavoriteDrawingToolbar {...sharedProps} onMoveFavorite={noop} />
         </>
       );
     }

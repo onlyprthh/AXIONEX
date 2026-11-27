@@ -60,20 +60,25 @@ export function positionSizing(p: PositionInput): PositionSizing {
   const account = p.accountSize ?? POSITION_DEFAULTS.accountSize;
   const lot = p.lotSize ?? POSITION_DEFAULTS.lotSize;
   const leverage = p.leverage ?? POSITION_DEFAULTS.leverage;
-  const riskSize = (account * (p.riskPct ?? POSITION_DEFAULTS.riskPct)) / 100;
-  const risk = Math.abs(p.entry - p.stop);
-  const reward = Math.abs(p.target - p.entry);
-  const qtyRisk = risk > 0 ? riskSize / risk / lot : Infinity;
-  const qtyLvg = p.entry > 0 ? (account * leverage) / p.entry / lot : Infinity;
-  const qty = Number.isFinite(Math.min(qtyRisk, qtyLvg)) ? Math.min(qtyRisk, qtyLvg) : 0;
-  const dir = p.side === "long" ? 1 : -1;
-  return {
-    qty,
-    riskSize,
-    rr: risk > 0 ? reward / risk : 0,
-    amountTarget: round2(account + (p.target - p.entry) * dir * qty * lot),
-    amountStop: round2(account + (p.stop - p.entry) * dir * qty * lot),
-  };
+  const percent = p.riskPct ?? POSITION_DEFAULTS.riskPct;
+  const direction = p.side === "long" ? 1 : -1;
+  const risk = (p.entry - p.stop) * direction;
+  const reward = (p.target - p.entry) * direction;
+  const openingBalance = Number.isFinite(account) && account > 0 ? account : 0;
+  const empty = { qty: 0, riskSize: 0, rr: 0, amountTarget: openingBalance, amountStop: openingBalance };
+  if (![p.entry, risk, reward, lot, leverage, percent].every(Number.isFinite) ||
+      openingBalance <= 0 || p.entry <= 0 || risk <= 0 || reward <= 0 ||
+      lot <= 0 || leverage <= 0 || percent < 0 || percent > 100) return empty;
+
+  const riskSize = openingBalance * (percent / 100);
+  const qtyRisk = riskSize / risk / lot;
+  const qtyLeverage = (openingBalance / p.entry) * leverage / lot;
+  const qty = Math.min(qtyRisk, qtyLeverage);
+  const rr = reward / risk;
+  const amountTarget = openingBalance + reward * qty * lot;
+  const amountStop = openingBalance - risk * qty * lot;
+  if (![qty, rr, amountTarget, amountStop].every(Number.isFinite)) return empty;
+  return { qty, riskSize, rr, amountTarget: round2(amountTarget), amountStop: round2(amountStop) };
 }
 
 export interface Bar {

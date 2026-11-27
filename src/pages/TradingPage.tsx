@@ -4,12 +4,13 @@ import { displayTicker } from "../market/symbols.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { ChevronDown, ChevronUp, Command, Maximize2, Menu, Rewind } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
-import { toggleTheme, useTheme } from "../hooks/useTheme.ts";
+import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
+import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout, WORKSPACE_LAYOUT_KEY, type WorkspaceMode } from "../lib/workspace-layout.ts";
 import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
+import { createWorkspaceFile } from "../lib/workspace-transfer.ts";
 import type { WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
 import { useMarketInterest, useQuoteStats, useActiveProvider } from "../market/index.ts";
 import { chartTitle } from "../routing.ts";
@@ -38,6 +39,7 @@ import type { CursorMode } from "./trading/constants.ts";
 
 // Heavy dialogs and trading panels load only when explicitly opened.
 const WorkspaceCommands = lazy(() => import("./chart/WorkspaceCommands.tsx").then(m => ({ default: m.WorkspaceCommands })));
+const WorkspaceImportDialog = lazy(() => import("./chart/WorkspaceImportDialog.tsx").then(m => ({ default: m.WorkspaceImportDialog })));
 const ObjectTreePage = lazy(() => import("./chart/ObjectTreePage.tsx").then((m) => ({ default: m.ObjectTreePage })));
 const MarketOverviewPane = lazy(() => import("./trading/MarketOverviewPane.tsx").then((m) => ({ default: m.MarketOverviewPane })));
 const FX_OVERVIEW = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"];
@@ -90,6 +92,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const [focusMode, setFocusMode] = useState(initialLayout.mode === "focus");
   const [overview, setOverview] = useState(initialLayout.mode === "overview");
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [workspaceImportOpen, setWorkspaceImportOpen] = useState(false);
   const workspaceMode: WorkspaceMode = focusMode ? "focus" : overview ? "overview" : "analysis";
   const changeWorkspaceMode = (mode: WorkspaceMode) => {
     setFocusMode(mode === "focus");
@@ -139,10 +142,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // ── Live prices for the charted symbol; TradingView-style tab title
   useMarketInterest([t.selectedSymbol]);
   const stats = useQuoteStats([t.selectedSymbol])[t.selectedSymbol];
-  const titlePrice = stats?.last ?? (t.tick ? (t.tick.bid + t.tick.ask) / 2 : undefined);
+  const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;
+  const currentStats = !activeProvider || stats?.provider === activeProvider ? stats : undefined;
+  const titlePrice = currentStats?.last ?? (quote ? (quote.bid + quote.ask) / 2 : undefined);
   useEffect(() => {
-    document.title = chartTitle(t.selectedSymbol, titlePrice, stats?.changePct, t.pipDigits);
-  }, [t.selectedSymbol, titlePrice, stats?.changePct, t.pipDigits]);
+    document.title = chartTitle(t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits);
+  }, [t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits]);
 
   // ── Date ranges: switch interval, then show the span once its bars load
   const pendingRange = useRef<DateRange | null>(null);
@@ -356,7 +361,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTypingTarget(e.target) || keyStateRef.current.search.open) return;
+      if (e.defaultPrevented || isTypingTarget(e.target) || keyStateRef.current.search.open || document.querySelector(".nexus-command-palette")) return;
       const r = keyStateRef.current.replay;
       const historyKey = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (historyKey === "z" || historyKey === "y")) {
@@ -451,27 +456,40 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     if (e.button !== 0) return;
     e.preventDefault();
     resizeCleanup.current?.();
-    const pointer = e.pointerId, initial = axis === "x" ? e.clientX : e.clientY;
+    const handle = e.currentTarget;
+    const pointer = e.pointerId;
+    const initial = axis === "x" ? e.clientX : e.clientY;
     const size = axis === "x" ? sideWidth : bottomHeight;
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointer) return;
-      const delta = initial - (axis === "x" ? ev.clientX : ev.clientY);
-      if (axis === "x") setSideWidth(clampSideWidth(size + delta, window.innerWidth));
-      else setBottomHeight(clampBottomHeight(size + delta, window.innerHeight));
+    const applySize = (next: number) => {
+      if (axis === "x") setSideWidth(clampSideWidth(next, window.innerWidth));
+      else setBottomHeight(clampBottomHeight(next, window.innerHeight));
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerId === pointer) applySize(size + initial - (axis === "x" ? event.clientX : event.clientY));
     };
     const cleanup = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      window.removeEventListener("blur", cleanup);
+      window.removeEventListener("pointercancel", cancelPointer);
+      window.removeEventListener("blur", cancel);
+      handle.removeEventListener("lostpointercapture", cancelPointer);
+      if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
       resizeCleanup.current = null;
     };
-    const finish = (ev: PointerEvent) => { if (ev.pointerId === pointer) cleanup(); };
+    const finish = (event: PointerEvent) => {
+      if (event.pointerId !== pointer) return;
+      move(event);
+      cleanup();
+    };
+    const cancel = () => { cleanup(); applySize(size); };
+    const cancelPointer = (event: Event) => { if ((event as PointerEvent).pointerId === pointer) cancel(); };
     resizeCleanup.current = cleanup;
+    handle.setPointerCapture(pointer);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
-    window.addEventListener("blur", cleanup);
+    window.addEventListener("pointercancel", cancelPointer);
+    window.addEventListener("blur", cancel);
+    handle.addEventListener("lostpointercapture", cancelPointer);
   };
   const startSideResize = (e: React.PointerEvent) => beginResize(e, "x");
   const startResize = (e: React.PointerEvent) => beginResize(e, "y");
@@ -513,6 +531,15 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     }
   }, [sidePage, t, watchlist, crosshairBar, stats]);
 
+  const exportWorkspace = () => {
+    const file = createWorkspaceFile({ mode: workspaceMode, sideWidth, bottomHeight }, theme, getChartPreferencesFromStorage());
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "nexus-workspace.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   const workspaceCommands: WorkspaceCommand[] = [
     { id: "analysis", title: "Analysis workspace", group: "Layout", keywords: "single chart markets normal", run: () => { changeWorkspaceMode("analysis"); setSidePage("watchlist"); } },
     { id: "focus", title: "Chart focus", group: "Layout", keywords: "fullscreen clean", run: () => changeWorkspaceMode("focus") },
@@ -532,6 +559,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "sync", title: "Cloud synchronization status", group: "Infrastructure", run: () => window.dispatchEvent(new Event("nexus-open-sync")) },
     { id: "theme", title: "Switch appearance", group: "Configuration", run: toggleTheme },
     { id: "keys", title: "Keyboard shortcuts", group: "Configuration", hint: "Ctrl /", run: () => setShortcutsOpen(true) },
+    { id: "export-workspace", title: "Export workspace", group: "Layout", keywords: "download appearance layout", run: exportWorkspace },
+    { id: "import-workspace", title: "Import workspace", group: "Layout", keywords: "restore appearance layout", run: () => setWorkspaceImportOpen(true) },
     { id: "layout-reset", title: "Reset panel dimensions", group: "Layout", run: () => { setSideWidth(clampSideWidth(260, window.innerWidth)); setBottomHeight(clampBottomHeight(260, window.innerHeight)); } },
   ];
 
@@ -552,7 +581,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           {mainMenu}
           <div className="nexus-command-divider" />
           <button type="button" className="nexus-command-view nexus-instrument-summary" title="Change active instrument" onClick={() => setSearch({ open: true, query: "", mode: "change" })}><span>ACTIVE INSTRUMENT</span><strong>{displayTicker(t.selectedSymbol)} <small>{intervalShort(t.timeframe)}</small></strong></button>
-          <div className="nexus-command-quote" aria-label="Latest instrument quote"><strong>{titlePrice != null && Number.isFinite(titlePrice) ? titlePrice.toFixed(t.pipDigits) : "—"}</strong><span data-direction={stats?.changePct == null || stats.changePct === 0 ? "flat" : stats.changePct > 0 ? "up" : "down"}>{stats?.changePct == null ? "—" : `${stats.changePct > 0 ? "+" : ""}${stats.changePct.toFixed(2)}%`}</span></div>
+          <div className="nexus-command-quote" aria-label="Latest instrument quote"><strong>{titlePrice != null && Number.isFinite(titlePrice) ? titlePrice.toFixed(t.pipDigits) : "—"}</strong><span data-direction={currentStats?.changePct == null || currentStats.changePct === 0 ? "flat" : currentStats.changePct > 0 ? "up" : "down"}>{currentStats?.changePct == null ? "—" : `${currentStats.changePct > 0 ? "+" : ""}${currentStats.changePct.toFixed(2)}%`}</span></div>
           <nav className="nexus-workspace-nav" aria-label="Workspace panels">
             <button type="button" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}>Markets</button>
             <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
@@ -562,7 +591,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           </nav>
           <button type="button" className="nexus-command-launch" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={13}/><span>Commands</span><kbd>Ctrl K</kbd></button>
           <div className="nexus-command-end">
-            <WorkspaceHealth provider={activeProvider} timestamp={t.tick?.timestamp} delayed={stats?.delayed} replay={replayOn} />
+            <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
             <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
             <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
             <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
@@ -612,7 +641,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
 
       {/* The feed-status lights live in the top toolbar's right area
           (Phase 4 issue 1, revised) — no separate strip row. */}
-      <MarketClosedBanner symbol={t.selectedSymbol} source={activeProvider} symbolInfo={t.symbolInfo} />
+      {!replayOn && <MarketClosedBanner symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} />}
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
       <div className={`mt-[4px] flex min-h-0 flex-1 gap-[4px]${hosted ? " nexus-workspace-body" : ""}`}>
@@ -827,6 +856,15 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       />}
       </Suspense>
       {commandsOpen && <Suspense fallback={null}><WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} /></Suspense>}
+      {workspaceImportOpen && <Suspense fallback={null}><WorkspaceImportDialog onClose={() => setWorkspaceImportOpen(false)} onApply={file => {
+        const layout = normalizeWorkspaceLayout(file.layout, window.innerWidth, window.innerHeight);
+        updateChartPreferences(file.appearance);
+        setTheme(file.theme);
+        changeWorkspaceMode(layout.mode);
+        setSideWidth(layout.sideWidth);
+        setBottomHeight(layout.bottomHeight);
+        setWorkspaceImportOpen(false);
+      }} /></Suspense>}
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <NotAvailableDialog />
     </div>

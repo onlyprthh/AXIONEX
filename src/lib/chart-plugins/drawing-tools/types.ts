@@ -1,3 +1,4 @@
+import type { TimedVolumeBar, VolumeProfileResult } from "./volume-profile";
 import type { DrawingLine, DrawingTool } from "../../../pages/trading/constants";
 
 /** A point in chart data space (unix-seconds time + price). */
@@ -40,6 +41,12 @@ export interface ResolvedEntry {
   y3?: number | null;
   /** Brush stroke in pixels. */
   pts?: { x: number; y: number }[];
+  volumeProfile?: {
+    left: number; right: number; top: number; bottom: number;
+    label: { x: number; y: number };
+    partialHistory: boolean;
+    result: VolumeProfileResult;
+  };
   state: EntryState;
 }
 
@@ -52,7 +59,7 @@ export interface DrawCtxInfo {
   paneWidth?: number;
   paneHeight?: number;
   /** The series' bars, oldest first (times in unix seconds). */
-  bars: () => readonly { time: number; open: number; high: number; low: number; close: number; volume?: number }[];
+  bars: () => readonly TimedVolumeBar[];
   /** Pane x of a bar time (extrapolated past the data edges), or null. */
   timeToX: (time: number) => number | null;
   /** Pane y of a price, or null. */

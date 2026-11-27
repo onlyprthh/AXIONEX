@@ -54,6 +54,26 @@ jobs:
       - name: Verify cloud build
         run: npm run build:cloud && npm run check:size
 
+      - name: Install Chromium for browser checks
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser smoke against the cloud build
+        run: npm run test:browser -- e2e/cloud.spec.ts
+
+      - name: Browser regression against the owner-enabled fixture build
+        env:
+          VITE_NEXUS_OWNER_ACCESS: "1"
+          VITE_SUPABASE_URL: https://nexus-fixture.example
+          VITE_SUPABASE_ANON_KEY: nexus-fixture-publishable
+          VITE_DATA_PROVIDERS: bybit
+          NEXUS_BROWSER_HOSTED: "1"
+        run: |
+          npm run build:cloud -- --outDir dist-hosted-fixture
+          npm run test:browser -- e2e/hosted.spec.ts
+
+      - name: Verify owner row-level security in disposable PostgreSQL
+        run: bash scripts/verify-owner-rls.sh
+
       - name: Build library
         run: npm run build:lib
 

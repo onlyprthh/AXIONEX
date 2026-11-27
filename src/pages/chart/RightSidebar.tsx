@@ -650,7 +650,7 @@ function WatchRow({
         title="Remove from watchlist"
         aria-label={`Remove ${ticker} from watchlist`}
         onClick={(e) => { e.stopPropagation(); onRemove(); }}
-        className="mx-auto flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background hover:text-foreground hover:opacity-100 focus-visible:opacity-100"
+        className="mx-auto flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-background hover:text-foreground focus-visible:opacity-100"
       >
         <Trash2 className="h-4 w-4" strokeWidth={1.25} />
       </button>
@@ -708,8 +708,8 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
       </div>
       {stat && (
         <div className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <span className={cn("h-2 w-2 rounded-full", stat.delayed ? "bg-warning" : "bg-success")} />
-          {stat.delayed ? "Delayed data" : "Real-time"} · via {stat.provider}
+          <span className={cn("h-2 w-2 rounded-full", stat.delayed ? "bg-warning" : "bg-muted-foreground")} />
+          {stat.delayed ? "Delayed snapshot" : "Quote snapshot"} · via {stat.provider}
         </div>
       )}
       {statusLabel && (
@@ -720,7 +720,7 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
       )}
       {stat && (
         <div className="mt-4 grid grid-cols-2 gap-y-2 text-[13px]">
-          <DetailCell label="Volume" value={stat.volume != null ? compact(stat.volume) : "N/A"} />
+          <DetailCell label="Volume" value={stat.volume != null && Number.isFinite(stat.volume) ? compact(stat.volume) : "N/A"} />
           <DetailCell label="Prev. close" value={stat.prevClose != null ? fmt(stat.prevClose, d) : "—"} right />
           <DetailCell label="Day's range" value={stat.low != null && stat.high != null ? `${fmt(stat.low, d)} – ${fmt(stat.high, d)}` : "—"} />
           <DetailCell label="Open" value={stat.open != null ? fmt(stat.open, d) : "—"} right />

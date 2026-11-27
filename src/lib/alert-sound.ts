@@ -3,10 +3,12 @@ export interface PriceAlarm { id:string; symbol:string; detail:string }
 let audio:AudioContext|null=null;
 let alarms:readonly PriceAlarm[]=[];
 let timer:ReturnType<typeof setInterval>|null=null;
+let audioReady = false;
 const listeners=new Set<()=>void>();
 const voices=new Set<OscillatorNode>();
 
 export function getPriceAlarms(){return alarms;}
+export function getAlarmAudioReady(){return audioReady;}
 export function subscribePriceAlarms(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};}
 function publish(){for(const listener of listeners)listener();}
 
@@ -32,26 +34,49 @@ export function playPriceAlert():boolean {
     return true;
   }catch{return false;}
 }
-function startLoop(){
-  if(timer!==null||!alarms.length||audio?.state!=="running")return;
-  playPriceAlert();
-  timer=setInterval(()=>{if(alarms.length)playPriceAlert();},2100);
+function setAudioReady(ready: boolean) {
+  if (ready === audioReady) return;
+  audioReady = ready;
+  publish();
 }
+
+function startLoop() {
+  if (!alarms.length || timer !== null) return;
+  const play = () => setAudioReady(playPriceAlert());
+  play();
+  if (audioReady) timer = setInterval(play, 2100);
+}
+
 /** Call in a real click gesture to comply with browser autoplay rules. */
-export async function enableAlertAudio():Promise<boolean>{
-  try{
-    if(typeof AudioContext==="undefined")return false;
-    audio??=new AudioContext();
-    if(audio.state==="suspended")await audio.resume();
+export async function enableAlertAudio(): Promise<boolean> {
+  try {
+    if (typeof AudioContext === "undefined") return false;
+    if (!audio) {
+      audio = new AudioContext();
+      audio.onstatechange = () => {
+        setAudioReady(audio?.state === "running");
+        if (audioReady) startLoop();
+      };
+    }
+    if (audio.state === "suspended" || String(audio.state) === "interrupted") await audio.resume();
+    setAudioReady(audio.state === "running");
     startLoop();
-    return audio.state==="running";
-  }catch{return false;}
+    return audioReady;
+  } catch {
+    setAudioReady(false);
+    return false;
+  }
 }
-export function raisePriceAlarm(alarm:PriceAlarm):boolean{
-  if(!alarms.some(a=>a.id===alarm.id)){alarms=[...alarms,alarm];publish();}
+
+export function raisePriceAlarm(alarm: PriceAlarm): boolean {
+  if (!alarms.some(item => item.id === alarm.id)) {
+    alarms = [...alarms, alarm];
+    publish();
+  }
   startLoop();
-  return audio?.state==="running";
+  return audioReady;
 }
+
 /** Stop immediately, including notes that were already scheduled. */
 export function stopAllPriceAlarms(){
   if(timer!==null){clearInterval(timer);timer=null;}

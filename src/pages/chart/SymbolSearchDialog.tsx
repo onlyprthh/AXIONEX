@@ -162,7 +162,7 @@ function SearchBody({
     }
     const g = shownGroups[showRecent ? index - recent.length : index];
     if (!g) return;
-    pick(pickIdForGroup(g, currentSource ?? undefined), g.key);
+    pick(pickIdForGroup(g, source || currentSource, query), g.key);
   };
 
   const onScroll = () => {
@@ -342,7 +342,7 @@ function SearchBody({
               return (
                 <Row
                   key={g.key}
-                  id={pickIdForGroup(g, currentSource ?? undefined)}
+                  id={pickIdForGroup(g, source || currentSource, query)}
                   ticker={g.key}
                   description={g.name}
                   type={g.category}

@@ -41,8 +41,6 @@ export function isMeasureTool(type: string): type is MeasureToolType {
   return type in MEASURE_TOOLS;
 }
 
-export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 70 };
-
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 type P = { x: number; y: number };
 
@@ -69,7 +67,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
   const type = d.type as MeasureToolType;
   const prices = (d.points ?? []).map((p) => p.price);
   const times = (d.points ?? []).map((p) => p.time);
-  const bars = info.bars();
+  const bars = type === "avp" || type === "frvp" ? [] : info.bars();
   const yOf = (p: number) => info.priceToY?.(p) ?? null;
   const line = (a: P, b: P, color: string, w = lw, dash: number[] = []) => {
     ctx.beginPath();
@@ -373,54 +371,40 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
     }
     case "frvp":
     case "avp": {
-      // Fixed range / Anchored volume profile with TradingView's defaults:
-      // 24 rows, Up/Down volume, value area 70%, histogram left to right at
-      // 30% of the box, POC black 2px, VAH / VAL off, box tinted #37a6ef at 94.
-      const start = times[0]!;
-      const end = type === "frvp" ? times[1] ?? start : bars[bars.length - 1]?.time ?? start;
-      const range = type === "avp" && start > end ? [] : inRange(start, end);
-      const vp = volumeProfile(range, d.profileRows, d.profileValueArea, info.tickSize);
-      const xa = info.timeToX(start);
-      const xb = info.timeToX(end);
-      if (xa === null || xb === null) break;
-      // Anchored profiles remain visible at the pane edge while panning.
-      // Fixed ranges retain the selected time boundaries.
-      const paneW = info.paneWidth;
-      const paneH = info.paneHeight;
-      const left = type === "avp" && paneW ? Math.max(0, paneW - Math.min(170, paneW * .28)) : Math.min(xa, xb);
-      const right = type === "avp" && paneW ? paneW : Math.max(left + 12, xa, xb);
-      const message = (lines: string[]) => box(lines, {
-        x: paneW ? Math.max(100, Math.min(paneW - 100, (left + right) / 2)) : (left + right) / 2,
-        y: paneH ? Math.max(32, Math.min(paneH - 32, pts[0]!.y + 25)) : pts[0]!.y + 25,
-      }, "#24302f", "#dfece8");
-      if (!vp) {
-        // An explicit missing-data state is more useful than an invisible tool.
-        message([range.length ? "Volume data unavailable" : "No loaded bars in range", "Select a volume-enabled feed or range"]);
+      const geometry = e.volumeProfile;
+      if (!geometry) break;
+      const { left, right, top, bottom, result, label, partialHistory } = geometry;
+      const annotations: string[] = [];
+      if (partialHistory) annotations.push("Partial history · loaded bars only");
+      if (result.kind !== "profile") {
+        const reason = result.kind === "empty" ? "No loaded bars in range" : result.kind === "zero" ? "No volume recorded" : "Volume data unavailable";
+        box([reason, ...annotations], label, "#24302f", "#dfece8");
         break;
       }
-      const yh = yOf(vp.hi);
-      const yl = yOf(vp.lo);
-      if (yh === null || yl === null) break;
+
+      const vp = result.profile;
       ctx.fillStyle = "rgba(55, 166, 239, 0.06)";
-      ctx.fillRect(left, yh, right - left, yl - yh);
-      const width = type === "avp" && paneW ? right - left - 5 : (right - left) * 0.3;
-      const max = Math.max(...vp.up.map((u, i) => u + vp.down[i]!)) || 1;
-      for (let r = 0; r < vp.up.length; r++) {
-        const yTop = yOf(vp.lo + (r + 1) * vp.rowH);
-        const yBot = yOf(vp.lo + r * vp.rowH);
-        if (yTop === null || yBot === null) continue;
-        const inVa = r >= vp.vaLow && r <= vp.vaHigh;
-        const wu = (vp.up[r]! / max) * width;
-        const wd = (vp.down[r]! / max) * width;
-        const h = Math.max(1, yBot - yTop - 1);
-        ctx.fillStyle = inVa ? "rgba(87, 183, 165, 0.75)" : "rgba(87, 183, 165, 0.5)";
-        ctx.fillRect(left, yTop, wu, h);
-        ctx.fillStyle = inVa ? "rgba(206, 122, 130, 0.75)" : "rgba(206, 122, 130, 0.5)";
-        ctx.fillRect(left + wu, yTop, wd, h);
+      ctx.fillRect(left, top, right - left, bottom - top);
+      const width = (right - left) * (type === "avp" ? 0.96 : 0.3);
+      for (let row = 0; row < vp.up.length; row++) {
+        const high = yOf(vp.lo + (row + 1) * vp.rowH);
+        const low = yOf(vp.lo + row * vp.rowH);
+        if (high === null || low === null) continue;
+        const y = Math.min(high, low);
+        const h = Math.max(1, Math.abs(high - low) - 1);
+        const inValueArea = row >= vp.vaLow && row <= vp.vaHigh;
+        const up = (vp.up[row]! / vp.maxRowVolume) * width;
+        const down = (vp.down[row]! / vp.maxRowVolume) * width;
+        ctx.fillStyle = inValueArea ? "rgba(87, 183, 165, 0.75)" : "rgba(87, 183, 165, 0.5)";
+        ctx.fillRect(left, y, up, h);
+        ctx.fillStyle = inValueArea ? "rgba(206, 122, 130, 0.75)" : "rgba(206, 122, 130, 0.5)";
+        ctx.fillRect(left + up, y, down, h);
       }
-      const yPoc = yOf(vp.pocPrice);
-      if (yPoc !== null) line({ x: left, y: yPoc }, { x: right, y: yPoc }, "#c7ac79", 1.5);
-      if (vp.coveredBars < vp.rangeBars) message([`Partial volume · ${vp.coveredBars}/${vp.rangeBars} bars`]);
+      const poc = yOf(vp.pocPrice);
+      if (poc !== null) line({ x: left, y: poc }, { x: right, y: poc }, "#c7ac79", 1.5);
+      if (vp.coveredBars < vp.rangeBars) annotations.push(`Partial volume · ${vp.coveredBars}/${vp.rangeBars} bars`);
+      if (e.state === "selected" || e.state === "hovered") annotations.push("OHLCV estimate");
+      if (annotations.length) box(annotations, label, "#24302f", "#dfece8");
       break;
     }
   }
@@ -494,58 +478,4 @@ function barIndexer(info: DrawCtxInfo) {
     return info.timeToX(t);
   };
   return { of, x };
-}
-
-/**
- * A volume profile over bars: `rows` equal price rows between their low and
- * high, each bar's volume spread over the rows it spans (up when it closed
- * at or above its open), the POC row, and the value area grown from it.
- */
-export function volumeProfile(
-  bars: readonly { high: number; low: number; open: number; close: number; volume?: number }[],
-  rows = VOLUME_PROFILE_DEFAULTS.rows,
-  vaPercent = VOLUME_PROFILE_DEFAULTS.valueArea,
-  tickSize = .01,
-): { hi: number; lo: number; rowH: number; up: number[]; down: number[]; poc: number; pocPrice: number; vaLow: number; vaHigh: number; coveredBars:number; rangeBars:number } | null {
-  // Bound persisted/user-provided settings and avoid argument-spread limits on
-  // long histories. Missing volume is not the same as zero actual activity.
-  rows = Number.isFinite(rows) ? Math.max(1,Math.min(500,Math.round(rows))) : VOLUME_PROFILE_DEFAULTS.rows;
-  vaPercent = Number.isFinite(vaPercent) ? Math.max(1,Math.min(100,vaPercent)) : VOLUME_PROFILE_DEFAULTS.valueArea;
-  const valid = bars.filter(b=>[b.open,b.high,b.low,b.close].every(Number.isFinite)&&b.high>=b.low&&b.open>=b.low&&b.open<=b.high&&b.close>=b.low&&b.close<=b.high);
-  if(!valid.length)return null;
-  let hi=-Infinity,lo=Infinity;
-  for(const b of valid){hi=Math.max(hi,b.high);lo=Math.min(lo,b.low);}
-  if(hi===lo){const step=Number.isFinite(tickSize)&&tickSize>0?tickSize:Math.max(Math.abs(lo)*1e-8,1e-8);lo-=step/2;hi+=step/2;rows=1;}
-  const rowH=(hi-lo)/rows;
-  if(!(rowH>0)||!Number.isFinite(rowH))return null;
-  const up=new Array<number>(rows).fill(0),down=new Array<number>(rows).fill(0);
-  const index=(price:number)=>Math.max(0,Math.min(rows-1,Math.floor((price-lo)/rowH)));
-  let coveredBars=0;
-  for(const b of valid){
-    const volume=b.volume;
-    if(typeof volume!=="number"||!Number.isFinite(volume)||volume<0)continue;
-    coveredBars++;
-    if(volume===0)continue;
-    const target=b.close>b.open?up:down;
-    if(b.high===b.low){target[index(b.close)]!+=volume;continue;}
-    const first=index(b.low),last=index(b.high);
-    // OHLCV approximation: distribute by actual overlapping price width,
-    // preserving total reported volume. This is not trade-side order flow.
-    let allocated=0;
-    for(let r=first;r<=last;r++){
-      const overlap=Math.max(0,Math.min(b.high,lo+(r+1)*rowH)-Math.max(b.low,lo+r*rowH));
-      const share=r===last?Math.max(0,volume-allocated):Math.min(volume-allocated,volume*overlap/(b.high-b.low));
-      target[r]!+=share;allocated+=share;
-    }
-  }
-  const total=up.map((u,i)=>u+down[i]!);
-  const sum=total.reduce((a,v)=>a+v,0);
-  if(!(sum>0)||!Number.isFinite(sum))return null;
-  const max=Math.max(...total),poc=total.indexOf(max);
-  let va=total[poc]!,vaLow=poc,vaHigh=poc;
-  while(va<sum*vaPercent/100&&(vaLow>0||vaHigh<rows-1)){
-    const below=vaLow>0?total[vaLow-1]!:-1,above=vaHigh<rows-1?total[vaHigh+1]!:-1;
-    if(above>=below)va+=total[++vaHigh]!;else va+=total[--vaLow]!;
-  }
-  return {hi,lo,rowH,up,down,poc,pocPrice:lo+(poc+.5)*rowH,vaLow,vaHigh,coveredBars,rangeBars:bars.length};
 }

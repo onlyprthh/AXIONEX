@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { createPortal } from "react-dom";
 import { useDismiss } from "./shared.ts";
@@ -240,6 +240,7 @@ export function Modal({
   onClose,
   width = 720,
   height,
+  manageFocus = false,
   children,
 }: {
   open: boolean;
@@ -247,11 +248,34 @@ export function Modal({
   onClose: () => void;
   width?: number;
   height?: number | string;
+  manageFocus?: boolean;
   children: ReactNode;
 }) {
   const ref = useDismiss<HTMLDivElement>(open, onClose);
-  const drag = useDragOffset();
-  useEffect(() => { if (!open) drag.reset(); }, [open, drag.reset]);
+  const { reset, style, onPointerDown } = useDragOffset();
+  useEffect(() => { if (!open) reset(); }, [open, reset]);
+  useLayoutEffect(() => {
+    if (!open || !manageFocus || !ref.current) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = ref.current;
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    return () => queueMicrotask(() => {
+      if (previous?.isConnected && (document.activeElement === document.body || dialog.contains(document.activeElement))) previous.focus();
+    });
+  }, [open, manageFocus, ref]);
+  const trapTab = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!manageFocus || event.key !== "Tab") return;
+    const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)"))
+      .filter(element => element.tabIndex >= 0);
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    const next = event.shiftKey && document.activeElement === first ? last
+      : !event.shiftKey && document.activeElement === last ? first : null;
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  };
   if (!open) return null;
   // Portalled to document.body (same `.opencharts` pattern as the Settings
   // dialog): `fixed inset-0` must be viewport-relative, not relative to a
@@ -266,11 +290,13 @@ export function Modal({
         <div
           ref={ref}
           role="dialog"
+          aria-modal={manageFocus || undefined}
+          onKeyDown={trapTab}
           aria-label={typeof title === "string" ? title : undefined}
           className="tv-plate nexus-shared-dialog flex max-h-[calc(100vh-110px)] w-full flex-col overflow-hidden rounded-[16px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
-          style={{ maxWidth: width, height, ...drag.style }}
+          style={{ maxWidth: width, height, ...style }}
         >
-          <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip nexus-settings-header flex h-[66px] shrink-0 items-center justify-between pl-5 pr-4">
+          <div onPointerDown={onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip nexus-settings-header flex h-[66px] shrink-0 items-center justify-between pl-5 pr-4">
             <h2 className="text-[20px] font-semibold">{title}</h2>
             <button
               type="button"

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A disposable database with no ports, network, production credentials, or mounts.
+container="$(docker run -d --rm --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine -c wal_level=logical)"
+trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+for _ in {1..40}; do
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+  sleep 0.25
+done
+docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null
+
+{
+  # Match the JWT helpers and roles referenced by the migrations.
+  cat <<'SQL'
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.jwt() RETURNS jsonb STABLE LANGUAGE sql AS
+  $$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb) $$;
+CREATE FUNCTION auth.uid() RETURNS uuid STABLE LANGUAGE sql AS
+  $$ SELECT (auth.jwt()->>'sub')::uuid $$;
+GRANT USAGE ON SCHEMA auth TO anon, authenticated;
+CREATE PUBLICATION supabase_realtime;
+SQL
+  for migration in "$root"/supabase/migrations/*.sql; do
+    cat "$migration"
+    printf '\n'
+  done
+  cat <<'SQL'
+DO $$
+DECLARE found integer;
+BEGIN
+  SELECT COUNT(*) INTO found
+  FROM pg_tables
+  WHERE schemaname = 'public' AND rowsecurity;
+  IF found <> 15 THEN RAISE EXCEPTION 'expected RLS on 15 workspace tables, got %', found; END IF;
+  SELECT COUNT(*) INTO found
+  FROM pg_policies
+  WHERE schemaname = 'public' AND policyname = 'workspace_owner_only' AND permissive = 'RESTRICTIVE';
+  IF found <> 15 THEN RAISE EXCEPTION 'expected owner policies on 15 workspace tables, got %', found; END IF;
+END
+$$;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+INSERT INTO public.drawings(user_id, symbol, drawing_id, drawing)
+VALUES
+  ('11111111-1111-4111-8111-111111111111', 'TEST', 'one', '{}'),
+  ('22222222-2222-4222-8222-222222222222', 'TEST', 'two', '{}');
+INSERT INTO public.chart_preferences(user_id, symbol) VALUES
+  ('11111111-1111-4111-8111-111111111111','TEST'),
+  ('22222222-2222-4222-8222-222222222222','TEST');
+SET ROLE anon;
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.drawings) <> 0 THEN RAISE EXCEPTION 'anonymous drawings visible'; END IF;
+END
+$$;
+RESET ROLE;
+SET ROLE authenticated;
+SET request.jwt.claims TO '{"sub":"11111111-1111-4111-8111-111111111111","user_metadata":{"nexus_owner":true}}';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.drawings) <> 0 THEN RAISE EXCEPTION 'editable claim allowed reading'; END IF;
+  BEGIN
+    INSERT INTO public.drawings(user_id, symbol, drawing_id, drawing) VALUES (auth.uid(),'TEST','denied','{}');
+    RAISE EXCEPTION 'editable claim allowed inserting';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END
+$$;
+SET request.jwt.claims TO '{"sub":"11111111-1111-4111-8111-111111111111","app_metadata":{"nexus_owner":true}}';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.drawings) <> 1 OR (SELECT count(*) FROM public.chart_preferences) <> 1 THEN RAISE EXCEPTION 'owner row isolation failed'; END IF;
+  UPDATE public.drawings SET drawing = '{"type":"avp"}' WHERE drawing_id = 'one';
+  IF NOT FOUND THEN RAISE EXCEPTION 'owner cannot update its drawing'; END IF;
+  UPDATE public.drawings SET drawing = '{}' WHERE drawing_id = 'two';
+  IF FOUND THEN RAISE EXCEPTION 'owner can update another account'; END IF;
+  DELETE FROM public.chart_preferences WHERE user_id = '22222222-2222-4222-8222-222222222222';
+  IF FOUND THEN RAISE EXCEPTION 'owner can delete another account preference'; END IF;
+  BEGIN
+    INSERT INTO public.drawings(user_id,symbol,drawing_id,drawing) VALUES ('22222222-2222-4222-8222-222222222222','TEST','bad','{}');
+    RAISE EXCEPTION 'cross-account insert succeeded';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END
+$$;
+RESET ROLE;
+SELECT 'PASS: 15 RLS tables, 15 restrictive owner policies, anonymous/claim/tenant isolation' AS evidence;
+SQL
+} | docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres

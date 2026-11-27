@@ -31,6 +31,18 @@ describe("position tool sizing (TradingView's documented example)", () => {
     expect(capped.qty).toBe(10);
   });
 
+  it("matches projected balances with independent whole-lot inputs", () => {
+    const result = positionSizing({ side: "long", entry: 100, stop: 98, target: 106, accountSize: 5000, riskPct: 2, lotSize: 5, leverage: 3 });
+    expect(result).toEqual({ qty: 10, riskSize: 100, rr: 3, amountTarget: 5300, amountStop: 4900 });
+  });
+
+  it("does not display leveraged sizing for zero-distance or invalid legacy levels", () => {
+    const long = { side: "long" as const, entry: 100, stop: 99, target: 102 };
+    for (const fields of [{ stop: 100 }, { stop: 101 }, { lotSize: 0 }, { target: 90 }, { riskPct: -1 }, { leverage: Infinity }]) {
+      expect(positionSizing({ ...long, ...fields })).toEqual({ qty: 0, riskSize: 0, rr: 0, amountTarget: 1000, amountStop: 1000 });
+    }
+  });
+
   it("mirrors the amounts for a short", () => {
     const short = positionSizing({ side: "short", entry: 100, stop: 110, target: 80 });
     expect(short.amountTarget).toBe(1500);

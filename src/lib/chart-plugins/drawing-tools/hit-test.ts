@@ -122,7 +122,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
     case "barspattern":
     case "ghostfeed":
     case "anchoredvwap":
-    case "avp":
     case "pricerange":
     case "daterange":
     case "datepricerange":
@@ -197,12 +196,15 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       if (v || !a || !b) return v;
       return hitForecast(e.d.id, { source: a, target: b }, p) ? { id: e.d.id, region: { kind: "body" } } : null;
     }
-    case "frvp": {
-      // Its anchors are the range's high / low corners; the box between them is filled.
-      const v = hitVertices(e, p, tol);
-      const [a, b] = e.pts ?? [];
-      if (v || !a || !b) return v;
-      const inside = p.x >= Math.min(a.x, b.x) && p.x <= Math.max(a.x, b.x) && p.y >= Math.min(a.y, b.y) && p.y <= Math.max(a.y, b.y);
+    case "frvp":
+    case "avp": {
+      const vertex = hitVertices(e, p, tol);
+      const profile = e.volumeProfile;
+      if (vertex || !profile) return vertex;
+      const { left, right, top, bottom, label, result } = profile;
+      const inside = result.kind === "profile"
+        ? p.x >= left && p.x <= right && p.y >= top - tol.line && p.y <= bottom + tol.line
+        : Math.abs(p.x - label.x) <= 90 && Math.abs(p.y - label.y) <= 16;
       return inside ? { id: e.d.id, region: { kind: "body" } } : null;
     }
     case "sector": {

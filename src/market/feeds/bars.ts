@@ -50,8 +50,8 @@ export const TRADEX_TO_APP_TF: Record<string, string> = {
 /**
  * Join bars into `dstTf` buckets (for exchanges without 30m or 4h candles).
  * Bars must be oldest first. Buckets align to the epoch, which matches how
- * the chart buckets live ticks. A bucket with no volume anywhere stays
- * missing instead of summing to 0.
+ * the chart buckets live ticks. A bucket has volume only when all
+ * observed constituents report it.
  */
 export function resampleBars(bars: Candle[], dstTf: string): Candle[] {
   const span = timeframeSeconds(dstTf);
@@ -64,7 +64,8 @@ export function resampleBars(bars: Candle[], dstTf: string): Candle[] {
       last.high = Math.max(last.high, b.high);
       last.low = Math.min(last.low, b.low);
       last.close = b.close;
-      if (b.volume != null) last.volume = (last.volume ?? 0) + b.volume;
+      // A subtotal cannot be presented as the whole candle’s volume.
+      last.volume = last.volume == null || b.volume == null ? undefined : last.volume + b.volume;
     } else {
       out.push({ ...b, time: start });
     }
