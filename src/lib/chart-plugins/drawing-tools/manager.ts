@@ -788,7 +788,7 @@ export class DrawingToolsManager {
   // ── Keyboard ───────────────────────────────────────────────────────
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (DrawingToolsManager.focused !== this || isTextInputTarget(e.target)) return;
+    if (e.defaultPrevented || DrawingToolsManager.focused !== this || isTextInputTarget(e.target)) return;
     if (this.handleHistoryShortcut(e) || this.handleToolShortcut(e)) return;
     if (this.handleClipboardShortcut(e) || this.handleArrowNudge(e)) return;
     if (e.key === "Escape") {
@@ -807,14 +807,14 @@ export class DrawingToolsManager {
 
   /** Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redo. */
   private handleHistoryShortcut(e: KeyboardEvent): boolean {
-    if (!e.ctrlKey && !e.metaKey) return false;
-    if (e.code === "KeyZ") {
+    if ((!e.ctrlKey && !e.metaKey) || e.altKey || document.querySelector('[role="dialog"], [role="menu"]')) return false;
+    if (e.code === "KeyZ" || e.key.toLowerCase() === "z") {
       e.preventDefault();
       if (e.shiftKey) this.cb.onRedo?.();
       else this.cb.onUndo?.();
       return true;
     }
-    if (e.code === "KeyY") {
+    if (e.code === "KeyY" || e.key.toLowerCase() === "y") {
       e.preventDefault();
       this.cb.onRedo?.();
       return true;
