@@ -28,6 +28,8 @@ import {
   isValidPrecision,
   type ChartPreferences,
   updateChartPreferences,
+  previewChartPreferences,
+  clearChartPreferencesPreview,
 } from "../../hooks/useChartPreferences.ts";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
@@ -1586,9 +1588,8 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
   const [section, setSection] = useState<Section>(SECTIONS.some(s => s.id === initialSection) ? initialSection! : "symbol");
   const [draft, setDraft] = useState<Patch>({});
   const [error, setError] = useState("");
-  // The prefs as they were when the dialog opened — Cancel restores these.
-  const originalRef = useRef(prefs);
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const [previewOwner] = useState(() => Symbol("chart-settings-preview"));
+  useEffect(() => () => clearChartPreferencesPreview(previewOwner), [previewOwner]);
   const popupsRef = useRef(new Map<string, () => void>());
   const popupApi = useMemo<PopupApi>(
     () => ({
@@ -1608,26 +1609,18 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
     setDraft((current) => ({ ...current, ...patch }));
     setError("");
   };
-  // Live-apply: every change reaches the chart immediately, like TradingView.
+  // Preview immediately in all chart consumers. Apply is the only persistence
+  // boundary; closing or canceling discards the preview, not unrelated edits.
   const set = (patch: Patch) => {
     setLocal(patch);
-    updateChartPreferences(patch);
+    previewChartPreferences(previewOwner, patch);
   };
   const cancel = useCallback(() => {
-    // Revert every live-applied change, then close.
-    const original = originalRef.current;
-    const restore = Object.fromEntries(Object.keys(draft).map(key => [key, original[key as keyof ChartPreferences]])) as Patch;
-    if (Object.keys(restore).length) updateChartPreferences(restore);
+    clearChartPreferencesPreview(previewOwner);
     onClose();
-  }, [draft, onClose]);
+  }, [previewOwner, onClose]);
 
   useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as HTMLElement;
-      if (dialogRef.current?.contains(t)) return;
-      if (t.closest("[data-tv-popup]")) return;
-      cancel();
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // A popup is open: its own capture-phase handler closes it first.
@@ -1635,10 +1628,8 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
       e.stopPropagation();
       cancel();
     };
-    document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
   }, [cancel]);
@@ -1667,8 +1658,9 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
       setSection("symbol");
       return;
     }
-    // Flush anything that was only in the draft (e.g. the ratio textbox).
+    // Persist the validated draft once, then release the preview.
     if (Object.keys(draft).length) updateChartPreferences(draft);
+    clearChartPreferencesPreview(previewOwner);
     onClose();
   }
 
@@ -1677,16 +1669,15 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
   // to a transformed ancestor inside the chart panel — otherwise the dialog
   // can land off-centre instead of in the middle of the screen.
   return createPortal(
-    <div className="opencharts nexus-settings-portal" data-theme={isDark ? "dark" : "light"}>
+    <div className="opencharts nexus-settings-portal nexus-modeless-settings" data-theme={isDark ? "dark" : "light"}>
       <PopupContext.Provider value={popupApi}>
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4">
+        <div className="nexus-modeless-backdrop pointer-events-none fixed inset-0 z-[90] flex items-center justify-center p-4">
         <div
-          ref={dialogRef}
           role="dialog"
-          aria-modal="true"
+          aria-modal="false"
           aria-label="Settings"
           style={drag.style}
-          className="tv-plate tv-settings-v4 nexus-chart-settings flex h-[min(670px,calc(100dvh-32px))] w-[min(870px,calc(100vw-32px))] flex-col overflow-hidden"
+          className="tv-plate tv-settings-v4 nexus-chart-settings pointer-events-auto flex h-[min(670px,calc(100dvh-32px))] w-[min(870px,calc(100vw-32px))] flex-col overflow-hidden"
         >
           <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[64px] shrink-0 items-center justify-between px-5">
             <div><h2 className="text-[18px] font-semibold">Settings</h2><p className="text-[11px] text-[var(--settings-muted)]">Chart appearance and workspace preferences · Build {document.querySelector<HTMLMetaElement>('meta[name="workstation-build"]')?.content ?? "development"}</p></div>
@@ -1736,7 +1727,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
           </div>
           <footer className="nexus-settings-footer flex h-[62px] shrink-0 items-center justify-between px-5">
             <TemplateMenu settings={settings} set={set} />
-            <div className="ml-auto flex items-center gap-3"><span className="nexus-settings-live-note">Live preview · Cancel reverts</span>
+            <div className="ml-auto flex items-center gap-3"><span className="nexus-settings-live-note">Live preview · Apply to save</span>
               <button
                 type="button"
                 onClick={cancel}
