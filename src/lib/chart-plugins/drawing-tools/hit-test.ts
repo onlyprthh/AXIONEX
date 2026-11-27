@@ -443,3 +443,23 @@ function hitFibonacci(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const onLevel = e.fibLevels.some((lvl) => lvl.y !== null && Math.abs(p.y - lvl.y) <= tol.line);
   return onLevel ? bodyHit(e) : null;
 }
+
+
+/** Directional cursors follow the actual on-screen rectangle geometry, not
+ * the original order of anchors (which can invert when resized). */
+export type DrawingInteractionCursor = "pointer" | "grabbing" | "ew-resize" | "ns-resize" | "nwse-resize" | "nesw-resize";
+
+export function drawingInteractionCursor(hit: Hit, entry?: ResolvedEntry, dragging = false): DrawingInteractionCursor {
+  if (!entry || entry.d.locked) return "pointer";
+  const region = hit.region;
+  const normal = dragging ? "grabbing" : "pointer";
+  if (entry.d.type !== "rectangle" || region.kind !== "point") return normal;
+  if (region.timeKey && !region.priceKey) return "ew-resize";
+  if (region.priceKey && !region.timeKey) return "ns-resize";
+  if (!region.timeKey || !region.priceKey || entry.x1 === null || entry.x2 === null || entry.y1 === null || entry.y2 === null) return normal;
+  const x = region.timeKey === "time" ? entry.x1 : entry.x2;
+  const y = region.priceKey === "price" ? entry.y1 : entry.y2;
+  const left = x <= (entry.x1 + entry.x2) / 2;
+  const top = y <= (entry.y1 + entry.y2) / 2;
+  return left === top ? "nwse-resize" : "nesw-resize";
+}
