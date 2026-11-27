@@ -87,7 +87,7 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell .nexus-drawing-dock{width:46px}.nexus-shell .nexus-drawing-dock>div,.nexus-shell .nexus-drawing-dock button[class~="group/tool"]{width:46px}.nexus-shell .nexus-drawing-dock .group{max-width:46px}
 @media(max-width:980px){.nexus-sync-chip{padding:4px 5px}}
 
-.nexus-infrastructure-button{padding:4px 6px;border:1px solid var(--nexus-edge);font-size:10px}.nexus-command-feeds{max-width:430px}.nexus-workspace-nav .nexus-alert-entry{color:hsl(var(--foreground));border-color:var(--nexus-edge)}
+.nexus-infrastructure-button{padding:4px 6px;border:1px solid var(--nexus-edge);font-size:10px}.nexus-command-feeds{max-width:430px}
 @media(max-width:1180px){.nexus-infrastructure-button span{display:none}.nexus-command-view{display:none}}
 
 /* Watchlist header and body share a single horizontally scrollable grid. */
@@ -101,7 +101,7 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell .nexus-chart-toolbar{min-height:38px;border-radius:8px}
 .nexus-shell .nexus-workspace-nav{border-radius:8px;padding:2px}
 .nexus-shell .nexus-workspace-nav button{letter-spacing:.01em}
-.nexus-shell .nexus-workspace-nav button[aria-pressed="true"]{box-shadow:inset 0 -2px 0 #79a89b; border-color:var(--nexus-edge)}
+.nexus-shell .nexus-workspace-nav button[aria-pressed="true"]{box-shadow:none;border-color:var(--nexus-edge);background:hsl(var(--secondary));color:hsl(var(--foreground))}
 .nexus-shell .nexus-chart-surface{border-radius:8px}
 .nexus-shell .nexus-inspector-panel{border-radius:8px;box-shadow:inset 0 1px 0 #ffffff0c,inset 0 0 0 1px var(--nexus-edge)}
 .nexus-shell [data-testid="watchlist-header"]{font-size:11px;font-weight:500}
