@@ -94,3 +94,17 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell [data-testid="watchlist-header"]{letter-spacing:0}
 
 .nexus-active-alarm{display:flex;align-items:center;gap:12px;flex-shrink:0;border:1px solid #887447;border-radius:9px;padding:8px 12px;background:#28241b;color:#e7d9b8;font-size:12px;box-shadow:inset 0 1px 0 #fff1}.nexus-active-alarm button{display:flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid #887447;border-radius:6px;padding:6px 10px}.nexus-active-alarm button:hover{background:#423a29}.nexus-active-alarm .nexus-stop-alarm{background:#e1c790;color:#241e13;font-weight:650}.nexus-active-alarm .nexus-stop-alarm:hover{background:#f0d8a5}
+
+/* Phase 6: precision surfaces. Glass on stationary chrome, never the plot. */
+.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark{--nexus-surface:#141618;--nexus-edge:#303336;--nexus-sheen:#202325;--nexus-glass:#1c1f22f0;--nexus-ink:#e0e5e8;--ring:167 18% 60%}
+.nexus-shell .nexus-command{min-height:46px;border-radius:10px;box-shadow:inset 0 1px 0 #ffffff12,0 3px 9px #0002}
+.nexus-shell .nexus-chart-toolbar{min-height:38px;border-radius:8px}
+.nexus-shell .nexus-workspace-nav{border-radius:8px;padding:2px}
+.nexus-shell .nexus-workspace-nav button{letter-spacing:.01em}
+.nexus-shell .nexus-workspace-nav button[aria-pressed="true"]{box-shadow:inset 0 -2px 0 #79a89b; border-color:var(--nexus-edge)}
+.nexus-shell .nexus-chart-surface{border-radius:8px}
+.nexus-shell .nexus-inspector-panel{border-radius:8px;box-shadow:inset 0 1px 0 #ffffff0c,inset 0 0 0 1px var(--nexus-edge)}
+.nexus-shell [data-testid="watchlist-header"]{font-size:11px;font-weight:500}
+.nexus-shell .nexus-drawing-dock button:hover{background:hsl(var(--secondary));border-radius:6px}
+.nexus-hosted .tv-plate{box-shadow:0 20px 60px #0006,inset 0 1px 0 #ffffff18}
+.nexus-shell button:focus-visible{outline:1px solid hsl(var(--ring));outline-offset:-2px}

@@ -49,6 +49,8 @@ export interface DrawCtxInfo {
   priceFormat: (price: number) => string;
   /** The series' minimum price move (one tick). */
   tickSize: number;
+  paneWidth?: number;
+  paneHeight?: number;
   /** The series' bars, oldest first (times in unix seconds). */
   bars: () => readonly { time: number; open: number; high: number; low: number; close: number; volume?: number }[];
   /** Pane x of a bar time (extrapolated past the data edges), or null. */

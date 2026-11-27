@@ -345,6 +345,8 @@ export class DrawingsPrimitive extends PluginBase {
       accountEquity: this._accountEquity,
       priceFormat: (p: number) => series.priceFormatter().format(p),
       tickSize: "minMove" in format && format.minMove ? format.minMove : 0.01,
+      paneWidth: this.chart.paneSize().width,
+      paneHeight: this.chart.paneSize().height,
       // In real UTC, like the drawings' own times, with each bar's volume.
       bars: () => {
         const vol = new Map<number, number>();
@@ -354,7 +356,7 @@ export class DrawingsPrimitive extends PluginBase {
         return series
           .data()
           .filter((b): b is typeof b & { open: number; high: number; low: number; close: number } => "close" in b)
-          .map((b) => ({ ...b, volume: vol.get(b.time as number) ?? 0, time: fromChartTime(b.time as number) })) as unknown as ReturnType<
+          .map((b) => ({ ...b, volume: vol.get(b.time as number), time: fromChartTime(b.time as number) })) as unknown as ReturnType<
           DrawCtxInfo["bars"]
         >;
       },

@@ -1172,8 +1172,8 @@ export class DrawingToolsManager {
     const end = d.type === "frvp" ? q?.time ?? p.time : all[all.length - 1]?.time ?? p.time;
     const from = Math.min(p.time, end);
     const to = Math.max(p.time, end);
-    const volumes = new Map((this.volumeSeries?.data() ?? []).map((v) => [fromChartTime(v.time as number), (v as { value?: number }).value ?? 0]));
-    const range = all.filter((x) => x.time >= from && x.time <= to && x.bar).map((x) => ({ ...x.bar!, volume: volumes.get(x.time) ?? x.volume ?? 0 }));
+    const volumes = new Map((this.volumeSeries?.data() ?? []).map((v) => [fromChartTime(v.time as number), (v as { value?: number }).value]));
+    const range = all.filter((x) => x.time >= from && x.time <= to && x.bar).map((x) => ({ ...x.bar!, volume: volumes.get(x.time) ?? x.volume }));
     const vp = volumeProfile(range, d.profileRows, d.profileValueArea);
     if (!vp) return d;
     if (d.type === "avp") return { ...d, points: [{ time: p.time, price: vp.pocPrice }], price: vp.pocPrice };

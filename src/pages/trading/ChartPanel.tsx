@@ -2374,14 +2374,14 @@ export function ChartPanel({
           // width/style come from Settings > Canvas and are applied live by
           // the theme effect below (they used to be hardcoded LargeDashed).
           style: LineStyle.Solid,
-          labelBackgroundColor: isDark ? "#4a4a4a" : "#131722",
+          labelBackgroundColor: isDark ? "#36514e" : "#34485c",
           labelVisible: true,
         },
         horzLine: {
           color: colors.crosshair,
           width: 1,
           style: LineStyle.Solid,
-          labelBackgroundColor: isDark ? "#4a4a4a" : "#131722",
+          labelBackgroundColor: isDark ? "#36514e" : "#34485c",
           labelVisible: true,
         },
       },
@@ -2951,7 +2951,7 @@ export function ChartPanel({
     themeRef.current = { colors, isDark };
     const chart = chartRef.current;
     if (!chart) return;
-    const label = isDark ? "#4a4a4a" : "#131722";
+    const label = isDark ? "#36514e" : "#34485c";
     chart.applyOptions({
       layout: {
         background: chartPrefs.backgroundStyle === "Gradient"
@@ -4040,7 +4040,7 @@ function toCandleRow(c: Candle): CandleRow {
     low: Number(c.low),
     close: Number(c.close),
     // A missing volume stays missing (null) — never 0.
-    volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : null,
+    volume: typeof c.volume === "number" && Number.isFinite(c.volume) && c.volume >= 0 ? c.volume : null,
   };
 }
 
