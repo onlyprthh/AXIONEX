@@ -2431,7 +2431,7 @@ export function ChartPanel({
       watermark: {
         visible: true,
         text: selectedSymbol,
-        fontSize: 56,
+        fontSize: Number(chartPrefs.watermarkFontSize) || 64,
         color: colors.watermark,
         horzAlign: "center",
         vertAlign: "center",
@@ -2993,13 +2993,13 @@ export function ChartPanel({
       watermark: {
         visible: chartPrefs.showWatermark && mode !== "Hidden",
         text: mode === "Ticker" ? ticker : `${ticker}, ${TF_LABEL[timeframe] ?? timeframe}`,
-        fontSize: 56,
+        fontSize: Number(chartPrefs.watermarkFontSize) || 64,
         color: colors.watermark,
         horzAlign: "center",
         vertAlign: "center",
       },
     });
-  }, [selectedSymbol, timeframe, colors.watermark, chartPrefs.showWatermark, chartPrefs.watermarkMode, chartEpoch]);
+  }, [selectedSymbol, timeframe, colors.watermark, chartPrefs.showWatermark, chartPrefs.watermarkMode, chartPrefs.watermarkFontSize, chartEpoch]);
 
   // ── Live appearance settings (no chart recreation) ──
   // The candle colours are chart-type aware: while an alternate series is
