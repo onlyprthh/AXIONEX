@@ -195,3 +195,5 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .opencharts .nexus-drawing-apply{background:var(--settings-action);color:#101a17}
 .light .opencharts .nexus-drawing-apply{color:white}
 .opencharts .nexus-drawing-apply:hover{filter:brightness(1.1)}
+
+.nexus-startup-retry{border:1px solid #303336;border-radius:6px;color:#c9cdd0;background:#191b1e;padding:8px 10px;font-size:11px;cursor:pointer}.nexus-startup-retry:hover{background:#232629}
