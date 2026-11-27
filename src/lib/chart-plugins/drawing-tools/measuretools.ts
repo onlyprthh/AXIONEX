@@ -373,10 +373,14 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
     case "avp": {
       const geometry = e.volumeProfile;
       if (!geometry) break;
-      const { left, right, top, bottom, result, label, partialHistory } = geometry;
+      const { left, right, top, bottom, result, label, partialHistory, tickLines } = geometry;
       const annotations: string[] = [];
       if (partialHistory) annotations.push("Partial history · loaded bars only");
       if (result.kind !== "profile") {
+        if (tickLines) {
+          box([...tickLines, ...annotations], label, "#24302f", "#dfece8");
+          break;
+        }
         const reason = result.kind === "empty" ? "No loaded bars in range" : result.kind === "zero" ? "No volume recorded" : "Volume data unavailable";
         box([reason, ...annotations], label, "#24302f", "#dfece8");
         break;
@@ -402,8 +406,15 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       }
       const poc = yOf(vp.pocPrice);
       if (poc !== null) line({ x: left, y: poc }, { x: right, y: poc }, "#c7ac79", 1.5);
-      if (vp.coveredBars < vp.rangeBars) annotations.push(`Partial volume · ${vp.coveredBars}/${vp.rangeBars} bars`);
-      if (e.state === "selected" || e.state === "hovered") annotations.push("OHLCV estimate");
+      if (tickLines) {
+        // Tick-derived: the exact "Tick volume · N ticks" lines are the
+        // label — never "Volume", never the OHLCV-estimate note, and never
+        // mixed with traded-volume coverage.
+        annotations.unshift(...tickLines);
+      } else {
+        if (vp.coveredBars < vp.rangeBars) annotations.push(`Partial volume · ${vp.coveredBars}/${vp.rangeBars} bars`);
+        if (e.state === "selected" || e.state === "hovered") annotations.push("OHLCV estimate");
+      }
       if (annotations.length) box(annotations, label, "#24302f", "#dfece8");
       break;
     }

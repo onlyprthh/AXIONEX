@@ -103,12 +103,14 @@ export function WatchlistPage({
   selected,
   symbolInfo,
   onSelect,
+  onPrefetch,
   onAdd,
   watchlist,
 }: {
   selected: string;
   symbolInfo?: Symbol;
   onSelect: (s: string) => void;
+  onPrefetch?: (symbol: string) => void;
   onAdd: () => void;
   watchlist: ReturnType<typeof useWatchlist>;
 }) {
@@ -211,6 +213,7 @@ export function WatchlistPage({
                   enabledColumns={enabledColumns}
                   gridTemplateColumns={gridTemplateColumns}
                   onSelect={() => onSelect(s)}
+                  onPrefetch={onPrefetch}
                   onRemove={() => watchlist.remove(s)}
                 />
               ))}
@@ -588,6 +591,7 @@ function WatchRow({
   enabledColumns,
   gridTemplateColumns,
   onSelect,
+  onPrefetch,
   onRemove,
 }: {
   symbol: string;
@@ -597,9 +601,16 @@ function WatchRow({
   enabledColumns: readonly { key: ColumnKey; label: string; width: number }[];
   gridTemplateColumns: string;
   onSelect: () => void;
+  onPrefetch?: (symbol: string) => void;
   onRemove: () => void;
 }) {
   const ticker = displayTicker(symbol);
+  const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopPrefetch = () => { if (hover.current !== null) clearTimeout(hover.current); };
+  useEffect(() => () => { if (hover.current !== null) clearTimeout(hover.current); }, []);
+  const prefetch = () => {
+    if (!active && ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"].includes(ticker)) onPrefetch?.(symbol);
+  };
   const tone = !stat || stat.change === 0 ? "" : stat.change > 0 ? "text-success" : "text-destructive";
   const d = stat ? priceDigits(stat.last) : 2;
   const label = display.symbolMode === "name" ? displayNameFor(symbol) : ticker;
@@ -621,6 +632,13 @@ function WatchRow({
       role="button"
       tabIndex={0}
       onClick={onSelect}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== "mouse") return;
+        stopPrefetch();
+        hover.current = setTimeout(prefetch, 120);
+      }}
+      onPointerLeave={stopPrefetch}
+      onFocus={(event) => { if (event.currentTarget === event.target && event.currentTarget.matches(":focus-visible")) prefetch(); }}
       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelect(); } }}
       title={symbol}
       aria-current={active ? "true" : undefined}

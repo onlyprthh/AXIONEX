@@ -183,6 +183,7 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
         prevClose: q.prev_close_price,
         volume: q.volume,
         provider: "tradingview",
+        delayed: true,
       };
     },
 

@@ -14,6 +14,8 @@ import {
   runDataMigration,
 } from "../services/migration.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
+import { workspaceDrawingKey, workspaceKey } from "../services/workspace-scope.ts";
+import { readTraderPrefs } from "../hooks/useTraderPreferences.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 const OWNER = "owner-1";
@@ -295,6 +297,71 @@ function installPostgrestMock() {
 }
 
 describe("runDataMigration", () => {
+  it("leaves local data alone and stays retryable when its backup fails", async () => {
+    stubSupabaseEnv();
+    signIn();
+    const { fetchMock } = installPostgrestMock();
+    const raw = JSON.stringify([drawing("keep")]);
+    localStorage.setItem("oc_drawings_EURUSD", raw);
+    const setItem = localStorage.setItem;
+    const fault = vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === workspaceKey("nexus:migration:backup:v1")) throw new DOMException("Storage full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    expect((await runDataMigration()).status).toBe("partial");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(hasCompletedMigration(OWNER)).toBe(false);
+    expect(localStorage.getItem("oc_drawings_EURUSD")).toBe(raw);
+    fault.mockRestore();
+    expect((await runDataMigration()).status).toBe("completed");
+  });
+
+  it("does not write a snapshot when the drawing and preferences lookups fail", async () => {
+    stubSupabaseEnv();
+    signIn();
+    localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("keep")]));
+    localStorage.setItem("trader_prefs", JSON.stringify({ showGrid: "true" }));
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => Promise.resolve(
+      /\/(drawings|chart_preferences)\?/.test(url)
+        ? { ok: false, status: 503 }
+        : { ok: true, json: async () => [] },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await runDataMigration()).status).toBe("partial");
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+    expect(hasCompletedMigration(OWNER)).toBe(false);
+  });
+
+  it("does not copy drawings after the browser changes accounts during a lookup", async () => {
+    stubSupabaseEnv();
+    signIn();
+    localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("keep")]));
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => {
+      signIn("owner-2");
+      return Promise.resolve({ ok: true, json: async () => [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await runDataMigration()).status).toBe("partial");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem("oc_drawings_user_owner-2_EURUSD")).toBeNull();
+  });
+
+  it("does not re-import already claimed anonymous drawings for a second owner", async () => {
+    stubSupabaseEnv();
+    signIn();
+    const { tables } = installPostgrestMock();
+    localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("guest-drawing")]));
+    localStorage.setItem("trader_prefs", JSON.stringify({ showGrid: "false" }));
+    expect((await runDataMigration()).drawings.migrated).toBe(1);
+    signIn("owner-2");
+    expect(readBackup()).toBeNull();
+    expect((await runDataMigration()).drawings.migrated).toBe(0);
+    expect(readTraderPrefs()).toEqual({});
+    expect(readBackup()?.keys.trader_prefs).toBeUndefined();
+    expect(tables.get("drawings")?.map((row) => row.user_id)).toEqual([OWNER]);
+    expect(tables.get("chart_preferences")?.map((row) => row.user_id)).toEqual([OWNER]);
+  });
+
   it("is deferred when not signed in and writes nothing", async () => {
     stubSupabaseEnv();
     localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("a1")]));
@@ -312,8 +379,8 @@ describe("runDataMigration", () => {
     const { tables } = installPostgrestMock();
     localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("a1"), drawing("a2")]));
     localStorage.setItem("oc_drawings_GBPUSD", JSON.stringify([drawing("g1")]));
-    // Trader prefs exist locally; the cloud has none, so they upload too.
-    localStorage.setItem("trader_prefs", JSON.stringify({ showGrid: "true" }));
+    // The legacy adapter stored preferences under its fixed local user ID.
+    localStorage.setItem("trader_prefs:local-user", JSON.stringify({ showGrid: "true" }));
 
     const summary = await runDataMigration();
     expect(summary.status).toBe("completed");
@@ -324,6 +391,8 @@ describe("runDataMigration", () => {
     expect(summary.drawings.conflicts).toBe(0);
     expect(summary.backup.keys).toBeGreaterThan(0);
     expect(summary.prefs.uploaded).toBe(true);
+    expect(readBackup()?.keys["trader_prefs:local-user"]).toBe(JSON.stringify({ showGrid: "true" }));
+    expect(readTraderPrefs().showGrid).toBe("true");
     expect(getLastMigrationSummary()?.status).toBe("completed");
     expect(hasCompletedMigration(OWNER)).toBe(true);
 
@@ -333,7 +402,7 @@ describe("runDataMigration", () => {
     expect(cloudDrawings.every((r) => r.user_id === OWNER)).toBe(true);
     // The signed-in local key now holds the merged set (app reads it, not the anon key).
     const signedIn = JSON.parse(
-      localStorage.getItem(`oc_drawings_user_${encodeURIComponent(OWNER)}_EURUSD`) ?? "[]",
+      localStorage.getItem(workspaceDrawingKey("EURUSD")) ?? "[]",
     ) as DrawingLine[];
     expect(signedIn.map((d) => d.id).sort()).toEqual(["a1", "a2"]);
     // The anonymous key is left in place as a safety net.
@@ -411,6 +480,7 @@ describe("runDataMigration", () => {
     const favs = summary.collections.find((c) => c.name === "favorites");
     expect(favs?.imported).toBe(2);
     expect(favs?.uploaded).toBe(true);
+    expect(readBackup()?.keys.watchlist_favorites).toBe(JSON.stringify(["EURUSD", "XAUUSD"]));
     expect((tables.get("watchlist_favorites") ?? []).map((r) => r.symbol).sort()).toEqual(["EURUSD", "XAUUSD"]);
   });
 });

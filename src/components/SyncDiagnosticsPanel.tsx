@@ -202,6 +202,7 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
                   </div>
                   <p className="mt-0.5 text-muted-foreground">
                     Last acknowledged write: {formatTime(t.lastAckAt)}
+                    {t.lastAckDurationMs != null ? ` · Ack took ${t.lastAckDurationMs} ms` : ""}
                     {t.lastError ? ` · Last error: ${t.lastError}` : ""}
                   </p>
                 </div>

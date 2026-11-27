@@ -32,6 +32,7 @@ import {
   type PaperPositionRow,
   type PaperSnapshot,
 } from "./persistence.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "./workspace-scope.ts";
 
 const SAVE_DEBOUNCE_MS = 800;
 
@@ -242,23 +243,54 @@ function readCachedSnapshot(): PaperSnapshot {
   };
 }
 
-async function persistNow(): Promise<void> {
+async function persistNow(scope: string | null): Promise<void> {
+  if (workspaceScope() !== scope) return;
   const snap = snapshotToRows(engine.snapshotPaperState());
   await savePaperSnapshot(snap);
 }
 
-let started = false;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let lifecycle: { scope: string | null; stop: () => void } | undefined;
 
 /**
  * Start paper persistence. Call once at app startup (before the first
- * render). Restores the saved state synchronously from the local cache,
- * then merges the remote snapshot (authoritative) and persists the
- * (possibly fresh) account so its id is stable across refreshes.
+ * render). Restores the saved state synchronously from the local cache
+ * and merges the remote snapshot, preserving any newer engine changes.
  */
 export function initPaperPersistence(): void {
-  if (started) return;
-  started = true;
+  const scope = workspaceScope();
+  if (lifecycle?.scope === scope) return;
+  lifecycle?.stop();
+  engine.resetPaperAccount();
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let changed = false;
+  const active = () => lifecycle === current && workspaceScope() === scope;
+  const unsubscribe = engine.subscribePaperChanges(() => {
+    if (!active()) return;
+    changed = true;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      if (active()) void persistNow(scope);
+    }, SAVE_DEBOUNCE_MS);
+  });
+  const flush = () => {
+    if (!saveTimer || !active()) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    void persistNow(scope);
+  };
+  const current = {
+    scope,
+    stop: () => {
+      unsubscribe();
+      if (saveTimer) clearTimeout(saveTimer);
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT, flush);
+    },
+  };
+  lifecycle = current;
+  window.addEventListener("pagehide", flush);
+  window.addEventListener(WORKSPACE_FLUSH_EVENT, flush);
 
   // 1. Restore synchronously from the local cache (no await — before render).
   const cached = readCachedSnapshot();
@@ -269,20 +301,14 @@ export function initPaperPersistence(): void {
   //    local cache had nothing — a device-local account that has not
   //    synced yet must not be discarded for a stale remote row.
   void loadPaperSnapshot().then((remote) => {
-    if (!cachedSnap && remote.account) {
+    if (!active()) return;
+    if (!cachedSnap && !changed && remote.account) {
       const remoteSnap = rowsToSnapshot(remote);
       if (remoteSnap) engine.restorePaperState(remoteSnap);
     }
-    // 3. Persist the (possibly fresh) account so its id survives a refresh.
-    void persistNow();
-  });
-
-  // 4. Persist structural changes, debounced (drags and bursts coalesce).
-  engine.subscribePaperChanges(() => {
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      void persistNow();
-    }, SAVE_DEBOUNCE_MS);
+    // Opening the hosted workspace is a read. A failed cloud load must
+    // never turn a default balance and ID into an update to an existing
+    // account. Paper trades and edits persist through the change listener.
+    if (!scope && !cachedSnap && !changed) void persistNow(scope);
   });
 }

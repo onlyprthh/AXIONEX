@@ -9,12 +9,14 @@ import {
   journalRowToEntry,
   loadPaperSnapshot,
   ownerId,
+  paperPositionsCollection,
   savePaperSnapshot,
   setFavorite,
   templatesCollection,
   type JournalEntryShape,
 } from "../services/persistence.ts";
-import { getSupabaseUserId } from "../services/supabase.ts";
+import { getSupabaseUserId, pendingSupabaseWrites } from "../services/supabase.ts";
+import { installLocksMock } from "./locks-mock.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
@@ -98,7 +100,7 @@ describe("SyncedCollection local cache (offline-first)", () => {
     await journalCollection.remove("j2");
     expect(journalCollection.getAll()).toHaveLength(0);
     // The tombstone is still in the cache state (it syncs as a delete).
-    const raw = JSON.parse(localStorage.getItem("nexus:journal:v1") ?? "{}") as {
+    const raw = JSON.parse(localStorage.getItem("nexus:journal:v1:scope:local") ?? "{}") as {
       tombstones?: Record<string, string>;
     };
     expect(raw.tombstones?.["j2"]).toBeTruthy();
@@ -156,6 +158,30 @@ describe("SyncedCollection local cache (offline-first)", () => {
   });
 });
 
+describe("collection account storage", () => {
+  it("retains tagged legacy rows and keeps anonymous and other account data outside the active cache", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "fixture-key");
+    const source = [
+      { ...journalEntryToRow({ id: "owner-a-entry", accountId: "local", tags: [], notes: "Owner A", createdAt: "2026-11-27T00:00:00Z" }), user_id: "owner-a" },
+      { ...journalEntryToRow({ id: "owner-b-entry", accountId: "local", tags: [], notes: "Owner B", createdAt: "2026-11-27T00:00:00Z" }), user_id: "owner-b" },
+      journalEntryToRow({ id: "local-entry", accountId: "local", tags: [], notes: "Local", createdAt: "2026-11-27T00:00:00Z" }),
+    ];
+    const legacy = JSON.stringify({ rows: source, tombstones: {} });
+    localStorage.setItem("nexus:journal:v1", legacy);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Local"]);
+    signIn("owner-a", true);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Owner A"]);
+    journalCollection.saveLocal([{ ...source[0]!, notes: "Owner A updated" }]);
+    signIn("owner-b", true);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Owner B"]);
+    expect(await journalCollection.save(source[0]!)).toBe(false);
+    signIn("owner-a", true);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Owner A updated"]);
+    expect(localStorage.getItem("nexus:journal:v1")).toBe(legacy);
+  });
+});
+
 describe("templates collection (upsert by name)", () => {
   it("reuses the same row id when saving a template with an existing name", async () => {
     await templatesCollection.save({
@@ -190,6 +216,37 @@ describe("templates collection (upsert by name)", () => {
 });
 
 describe("paper snapshot (local cache)", () => {
+  it("records related writes in order without waiting for the older snapshot's network acknowledgement", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    signIn();
+    const response = { ok: true, json: async () => [] };
+    let release!: (reply: typeof response) => void;
+    const pending = new Promise<typeof response>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(pending).mockResolvedValue(response));
+    const now = "2026-11-27T00:00:00Z";
+    const base = { user_id: "user-123", revision: 1, deleted_at: null, created_at: now, updated_at: now };
+    const account = {
+      ...base, id: "11111111-1111-4111-8111-111111111111", label: "Demo Account",
+      balance: 1000, equity: 1000, margin: 1, free_margin: 999, starting_balance: 1000,
+      leverage: 100, status: "ACTIVE", phase: "LIVE",
+    };
+    const position = {
+      ...base, id: "22222222-2222-4222-8222-222222222222", account_id: account.id,
+      symbol: "EURUSD", side: "BUY", quantity: 1, entry_price: 1, current_price: 1,
+      unrealized_pnl: 0, margin: 1, take_profit: null, stop_loss: null,
+      opened_at: now, idempotency_key: null,
+    };
+    const opened = savePaperSnapshot({ account, positions: [position], orders: [], history: [] });
+    expect(paperPositionsCollection.get(position.id)).not.toBeNull();
+    const closed = savePaperSnapshot({ account: { ...account, margin: 0 }, positions: [], orders: [], history: [] });
+    expect(paperPositionsCollection.get(position.id)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(4);
+    release(response);
+    await expect(Promise.all([opened, closed])).resolves.toEqual([true, true]);
+    expect(paperPositionsCollection.get(position.id)).toBeNull();
+  });
+
   it("saves and loads a snapshot from the local cache with no session", async () => {
     const ok = await savePaperSnapshot({
       account: {
@@ -241,5 +298,60 @@ describe("outbox accepts the Phase 2 tables", () => {
     const post = calls.find(([url, init]) => url.includes("/journal_entries?") && init.method === "POST");
     expect(post).toBeTruthy();
     expect(post![0]).toContain("on_conflict=id");
+  });
+});
+
+describe("alert write lock (Issue #19, dedup)", () => {
+  it("creating the same price alert twice across the write lock creates one row", async () => {
+    installLocksMock();
+    try {
+      const { alertsCollection, withAlertWriteLock } = await import("../services/persistence.ts");
+      const { findDuplicateAlert } = await import("../lib/price-alerts.ts");
+      const at = new Date().toISOString();
+      const create = () =>
+        withAlertWriteLock(async () => {
+          if (findDuplicateAlert(alertsCollection.getAll(), "EURUSD", "above", 1.5)) return false;
+          await alertsCollection.save({
+            id: `new-${Math.random()}`,
+            user_id: "",
+            symbol: "EURUSD",
+            drawing_id: null,
+            condition: { kind: "above", price: 1.5 },
+            message: null,
+            enabled: true,
+            trigger_count: 0,
+            last_triggered_at: null,
+            created_at: at,
+            updated_at: at,
+            revision: 1,
+            deleted_at: null,
+          });
+          return true;
+        });
+      const [a, b] = await Promise.all([create(), create()]);
+      expect([a, b].sort()).toEqual([false, true]);
+      const armed = alertsCollection
+        .getAll()
+        .filter((r) => r.symbol === "EURUSD" && r.enabled && Number(r.condition.price) === 1.5);
+      expect(armed).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("recordAlertFired bumps one row per drawing, never creates a second row", async () => {
+    installLocksMock();
+    try {
+      const { alertsCollection, recordAlertFired, withAlertWriteLock } = await import("../services/persistence.ts");
+      recordAlertFired("drawing-1", "EURUSD", 1.5, 1_700_000_000);
+      recordAlertFired("drawing-1", "EURUSD", 1.5, 1_700_000_100);
+      // Flush behind the same lock so both recordings have landed.
+      await withAlertWriteLock(() => undefined);
+      const rows = alertsCollection.getAll().filter((r) => r.drawing_id === "drawing-1");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.trigger_count).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

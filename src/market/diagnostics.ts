@@ -30,7 +30,7 @@ export const diagnostics = {
   },
   getMarketClosed(symbol: string, source: string | null, now = Date.now()) {
     const notice = closedMarkets.get(symbol);
-    return notice?.provider === source && now - notice.reportedAt <= 120_000 ? notice.detail : null;
+    return notice?.provider === source && now - notice.reportedAt <= 3_600_000 ? notice.detail : null;
   },
   tick(id: string, symbol: string, eventAt: number, accepted: boolean, reason?: string) {
     const m = metric(id);

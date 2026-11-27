@@ -9,14 +9,13 @@ import {
   windowCandles,
 } from "../symbols.ts";
 import {
-  type LiveTick,
   type MarketProvider,
   ProviderError,
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
-import { feedStatus } from "./status.ts";
+import { createRecentTradesPoll } from "./recentTradesPoll.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { instrumentKeyOf } from "./instrumentSearch.ts";
 
@@ -25,16 +24,14 @@ import { instrumentKeyOf } from "./instrumentSearch.ts";
  *
  * Ported from TradeX `hub/feeds/okx.py` (AGPL-3.0-only; see `NOTICE.md`):
  * spot pairs quoted in USDT, no account, no key. `candles` for the newest
- * 300, `history-candles` (paged by `after`) for scroll-back. REST-only, so
- * live ticks come from TradeX's `poll_stream` pattern: the 24h ticker,
- * polled every 2 s. Ids are `OKX:BTC-USDT`.
+ * 300, `history-candles` (paged by `after`) for scroll-back. Recent
+ * trades use the exchange event timestamp from the public trades endpoint. Ids are `OKX:BTC-USDT`.
  */
 
 const REST = "https://www.okx.com/api/v5/market/";
 const TF: Record<string, string> = {
   "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "1d": "1Dutc",
 };
-const POLL_MS = 2_000;
 
 const COINS: Array<[string, string]> = [
   ["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"],
@@ -114,54 +111,11 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
       }));
   }
 
-  // ── poll stream (TradeX poll_stream, every 2 s) ──────────
-  let wanted = new Set<string>();
-  let emitTick: ((tick: LiveTick) => void) | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let fails = 0;
-  const lastEmitted = new Map<string, number>();
-
-  const stopPoll = () => {
-    if (pollTimer) clearInterval(pollTimer);
-    pollTimer = null;
-  };
-
-  const pollOnce = async () => {
-    if (wanted.size === 0) return;
-    const settled = await Promise.allSettled(
-      [...wanted].map(async (inst) => {
-        const data = await getJson<Array<{ last: string; ts: string }>>(`${REST}ticker?instId=${inst}`);
-        return { inst, row: data[0] };
-      }),
-    );
-    let ok = 0;
-    for (const s of settled) {
-      if (s.status !== "fulfilled" || !s.value.row?.last) continue;
-      ok++;
-      const { inst, row } = s.value;
-      const price = Number(row.last);
-      const ts = Number(row.ts);
-      if (!Number.isFinite(price)) continue;
-      if (lastEmitted.get(inst) === ts) continue;
-      lastEmitted.set(inst, ts);
-      feedStatus.tick("okx", "streaming");
-      emitTick?.({ symbol: `OKX:${inst}`, bid: price, ask: price, timestamp: ts, priceBasis: "last" });
-    }
-    if (ok > 0) {
-      fails = 0;
-      feedStatus.report("okx", "online", "streaming");
-    } else {
-      fails++;
-      if (fails >= 3) feedStatus.report("okx", "reconnecting", "not answering — retrying");
-    }
-  };
-
-  const startPoll = () => {
-    if (pollTimer) return;
-    feedStatus.report("okx", "connecting", "connecting");
-    pollTimer = setInterval(() => void pollOnce(), POLL_MS);
-    void pollOnce();
-  };
+  const recentTrades = createRecentTradesPoll("okx", toOkxInstId, async (instrument, signal) => {
+    const rows = await getJson<Array<{ px?: string; ts?: string }>>(`${REST}trades?instId=${instrument}&limit=1`, signal);
+    const trade = rows[0];
+    return { price: Number(trade?.px), timestamp: Number(trade?.ts) };
+  });
 
   return {
     id: "okx",
@@ -276,21 +230,6 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
       }
     },
 
-    setInterest(ids, emit) {
-      emitTick = emit;
-      wanted = new Set(ids.map(toOkxInstId).filter((p): p is string => p !== null));
-      if (wanted.size === 0) {
-        stopPoll();
-        // Phase 6 issue 2: no symbols in interest is a subscription state,
-        // not a connectivity state — do not report Disconnected here.
-        return;
-      }
-      startPoll();
-    },
-
-    dispose() {
-      wanted = new Set();
-      stopPoll();
-    },
+    ...recentTrades,
   };
 }

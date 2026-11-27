@@ -98,8 +98,7 @@ function useBoot(adapter: OpenChartsAdapter, attempt: number): BootState {
 
     const load = async () => {
       const { loadSymbols, loadAccounts } = useTradingStore.getState();
-      await loadSymbols();
-      if (adapter.trading) await loadAccounts();
+      await Promise.all([loadSymbols(), adapter.trading ? loadAccounts() : undefined]);
     };
 
     load()

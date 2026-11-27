@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseProviders, providersForMode, BROWSER_PROVIDERS } from "../market/config.ts";
+import { parseProviders, providersForMode, BROWSER_PROVIDERS, getDefaultSymbol, getDefaultWatchlist } from "../market/config.ts";
+import { toBiquoteSymbol } from "../market/feeds/biquote.ts";
 import {
   aggregateCandles,
   barsWanted,
@@ -90,26 +91,31 @@ describe("symbol ids", () => {
 });
 
 describe("providers config", () => {
-  it("defaults to deriv, bybit, binance, coinbase, kraken, okx, yahoo, tradingview", () => {
+  it("opens a supported default chart and watchlist when Biquote is the only enabled provider", () => {
+    const providers = providersForMode("biquote", "cloud");
+    const symbols = getDefaultWatchlist(providers).flatMap(section => section.symbols);
+    expect(getDefaultSymbol(providers)).toBe("FX:EURUSD");
+    expect(symbols.map(toBiquoteSymbol)).toEqual(["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]);
+  });
+
+  it("defaults to direct providers and leaves legacy bridges opt-in", () => {
     expect(parseProviders(undefined)).toEqual([
       "deriv",
+      "biquote",
       "bybit",
       "binance",
       "coinbase",
       "kraken",
       "okx",
-      "yahoo",
-      "tradingview",
     ]);
     expect(parseProviders("  ")).toEqual([
       "deriv",
+      "biquote",
       "bybit",
       "binance",
       "coinbase",
       "kraken",
       "okx",
-      "yahoo",
-      "tradingview",
     ]);
   });
 
@@ -165,5 +171,14 @@ describe("static cloud provider selection", () => {
     expect(providersForMode("deriv,yahoo,tradingview", "cloud")).toEqual(["deriv"]);
     expect(providersForMode("yahoo,tradingview", "development")).toEqual(["yahoo", "tradingview"]);
     expect(providersForMode("yahoo,tradingview", "cloud")).toEqual(BROWSER_PROVIDERS);
+  });
+});
+
+describe("provider order (issue #17)", () => {
+  it("VITE_DATA_PROVIDERS cannot put Biquote before Deriv", () => {
+    expect(parseProviders("biquote,deriv")).toEqual(["deriv", "biquote"]);
+    expect(parseProviders("bybit,biquote,deriv")).toEqual(["bybit", "deriv", "biquote"]);
+    expect(parseProviders("biquote")).toEqual(["biquote"]);
+    expect(providersForMode("biquote,deriv", "cloud")).toEqual(["deriv", "biquote"]);
   });
 });

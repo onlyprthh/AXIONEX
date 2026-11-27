@@ -17,11 +17,13 @@
  * before the next write — otherwise two devices would both write
  * revision N+1 and the later write would silently win.
  *
- * This module is deliberately dependency-free (safeStorage only) so the
- * low-level sync layer can use it without importing the collections.
+ * An authenticated session only uses project/account-scoped metadata.
+ * Older unscoped metadata is left intact for recovery. Cloud rows supply
+ * the authoritative revision on the next read.
  */
 
 import { safeStorage } from "../lib/safe-storage.ts";
+import { workspaceKey } from "./workspace-scope.ts";
 
 const REVISIONS_KEY = "nexus:revisions:v1";
 
@@ -29,7 +31,7 @@ type RevisionMap = Record<string, number>;
 
 function readMap(): RevisionMap {
   try {
-    const raw = safeStorage.getItem(REVISIONS_KEY);
+    const raw = safeStorage.getItem(workspaceKey(REVISIONS_KEY));
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -45,7 +47,7 @@ function readMap(): RevisionMap {
 
 function writeMap(map: RevisionMap): void {
   try {
-    safeStorage.setItem(REVISIONS_KEY, JSON.stringify(map));
+    safeStorage.setItem(workspaceKey(REVISIONS_KEY), JSON.stringify(map));
   } catch {
     // Revision tracking is best-effort; a full store must not break sync.
   }
@@ -121,7 +123,7 @@ const WRITTEN_KEY = "nexus:revisions:written:v1";
 
 function readWrittenMap(): Record<string, WrittenState> {
   try {
-    const raw = safeStorage.getItem(WRITTEN_KEY);
+    const raw = safeStorage.getItem(workspaceKey(WRITTEN_KEY));
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -147,7 +149,7 @@ export function recordWritten(scope: string, revision: number, content: unknown)
   const map = readWrittenMap();
   map[scope] = { revision: Math.floor(revision), hash: JSON.stringify(content) };
   try {
-    safeStorage.setItem(WRITTEN_KEY, JSON.stringify(map));
+    safeStorage.setItem(workspaceKey(WRITTEN_KEY), JSON.stringify(map));
   } catch {
     // Best-effort; a full store must not break sync.
   }

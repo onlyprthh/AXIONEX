@@ -14,10 +14,10 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import {
   MAX_OUTBOX_BYTES,
   MAX_OUTBOX_WRITES,
-  SYNC_PATH_PATTERN,
+  getStoredSupabaseUserId,
+  isValidOutboxEntry,
   outboxKeyFor,
   resetRetryState,
-  syncUserId,
 } from "./supabase.ts";
 
 export type OutboxHealthStatus = "empty" | "ok" | "corrupt" | "oversized";
@@ -37,48 +37,82 @@ export interface OutboxHealth {
 /**
  * Inspect the live outbox without draining it. A corrupt (unparseable or
  * wrong-shaped) or oversized queue is reported, never silently treated as
- * empty.
+ * empty. Per-entry keys (Issue #19) are scanned and summed; a legacy
+ * single-array key is reported as "ok to migrate, not corrupt" only when
+ * it parses as a valid array — the drain migrates it on its next listing.
  */
 export function getOutboxHealth(userId?: string | null): OutboxHealth {
-  const owner = userId ?? syncUserId();
-  if (!owner) return { status: "empty", count: 0, bytes: 0, preview: [] };
-  const key = outboxKeyFor(owner);
-  let raw: string | null = null;
+  const owner = getStoredSupabaseUserId();
+  if (!owner || (userId != null && userId !== owner)) {
+    return { status: "empty", count: 0, bytes: 0, preview: [] };
+  }
+  const prefix = outboxKeyFor(owner) + ":entry:";
+  const legacyKey = outboxKeyFor(owner);
+  let count = 0;
+  let bytes = 0;
+  const preview: string[] = [];
   try {
-    raw = localStorage.getItem(key);
+    for (const key of safeStorage.keys()) {
+      if (key.startsWith(prefix)) {
+        const raw = safeStorage.getItem(key);
+        if (raw == null) continue;
+        bytes += raw.length;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          return { status: "corrupt", count, bytes, reason: "stored entry is not valid JSON", preview };
+        }
+        if (!isValidOutboxEntry(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string" ||
+          key !== `${prefix}${parsed.seq}:${parsed.id}`) {
+          return { status: "corrupt", count, bytes, reason: "stored entry has an invalid shape", preview };
+        }
+        count += 1;
+        if (preview.length < 5) preview.push(`${(parsed as { method: string }).method} ${(parsed as { path: string }).path}`);
+      }
+    }
+    // Legacy single-array key, if present: valid arrays migrate on the
+    // next drain listing; only corrupt/oversized ones are a health issue.
+    const legacyRaw = safeStorage.getItem(legacyKey);
+    if (legacyRaw) {
+      bytes += legacyRaw.length;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(legacyRaw);
+      } catch {
+        return { status: "corrupt", count, bytes, reason: "legacy stored queue is not valid JSON", preview };
+      }
+      if (!Array.isArray(parsed)) {
+        return { status: "corrupt", count, bytes, reason: "legacy stored queue is not a list", preview };
+      }
+      if (!parsed.every(isValidOutboxEntry)) {
+        return { status: "corrupt", count, bytes, reason: "legacy stored queue has an invalid entry", preview };
+      }
+      count += parsed.length;
+      for (const row of parsed.slice(0, 5 - preview.length)) {
+        if (row && typeof (row as { path?: unknown }).path === "string") {
+          preview.push(`${(row as { method: string }).method} ${(row as { path: string }).path}`);
+        }
+      }
+    }
   } catch {
     return { status: "corrupt", count: 0, bytes: 0, reason: "localStorage unreadable", preview: [] };
   }
-  if (!raw) return { status: "empty", count: 0, bytes: 0, preview: [] };
-  const bytes = raw.length;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { status: "corrupt", count: 0, bytes, reason: "stored queue is not valid JSON", preview: [] };
-  }
-  if (!Array.isArray(parsed)) {
-    return { status: "corrupt", count: 0, bytes, reason: "stored queue is not a list", preview: [] };
-  }
-  const preview = parsed
-    .filter((r): r is { method: string; path: string } => !!r && typeof (r as { path?: unknown }).path === "string")
-    .slice(0, 5)
-    .map((r) => `${r.method} ${r.path}`);
-  if (parsed.length > MAX_OUTBOX_WRITES) {
-    return { status: "oversized", count: parsed.length, bytes, reason: `more than ${MAX_OUTBOX_WRITES} queued writes`, preview };
+  if (count === 0) return { status: "empty", count: 0, bytes: 0, preview: [] };
+  if (count > MAX_OUTBOX_WRITES) {
+    return { status: "oversized", count, bytes, reason: `more than ${MAX_OUTBOX_WRITES} queued writes`, preview };
   }
   if (bytes > MAX_OUTBOX_BYTES) {
-    return { status: "oversized", count: parsed.length, bytes, reason: `larger than ${MAX_OUTBOX_BYTES} bytes`, preview };
+    return { status: "oversized", count, bytes, reason: `larger than ${MAX_OUTBOX_BYTES} bytes`, preview };
   }
-  const valid = parsed.every((row) => row && typeof row.id === "string" && typeof row.path === "string"
-    && SYNC_PATH_PATTERN.test(row.path) && (row.method === "POST" || row.method === "DELETE"));
-  if (!valid) {
-    return { status: "corrupt", count: parsed.length, bytes, reason: "stored queue has invalid entries", preview };
-  }
-  return { status: "ok", count: parsed.length, bytes, preview };
+  return { status: "ok", count, bytes, preview };
 }
 
 const QUARANTINE_PREFIX = "nexus-sync-v1:quarantine:";
+
+function ownerQuarantinePrefix(owner: string): string {
+  return QUARANTINE_PREFIX + encodeURIComponent(outboxKeyFor(owner)) + ":";
+}
 
 export interface QuarantineResult {
   quarantined: boolean;
@@ -96,17 +130,37 @@ export interface QuarantineResult {
  * stays available for inspection/download. Returns what was preserved.
  */
 export function quarantineOutbox(): QuarantineResult {
-  const owner = syncUserId();
+  const owner = getStoredSupabaseUserId();
   const health = getOutboxHealth(owner);
   if (!owner || health.status === "empty" || health.status === "ok") {
     return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey: null, reason: health.status === "ok" ? "outbox is healthy" : "outbox is empty" };
   }
-  const key = outboxKeyFor(owner);
-  const quarantineKey = `${QUARANTINE_PREFIX}${encodeURIComponent(key)}:${Date.now()}`;
+  const prefix = outboxKeyFor(owner) + ":entry:";
+  const legacyKey = outboxKeyFor(owner);
+  const backupId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  const quarantineKey = `${ownerQuarantinePrefix(owner)}${Date.now()}:${backupId}`;
+  const backedUp = new Map<string, string>();
   try {
-    const raw = localStorage.getItem(key);
-    if (raw != null) safeStorage.setItem(quarantineKey, raw);
-    localStorage.removeItem(key);
+    // Preserve every per-entry key under its own quarantine key, plus the
+    // legacy single-array key when present — nothing is silently dropped.
+    for (const key of safeStorage.keys()) {
+      if (!key.startsWith(prefix) && key !== legacyKey) continue;
+      const raw = safeStorage.getItem(key);
+      if (raw != null) {
+        // The legacy single-array queue keeps the old contract: its raw
+        // bytes live at the quarantine key itself. Per-entry keys are
+        // preserved one per suffixed key.
+        const target = key === legacyKey ? quarantineKey : `${quarantineKey}:${encodeURIComponent(key)}`;
+        if (!safeStorage.setItem(target, raw)) throw new Error("quarantine could not be stored");
+        backedUp.set(key, raw);
+      }
+    }
+    for (const [key, raw] of backedUp) {
+      const current = safeStorage.getItem(key);
+      if (current !== null && (current !== raw || !safeStorage.removeItem(key))) {
+        return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey, reason: "live queue changed or could not be cleared; backup kept" };
+      }
+    }
   } catch {
     return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey: null, reason: "quarantine could not be stored" };
   }
@@ -123,20 +177,25 @@ export interface QuarantineInfo {
 
 /** Quarantined outboxes, newest first. */
 export function listQuarantines(): QuarantineInfo[] {
+  const owner = getStoredSupabaseUserId();
+  if (!owner) return [];
+  const prefix = ownerQuarantinePrefix(owner);
   const out: QuarantineInfo[] = [];
   try {
     for (const key of safeStorage.keys()) {
-      if (!key.startsWith(QUARANTINE_PREFIX)) continue;
+      if (!key.startsWith(prefix)) continue;
       const raw = safeStorage.getItem(key);
       if (raw == null) continue;
       let count = 0;
       try {
         const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) count = parsed.length;
+        // A quarantined per-entry key holds one entry object, not an array.
+        else if (parsed && typeof parsed === "object" && typeof (parsed as { id?: unknown }).id === "string") count = 1;
       } catch {
         // Unparseable — still listed, count unknown.
       }
-      const stamp = key.slice(key.lastIndexOf(":") + 1);
+      const stamp = key.slice(prefix.length).split(":")[0] ?? "";
       const createdAt = /^\d+$/.test(stamp) ? new Date(Number(stamp)).toISOString() : "";
       out.push({ key, count, bytes: raw.length, createdAt });
     }
@@ -148,7 +207,8 @@ export function listQuarantines(): QuarantineInfo[] {
 
 /** Download a quarantined queue as JSON (for inspection / manual replay). */
 export function downloadQuarantine(key: string): boolean {
-  if (typeof document === "undefined") return false;
+  const owner = getStoredSupabaseUserId();
+  if (!owner || !key.startsWith(ownerQuarantinePrefix(owner)) || typeof document === "undefined") return false;
   const raw = safeStorage.getItem(key);
   if (raw == null) return false;
   try {

@@ -8,10 +8,10 @@ import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
  * `demo` alone runs the bundled offline data instead of any live source.
  */
 
-export const KNOWN_PROVIDERS = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview", "demo"] as const;
+export const KNOWN_PROVIDERS = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview", "demo"] as const;
 export type ProviderId = (typeof KNOWN_PROVIDERS)[number];
 
-export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"];
+export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
 
 export function parseProviders(raw: string | undefined | null): ProviderId[] {
   if (!raw || !raw.trim()) return [...DEFAULT_PROVIDERS];
@@ -21,11 +21,20 @@ export function parseProviders(raw: string | undefined | null): ProviderId[] {
     if ((KNOWN_PROVIDERS as readonly string[]).includes(id)) seen.add(id as ProviderId);
     else if (id) console.warn(`[market] unknown provider "${id}" in VITE_DATA_PROVIDERS — ignored`);
   }
-  return seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
+  const list = seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
+  // Deriv is the primary feed and Biquote its failover: no env ordering
+  // may invert them. A lone Biquote stays usable (explicit choice).
+  const d = list.indexOf("deriv");
+  const b = list.indexOf("biquote");
+  if (d > -1 && b > -1 && b < d) {
+    list.splice(b, 1);
+    list.splice(list.indexOf("deriv") + 1, 0, "biquote");
+  }
+  return list;
 }
 
-/** Static cloud mode has no Vite middleware. Never call the local-only bridges. */
-export const BROWSER_PROVIDERS: readonly ProviderId[] = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx"];
+/** Static cloud mode has no Vite middleware. Never call the local-only bridges. Biquote is browser-native (REST + SignalR), so it stays in cloud mode as the Deriv failover. */
+export const BROWSER_PROVIDERS: readonly ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
 
 export function providersForMode(raw: string | undefined, mode: string): ProviderId[] {
   const configured = parseProviders(raw);
@@ -52,6 +61,7 @@ export function getDefaultSymbol(providers: readonly string[] = getConfiguredPro
   if (providers.includes("coinbase")) return "COINBASE:BTC-USD";
   if (providers.includes("kraken")) return "KRAKEN:BTCUSD";
   if (providers.includes("okx")) return "OKX:BTC-USDT";
+  if (providers.includes("biquote")) return "FX:EURUSD";
   return "BINANCE:BTCUSDT";
 }
 
@@ -75,11 +85,11 @@ const BINANCE_ONLY_WATCHLIST: WatchlistSection[] = [
   },
 ];
 
-function watchlistFor(providers: readonly string[]): WatchlistSection[] {
+export function getDefaultWatchlist(providers: readonly string[]): WatchlistSection[] {
   if (isDemoMode(providers)) return [{ section: "CRYPTO", symbols: [...DEMO_SYMBOL_NAMES] }];
   if (!providers.includes("yahoo") && !providers.includes("tradingview")) {
     const sections: WatchlistSection[] = [];
-    if (providers.includes("deriv")) sections.push(
+    if (providers.includes("deriv") || providers.includes("biquote")) sections.push(
       { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
       { section: "METALS", symbols: ["FX:XAUUSD"] },
     );
@@ -93,4 +103,4 @@ function watchlistFor(providers: readonly string[]): WatchlistSection[] {
 }
 
 /** The watchlist a new user starts with, TradingView-style sections. */
-export const DEFAULT_WATCHLIST: WatchlistSection[] = watchlistFor(getConfiguredProviders());
+export const DEFAULT_WATCHLIST: WatchlistSection[] = getDefaultWatchlist(getConfiguredProviders());

@@ -14,11 +14,14 @@
  *
  * This module is the browser-side equivalent: it calls every provider's
  * `selftest()` at once (never just the one serving the current symbol)
- * and reports the result to the feed-status hub. A feed that answers its
- * probe reads Online even while another feed serves the chart; a feed
- * that does not answer reads Offline. Nothing is faked: a probe that
- * fails, times out, or has no selftest leaves the feed's state alone or
- * at Disconnected, never green.
+ * and reports the result to the feed-status hub. Online means a live
+ * stream (a live-probe feed, or a feed with a fresh tick); a feed that
+ * is merely reachable by a REST probe reads Cached, never Online.
+ * A feed that does not answer reads Offline. Nothing is faked: a probe
+ * that fails, times out, or has no selftest leaves the feed's state alone
+ * or at Disconnected, never green. The runner never overwrites a
+ * stream-owned state (online-with-fresh-tick, cached, reconnecting,
+ * connecting) with a probe verdict.
  */
 import type { MarketProvider } from "../types.ts";
 import { feedStatus } from "./status.ts";
@@ -52,23 +55,29 @@ export async function runFeedHealthCheck(providers: readonly MarketProvider[]): 
     providers.map(async (p) => {
       if (!p.selftest) return;
       const started = Date.now();
-      let result: { ok: boolean; msg: string };
+      let result: { ok: boolean; msg: string; live?: boolean };
       try {
         result = await withTimeout(p.selftest(), HEALTH_PROBE_TIMEOUT_MS);
       } catch (err) {
         result = { ok: false, msg: (err as Error)?.message ?? "health probe failed" };
       }
       diagnostics.probe(p.id, Date.now() - started, result.ok, result.ok ? undefined : result.msg);
+      const current = feedStatus.get(p.id);
+      const hasFreshTick = current.lastTickAt != null && Date.now() - current.lastTickAt < HEALTH_INTERVAL_MS;
       if (result.ok) {
-        feedStatus.report(p.id, "online", result.msg);
+        // A passing probe proves reachability, not a live stream. Only a
+        // live-probe feed (Deriv) or a feed with a fresh tick may read
+        // Online; a REST-probe feed reads Cached. Never overwrite a
+        // stream-owned state (online-with-fresh-tick, cached,
+        // reconnecting, connecting) with a probe verdict.
+        if ((current.state === "online" && hasFreshTick) || current.state === "cached" || current.state === "reconnecting" || current.state === "connecting") return;
+        feedStatus.report(p.id, result.live === true ? "online" : "cached", result.msg);
         return;
       }
       // A live stream owns the Online state, and an active retry owns
       // Reconnecting/Connecting; do not let a failed probe hide those.
       // A feed that is neither streaming nor retrying reports Offline
       // honestly — it was probed and did not answer.
-      const current = feedStatus.get(p.id);
-      const hasFreshTick = current.lastTickAt != null && Date.now() - current.lastTickAt < HEALTH_INTERVAL_MS;
       if ((current.state === "online" && hasFreshTick) || current.state === "reconnecting" || current.state === "connecting") return;
       feedStatus.report(p.id, "offline", result.msg);
     }),

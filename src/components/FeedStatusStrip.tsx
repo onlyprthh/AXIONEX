@@ -21,8 +21,9 @@ import { feedStatus, FEED_STATE_LABEL, type FeedState, type FeedStatus } from ".
  *
  * The lights are driven by TradeX's per-feed health (see
  * src/market/feeds/health.ts): every feed's selftest is probed
- * independently of the current symbol, so every reachable provider reads
- * Online at the same time — never just the one serving the chart.
+ * independently of the current symbol. Every reachable provider reads
+ * Cached (or Online when its probe proves a live stream); a feed that
+ * is serving via poll reads Cached, never Online.
  * Clicking a source opens Symbol Search filtered to it; the source
  * serving the current symbol is highlighted.
  */
@@ -94,7 +95,7 @@ export function FeedStatusStrip({
             data-testid={`feed-status-${m.id}`}
             data-feed={m.id}
             data-state={s.state}
-            title={`${m.name} — ${label}${s.msg ? ` · ${s.msg}` : ""}${age}`}
+            title={`${m.name} — ${label}${s.msg ? ` · ${s.msg}` : ""}${age}${m.id === "biquote" ? " · Market data by biquote" : ""}`}
             onClick={() => onSourceClick?.(m.id)}
             className={cn(
               "flex h-[22px] shrink-0 items-center gap-1.5 rounded px-1.5 text-[11px] leading-none transition-colors hover:bg-secondary",

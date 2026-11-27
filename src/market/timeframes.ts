@@ -61,6 +61,11 @@ export function barEndSec(barTime: number, tf: string): number {
   return barTime + timeframeSeconds(tf);
 }
 
+/** Length in seconds of the bar starting at `barTime` (calendar-correct for months). */
+export function barSpanSec(barTime: number, tf: string): number {
+  return barEndSec(barTime, tf) - barTime;
+}
+
 export function isIntraday(tf: string): boolean {
   const s = timeframeSeconds(tf);
   return s > 0 && s < 86_400;
@@ -137,11 +142,38 @@ function bucketer(rows: Candle[], p: { n: number; unit: TimeframeUnit }): (t: nu
     return (t) => monday + Math.floor((t - monday) / size) * size;
   }
   if (p.unit === "d") return (t) => Math.floor(t / size) * size;
-  const open = sessionOpenOffset(rows);
+  const fallbackOpen = sessionOpenOffset(rows);
+  // First-bar UTC offset per UTC day: the session open in local time is a
+  // fixed wall-clock time, but its UTC offset moves by 1h at a DST change,
+  // so one offset for the whole series mis-buckets every bar after the
+  // change (issue #18). A day with no anchor bar falls back to the modal
+  // offset, exactly as before.
+  const openByDay = sessionOpenOffsets(rows);
   return (t) => {
-    const day = Math.floor((t - open) / 86_400) * 86_400 + open;
-    return day + Math.floor((t - day) / size) * size;
+    const day = Math.floor(t / 86_400);
+    const open = openByDay.get(day) ?? fallbackOpen;
+    const dayStart = day * 86_400 + open;
+    // A bar before its day's anchor (a pre-market bar on a day whose first
+    // bar is the open) belongs to the previous day's buckets.
+    const anchor = t < dayStart ? dayStart - 86_400 : dayStart;
+    return anchor + Math.floor((t - anchor) / size) * size;
   };
+}
+
+/** Per-UTC-day session-open offset (first bar of the day), accepted only
+ *  when it equals the modal offset or differs from it by exactly ±3600 s
+ *  (a DST shift); any other first-bar offset is a mid-session start and
+ *  falls back to the modal offset for that day. */
+export function sessionOpenOffsets(rows: readonly { time: number }[]): Map<number, number> {
+  const modal = sessionOpenOffset(rows);
+  const byDay = new Map<number, number>();
+  for (const r of rows) {
+    const day = Math.floor(r.time / 86_400);
+    if (byDay.has(day)) continue;
+    const off = r.time - day * 86_400;
+    if (off === modal || Math.abs(off - modal) === 3600) byDay.set(day, off);
+  }
+  return byDay;
 }
 
 /** Seconds after UTC midnight the session usually opens: the most common first-bar time of a day. */
@@ -163,9 +195,17 @@ export function sessionOpenOffset(rows: readonly { time: number }[]): number {
  * The bar a live tick at `sec` falls in. `openOffset` is the history's
  * sessionOpenOffset, so live buckets line up with the session-anchored ones.
  */
-export function liveBucket(sec: number, tf: string, openOffset = 0): number {
+export function liveBucket(sec: number, tf: string, openOffset = 0, openByDay?: Map<number, number>): number {
   const p = parseTimeframe(tf);
   if (!p) return sec;
+  if (openByDay && p.unit !== "M" && p.unit !== "w" && p.unit !== "d") {
+    const day = Math.floor(sec / 86_400);
+    const open = openByDay.get(day) ?? openOffset;
+    const size = p.n * UNIT_SECONDS[p.unit];
+    const dayStart = day * 86_400 + open;
+    const anchor = sec < dayStart ? dayStart - 86_400 : dayStart;
+    return anchor + Math.floor((sec - anchor) / size) * size;
+  }
   return bucketer([{ time: openOffset, open: 0, high: 0, low: 0, close: 0, volume: 0 }], p)(sec);
 }
 
@@ -198,10 +238,13 @@ export function futureBarTimes(times: readonly number[], tf: string, count: numb
     }
     return out;
   }
-  // Intraday: the bar times of the last ten trading days give the session.
-  const days = [...new Set(recent.map((t) => Math.floor(t / 86_400)))].slice(-10);
-  const lastDays = new Set(days);
-  const offsets = [...new Set(recent.filter((t) => lastDays.has(Math.floor(t / 86_400))).map((t) => t % 86_400))].sort(
+  // Intraday: offsets from the most recent trading day only. Pooling the
+  // last 10 days mixes the pre- and post-DST session times when the window
+  // straddles a DST change, projecting two sessions onto each future day
+  // (issue #18). The most recent day is always on the current side of any
+  // DST change. (If it is a partial session, the projection inherits it.)
+  const lastDay = Math.floor(last / 86_400);
+  const offsets = [...new Set(recent.filter((t) => Math.floor(t / 86_400) === lastDay).map((t) => t % 86_400))].sort(
     (a, b) => a - b,
   );
   if (offsets.length === 0) return out;

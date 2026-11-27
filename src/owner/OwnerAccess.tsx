@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 type AccessState = "checking" | "authorized" | "required" | "denied" | "error";
 
@@ -40,6 +41,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState("");
   const avatarAttempted = useRef(false);
   const [profile, setProfile] = useState<Omit<OwnerProfileValue, "signOut"> | null>(null);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!auth) return;
@@ -49,11 +51,13 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       if (!active) return;
       if (!session) {
         avatarAttempted.current = false;
+        setOwnerId(null);
         setProfile(null);
         setAccess("required");
         return;
       }
       const user = session.user;
+      setOwnerId(user.id);
       const metadata = user.user_metadata;
       const name = typeof metadata?.full_name === "string" ? metadata.full_name : typeof metadata?.name === "string" ? metadata.name : user.email || "Owner";
       const avatar = typeof metadata?.avatar_url === "string" && metadata.avatar_url.startsWith("https://") ? metadata.avatar_url : null;
@@ -67,6 +71,9 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       // is still running. getSession is the authoritative startup result.
       if (event === "INITIAL_SESSION" || !restored) return;
       applySession(session);
+      if (event === "TOKEN_REFRESHED" && session?.user.app_metadata?.nexus_owner === true && pendingSupabaseWrites() > 0) {
+        void retrySupabaseWrites();
+      }
     });
     void auth.getSession().then(({ data, error }) => {
       if (!active) return;
@@ -96,12 +103,15 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
 
   // Persist the default avatar once, outside the auth callback (which must
   // not await another auth request). Existing custom choices are preserved.
+  // G9: a failed default write must be retried on the next authorized
+  // load — avatarAttempted is only set on success, never on failure.
   useEffect(() => {
     if (!auth || access !== "authorized" || !profile || profile.avatarStored || avatarAttempted.current) return;
     avatarAttempted.current = true;
     void auth.updateUser({ data: { workstation_avatar: "graphite" } }).then(({ error }) => {
-      if (!error) setProfile(p => p && p.avatarStyle === "graphite" ? { ...p, avatarStored: true } : p);
-    }).catch(() => undefined);
+      if (error) { avatarAttempted.current = false; return; }
+      setProfile(p => p && p.avatarStyle === "graphite" ? { ...p, avatarStored: true } : p);
+    }).catch(() => { avatarAttempted.current = false; });
   }, [access, profile]);
 
   // Normal Google sign-in: pick the Google account, come back signed in.
@@ -141,6 +151,8 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
 
   async function signOut(keepPending = false) {
     if (!auth) throw new Error("Owner authentication is unavailable.");
+    const scope = workspaceScope();
+    window.dispatchEvent(new Event(WORKSPACE_FLUSH_EVENT));
     if (!keepPending && pendingSupabaseWrites() > 0) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -148,6 +160,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       } finally {
         if (timeout) clearTimeout(timeout);
       }
+      if (workspaceScope() !== scope) throw new Error("The open session changed. Retry sign out from the current session.");
       if (pendingSupabaseWrites() > 0) throw new Error("Pending changes remain. Retry when connected, or sign out and keep the local recovery queue.");
     }
     const { error } = await auth.signOut({ scope: "local" });
@@ -160,10 +173,16 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     if (!auth || access !== "authorized") throw new Error("Owner session required.");
     const { error } = await auth.updateUser({ data: { workstation_avatar: style } });
     if (error) throw new Error("Avatar could not be saved.");
+    // G9: updateUser succeeding does not prove the metadata stuck — re-read
+    // and only report the avatar as stored when the value matches.
+    const { data, error: readError } = await auth.getUser();
+    if (readError || data.user?.user_metadata?.workstation_avatar !== style) {
+      throw new Error("Avatar could not be verified. Try again.");
+    }
     setProfile(p => p ? { ...p, avatarStyle: style, avatarStored: true } : p);
   }
-  if (access === "authorized" && profile) {
-    return <OwnerProfileProvider value={{ ...profile, signOut, saveAvatar }}>{children}</OwnerProfileProvider>;
+  if (access === "authorized" && profile && ownerId) {
+    return <OwnerProfileProvider key={ownerId} value={{ ...profile, signOut, saveAvatar }}>{children}</OwnerProfileProvider>;
   }
   if (auth && access === "checking") return <StartupStage phase="Checking your session…" />;
 

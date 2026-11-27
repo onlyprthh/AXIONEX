@@ -26,11 +26,23 @@ export function intervalToTimeframe(interval: string | null | undefined): Timefr
     const tf = min % 60 === 0 ? `${min / 60}h` : `${min}m`;
     return isTimeframe(tf) ? tf : null;
   }
-  const m = /^(\d*)([DWM])$/i.exec(v);
+  // Lowercase `m` is minutes and uppercase `M` is months: the two differ
+  // only by case, so this parser is case-sensitive here (issue #18 —
+  // `?interval=5m` used to open 5 months). `D`/`W`/`M` stay uppercase-only
+  // in this branch, matching TradingView's URL spelling; the app's own
+  // lowercase `d`/`w`/`h` spellings are handled by the isTimeframe fallback
+  // below, and the "Change interval" dialog's opposite `m`-means-month
+  // convention (market/intervalInput.ts) is a different UI and is untouched.
+  const min = /^(\d+)m$/.exec(v);
+  if (min) {
+    const n = Number(min[1]);
+    return n > 0 && isTimeframe(`${n}m`) ? (`${n}m` as Timeframe) : null;
+  }
+  const m = /^(\d*)([DWM])$/.exec(v);
   if (m) {
     const n = m[1] ? Number(m[1]) : 1;
     if (n <= 0) return null;
-    const unit = m[2]!.toUpperCase() === "D" ? "d" : m[2]!.toUpperCase() === "W" ? "w" : "M";
+    const unit = m[2] === "D" ? "d" : m[2] === "W" ? "w" : "M";
     const tf = `${n}${unit}`;
     return isTimeframe(tf) ? tf : null;
   }

@@ -42,19 +42,22 @@ beforeEach(() => {
 // ── Manifests ─────────────────────────────────────────────────
 
 describe("feed manifests", () => {
-  it("lists all six sources, Deriv first, with unique 3-letter codes", () => {
+  it("lists all seven sources, Deriv first, with unique 3-letter codes", () => {
     expect(FEED_MANIFESTS.map((m) => m.id)).toEqual([
       "deriv",
+      "biquote",
       "bybit",
       "binance",
       "coinbase",
       "kraken",
       "okx",
     ]);
-    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["DER", "BYB", "BIN", "CB", "KRK", "OKX"]);
+    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["DER", "BIQ", "BYB", "BIN", "CB", "KRK", "OKX"]);
     for (const m of FEED_MANIFESTS) {
       expect(m.needs).toBe("none");
-      expect(m.official).toBe(true);
+      // Every TradeX feed is official; Biquote is the Deriv failover, not
+      // a TradeX plugin, and its provenance notice says so.
+      expect(m.official).toBe(m.id !== "biquote");
       expect(m.name.length).toBeGreaterThan(0);
       expect(m.markets.length).toBeGreaterThan(0);
     }
@@ -137,7 +140,7 @@ describe("feed health (TradeX selftest)", () => {
           { symbol: "cryBTCUSD", display_name: "BTC/USD", market: "cryptocurrency", exchange_is_open: true, pip_size: 0.01 },
         ],
       });
-      await expect(promise).resolves.toEqual({ ok: true, msg: "2 symbols" });
+      await expect(promise).resolves.toEqual({ ok: true, msg: "2 symbols", live: true });
     } finally {
       p.dispose?.();
     }
@@ -155,7 +158,7 @@ describe("feed health (TradeX selftest)", () => {
       ws.receive({ req_id: req.req_id, active_symbols: [
         { underlying_symbol: "frxEURUSD", underlying_symbol_name: "EUR/USD", market: "forex", pip_size: 0.00001 },
       ] });
-      await expect(promise).resolves.toEqual({ ok: true, msg: "1 symbols" });
+      await expect(promise).resolves.toEqual({ ok: true, msg: "1 symbols", live: true });
     } finally {
       p.dispose?.();
     }
@@ -230,17 +233,19 @@ describe("feed health (TradeX selftest)", () => {
     p.dispose?.();
   });
 
-  it("reads every reachable feed Online at the same time", async () => {
-    // The point of TradeX's per-feed health: all six feeds are probed
-    // independently of the current symbol, so all six read Online at once
-    // — never just the one serving the chart.
+  it("reads every reachable feed at the same time — Online only for a live probe, Cached for REST probes (issue #17)", async () => {
+    // TradeX parity, corrected: all six feeds are probed independently
+    // of the current symbol, but reachability is not liveness — only
+    // the live-probe feed (Deriv) reads Online; REST-probe feeds read
+    // Cached.
     const ids = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx"];
     const providers = ids.map((id): MarketProvider => ({
       ...fakeProvider(id, []),
-      selftest: async () => ({ ok: true, msg: "ok" }),
+      selftest: async () => (id === "deriv" ? { ok: true, msg: "ok", live: true } : { ok: true, msg: "ok" }),
     }));
     await runFeedHealthCheck(providers);
-    for (const id of ids) expect(feedStatus.get(id).state).toBe("online");
+    expect(feedStatus.get("deriv").state).toBe("online");
+    for (const id of ids.filter((x) => x !== "deriv")) expect(feedStatus.get(id).state).toBe("cached");
   });
 
   it("a failed probe does not hide a live stream or an active retry, but an idle feed reads Offline", async () => {
@@ -606,6 +611,66 @@ describe("deriv provider over a fake socket", () => {
     FakeWS.instances = [];
   });
 
+  it("prefers the public Deriv endpoint in cloud mode and retains explicit legacy override", () => {
+    vi.stubEnv("MODE", "cloud");
+    vi.stubEnv("VITE_DERIV_TRANSPORT", "");
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    const legacy = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "legacy", appId: "1089" });
+    try {
+      p.setInterest(["FX:EURUSD"], vi.fn());
+      legacy.setInterest(["FX:EURUSD"], vi.fn());
+      expect(FakeWS.instances[0]?.url).toBe("wss://api.derivws.com/trading/v1/options/ws/public");
+      expect(FakeWS.instances[1]?.url).toContain("app_id=1089");
+    } finally {
+      p.dispose?.();
+      legacy.dispose?.();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("retries a rejected non-closure subscription without dropping other symbols", () => {
+    vi.useFakeTimers();
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const emit = vi.fn();
+      p.setInterest(["FX:EURUSD", "FX:GBPUSD"], emit);
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      const requests = ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+      const euro = requests.find((req) => req.ticks === "frxEURUSD")!;
+      const pound = requests.find((req) => req.ticks === "frxGBPUSD")!;
+      ws.receive({ req_id: euro.req_id, error: { code: "RateLimit", message: "Retry later" } });
+      ws.receive({ req_id: pound.req_id, msg_type: "tick", subscription: { id: "gbp-stream" }, tick: { quote: 1.25, epoch: 1760000000, symbol: "frxGBPUSD" } });
+      vi.advanceTimersByTime(60_000);
+      const after = ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+      expect(after.filter((req) => req.ticks === "frxEURUSD")).toHaveLength(2);
+      expect(after.filter((req) => req.ticks === "frxGBPUSD")).toHaveLength(1);
+      expect(FakeWS.instances).toHaveLength(1);
+      expect(emit).toHaveBeenCalledTimes(1);
+    } finally {
+      p.dispose?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves the actual provider timestamp on Deriv quote statistics", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const promise = p.getStats("FX:EURUSD");
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      await flush();
+      const requests = ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+      const quote = requests.find((req) => req.ticks === "frxEURUSD")!;
+      const daily = requests.find((req) => req.ticks_history === "frxEURUSD")!;
+      ws.receive({ req_id: quote.req_id, tick: { quote: 1.1, epoch: 1760000000 } });
+      ws.receive({ req_id: daily.req_id, candles: [] });
+      await expect(promise).resolves.toMatchObject({ last: 1.1, asOfMs: 1760000000000, provider: "deriv" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
   it("loads candles from ticks_history, volume stays missing", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {
@@ -648,6 +713,7 @@ describe("deriv provider over a fake socket", () => {
         candles: [{ epoch: 1760000000, open: "1.10", high: "1.11", low: "1.09", close: "1.105" }],
       });
       await expect(promise).resolves.toHaveLength(1);
+      expect(diagnostics.getMarketClosed("FX:EURUSD", "deriv")).toBe("Market closed — last traded bars");
     } finally {
       p.dispose?.();
     }
@@ -705,18 +771,78 @@ describe("deriv provider over a fake socket", () => {
       const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
       ws.open();
       await flush();
-      expect(ws.sent.map((s) => JSON.parse(s)).filter((s) => s.ticks === "frxEURUSD")).toHaveLength(1);
-      ws.receive({ msg_type: "tick", tick: { symbol: "frxEURUSD", quote: 1.1, epoch: 1760000000 } });
-      expect(seen).toEqual(["FX:EURUSD", "DERIV:frxEURUSD"]);
+      const requests = ws.sent.map((s) => JSON.parse(s));
+      expect(requests.filter((s) => s.ticks === "frxEURUSD")).toHaveLength(1);
+      for (const request of requests) {
+        ws.receive({
+          req_id: request.req_id,
+          msg_type: "tick",
+          subscription: { id: request.ticks },
+          tick: { symbol: request.ticks, quote: 1.1, epoch: 1760000000 },
+        });
+      }
+      expect(seen).toEqual(["FX:EURUSD", "DERIV:frxEURUSD", "FX:GBPUSD"]);
       ws.sent.length = 0;
       provider.setInterest(["FX:EURUSD", "DERIV:frxEURUSD"], emit);
-      expect(ws.sent.map((s) => JSON.parse(s))).toEqual([
-        { forget_all: ["ticks"] }, expect.objectContaining({ ticks: "frxEURUSD", subscribe: 1 }),
-      ]);
-      ws.receive({ msg_type: "tick", tick: { symbol: "frxGBPUSD", quote: 1.3, epoch: 1760000000 } });
-      expect(seen).toHaveLength(2);
+      expect(ws.sent.map((s) => JSON.parse(s))).toEqual([{ forget: "frxGBPUSD" }]);
+      ws.receive({ msg_type: "tick", subscription: { id: "frxGBPUSD" }, tick: { symbol: "frxGBPUSD", quote: 1.3, epoch: 1760000001 } });
+      ws.receive({ msg_type: "tick", subscription: { id: "frxEURUSD" }, tick: { symbol: "frxEURUSD", quote: 1.12, epoch: 1760000001 } });
+      expect(seen).toEqual(["FX:EURUSD", "DERIV:frxEURUSD", "FX:GBPUSD", "FX:EURUSD", "DERIV:frxEURUSD"]);
     } finally {
       provider.dispose?.();
+    }
+  });
+
+  it("forgets a stream acknowledged after the symbol was removed", () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    const emit = vi.fn();
+    try {
+      p.setInterest(["FX:EURUSD", "FX:GBPUSD"], emit);
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      const { req_id } = lastSent(ws);
+      p.setInterest(["FX:EURUSD"], emit);
+      ws.receive({
+        req_id, msg_type: "tick", subscription: { id: "old-gbp" },
+        tick: { symbol: "frxGBPUSD", quote: 1.29, epoch: 1760000000 },
+      });
+      expect(lastSent(ws)).toEqual({ forget: "old-gbp" });
+      expect(emit).not.toHaveBeenCalled();
+      p.setInterest(["FX:EURUSD", "FX:GBPUSD"], emit);
+      expect(lastSent(ws)).toMatchObject({ ticks: "frxGBPUSD", subscribe: 1 });
+      ws.receive({ msg_type: "tick", subscription: { id: "old-gbp" }, tick: { symbol: "frxGBPUSD", quote: 1.29, epoch: 1760000000 } });
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("reconnects a silent socket and resubscribes only the desired underlying symbols", async () => {
+    vi.useFakeTimers();
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+    const emit = vi.fn();
+    try {
+      p.setInterest(["FX:EURUSD", "DERIV:frxEURUSD"], emit);
+      const first = FakeWS.instances[0]!;
+      first.open();
+      first.receive({
+        req_id: lastSent(first).req_id, msg_type: "tick", subscription: { id: "initial" },
+        tick: { symbol: "frxEURUSD", quote: 1.1, epoch: 1760000000 },
+      });
+      await vi.advanceTimersByTimeAsync(83_000);
+      expect(first.readyState).toBe(3);
+      const second = FakeWS.instances[1]!;
+      expect(second.url).toBe(first.url);
+      second.open();
+      expect(second.sent.map((s) => JSON.parse(s))).toEqual([expect.objectContaining({ ticks: "frxEURUSD", subscribe: 1 })]);
+      second.receive({
+        req_id: lastSent(second).req_id, msg_type: "tick", subscription: { id: "restored" },
+        tick: { symbol: "frxEURUSD", quote: 1.11, epoch: 1760000001 },
+      });
+      expect(emit.mock.calls.map(([tick]) => tick.symbol)).toEqual(["FX:EURUSD", "DERIV:frxEURUSD", "FX:EURUSD", "DERIV:frxEURUSD"]);
+    } finally {
+      p.dispose?.();
+      vi.useRealTimers();
     }
   });
 
@@ -798,22 +924,51 @@ describe("deriv provider over a fake socket", () => {
 
 // ── Poll streams ──────────────────────────────────────────────
 
-describe("coinbase poll stream", () => {
-  it("emits the latest close as a tick every 2 s", async () => {
+describe("exchange trade polling", () => {
+  it.each([
+    { id: "coinbase", symbol: "COINBASE:BTCUSD", path: "/BTC-USD/ticker", create: createCoinbaseProvider,
+      reply: (time: number) => ({ price: "1.2", time: new Date(time).toISOString() }) },
+    { id: "kraken", symbol: "KRAKEN:BTCUSD", path: "/Trades?pair=XBTUSD&count=1", create: createKrakenProvider,
+      reply: (time: number) => ({ error: [], result: { XXBTZUSD: [["1.2", "0.1", time / 1000]], last: "1" } }) },
+    { id: "okx", symbol: "OKX:BTCUSDT", path: "/trades?instId=BTC-USDT&limit=1", create: createOkxProvider,
+      reply: (time: number) => ({ code: "0", data: [{ px: "1.2", ts: String(time) }] }) },
+  ])("$id uses the last trade event clock, aliases and an honest REST status", async ({ id, symbol, path, create, reply }) => {
     vi.useFakeTimers();
+    const time = Date.now() - 7;
+    const fetchImpl = mockFetch([[path, reply(time)]]);
+    const p = create({ fetchImpl });
     try {
-      const rows: Array<[number, number, number, number, number, number]> = [
-        [1760000000, 1.0, 1.3, 1.1, 1.2, 4],
-      ];
-      const p = createCoinbaseProvider({ fetchImpl: mockFetch([["/candles?granularity=60", rows]]) });
-      const ticks: Array<{ symbol: string; bid: number }> = [];
-      p.setInterest(["COINBASE:BTC-USD"], (t) => ticks.push(t));
+      const ticks = vi.fn();
+      p.setInterest([symbol], ticks);
       await vi.advanceTimersByTimeAsync(2100);
-      expect(ticks).toHaveLength(1);
-      expect(ticks[0]).toMatchObject({ symbol: "COINBASE:BTC-USD", bid: 1.2 });
-      expect(feedStatus.get("coinbase").state).toBe("online");
-      p.dispose?.();
+      expect(ticks).toHaveBeenCalledTimes(1);
+      expect(ticks).toHaveBeenCalledWith({ symbol, bid: 1.2, ask: 1.2, timestamp: time, priceBasis: "last" });
+      expect(feedStatus.get(id).state).toBe("cached");
     } finally {
+      p.dispose?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores old trades and a pending response from a cancelled subscription", async () => {
+    vi.useFakeTimers();
+    let settleOldRequest!: (value: Response) => void;
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(resolve => { settleOldRequest = resolve; }))
+      .mockImplementation(async () => Response.json({ price: "3", time: new Date(Date.now() - 61_000).toISOString() }));
+    const p = createCoinbaseProvider({ fetchImpl });
+    const ticks = vi.fn();
+    try {
+      p.setInterest(["COINBASE:BTCUSD"], ticks);
+      const firstSignal = fetchImpl.mock.calls[0]?.[1]?.signal;
+      p.setInterest([], ticks);
+      p.setInterest(["COINBASE:BTCUSD"], ticks);
+      settleOldRequest(Response.json({ price: "2", time: new Date().toISOString() }));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(firstSignal?.aborted).toBe(true);
+      expect(ticks).not.toHaveBeenCalled();
+      expect(feedStatus.get("coinbase").state).not.toBe("online");
+    } finally {
+      p.dispose?.();
       vi.useRealTimers();
     }
   });

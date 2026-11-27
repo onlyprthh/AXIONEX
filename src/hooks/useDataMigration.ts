@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { canSyncToSupabase, getSupabaseUserId } from "../services/supabase.ts";
+import { workspaceScope } from "../services/workspace-scope.ts";
 
-// In-memory guard so the migration runs at most once per page load even
-// when several chart panels mount this hook (the 4-chart overview mounts
-// more than one ChartPanel).
-const ranFor = new Set<string>();
+// Shared by the chart panels. The durable completion marker lives in the
+// migration service, while this guard covers the dynamic import and run.
+const runningScopes = new Set<string>();
 
 /**
  * Run the Phase 3 browser-data migration once, on first sign-in.
@@ -20,35 +20,22 @@ const ranFor = new Set<string>();
  * the owner signs in, never on the anonymous first paint.
  */
 export function useDataMigration(): void {
-  const startedRef = useRef(false);
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
     const owner = getSupabaseUserId();
     if (!owner || !canSyncToSupabase()) return;
-    if (ranFor.has(owner)) return;
-    ranFor.add(owner);
-    let cancelled = false;
-    (async () => {
-      try {
-        const { runDataMigration, hasCompletedMigration } = await import("../services/migration.ts");
-        if (cancelled) return;
-        if (hasCompletedMigration(owner)) return;
-        const summary = await runDataMigration();
-        if (cancelled) return;
-        if (summary.status !== "completed") {
-          // Not complete — allow a retry on the next sign-in / remount.
-          ranFor.delete(owner);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.warn("[nexus] data migration auto-run failed", err);
-          ranFor.delete(owner);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    const scope = workspaceScope(owner);
+    if (!scope || runningScopes.has(scope)) return;
+    runningScopes.add(scope);
+    // StrictMode and chart layout changes can remount the panel before
+    // the import resolves. The migration belongs to the owner, so check
+    // that scope at startup and let the service guard each read/write.
+    void import("../services/migration.ts").then(async ({ runDataMigration, hasCompletedMigration }) => {
+      if (workspaceScope() !== scope || hasCompletedMigration(owner)) return;
+      await runDataMigration();
+    }).catch((error) => {
+      console.warn("[nexus] data migration auto-run failed", error);
+    }).finally(() => {
+      runningScopes.delete(scope);
+    });
   }, []);
 }

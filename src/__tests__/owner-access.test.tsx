@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { ComponentType, ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { useOwnerProfile } from "../owner/profile-context.ts";
 
 function ProfileProbe() {
@@ -15,6 +15,7 @@ const auth = vi.hoisted(() => {
     signInWithOAuth: vi.fn(async () => ({ error: null })),
     updateUser: vi.fn(async () => ({ error: null })),
     signOut: vi.fn(async () => { notify("SIGNED_OUT", null); return { error: null }; }),
+    changeSession: (session: unknown) => { notify("SIGNED_IN", session); },
     onAuthStateChange: (handler: typeof notify) => {
       notify = handler;
       return { data: { subscription: { unsubscribe: () => { notify = () => {}; } } } };
@@ -42,7 +43,7 @@ beforeAll(async () => {
 });
 
 afterEach(() => { auth.signInWithOAuth.mockClear(); auth.signOut.mockClear(); });
-const ownerSession = { user: { app_metadata: { nexus_owner: true }, user_metadata: { workstation_avatar: "graphite" } } };
+const ownerSession = { user: { id: "11111111-1111-4111-8111-111111111111", app_metadata: { nexus_owner: true }, user_metadata: { workstation_avatar: "graphite" } } };
 
 describe("private workstation access", () => {
   it("opens directly when the persisted session carries the owner claim", async () => {
@@ -61,6 +62,21 @@ describe("private workstation access", () => {
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(screen.getByRole("button", { name: /Sign in with Google/ })).toBeVisible();
     expect(screen.queryByText("End owner session")).toBeNull();
+  });
+
+  it("remounts the protected workspace when the authenticated owner changes", async () => {
+    function SessionWorkspace() {
+      const [value, setValue] = useState("");
+      return <input aria-label="Workspace session draft" value={value} onChange={(event) => setValue(event.target.value)} />;
+    }
+    auth.getSession.mockResolvedValueOnce({ data: { session: ownerSession }, error: null });
+    render(<OwnerAccess><SessionWorkspace /></OwnerAccess>);
+    const draft = await screen.findByRole("textbox", { name: "Workspace session draft" });
+    fireEvent.change(draft, { target: { value: "first owner draft" } });
+    await act(async () => auth.changeSession({
+      user: { ...ownerSession.user, id: "22222222-2222-4222-8222-222222222222" },
+    }));
+    expect(screen.getByRole("textbox", { name: "Workspace session draft" })).toHaveValue("");
   });
 
   it("blocks non-owner sessions and offers Google sign-in", async () => {

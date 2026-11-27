@@ -1,9 +1,21 @@
-import type { CandleRequest } from "../adapter/types.ts";
+import type { CandleRequest, HistoryShortfall } from "../adapter/types.ts";
 import type { Candle } from "../services/schemas.ts";
 import { abortError, raceWithSignal } from "./abort.ts";
 
-interface Entry { rows: Candle[]; expires: number }
-interface Flight { controller: AbortController; promise: Promise<Candle[]>; users: number; settled: boolean }
+export interface HistoryPage {
+  candles: Candle[];
+  shortfall: HistoryShortfall | null;
+}
+
+interface Entry { page: HistoryPage; expires: number }
+interface Flight { controller: AbortController; promise: Promise<HistoryPage>; users: number; settled: boolean }
+
+function copyPage(page: HistoryPage): HistoryPage {
+  return {
+    candles: page.candles.map((row) => ({ ...row })),
+    shortfall: page.shortfall && { ...page.shortfall },
+  };
+}
 
 export interface HistoryCacheOptions {
   maxBars?: number;
@@ -44,16 +56,16 @@ export class HistoryCache {
 
   private delete(key: string): void {
     const entry = this.entries.get(key);
-    if (entry) this.bars -= entry.rows.length;
+    if (entry) this.bars -= entry.page.candles.length;
     this.entries.delete(key);
   }
 
-  private put(key: string, req: CandleRequest, rows: Candle[]): void {
-    if (!rows.length || rows.length > this.maxBars) return;
+  private put(key: string, req: CandleRequest, page: HistoryPage): void {
+    if (!page.candles.length || page.candles.length > this.maxBars) return;
     this.delete(key);
     const ttl = req.toMs != null && req.toMs < this.now() - 86_400_000 ? this.historicalTtl : this.latestTtl;
-    this.entries.set(key, { rows: rows.map((row) => ({ ...row })), expires: this.now() + ttl });
-    this.bars += rows.length;
+    this.entries.set(key, { page: copyPage(page), expires: this.now() + ttl });
+    this.bars += page.candles.length;
     while (this.entries.size > this.maxEntries || this.bars > this.maxBars) {
       const first = this.entries.keys().next().value;
       if (first === undefined) break;
@@ -61,7 +73,7 @@ export class HistoryCache {
     }
   }
 
-  async read(provider: string, req: CandleRequest, load: (signal: AbortSignal) => Promise<Candle[]>): Promise<Candle[]> {
+  async read(provider: string, req: CandleRequest, load: (signal: AbortSignal) => Promise<HistoryPage>): Promise<HistoryPage> {
     if (req.signal?.aborted) throw abortError(req.signal);
     const key = this.key(provider, req);
     const cached = this.entries.get(key);
@@ -69,14 +81,14 @@ export class HistoryCache {
       this.delete(key);
       if (cached.expires > this.now()) {
         this.entries.set(key, cached);
-        this.bars += cached.rows.length;
-        return cached.rows.map((row) => ({ ...row }));
+        this.bars += cached.page.candles.length;
+        return copyPage(cached.page);
       }
     }
     let flight = this.flights.get(key);
     if (!flight) {
       const controller = new AbortController();
-      const task: Flight = { controller, users: 0, settled: false, promise: Promise.resolve([]) };
+      const task: Flight = { controller, users: 0, settled: false, promise: Promise.resolve({ candles: [], shortfall: null }) };
       // The shared timeout also terminates providers that ignore abort.
       let timeout: ReturnType<typeof setTimeout> | undefined;
       const deadline = new Promise<never>((_, reject) => {
@@ -88,9 +100,9 @@ export class HistoryCache {
       task.promise = Promise.race([raceWithSignal(Promise.resolve().then(() => {
         if (controller.signal.aborted) throw abortError(controller.signal);
         return load(controller.signal);
-      }), controller.signal), deadline]).then((rows) => {
-        if (!controller.signal.aborted) this.put(key, req, rows);
-        return rows;
+      }), controller.signal), deadline]).then((page) => {
+        if (!controller.signal.aborted) this.put(key, req, page);
+        return page;
       }).finally(() => {
         if (timeout !== undefined) clearTimeout(timeout);
         task.settled = true;
@@ -101,8 +113,7 @@ export class HistoryCache {
     }
     flight.users++;
     try {
-      const rows = await raceWithSignal(flight.promise, req.signal);
-      return rows.map((row) => ({ ...row }));
+      return copyPage(await raceWithSignal(flight.promise, req.signal));
     } finally {
       flight.users--;
       if (flight.users === 0 && !flight.settled) {

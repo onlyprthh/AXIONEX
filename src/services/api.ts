@@ -7,7 +7,8 @@ import type {
   SymbolSearchResponse,
 } from "../adapter/types.ts";
 import { uid } from "../lib/uid.ts";
-import { getSupabaseUserId } from "./supabase.ts";
+import { workspaceDrawingKey, workspaceScope } from "./workspace-scope.ts";
+import { getLockManager } from "../lib/web-locks.ts";
 import {
   getJournalEntries,
   journalCollection,
@@ -81,47 +82,52 @@ async function readJSON<T>(key: string, fallback: T): Promise<T> {
   }
 }
 
-async function writeJSON(key: string, value: unknown): Promise<void> {
+async function writeJSON(key: string, value: unknown): Promise<boolean> {
   const storage = getAdapter().storage;
-  if (!storage) return;
+  if (!storage) return false;
   try {
     await storage.set(key, JSON.stringify(value));
+    return true;
   } catch {
-    // A full or unavailable store must not break the interaction that
-    // triggered the write; the value simply does not persist.
+    return false;
   }
 }
 
-const DRAW_KEY = (symbol: string) => {
-  const owner = getSupabaseUserId();
-  return owner ? "oc_drawings_user_" + encodeURIComponent(owner) + "_" + symbol : "oc_drawings_" + symbol;
-};
 const drawingWrites = new Map<string, Promise<unknown>>();
-function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[]): Promise<void> {
+function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[] | null): Promise<boolean> {
   const prior = drawingWrites.get(key) ?? Promise.resolve();
-  const next = prior.catch(() => undefined).then(async () => {
-    const list = await readJSON<DrawingLine[]>(key, []);
-    await writeJSON(key, update(Array.isArray(list) ? list : []));
+  const apply = async () => {
+    const list = await readJSON<DrawingLine[] | null>(key, null);
+    if (list !== null && !Array.isArray(list)) return false;
+    const updated = update(list ?? []);
+    return updated !== null && writeJSON(key, updated);
+  };
+  const next = prior.catch(() => undefined).then(() => {
+    const locks = getLockManager();
+    return locks ? locks.request(key, apply) : apply();
   });
   drawingWrites.set(key, next);
-  void next.finally(() => { if (drawingWrites.get(key) === next) drawingWrites.delete(key); });
+  const release = () => { if (drawingWrites.get(key) === next) drawingWrites.delete(key); };
+  void next.then(release, release);
   return next;
 }
 const chartDrawings = {
   list: async (symbol: string): Promise<DrawingLine[]> => {
-    const key = DRAW_KEY(symbol);
+    const key = workspaceDrawingKey(symbol);
     await drawingWrites.get(key);
     const list = await readJSON<DrawingLine[]>(key, []);
     return Array.isArray(list) ? list : [];
   },
   save: async (symbol: string, _timeframe: string, drawing: DrawingLine) => {
-    await mutateDrawingList(DRAW_KEY(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
-    return { saved: true };
+    const saved = await mutateDrawingList(workspaceDrawingKey(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
+    return { saved };
   },
   remove: async (drawingId: string, symbol?: string) => {
-    const keys = symbol ? [DRAW_KEY(symbol)] : (await api.getSymbols()).map((s) => DRAW_KEY(s.name));
-    await Promise.all(keys.map((key) => mutateDrawingList(key, (rows) => rows.filter((d) => d.id !== drawingId))));
-    return { deleted: true };
+    const scope = workspaceScope();
+    const symbols = symbol ? [symbol] : (await api.getSymbols()).map((s) => s.name);
+    const keys = symbols.map((name) => workspaceDrawingKey(name, scope));
+    const results = await Promise.all(keys.map((key) => mutateDrawingList(key, (rows) => rows.filter((d) => d.id !== drawingId))));
+    return { deleted: results.every(Boolean) };
   },
   /**
    * Replace the whole drawing list for a symbol in one serialized write.
@@ -131,13 +137,16 @@ const chartDrawings = {
    * then on. Serialized through the same per-key queue as save/remove, so
    * it cannot interleave with a drawing edit.
    */
-  replaceAll: async (symbol: string, drawings: DrawingLine[]) => {
-    await mutateDrawingList(DRAW_KEY(symbol), () => [...drawings]);
-    return { saved: true };
+  replaceAll: async (symbol: string, drawings: DrawingLine[], expected: DrawingLine[]) => {
+    const scope = workspaceScope();
+    const saved = await mutateDrawingList(workspaceDrawingKey(symbol, scope), (current) =>
+      workspaceScope() === scope && JSON.stringify(current) === JSON.stringify(expected) ? [...drawings] : null,
+    );
+    return { saved };
   },
   clear: async (symbol: string) => {
-    await mutateDrawingList(DRAW_KEY(symbol), () => []);
-    return { cleared: true };
+    const cleared = await mutateDrawingList(workspaceDrawingKey(symbol), () => []);
+    return { cleared };
   },
 };
 
@@ -180,7 +189,7 @@ function metricsFrom(account: Account): AccountMetricsResponse {
 
 const candlesPayload = (candles: Candle[]): MarketDataCandlesPayload => ({
   candles: candles.map((c) => ({ ...c, timestamp: c.time * 1000 })),
-  metadata: { isPartial: false, backfillQueued: false, historicalCoverageStart: null },
+  metadata: { isPartial: false, backfillQueued: false, historicalCoverageStart: null, historyShortfall: null },
 });
 
 const DEMO_USER = {
@@ -238,8 +247,17 @@ export const api = {
     limit?: number,
     range?: { fromMs?: number; toMs?: number },
     signal?: AbortSignal,
-  ): Promise<MarketDataCandlesPayload> =>
-    api.getCandles(symbol, timeframe, limit, range, signal).then(candlesPayload),
+  ): Promise<MarketDataCandlesPayload> => {
+    const candles = await api.getCandles(symbol, timeframe, limit, range, signal);
+    // The composite records a truncated window (custom interval built from
+    // finer bars hitting the provider's per-request cap) against the exact
+    // request; the demo and other sources omit it, so nothing is reported
+    // for them. isPartial stays false: a capped window is permanent, not a
+    // backfill in progress, and must not trigger the 3 s partial refetch.
+    const shortfall = getAdapter().marketData.getHistoryShortfall?.(symbol, timeframe, limit) ?? null;
+    const payload = candlesPayload(candles);
+    return { ...payload, metadata: { ...payload.metadata, historyShortfall: shortfall } };
+  },
 
   /**
    * Search instruments. Sources with an open universe search their providers;
@@ -290,6 +308,7 @@ export const api = {
     return {
       symbol,
       last,
+      asOfMs: today.time < 1e12 ? today.time * 1000 : today.time,
       change,
       changePct: prevClose ? (change / prevClose) * 100 : 0,
       open: today.open,

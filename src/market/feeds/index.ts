@@ -11,8 +11,9 @@
  * — the composite's active-provider tracking does that). MT5 is skipped
  * (same cloud-only rule). No Python hub is wired in as the app's backend.
  *
- * The six feed providers live here (one module each) plus Binance in
- * `../providers/binance.ts`; they are assembled into the app by the
+ * The feed providers live here (one module each) plus Binance in
+ * `../providers/binance.ts`; Biquote is the Deriv failover, not a TradeX
+ * feed. They are assembled into the app by the
  * `FACTORIES` map in `../../adapter/live.ts`, which is the single
  * construction point (it also applies the `VITE_DATA_PROVIDERS` order and
  * adds the Yahoo / TradingView fallbacks). There is no second assembly

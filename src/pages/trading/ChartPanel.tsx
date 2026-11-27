@@ -1,3 +1,4 @@
+import { type HistoricalExtra } from "../../replay/useReplay.ts";
 import { displayTicker } from "../../market/symbols.ts";
 import { type DraftExits, DRAFT_POSITION_ID } from "./draft-exits.ts";
 import { useQueryClient } from "@tanstack/react-query";
@@ -87,17 +88,18 @@ import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
 import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
-import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, timeframeSeconds } from "../../market/timeframes.ts";
+import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, sessionOpenOffsets, timeframeSeconds } from "../../market/timeframes.ts";
 import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
 import { InlineTextEditor } from "./InlineTextEditor.tsx";
 import { MarketStatusPill } from "./MarketStatusPill.tsx";
 import { useSymbolSessions } from "../../market/index.ts";
+import { useActiveProvider } from "../../market/hooks.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
-import { syncSeries } from "../../lib/series-sync.ts";
+import { syncSeries, type SeriesSink } from "../../lib/series-sync.ts";
 
 const ChartSettingsDialog = lazy(() => import("./ChartSettingsDialog.tsx").then((m) => ({ default: m.ChartSettingsDialog })));
 
@@ -146,6 +148,7 @@ import { DRAWING_STYLES_EVENT, getStyleDefaults } from "./drawingStyles.ts";
 import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
 import { useIndicators } from "./useIndicators.ts";
+import { useProfileTickBackfill } from "./useProfileTickBackfill.ts";
 import { ChartIndicatorRow, ChartIndicatorSettings } from "./ChartIndicatorControls.tsx";
 import { FIELDS } from "../../lib/indicator-fields.ts";
 import { useNewsOverlay } from "./useNewsOverlay.ts";
@@ -365,12 +368,23 @@ export interface ChartPanelProps {
    * staleness watchdog must not treat the old last-bar as a data gap.
    */
   isReplaying?: boolean;
+  replayMarkPrice?: number;
   /**
    * Bar replay is choosing its start: a blue line follows the cursor and the
    * bars right of it fade; a click hands the bar's time to `onReplayPick`.
    */
   replayPicking?: boolean;
   onReplayPick?: (timeSec: number) => void;
+  /**
+   * Scroll-triggered historical extension — older bars prepended as the user
+   * scrolls left past what the initial deep-fetch already loaded. When the
+   * host owns it (terminal context / TradingPage), the replay reads the
+   * same bars (see mergeReplayCandles), so picking a scroll-loaded bar
+   * starts the replay on that bar instead of clamping to the oldest loaded
+   * bar. When absent, the panel keeps its own local copy.
+   */
+  historicalExtra?: HistoricalExtra;
+  setHistoricalExtra?: Dispatch<SetStateAction<HistoricalExtra>>;
   /** Market order from the legend's SELL / BUY boxes. */
   onMarketOrder?: (side: "BUY" | "SELL") => void;
   /** The chart instance, for the layout's range bar, snapshot and zoom. */
@@ -561,6 +575,7 @@ interface RtCtx {
   previousClose: Ref<number | undefined>;
   colorByPreviousClose: boolean;
   sessionOffset: Ref<number>;
+  sessionOpenByDay?: Ref<Map<number, number>>;
   liveCandleTs: Ref<number>;
   legendVol: Ref<number | null>;
   /** The volume axis label: flipped to its empty text when the newest bar has no volume. */
@@ -722,7 +737,7 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   // A quote with no price (0 / 0, or not a number) is no trade: never paint it.
   if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
   const mid = (tick.bid + tick.ask) / 2;
-  const bucketTime = toChartTime(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current)) as Time;
+  const bucketTime = toChartTime(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current, ctx.sessionOpenByDay?.current)) as Time;
   const isContinuation = prev.time === bucketTime;
   const bar = buildTickBar(prev, isContinuation, bucketTime, mid, ctx);
   if (!bar) return;
@@ -1613,8 +1628,11 @@ export function ChartPanel({
   onClearDrawings,
   onClearIndicators,
   isReplaying = false,
+  replayMarkPrice,
   replayPicking = false,
   onReplayPick,
+  historicalExtra: historicalExtraProp,
+  setHistoricalExtra: setHistoricalExtraProp,
   onMarketOrder,
   onChartApi,
   snapshotLegendRef,
@@ -1630,11 +1648,16 @@ export function ChartPanel({
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
 
   // Scroll-triggered historical extension — older bars prepended as the user
-  // scrolls left past what the initial deep-fetch already loaded.
-  const [historicalExtra, setHistoricalExtra] = useState<{ view: string; bars: Candle[] }>({
+  // scrolls left past what the initial deep-fetch already loaded. When the
+  // host passes its own state (terminal context), scroll-loaded bars live
+  // there so the replay can start on them too (D1); otherwise the panel
+  // keeps a local copy, as before.
+  const [localHistoricalExtra, setLocalHistoricalExtra] = useState<{ view: string; bars: Candle[] }>({
     view: `${selectedSymbol}:${timeframe}`,
     bars: [],
   });
+  const historicalExtra = historicalExtraProp ?? localHistoricalExtra;
+  const setHistoricalExtra = setHistoricalExtraProp ?? setLocalHistoricalExtra;
   const loadMoreRef = useRef<LoadMoreState>({
     loading: false,
     noMoreData: false,
@@ -1738,6 +1761,8 @@ export function ChartPanel({
   useEffect(() => {
     // Async so the mutation happens after commit rather than in the body.
     const id = setTimeout(() => {
+      // The local (non-host) scroll history belongs to the old view too.
+      setLocalHistoricalExtra({ view: `${selectedSymbol}:${timeframe}`, bars: [] });
       loadMoreRef.current = {
         loading: false,
         noMoreData: false,
@@ -2032,12 +2057,15 @@ export function ChartPanel({
   // Merge scroll-loaded historical extension (older) with the live data (newer).
   // useChartData deduplicates by timestamp, so overlap is safe.
   const allCandles = useMemo(() => {
+    // Replay already merges and slices its own scrollback. Adding the
+    // unsliced live-chart extension here can reveal future historical bars.
+    if (isReplaying) return candles;
     // Bars loaded for a different symbol/timeframe are discarded during render,
     // so a view switch can never mix stale out-of-range candles into the chart.
     const extra =
       historicalExtra.view === `${selectedSymbol}:${timeframe}` ? historicalExtra.bars : [];
     return extra.length === 0 ? candles : [...extra, ...candles];
-  }, [historicalExtra, candles, selectedSymbol, timeframe]);
+  }, [historicalExtra, candles, isReplaying, selectedSymbol, timeframe]);
   const { chartData, volumeData, lastVolume } = useChartData(
     allCandles,
     colors,
@@ -2047,6 +2075,32 @@ export function ChartPanel({
     chartPrefs.dateFormat,
     chartPrefs.showDayOfWeek,
   );
+
+  // Volume profiles over Deriv ranges count Deriv quote ticks (issue #20):
+  // on demand only — when a profile is created, dragged, or loaded and its
+  // range carries no traded volume. Never when Bybit/crypto already
+  // supplies real volume, and never on chart load or interval change.
+  // Replay cursor end, inclusive seconds: the close of the last visible bar.
+  // allCandles is already the replay-truncated series while replaying
+  // (panels.tsx passes replayCandles as `candles`), so this is the cursor
+  // bar's calendar close — never a later bar. Null when not replaying.
+  const replayCursorEnd = useMemo(() => {
+    if (!isReplaying) return null;
+    if (allCandles.length === 0) return 0;
+    const last = allCandles[allCandles.length - 1]!;
+    const lastTime = typeof last.time === "number" && last.time > 1e11 ? Math.floor(last.time / 1000) : last.time;
+    return barEndSec(lastTime, timeframe) - 1;
+  }, [isReplaying, allCandles, timeframe]);
+  useProfileTickBackfill({
+    drawings,
+    candles: allCandles,
+    selectedSymbol,
+    timeframe,
+    tickSize: symbolInfo?.tickSize,
+    managerRef: drawingManagerRef,
+    activeProvider: useActiveProvider(selectedSymbol),
+    replayEnd: replayCursorEnd,
+  });
 
   // Previous-day close and today's high/low, for the legend's last-day-change
   // row and the Scales-and-lines price lines. Day boundaries follow the
@@ -2199,19 +2253,19 @@ export function ChartPanel({
 
   // Report the bar under the crosshair (the last bar when it leaves) for the
   // Data window.
-  const onCrosshairBarRef = useRef(onCrosshairBar);
-  useEffect(() => {
-    onCrosshairBarRef.current = onCrosshairBar;
-  });
   const chartDataRef = useRef<{ data: CandlestickData<Time>[]; volume: HistogramData<Time>[] }>({ data: [], volume: [] });
   useEffect(() => {
     chartDataRef.current = { data: chartData, volume: volumeData };
-    const last = chartData.length - 1;
-    if (last >= 0) onCrosshairBarRef.current?.(barAt(chartData, volumeData, last));
-  }, [chartData, volumeData]);
+    if (!onCrosshairBar) return;
+    const last = chartData.at(-1);
+    const live = lastCandleRef.current;
+    onCrosshairBar(!last ? null : live && Number(live.time) > Number(last.time)
+      ? liveBarAt(live, last.close, legendVolRef.current)
+      : barAt(chartData, volumeData, chartData.length - 1));
+  }, [chartData, volumeData, onCrosshairBar]);
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart) return;
+    if (!chart || !onCrosshairBar) return;
     const onMove = (param: MouseEventParams<Time>) => {
       const { data, volume } = chartDataRef.current;
       if (data.length === 0) return;
@@ -2225,7 +2279,7 @@ export function ChartPanel({
       if (live && Number(live.time) > Number(lastHist.time)) {
         const t = param.time != null ? Number(param.time) : Number(live.time);
         if (t >= Number(live.time)) {
-          onCrosshairBarRef.current?.(liveBarAt(live, lastHist.close, legendVolRef.current));
+          onCrosshairBar(liveBarAt(live, lastHist.close, legendVolRef.current));
           return;
         }
       }
@@ -2235,11 +2289,11 @@ export function ChartPanel({
         const i = lowerBoundTime(data, t);
         if (i < data.length && Number(data[i]!.time) === t) idx = i;
       }
-      onCrosshairBarRef.current?.(barAt(data, volume, idx));
+      onCrosshairBar(barAt(data, volume, idx));
     };
     chart.subscribeCrosshairMove(onMove);
     return () => chart.unsubscribeCrosshairMove(onMove);
-  }, [chartEpoch]);
+  }, [chartEpoch, onCrosshairBar]);
 
   // Alt + R from anywhere on the page resets the view (see TradingPage).
   useEffect(() => {
@@ -2887,11 +2941,17 @@ export function ChartPanel({
       (bars) => {
         if (historyLoadCancelled) return;
         const view = `${selectedSymbol}:${timeframeRef.current}`;
-        setHistoricalExtra((prev) =>
-          prev.view === view
-            ? { view, bars: [...bars, ...prev.bars] }
-            : { view, bars: [...bars] },
-        );
+        setHistoricalExtra((prev) => {
+          // The fetched window is [fromMs, toMs) with toMs = the oldest loaded
+          // bar, so it should not overlap — but a provider that returns the
+          // boundary bar anyway (or a repeated scroll event) must not duplicate
+          // a timestamp in the accumulated history (issue #18): dedupe by time,
+          // newer fetch wins, oldest first.
+          const byTime = new Map<number, Candle>();
+          const sec = (c: Candle) => (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time);
+          for (const c of [...(prev.view === view ? prev.bars : []), ...bars]) byTime.set(sec(c), c);
+          return { view, bars: [...byTime.values()].sort((a, b) => sec(a) - sec(b)) };
+        });
       },
     );
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleRangeChange);
@@ -3070,17 +3130,10 @@ export function ChartPanel({
       data: T[],
     ) => {
       if (!series || data.length === 0) return;
-      const existing = series.data();
-      const last = data[data.length - 1];
-      if (!last) return;
-      const lastExisting = existing[existing.length - 1];
-      if (lastExisting && lastExisting.time === last.time) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (series as any).update(last);
-      } else {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (series as any).setData(data);
-      }
+      // Same helper as the candlestick series: a same-length correction in a
+      // middle bar resets the series, an identical series is untouched, and
+      // only a changed tail is updated one bar at a time (issue #18).
+      syncSeries(series as unknown as SeriesSink<T>, data);
     };
     if (type === "Line" && chartPrefs.lineStyle === "Gradient") {
       setOrUpdate(areaSeriesRef.current, candles.map((b) => ({ time: b.time, value: linePriceSourceValue(b, source) }) as AreaData<Time>));
@@ -3268,6 +3321,7 @@ export function ChartPanel({
   const previousCloseRef = useRef<number | undefined>(undefined);
   // Where the history's intraday bars start each day, for live bucketing.
   const sessionOffsetRef = useRef(0);
+  const sessionOpenByDayRef = useRef<Map<number, number>>(new Map());
   const lastLoadKeyRef = useRef<string>("");
   // Symbol of the last data load that got the default range fit. The fit
   // runs only for a new symbol (or the first load) — TradingView carries
@@ -3303,6 +3357,7 @@ export function ChartPanel({
       previousClose: previousCloseRef,
       colorByPreviousClose: chartPrefs.colorByPreviousClose,
       sessionOffset: sessionOffsetRef,
+      sessionOpenByDay: sessionOpenByDayRef,
       liveCandleTs: liveCandleTsRef,
       legendVol: legendVolRef,
       volumeLabel: volumeLabelRef,
@@ -3367,6 +3422,7 @@ export function ChartPanel({
       futureBarTimes(chartData.map((c) => c.time as number), timeframe, FUTURE_BARS).map((t) => ({ time: t as Time })),
     );
     sessionOffsetRef.current = sessionOpenOffset(chartData.map((c) => ({ time: fromChartTime(c.time as number) })));
+    sessionOpenByDayRef.current = sessionOpenOffsets(chartData.map((c) => ({ time: fromChartTime(c.time as number) })));
     // These two refs are bookkeeping for the lightweight-charts instance — the
     // external system this effect synchronises — not render state. The React
     // Compiler rule cannot tell the difference, and restructuring the real-time
@@ -3722,7 +3778,7 @@ export function ChartPanel({
         selectedSymbol={selectedSymbol}
         description={symbolInfo?.displayName}
         isReplaying={isReplaying}
-        replayPrice={isReplaying ? chartData[chartData.length - 1]?.close : undefined}
+        replayPrice={isReplaying ? replayMarkPrice ?? chartData[chartData.length - 1]?.close : undefined}
         tradingConnected={tradingConnected}
         onMarketOrder={onMarketOrder}
         timeframe={timeframe}

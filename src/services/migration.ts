@@ -58,13 +58,19 @@ import {
 import { bumpRevision, drawingScope, prefsScope, recordWritten } from "./revisions.ts";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
 import { getChartPreferencesFromStorage } from "../hooks/useChartPreferences.ts";
+import { readTraderPrefs, writeTraderPrefs, type TraderPrefs } from "../hooks/useTraderPreferences.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
+import { getLockManager } from "../lib/web-locks.ts";
+import { DRAWINGS_PREFIX, LEGACY_OWNER_DRAWINGS_PREFIX, workspaceDrawingKey, workspaceKey, workspaceScope } from "./workspace-scope.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 export const MIGRATION_EVENT = "nexus-migration-status";
 export const MIGRATION_BACKUP_KEY = "nexus:migration:backup:v1";
 export const MIGRATION_SUMMARY_KEY = "nexus:migration:last-summary:v1";
 export const MIGRATION_COMPLETED_KEY = "nexus:migration:completed:v1";
+const LEGACY_DRAWINGS_OWNER_KEY = "nexus:migration:legacy-drawings-owner:v1";
+const LEGACY_PREFS_OWNER_KEY = "nexus:migration:legacy-prefs-owner:v1";
+const LEGACY_DEVICE_PREFS_KEYS = ["trader_prefs:local-user", "trader_prefs:demo-user", "trader_prefs"] as const;
 
 // ── Legacy-key audit ──────────────────────────────────────────────────────
 
@@ -117,6 +123,12 @@ const PHASE2_IMPORTED_KEYS = new Set([
   "oc_journal_entries",
   "replay_profiles_v1",
 ]);
+const PHASE2_COLLECTIONS = [
+  { name: "favorites", collection: favoritesCollection },
+  { name: "templates", collection: templatesCollection },
+  { name: "journal", collection: journalCollection },
+  { name: "replay profiles", collection: replayProfilesCollection },
+] as const;
 
 const DEVICE_KEYS = new Set([
   "tv_theme",
@@ -158,10 +170,15 @@ const DEVICE_KEYS = new Set([
  *    picker/session state with no dedicated table; captured in the backup.
  */
 export function classifyLegacyKey(key: string): { kind: LegacyKeyKind; symbol?: string } {
-  if (key.startsWith("oc_drawings_user_")) {
-    const rest = key.slice("oc_drawings_user_".length);
+  const workspace = /^nexus:workspace:[^:]+:(.*)$/.exec(key)?.[1];
+  if (workspace?.startsWith(DRAWINGS_PREFIX)) {
+    return { kind: "drawings-signed-in", symbol: workspace.slice(DRAWINGS_PREFIX.length) };
+  }
+  if (workspace === "trader_prefs") return { kind: "prefs" };
+  if (key.startsWith(LEGACY_OWNER_DRAWINGS_PREFIX)) {
+    const rest = key.slice(LEGACY_OWNER_DRAWINGS_PREFIX.length);
     const sep = rest.indexOf("_");
-    if (sep > 0) return { kind: "drawings-signed-in", symbol: decodeURIComponent(rest.slice(sep + 1)) };
+    if (sep > 0) return { kind: "drawings-signed-in", symbol: rest.slice(sep + 1) };
     return { kind: "drawings-signed-in" };
   }
   if (key.startsWith("oc_drawings_")) {
@@ -194,10 +211,49 @@ function countRecords(raw: string | null): { count: number; corrupt: boolean } {
   }
 }
 
+function legacyProjectClaimKey(owner: string): string {
+  return `nexus:migration:legacy-project:v1:${encodeURIComponent(owner)}`;
+}
+
+function canClaim(key: string, scope: string): boolean {
+  const held = safeStorage.getItem(key);
+  return held === null || held === scope;
+}
+
+function claimLegacy(key: string, scope: string): boolean {
+  const held = safeStorage.getItem(key);
+  return held === scope || (held === null && safeStorage.setItem(key, scope) && safeStorage.getItem(key) === scope);
+}
+
+function visibleKeys(owner: string | null): string[] {
+  const scope = workspaceScope(owner);
+  return safeStorage.keys().filter((key) => {
+    if (key.startsWith("nexus:migration:") || key.includes(":nexus:migration:")) return false;
+    // Existing direct callers in local mode can still inventory legacy data.
+    if (!scope || !owner) return !key.startsWith("nexus:workspace:") && !key.includes(":scope:nexus-sync-v1:");
+    if (key.startsWith("nexus:workspace:")) return key.startsWith(workspaceKey("", scope));
+    if (key.includes(":scope:")) return key.endsWith(`:scope:${scope}`);
+    const kind = classifyLegacyKey(key).kind;
+    if (kind === "drawings-anon") return canClaim(LEGACY_DRAWINGS_OWNER_KEY, scope);
+    if (kind === "drawings-signed-in") {
+      return key.startsWith(`${LEGACY_OWNER_DRAWINGS_PREFIX}${encodeURIComponent(owner)}_`) &&
+        canClaim(legacyProjectClaimKey(owner), scope);
+    }
+    if (kind === "prefs") {
+      if (key === `trader_prefs:${owner}`) return canClaim(legacyProjectClaimKey(owner), scope);
+      return LEGACY_DEVICE_PREFS_KEYS.some((legacyKey) => legacyKey === key) && canClaim(LEGACY_PREFS_OWNER_KEY, scope);
+    }
+    if (kind === "phase2-imported") return PHASE2_COLLECTIONS.some(({ collection }) => collection.canBackUpLegacyKey(key, owner));
+    // Unknown and old globally shared caches may contain data from other identities.
+    return kind === "device" || kind === "catalog" || kind === "dialog-presets" ||
+      kind === "intervals" || kind === "timeframe" || kind === "auth" || kind === "outbox";
+  });
+}
+
 /** Enumerate and classify every localStorage key this browser holds. */
-export function discoverLegacyData(): DiscoveryResult {
+export function discoverLegacyData(owner = getSupabaseUserId()): DiscoveryResult {
   const keys: LegacyKeyInfo[] = [];
-  for (const key of safeStorage.keys()) {
+  for (const key of visibleKeys(owner)) {
     // The migration's own bookkeeping is not legacy data.
     if (key === MIGRATION_BACKUP_KEY || key === MIGRATION_SUMMARY_KEY || key === MIGRATION_COMPLETED_KEY) continue;
     const { kind, symbol } = classifyLegacyKey(key);
@@ -219,6 +275,7 @@ export interface BackupSnapshot {
   version: 1;
   createdAt: string;
   userId: string | null;
+  scope?: string;
   /** Raw localStorage values, key -> raw string (exactly as stored). */
   keys: Record<string, string>;
 }
@@ -232,7 +289,7 @@ const MAX_BACKUP_BYTES = 2_000_000;
 
 function readBackupStore(): BackupStore | null {
   try {
-    const raw = safeStorage.getItem(MIGRATION_BACKUP_KEY);
+    const raw = safeStorage.getItem(workspaceKey(MIGRATION_BACKUP_KEY));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && Array.isArray((parsed as BackupStore).snapshots)) {
@@ -248,7 +305,7 @@ function writeBackupStore(store: BackupStore): boolean {
   try {
     const raw = JSON.stringify(store);
     if (raw.length > MAX_BACKUP_BYTES) return false;
-    return safeStorage.setItem(MIGRATION_BACKUP_KEY, raw);
+    return safeStorage.setItem(workspaceKey(MIGRATION_BACKUP_KEY), raw);
   } catch {
     return false;
   }
@@ -262,8 +319,11 @@ function writeBackupStore(store: BackupStore): boolean {
  * and whether a new one was stored.
  */
 export function createBackup(ownerId: string | null): { snapshot: BackupSnapshot | null; created: boolean } {
+  const activeOwner = getSupabaseUserId();
+  if (activeOwner && activeOwner !== ownerId) return { snapshot: null, created: false };
+  const scope = workspaceScope(activeOwner);
   const keys: Record<string, string> = {};
-  for (const key of safeStorage.keys()) {
+  for (const key of visibleKeys(activeOwner)) {
     if (key === MIGRATION_BACKUP_KEY || key === MIGRATION_SUMMARY_KEY || key === MIGRATION_COMPLETED_KEY) continue;
     // Auth tokens and the sync outbox are transport, not user data — the
     // backup is for restorable user data, and a token must never be kept.
@@ -272,10 +332,10 @@ export function createBackup(ownerId: string | null): { snapshot: BackupSnapshot
     const raw = safeStorage.getItem(key);
     if (raw != null) keys[key] = raw;
   }
-  const snapshot: BackupSnapshot = { version: 1, createdAt: new Date().toISOString(), userId: ownerId, keys };
+  const snapshot: BackupSnapshot = { version: 1, createdAt: new Date().toISOString(), userId: ownerId, ...(scope ? { scope } : {}), keys };
   const store = readBackupStore() ?? { version: 1 as const, snapshots: [] };
   const latest = store.snapshots[store.snapshots.length - 1];
-  if (latest && JSON.stringify(latest.keys) === JSON.stringify(keys)) {
+  if (latest?.userId === ownerId && JSON.stringify(latest.keys) === JSON.stringify(keys)) {
     return { snapshot: latest, created: false };
   }
   store.snapshots.push(snapshot);
@@ -300,6 +360,8 @@ export function listBackups(): BackupSnapshot[] {
  * never deletes the backup itself.
  */
 export function restoreBackup(snapshot: BackupSnapshot): { restored: number; failed: number } {
+  const scope = workspaceScope();
+  if ((scope ?? undefined) !== snapshot.scope) return { restored: 0, failed: Object.keys(snapshot.keys).length };
   let restored = 0;
   let failed = 0;
   for (const [key, value] of Object.entries(snapshot.keys)) {
@@ -413,7 +475,7 @@ export interface MigrationSummary {
 
 export function getLastMigrationSummary(): MigrationSummary | null {
   try {
-    const raw = safeStorage.getItem(MIGRATION_SUMMARY_KEY);
+    const raw = safeStorage.getItem(workspaceKey(MIGRATION_SUMMARY_KEY));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && (parsed as MigrationSummary).version === 1) {
@@ -425,9 +487,9 @@ export function getLastMigrationSummary(): MigrationSummary | null {
   }
 }
 
-function storeSummary(summary: MigrationSummary): void {
+function storeSummary(summary: MigrationSummary, scope: string | null): void {
   try {
-    safeStorage.setItem(MIGRATION_SUMMARY_KEY, JSON.stringify(summary));
+    safeStorage.setItem(workspaceKey(MIGRATION_SUMMARY_KEY, scope), JSON.stringify(summary));
   } catch {
     // A summary that cannot be stored is still returned to the caller.
   }
@@ -450,7 +512,7 @@ export function dispatchMigrationStatus(summary: MigrationSummary): void {
 
 // ── Orchestrator ──────────────────────────────────────────────────────────
 
-let running: Promise<MigrationSummary> | null = null;
+const running = new Map<string | null, Promise<MigrationSummary>>();
 
 function readLocalDrawings(key: string): DrawingLine[] {
   try {
@@ -469,7 +531,7 @@ function anonDrawingKey(symbol: string): string {
 }
 
 function signedInDrawingKey(ownerId: string, symbol: string): string {
-  return `oc_drawings_user_${encodeURIComponent(ownerId)}_${symbol}`;
+  return `${LEGACY_OWNER_DRAWINGS_PREFIX}${encodeURIComponent(ownerId)}_${symbol}`;
 }
 
 /**
@@ -480,16 +542,21 @@ function signedInDrawingKey(ownerId: string, symbol: string): string {
  * stale state while writes are pending.
  */
 export function runDataMigration(): Promise<MigrationSummary> {
-  if (running) return running;
-  running = runDataMigrationInner().finally(() => {
-    running = null;
+  const owner = getSupabaseUserId();
+  const scope = workspaceScope(owner);
+  const active = running.get(scope);
+  if (active) return active;
+  const run = () => runDataMigrationInner(owner, scope);
+  const locks = getLockManager();
+  const migration = (locks ? locks.request(MIGRATION_BACKUP_KEY, run) : run()).finally(() => {
+    running.delete(scope);
   });
-  return running;
+  running.set(scope, migration);
+  return migration;
 }
 
-async function runDataMigrationInner(): Promise<MigrationSummary> {
+async function runDataMigrationInner(ownerId: string | null, scope: string | null): Promise<MigrationSummary> {
   const startedAt = new Date().toISOString();
-  const ownerId = getSupabaseUserId();
   const errors: string[] = [];
   const emptySummary = (status: MigrationSummary["status"], reason?: string): MigrationSummary => ({
     version: 1,
@@ -506,10 +573,10 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
     errors,
   });
 
-  if (!ownerId || !canSyncToSupabase()) {
+  if (!ownerId || !scope || workspaceScope() !== scope || !canSyncToSupabase()) {
     const summary = emptySummary("deferred", "not signed in — sign in as the owner to migrate browser data");
-    storeSummary(summary);
-    dispatchMigrationStatus(summary);
+    storeSummary(summary, scope);
+    if (workspaceScope() === scope) dispatchMigrationStatus(summary);
     return summary;
   }
 
@@ -517,10 +584,26 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
   const { snapshot, created } = createBackup(ownerId);
   if (!snapshot) {
     errors.push("backup could not be stored (storage full or unavailable)");
+    const summary = emptySummary("partial", errors[0]);
+    storeSummary(summary, scope);
+    dispatchMigrationStatus(summary);
+    return summary;
   }
+  const assertOwner = () => {
+    if (workspaceScope() !== scope) throw new Error("Account changed during migration");
+  };
 
   // 2. Discover.
   const discovered = discoverLegacyData();
+  let canMigrateAnonymous = false;
+  if (discovered.anonDrawingKeys.some(({ count }) => count > 0)) {
+    canMigrateAnonymous = claimLegacy(LEGACY_DRAWINGS_OWNER_KEY, scope);
+    if (!canMigrateAnonymous) errors.push("Anonymous drawing ownership could not be recorded");
+  }
+  const legacyKey = legacyProjectClaimKey(ownerId);
+  const hasLegacySignedDrawings = discovered.signedInDrawingKeys.some(({ key }) => key.startsWith(LEGACY_OWNER_DRAWINGS_PREFIX));
+  const canMigrateSigned = hasLegacySignedDrawings && claimLegacy(legacyKey, scope);
+  if (hasLegacySignedDrawings && !canMigrateSigned) errors.push("Legacy drawing project ownership could not be recorded");
 
   const summary: MigrationSummary = {
     version: 1,
@@ -540,9 +623,17 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
   //    one symbol never blocks the others.
   for (const symbol of discovered.drawingSymbols) {
     try {
-      const anonymous = readLocalDrawings(anonDrawingKey(symbol));
-      const signedIn = readLocalDrawings(signedInDrawingKey(ownerId, symbol));
-      const cloudRows = (await supabaseDrawings.list(symbol)) ?? [];
+      assertOwner();
+      const anonymous = canMigrateAnonymous ? readLocalDrawings(anonDrawingKey(symbol)) : [];
+      const currentDrawings = await api.chartDrawings.list(symbol);
+      assertOwner();
+      const scopedDrawingKey = workspaceDrawingKey(symbol, scope);
+      const signedIn = canMigrateSigned && safeStorage.getItem(scopedDrawingKey) === null
+        ? readLocalDrawings(signedInDrawingKey(ownerId, symbol))
+        : currentDrawings;
+      const cloudRows = await supabaseDrawings.list(symbol);
+      assertOwner();
+      if (cloudRows === null) throw new Error("Cloud drawings could not be read");
       // Tombstoned rows are deletions made on another device: a local
       // drawing with a tombstoned id must NOT be re-uploaded by the
       // migration, or the delete would resurrect.
@@ -562,7 +653,8 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
         // detection in the drawings hook.
         const timeframe = merged[0]?.createdTf ?? "15m";
         const rows = toUpload.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
-        const uploaded = await supabaseDrawings.upsertMany(symbol, timeframe, rows);
+        const uploaded = await supabaseDrawings.insertMissing(symbol, timeframe, rows);
+        assertOwner();
         if (!uploaded) {
           summary.drawings.errors.push(`${symbol}: ${toUpload.length} drawing(s) could not be uploaded (sync failed — they stay local and will retry)`);
           errors.push(`${symbol}: drawings upload failed`);
@@ -571,8 +663,12 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
         for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
         // Verify by reading back: every uploaded id must now be in the cloud.
         const back = (await supabaseDrawings.list(symbol)) ?? [];
-        const backIds = new Set(back.filter((r) => !r.deleted_at).map((r) => r.drawing_id));
-        const verified = toUpload.filter((d) => backIds.has(d.id)).length;
+        assertOwner();
+        const backById = new Map(back.filter((r) => !r.deleted_at).map((r) => [r.drawing_id, r.drawing]));
+        const verified = toUpload.filter((d) => {
+          const stored = backById.get(d.id);
+          return stored !== undefined && drawingsEqual(d, stored);
+        }).length;
         summary.drawings.verified += verified;
         if (verified !== toUpload.length) {
           summary.drawings.errors.push(`${symbol}: only ${verified} of ${toUpload.length} uploaded drawings read back from Supabase`);
@@ -586,7 +682,9 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
       // The anonymous key is left in place as a safety net — it is fully
       // captured in the backup and costs nothing to keep.
       if (merged.length > 0 || anonymous.length > 0 || signedIn.length > 0) {
-        await api.chartDrawings.replaceAll(symbol, merged).catch(() => {});
+        const { saved } = await api.chartDrawings.replaceAll(symbol, merged, currentDrawings);
+        assertOwner();
+        if (!saved) throw new Error("Merged drawings could not be stored or local drawings changed during migration");
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -595,27 +693,49 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
     }
   }
   // Drawings the app holds are reloaded from the merged local copy.
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined" && workspaceScope() === scope) {
     window.dispatchEvent(new CustomEvent("nexus-drawings-migrated"));
   }
 
   // 4. Chart preferences — initial upload when the cloud has none.
   //    (Phase 0 finding #7: prefs were never uploaded on first sign-in.)
-  //    A tombstoned cloud row counts as "none" (the prefs were deleted
-  //    on another device) — the local copy is re-uploaded with a higher
-  //    revision, which is the edit-after-delete rule.
+  //    A tombstone represents an existing decision and is preserved.
   try {
-    const cloudPrefs = await supabasePrefs.load("");
-    if (cloudPrefs == null || cloudPrefs.deleted_at) {
-      const local = getChartPreferencesFromStorage();
-      const hasLocal = Object.keys(local).length > 0;
-      if (hasLocal) {
-        const saved = await supabasePrefs.save("", local as unknown as Record<string, unknown>, bumpRevision(prefsScope("")));
-        if (saved) {
+    assertOwner();
+    const cloudPrefs = await supabasePrefs.lookup("");
+    assertOwner();
+    if (cloudPrefs === undefined) throw new Error("Cloud preferences could not be read");
+    if (cloudPrefs === null) {
+      const localPrefs = readTraderPrefs();
+      let prefs: TraderPrefs = localPrefs;
+      if (safeStorage.getItem(workspaceKey("trader_prefs", scope)) === null) {
+        const legacyOwnerPrefs = snapshot.keys[`trader_prefs:${ownerId}`];
+        const legacyDevicePrefs = LEGACY_DEVICE_PREFS_KEYS.map((key) => snapshot.keys[key]).find(Boolean);
+        const legacyPrefs = legacyOwnerPrefs ?? legacyDevicePrefs;
+        if (legacyPrefs) {
+          if (!claimLegacy(legacyOwnerPrefs ? legacyKey : LEGACY_PREFS_OWNER_KEY, scope)) {
+            throw new Error("Legacy preference ownership could not be recorded");
+          }
+          const parsed: unknown = JSON.parse(legacyPrefs);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            prefs = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === "string"));
+            if (!writeTraderPrefs(prefs)) throw new Error("Legacy preferences could not be stored in this workspace");
+          }
+        }
+      }
+      if (Object.keys(prefs).length > 0) {
+        const local = getChartPreferencesFromStorage(prefs);
+        const saved = await supabasePrefs.save("", local as unknown as Record<string, unknown>, bumpRevision(prefsScope("")), true);
+        assertOwner();
+        const verified = saved ? await supabasePrefs.lookup("") : undefined;
+        assertOwner();
+        if (verified && !verified.deleted_at &&
+          Object.keys(verified.prefs).length === Object.keys(local).length &&
+          Object.entries(local).every(([key, value]) => JSON.stringify(verified.prefs[key]) === JSON.stringify(value))) {
           summary.prefs = { uploaded: true, reason: "local preferences uploaded (cloud had none)" };
         } else {
-          summary.prefs = { uploaded: false, reason: "upload failed — local preferences kept, will retry" };
-          errors.push("chart preferences upload failed");
+          summary.prefs = { uploaded: false, reason: "upload could not be verified — local preferences kept" };
+          errors.push("chart preferences upload could not be verified");
         }
       } else {
         summary.prefs = { uploaded: false, reason: "no local preferences to upload" };
@@ -632,17 +752,16 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
   // 5. Phase 2 collections — flush imported legacy rows to Supabase.
   //    load() first merges remote (remote wins on equal-or-higher
   //    revision), so flush() never overwrites a newer cloud row.
-  const collections = [
-    { name: "favorites", collection: favoritesCollection },
-    { name: "templates", collection: templatesCollection },
-    { name: "journal", collection: journalCollection },
-    { name: "replay profiles", collection: replayProfilesCollection },
-  ] as const;
-  for (const { name, collection } of collections) {
+  for (const { name, collection } of PHASE2_COLLECTIONS) {
     try {
-      const before = collection.getAll().length; // triggers the one-time legacy import
+      if (getSupabaseUserId() !== ownerId) throw new Error("Account changed during migration");
+      await collection.adoptLegacyForOwner(ownerId, snapshot.keys);
+      if (getSupabaseUserId() !== ownerId) throw new Error("Account changed during migration");
+      const before = collection.getAll().length;
       const merged = await collection.load();
+      if (getSupabaseUserId() !== ownerId) throw new Error("Account changed during migration");
       const uploaded = merged.length > 0 ? await collection.flush() : false;
+      assertOwner();
       summary.collections.push({
         name,
         imported: before,
@@ -661,15 +780,13 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
   summary.finishedAt = new Date().toISOString();
   summary.errors = errors;
   if (errors.length > 0) summary.status = "partial";
-  storeSummary(summary);
-  dispatchMigrationStatus(summary);
-  try {
+  storeSummary(summary, scope);
+  if (workspaceScope() === scope) dispatchMigrationStatus(summary);
+  if (summary.status === "completed" && workspaceScope() === scope) {
     safeStorage.setItem(
-      MIGRATION_COMPLETED_KEY,
+      workspaceKey(MIGRATION_COMPLETED_KEY, scope),
       JSON.stringify({ userId: ownerId, completedAt: summary.finishedAt, status: summary.status }),
     );
-  } catch {
-    // The marker is a convenience; the summary itself is the record.
   }
   return summary;
 }
@@ -677,10 +794,11 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
 /** True when a migration already completed for this user (the auto-run guard). */
 export function hasCompletedMigration(userId: string): boolean {
   try {
-    const raw = safeStorage.getItem(MIGRATION_COMPLETED_KEY);
+    const raw = safeStorage.getItem(workspaceKey(MIGRATION_COMPLETED_KEY, workspaceScope(userId)));
     if (!raw) return false;
     const parsed: unknown = JSON.parse(raw);
-    return !!parsed && typeof parsed === "object" && (parsed as { userId?: unknown }).userId === userId;
+    const marker = parsed as { userId?: unknown; status?: unknown } | null;
+    return marker?.userId === userId && marker.status === "completed";
   } catch {
     return false;
   }

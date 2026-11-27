@@ -19,6 +19,7 @@ import {
   tableSyncState,
 } from "../services/syncDiagnostics.ts";
 import {
+  downloadQuarantine,
   getOutboxHealth,
   listQuarantines,
   quarantineOutbox,
@@ -30,6 +31,7 @@ import {
   journalEntryToRow,
   paperAccountsCollection,
   paperHistoryCollection,
+  recordConflict,
   reloadCollection,
   resolveConflict,
   templatesCollection,
@@ -44,18 +46,18 @@ import {
 
 const REF = "sgnnvnvejarygpzydaqk";
 
-function fakeJwt(sub: string): string {
-  const payload = btoa(JSON.stringify({ sub, app_metadata: { nexus_owner: true }, exp: Math.floor(Date.now() / 1000) + 3600 }))
+function fakeJwt(sub: string, remainingSeconds = 3600): string {
+  const payload = btoa(JSON.stringify({ sub, app_metadata: { nexus_owner: true }, exp: Math.floor(Date.now() / 1000) + remainingSeconds }))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
   return `header.${payload}.signature`;
 }
 
-function signIn(sub = "user-123"): void {
+function signIn(sub = "user-123", remainingSeconds = 3600): void {
   vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
   vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-  localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(sub) }));
+  localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(sub, remainingSeconds) }));
 }
 
 function outboxKey(): string {
@@ -80,6 +82,7 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
   resetRetryState();
+  vi.useRealTimers();
 });
 
 describe("exponential backoff", () => {
@@ -113,6 +116,18 @@ describe("exponential backoff", () => {
     expect(getRetryState().stuck).toBe(false);
     expect(getRetryState().attempts).toBe(0);
     expect(getRetryState().lastError).toBeNull();
+  });
+
+  it("advances exponential backoff when the automatic timer retries a failed write", async () => {
+    vi.useFakeTimers();
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    expect(getRetryState().attempts).toBe(1);
+    await vi.advanceTimersByTimeAsync(getRetryState().nextRetryAtMs - Date.now());
+    expect(getRetryState().attempts).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -178,6 +193,15 @@ describe("conflict detection and resolution", () => {
     // The local version is back and was re-saved with a higher revision.
     expect(favoritesCollection.get("GBPUSD")?.sort_order).toBe(7);
     expect(favoritesCollection.get("GBPUSD")!.revision).toBeGreaterThan(2);
+  });
+
+  it("preserves the recovery copy when the cloud rejects 'Keep mine'", async () => {
+    signIn();
+    const local = favRow("EURUSD", 7);
+    recordConflict("watchlist_favorites", "EURUSD", local, favRow("EURUSD", 3), 2, 3);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 409 }));
+    expect(await resolveConflict("watchlist_favorites", "EURUSD", "mine")).toBe(false);
+    expect(getConflicts()).toEqual([expect.objectContaining({ key: "EURUSD", local })]);
   });
 
   it("resolves 'Keep cloud' by keeping the cloud version and clearing the conflict", async () => {
@@ -285,6 +309,84 @@ describe("tombstone propagation", () => {
 });
 
 describe("outbox recovery", () => {
+  it("preserves a local account edit and queues it while the access token is expired", async () => {
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
+    signIn("user-123", -1);
+    expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(0);
+    expect(await favoritesCollection.save(favRow("EURUSD", 4))).toBe(false);
+    expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(4);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    signIn("other-owner");
+    expect(favoritesCollection.get("EURUSD")).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(0);
+    signIn();
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+
+  it("keeps the live bytes when localStorage rejects the quarantine backup", () => {
+    signIn();
+    localStorage.setItem(outboxKey(), "invalid queue");
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    expect(quarantineOutbox().quarantined).toBe(false);
+    expect(localStorage.getItem(outboxKey())).toBe("invalid queue");
+  });
+
+  it("does not acknowledge an operation whose queue write failed", async () => {
+    signIn();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("resumes a partially copied legacy queue in original order", async () => {
+    signIn();
+    const raw = JSON.stringify(["first", "second"].map((id) => ({
+      id, path: "/journal_entries?on_conflict=id", method: "POST", body: id,
+    })));
+    localStorage.setItem(outboxKey(), raw);
+    const setItem = localStorage.setItem;
+    const storageFault = vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.endsWith(":second")) throw new DOMException("Storage full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<unknown>>()
+      .mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await retrySupabaseWrites()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(outboxKey())).toBe(raw);
+    expect(pendingSupabaseWrites()).toBe(2);
+    storageFault.mockRestore();
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(fetchMock.mock.calls.map(([, init]) => init.body)).toEqual(["first", "second"]);
+    expect(localStorage.getItem(outboxKey())).toBeNull();
+  });
+
+  it("reports a failed outbox retirement after the cloud responds", async () => {
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+    const removeItem = localStorage.removeItem;
+    vi.spyOn(localStorage, "removeItem").mockImplementation(function (this: Storage, key) {
+      if (key.startsWith(outboxKey() + ":entry:")) throw new DOMException("Storage blocked", "SecurityError");
+      removeItem.call(this, key);
+    });
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getTableAck("watchlist_favorites").acks).toBe(0);
+  });
+
   it("detects a corrupt outbox and quarantines it (keeping a backup)", () => {
     signIn();
     localStorage.setItem(outboxKey(), "this is not json");
@@ -301,7 +403,13 @@ describe("outbox recovery", () => {
     const quarantines = listQuarantines();
     expect(quarantines).toHaveLength(1);
     expect(quarantines[0]!.key).toBe(result.quarantineKey);
+    expect(quarantines[0]!.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(localStorage.getItem(result.quarantineKey!)!).toBe("this is not json");
+    signIn("another-owner");
+    expect(listQuarantines()).toEqual([]);
+    expect(downloadQuarantine(result.quarantineKey!)).toBe(false);
+    signIn();
+    expect(listQuarantines().map((item) => item.key)).toEqual([result.quarantineKey]);
   });
 
   it("detects an oversized outbox", () => {
@@ -321,6 +429,17 @@ describe("outbox recovery", () => {
     const result = quarantineOutbox();
     expect(result.quarantined).toBe(false);
     expect(result.reason).toBe("outbox is empty");
+  });
+
+  it("allows recovery of a legacy queue whose JSON list contains an invalid operation", () => {
+    signIn();
+    const raw = JSON.stringify([{ id: "invalid", path: "/journal_entries?on_conflict=id", method: "PATCH" }]);
+    localStorage.setItem(outboxKey(), raw);
+    expect(getOutboxHealth().status).toBe("corrupt");
+    const result = quarantineOutbox();
+    expect(result.quarantined).toBe(true);
+    expect(localStorage.getItem(outboxKey())).toBeNull();
+    expect(localStorage.getItem(result.quarantineKey!)).toBe(raw);
   });
 });
 
@@ -348,6 +467,10 @@ describe("diagnostics honesty", () => {
     expect(row.state).toBe("synced");
     expect(row.lastAckAt).toBe(ack.lastAckAt);
     expect(row.pending).toBe(0);
+    signIn("another-owner");
+    expect(getTableAck("watchlist_favorites").lastAckAt).toBeNull();
+    signIn();
+    expect(getTableAck("watchlist_favorites").lastAckAt).toBe(ack.lastAckAt);
   });
 
   it("reports 'saving' while writes are pending and 'stuck' when the retry gives up", async () => {
@@ -460,6 +583,22 @@ describe("dead letters", () => {
     ]));
   }
 
+  it("keeps a rejected operation pending when the recovery store is full", async () => {
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => [] }));
+    seedPoisonedJournalEntry();
+    const setItem = localStorage.setItem;
+    vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith(deadLetterKeyFor("user-123"))) {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    });
+    for (let i = 0; i < 5; i++) expect(await retrySupabaseWrites()).toBe(false);
+    expect(listDeadLetters()).toHaveLength(0);
+    expect(pendingSupabaseWrites()).toBe(1);
+  });
+
   it("dead-letters a permanently-400ing entry after 5 attempts and lets the queue advance", async () => {
     signIn();
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
@@ -501,14 +640,15 @@ describe("dead letters", () => {
   it("retries a dead letter (re-queues and drains it) and discards one on demand", async () => {
     signIn();
     const entry = { id: "op-poison", table: "journal_entries", path: "/journal_entries?on_conflict=id", method: "POST", body: "[]", status: 400, error: "sync failed (HTTP 400)", attempts: 5, quarantinedAt: "2026-11-27T02:00:00.000Z" };
-    localStorage.setItem(deadLetterKeyFor("user-123"), JSON.stringify([entry]));
+    // Per-entry dead-letter keys (Issue #19): one key per entry.
+    localStorage.setItem(deadLetterKeyFor("user-123") + "op-poison", JSON.stringify(entry));
     expect(listDeadLetters()).toHaveLength(1);
     // Discard removes it.
     expect(discardDeadLetter("op-poison")).toBe(true);
     expect(listDeadLetters()).toHaveLength(0);
     expect(discardDeadLetter("op-poison")).toBe(false);
     // Retry re-queues and drains it (fetch now OK).
-    localStorage.setItem(deadLetterKeyFor("user-123"), JSON.stringify([entry]));
+    localStorage.setItem(deadLetterKeyFor("user-123") + "op-poison", JSON.stringify(entry));
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
     vi.stubGlobal("fetch", fetchMock);
     expect(await retryDeadLetter("op-poison")).toBe(true);
@@ -576,5 +716,17 @@ describe("diagnostics with a poisoned outbox", () => {
     expect(diag.pendingTotal).toBe(1);
     expect(diag.tables.find((t) => t.table === "watchlists")?.pending).toBe(1);
     expect(diag.outbox.status).toBe("ok");
+  });
+});
+
+describe("ack latency (Issue #19, GAP-ACK)", () => {
+  it("lastAckDurationMs is recorded and is >= 0", async () => {
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
+    const ack = getTableAck("watchlist_favorites");
+    expect(typeof ack.lastAckDurationMs).toBe("number");
+    expect(ack.lastAckDurationMs!).toBeGreaterThanOrEqual(0);
   });
 });

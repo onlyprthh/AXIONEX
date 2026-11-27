@@ -1,4 +1,4 @@
-import { parseTimeframe, timeframeSeconds } from "../market/timeframes.ts";
+import { barEndSec } from "../market/timeframes.ts";
 import {
   type ClosedTrade,
   type OrderRequest,
@@ -56,6 +56,10 @@ export class ReplayEngine {
     return this.bars[Math.min(this.index, this.total - 1)];
   }
 
+  get observedBar(): ReplayBar | undefined {
+    return this.lastObserved ?? this.bar;
+  }
+
   get atEnd(): boolean {
     return this.index >= this.total - 1;
   }
@@ -102,12 +106,21 @@ export class ReplayEngine {
     if (to < this.index) return this.begin(to, "rewind");
     const bars = this.bars.slice(this.index + 1, to + 1);
     const closed: ClosedTrade[] = [];
-    for (const bar of bars) closed.push(...this.account.onBar(bar));
-    this.index = to;
-    if (this.bar) {
-      this.revealedThrough = Math.max(this.revealedThrough ?? -Infinity, barEnd(this.bar.time, this.timeframe));
-      this.lastObserved = this.bar;
+    for (const bar of bars) {
+      const end = barEnd(bar.time, this.timeframe);
+      if (this.revealedThrough !== null && end <= this.revealedThrough) continue;
+      if (this.revealedThrough !== null && bar.time < this.revealedThrough) {
+        // The aggregate includes an already observed interval, so its open
+        // and extremes cannot establish an execution after the cutoff.
+        this.lastObserved = { ...bar, time: end };
+        this.account.markClose(this.lastObserved);
+      } else {
+        closed.push(...this.account.onBar(bar));
+        this.lastObserved = bar;
+      }
+      this.revealedThrough = end;
     }
+    this.index = to;
     return { state: this.state(), bars, closed };
   }
 
@@ -117,7 +130,7 @@ export class ReplayEngine {
 
   /** The replay is over: close what is still open at the price under the cursor. */
   end(): ClosedTrade[] {
-    const bar = this.lastObserved ?? this.bar;
+    const bar = this.observedBar;
     return bar ? this.account.settleAll(bar, "session") : [];
   }
 
@@ -137,7 +150,13 @@ export class ReplayEngine {
     }
     next.index = lo - 1;
     next.revealedThrough = cutoff;
-    next.lastObserved = this.lastObserved ?? this.bar;
+    // Apply a correction at the same observed bar. When a coarser chart
+    // ends earlier than the cutoff, retain the latest already known mark.
+    const prior = this.observedBar;
+    const rebased = next.bar;
+    next.lastObserved = rebased && barEnd(rebased.time, timeframe) === cutoff && (!prior || rebased.time >= prior.time)
+      ? rebased
+      : prior ?? rebased;
     return next;
   }
 
@@ -146,19 +165,19 @@ export class ReplayEngine {
     if (account === this.account) return [];
     const settled = this.end();
     this.account = account;
-    const bar = this.bar;
+    const bar = this.observedBar;
     if (bar) account.beginSession(bar, this.contractSize);
     return settled;
   }
 
   place(req: Omit<OrderRequest, "symbol">): OrderResult {
-    const bar = this.bar;
+    const bar = this.bar && this.observedBar;
     if (!bar) return { ok: false, error: "The replay has no bars" };
     return this.account.place({ ...req, symbol: this.symbol }, bar);
   }
 
   close(ticket: number): OrderResult {
-    const bar = this.bar;
+    const bar = this.bar && this.observedBar;
     if (!bar) return { ok: false, error: "The replay has no bars" };
     return this.account.close(ticket, bar);
   }
@@ -174,13 +193,10 @@ export class ReplayEngine {
 }
 
 function barEnd(time: number, timeframe: string): number {
-  const parsed = parseTimeframe(timeframe);
-  if (parsed?.unit === "M") {
-    const date = new Date(time * 1000);
-    date.setUTCMonth(date.getUTCMonth() + parsed.n);
-    return date.getTime() / 1000;
-  }
-  return time + timeframeSeconds(timeframe);
+  // Monthly bars close at the calendar month end (barEndSec pins the day
+  // to the 1st); setUTCMonth preserves the day and overflows Jan 31 + 1M
+  // into March. Non-monthly bars are unchanged (barEndSec === time + tf).
+  return barEndSec(time, timeframe);
 }
 
 function clamp(v: number, lo: number, hi: number): number {

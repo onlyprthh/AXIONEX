@@ -5,12 +5,12 @@ import {
   canSyncToSupabase,
   dispatchSyncStatus,
   isSupabaseConfigured,
-  getSupabaseUserId,
   supabaseDrawings,
 } from "../services/supabase";
 import { bumpRevision, drawingScope, getWritten, observeRevision, recordWritten } from "../services/revisions";
 import { recordConflict } from "../services/persistence";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 // One reversible mutation for the undo/redo stacks.
 type HistoryOp =
@@ -31,6 +31,14 @@ function sortByZ(list: DrawingLine[]): DrawingLine[] {
 }
 
 const NO_DRAWINGS: DrawingLine[] = [];
+
+function reportLocalWrite(write: Promise<boolean>): void {
+  const scope = workspaceScope();
+  const report = () => {
+    if (workspaceScope() === scope) dispatchSyncStatus("offline", "Drawing change could not be saved to browser storage");
+  };
+  void write.then((saved) => { if (!saved) report(); }, report);
+}
 
 /**
  * Merge cloud drawing rows (with revision + deleted_at) with a local set.
@@ -140,7 +148,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
-    if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
+    const scope = workspaceScope();
+    if (!scope || pendingOwnerRef.current !== scope) return;
     // Each write carries a revision (optimistic concurrency). The revision
     // is bumped immediately so two concurrent flushes never stamp the
     // same one; the written content is recorded so the load merge can
@@ -148,17 +157,45 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
     dispatchSyncStatus("saving", `Saving ${pending.length} drawing${pending.length === 1 ? "" : "s"}…`);
     void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
+      if (workspaceScope() !== scope) return;
       if (saved) {
         for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
       }
-      dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+      dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Supabase sync failed for drawings");
     });
+  }, [symbol, timeframe]);
+
+  // G4: the unload-flush twin of `flushSupabase`. The async flush awaits
+  // `navigator.locks.request` before it persists, and a fast reload can
+  // discard the page first — losing a drag that ended right before the
+  // reload (verified live). This one enqueues synchronously, so it is
+  // back before the page can die; the reloaded page's retry loop drains
+  // it. It also records the write (see `mergeRemoteDrawings`): without
+  // the record, the reload's load merge would take the older cloud row
+  // over the pending local edit. The status is honest — queued locally,
+  // not cloud-acked (the drain reports the ack when it lands).
+  const flushSupabaseSync = useCallback(() => {
+    if (supabaseTimerRef.current) {
+      clearTimeout(supabaseTimerRef.current);
+      supabaseTimerRef.current = null;
+    }
+    const pending = [...pendingSupabaseRef.current.values()];
+    pendingSupabaseRef.current.clear();
+    if (pending.length === 0) return;
+    const scope = workspaceScope();
+    if (!scope || pendingOwnerRef.current !== scope) return;
+    const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
+    const saved = supabaseDrawings.upsertManySync(symbol, timeframe, rows);
+    if (saved) {
+      for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
+    }
+    dispatchSyncStatus("offline", saved ? "Queued for Supabase" : "Supabase sync failed for drawings");
   }, [symbol, timeframe]);
 
   const queueSupabaseUpsert = useCallback(
     (d: DrawingLine) => {
-      if (!canSyncToSupabase()) return;
-      const owner = getSupabaseUserId();
+      const owner = workspaceScope();
+      if (!owner) return;
       if (pendingOwnerRef.current !== owner) pendingSupabaseRef.current.clear();
       pendingOwnerRef.current = owner;
       pendingSupabaseRef.current.set(d.id, d);
@@ -170,20 +207,36 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   );
 
   // Flush any pending Supabase write when the symbol changes or on unmount,
-  // so a drag that ends right before a switch is not lost.
+  // so a drag that ends right before a switch is not lost. Synchronous:
+  // an unmount during navigation has the same discard race as pagehide.
   useEffect(() => () => {
     if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
-    if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === getSupabaseUserId()) {
+    const scope = workspaceScope();
+    if (pending.length > 0 && scope && pendingOwnerRef.current === scope) {
       const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
-      void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
-        if (saved) {
-          for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
-        }
-      });
+      if (supabaseDrawings.upsertManySync(symbol, timeframe, rows)) {
+        for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
+      }
     }
   }, [symbol, timeframe]);
+
+  // G4: a reload does not run React unmount cleanups, so flush a pending
+  // debounced drawing write on pagehide/beforeunload too — a drag that
+  // ends right before a reload must survive it. The flush is synchronous
+  // (see `flushSupabaseSync`): the async flush can be discarded mid-lock.
+  useEffect(() => {
+    const onPageHide = () => flushSupabaseSync();
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
+    window.addEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
+    };
+  }, [flushSupabaseSync]);
 
   // Drawings load per symbol and are shared across timeframes (TradingView
   // behavior) — switching TF keeps them in place with no refetch.
@@ -195,10 +248,10 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   useEffect(() => {
     let cancelled = false;
     const version = mutationRef.current;
-    const owner = getSupabaseUserId();
+    const scope = workspaceScope();
     void (async () => {
       const local = await api.chartDrawings.list(symbol).catch(() => [] as DrawingLine[]);
-      if (cancelled || version !== mutationRef.current) return;
+      if (cancelled || version !== mutationRef.current || workspaceScope() !== scope) return;
       const sortedLocal = sortByZ(local ?? []);
       drawingsRef.current = sortedLocal;
       undoStackRef.current = [];
@@ -206,7 +259,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       setLoaded({ symbol, list: sortedLocal });
 
       const remote = await supabaseDrawings.list(symbol);
-      if (cancelled || version !== mutationRef.current || owner !== getSupabaseUserId()) return;
+      if (cancelled || version !== mutationRef.current || workspaceScope() !== scope) return;
       if (remote === null) {
         dispatchSyncStatus(
           isSupabaseConfigured() ? "offline" : "local",
@@ -237,12 +290,15 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // drawings table is not in the Realtime subscription (it is loaded per
   // symbol), so the poll tick dispatches the same event for it.
   useEffect(() => {
+    let active = true;
     const onRemote = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
       if (detail?.table !== "drawings" && !detail?.poll) return;
       if (!canSyncToSupabase()) return;
+      const scope = workspaceScope();
+      const version = mutationRef.current;
       void supabaseDrawings.list(symbol).then((remote) => {
-        if (!remote) return;
+        if (!active || !remote || workspaceScope() !== scope || mutationRef.current !== version) return;
         const { merged, conflicts } = mergeRemoteDrawings(drawingsRef.current, remote, symbol, timeframe);
         if (JSON.stringify(merged) === JSON.stringify(drawingsRef.current)) return;
         drawingsRef.current = merged;
@@ -253,7 +309,10 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       });
     };
     window.addEventListener("nexus-sync-remote", onRemote);
-    return () => window.removeEventListener("nexus-sync-remote", onRemote);
+    return () => {
+      active = false;
+      window.removeEventListener("nexus-sync-remote", onRemote);
+    };
   }, [symbol, timeframe]);
 
   // ── Primitive applies (state + ref mirror + server, no history) ──
@@ -262,7 +321,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     mutationRef.current++;
     drawingsRef.current = sortByZ([...drawingsRef.current, d]);
     setDrawings(drawingsRef.current);
-    api.chartDrawings.save(symbol, timeframe, d).catch(() => {});
+    reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
     queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
@@ -271,7 +330,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     mutationRef.current++;
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === d.id ? d : x)));
     setDrawings(drawingsRef.current);
-    api.chartDrawings.save(symbol, timeframe, d).catch(() => {});
+    reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
     queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
@@ -282,15 +341,17 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const removed = drawingsRef.current.find((x) => x.id === id);
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
-    api.chartDrawings.remove(id, symbol).catch(() => {});
-    if (canSyncToSupabase()) {
+    reportLocalWrite(api.chartDrawings.remove(id, symbol).then(({ deleted }) => deleted));
+    const scope = workspaceScope();
+    if (scope) {
       dispatchSyncStatus("saving", "Saving…");
       // A tombstone, not a hard delete: the row is upserted with
       // deleted_at set and the revision bumped, so the deletion
       // propagates to other devices and a stale queued save cannot
       // resurrect the drawing.
       void supabaseDrawings.remove(symbol, id, bumpRevision(drawingScope(symbol, id)), removed, timeframe).then((ok) => {
-        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+        if (workspaceScope() !== scope) return;
+        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Supabase sync failed for drawings");
       });
     }
   }, [setDrawings, symbol, timeframe]);
@@ -338,14 +399,16 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     }
     drawingsRef.current = [];
     setDrawings([]);
-    api.chartDrawings.clear(symbol).catch(() => {});
-    if (canSyncToSupabase()) {
+    reportLocalWrite(api.chartDrawings.clear(symbol).then(({ cleared }) => cleared));
+    const scope = workspaceScope();
+    if (scope) {
       // Tombstone every drawing (one batch), each with a bumped revision,
       // so the deletion propagates instead of resurrecting on another
       // device. The drawings are captured before the clear above.
       const rows = cleared.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
       void supabaseDrawings.clear(symbol, rows, timeframe).then((ok) => {
-        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+        if (workspaceScope() !== scope) return;
+        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Supabase sync failed for drawings");
       });
     }
   }, [pushHistory, setDrawings, symbol, timeframe]);

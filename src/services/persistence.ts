@@ -30,20 +30,50 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import {
   canSyncToSupabase,
   getSupabaseAccessToken,
-  getSupabaseUserId,
+  getStoredSupabaseUserId,
+  outboxKeyFor,
   supabaseDrawings,
   supabasePrefs,
   supabaseRows,
   type SyncTable,
 } from "./supabase.ts";
 import { bumpRevision, drawingScope, prefsScope } from "./revisions.ts";
+import { workspaceKey, workspaceScope } from "./workspace-scope.ts";
+import { getLockManager } from "../lib/web-locks.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
+
+// ── Cross-tab cache refresh (G3) ──────────────────────────────────────────
+// SyncedCollection.save() is a read-modify-write of the whole cache blob,
+// and each tab reads the blob fresh at save time — but a tab's DISPLAYED
+// rows go stale when another tab writes. A `storage` event fires in every
+// OTHER tab when localStorage changes, so listen for it here (once, at
+// module scope) and re-broadcast as SYNC_REMOTE_EVENT: every collection
+// view already refreshes on that event, so tab B shows tab A's newer
+// alert without a reload. The writing tab gets no storage event for its
+// own write, so there is no echo loop. (The residual race — two tabs
+// saving the same blob in the same instant — is unchanged; the refresh
+// closes the stale-UI window that made it likely.)
+const CACHE_KEY_TO_TABLE = new Map<string, SyncTable>();
+const COLLECTION_SCOPE = ":scope:";
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (!event.key) return;
+    const key = event.key;
+    const scopeIndex = key.indexOf(COLLECTION_SCOPE);
+    const activeOwner = ownerId();
+    const activeScope = activeOwner ? outboxKeyFor(activeOwner) : "local";
+    if (scopeIndex >= 0 && key.slice(scopeIndex + COLLECTION_SCOPE.length) !== activeScope) return;
+    const table = CACHE_KEY_TO_TABLE.get(scopeIndex < 0 ? key : key.slice(0, scopeIndex));
+    if (!table) return;
+    window.dispatchEvent(new CustomEvent(SYNC_REMOTE_EVENT, { detail: { table, storage: true } }));
+  });
+}
 
 // ── Identity ──────────────────────────────────────────────────────────────
 
 /** The canonical owner id for all persistence: the Supabase Auth user id. */
 export function ownerId(): string | null {
-  return getSupabaseUserId();
+  return getStoredSupabaseUserId();
 }
 
 /** True only when the browser can sync (configured + signed in as the owner). */
@@ -145,7 +175,7 @@ const SYNC_CONFLICTS_KEY = "nexus:sync:conflicts:v1";
 
 export function getConflicts(): SyncConflict[] {
   try {
-    const raw = safeStorage.getItem(SYNC_CONFLICTS_KEY);
+    const raw = safeStorage.getItem(workspaceKey(SYNC_CONFLICTS_KEY));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -161,7 +191,7 @@ export function getConflicts(): SyncConflict[] {
 
 function writeConflicts(conflicts: SyncConflict[]): void {
   try {
-    safeStorage.setItem(SYNC_CONFLICTS_KEY, JSON.stringify(conflicts));
+    safeStorage.setItem(workspaceKey(SYNC_CONFLICTS_KEY), JSON.stringify(conflicts));
   } catch {
     // A full store must not break sync.
   }
@@ -265,6 +295,7 @@ export class SyncedCollection<T extends SyncRowBase> {
   constructor(config: CollectionConfig<T>) {
     this.table = config.table;
     this.cacheKey = config.cacheKey;
+    CACHE_KEY_TO_TABLE.set(config.cacheKey, config.table);
     this.conflict = config.conflict;
     this.keyOf = config.keyOf;
     this.toRow = config.toRow;
@@ -276,18 +307,34 @@ export class SyncedCollection<T extends SyncRowBase> {
 
   // ── Local cache ──
 
+  private scopedCacheKey(owner: string | null): string {
+    return this.cacheKey + COLLECTION_SCOPE + (owner ? outboxKeyFor(owner) : "local");
+  }
+
   private readState(): CacheState<T> {
     try {
-      const raw = safeStorage.getItem(this.cacheKey);
+      const owner = ownerId();
+      const scoped = safeStorage.getItem(this.scopedCacheKey(owner));
+      const raw = scoped ?? safeStorage.getItem(this.cacheKey);
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (isRecord(parsed) && Array.isArray(parsed.rows)) {
-          const rows = parsed.rows.filter((r): r is T => isRecord(r) && typeof r.id === "string");
+          // The unscoped cache predates per-account storage. Recover only
+          // rows with a known owner in authenticated sessions. Keep its
+          // original bytes available for legacy recovery.
+          const rows = parsed.rows.filter((r): r is T =>
+            isRecord(r) && typeof r.id === "string" &&
+            (owner ? r.user_id === owner : r.user_id == null || r.user_id === ""),
+          );
           const tombstones: Record<string, string> = {};
           if (isRecord(parsed.tombstones)) {
             for (const [k, v] of Object.entries(parsed.tombstones)) {
               if (typeof v === "string") tombstones[k] = v;
             }
+          }
+          if (scoped === null) {
+            const keys = new Set(rows.map(this.keyOf));
+            for (const key of Object.keys(tombstones)) if (!keys.has(key)) delete tombstones[key];
           }
           return { rows, tombstones };
         }
@@ -298,18 +345,16 @@ export class SyncedCollection<T extends SyncRowBase> {
     return { rows: [], tombstones: {} };
   }
 
-  private writeState(state: CacheState<T>): void {
-    try {
-      safeStorage.setItem(this.cacheKey, JSON.stringify(state));
-    } catch {
-      // A full or blocked store must not break the interaction that wrote.
-    }
+  private writeState(state: CacheState<T>): boolean {
+    return safeStorage.setJSON(this.scopedCacheKey(ownerId()), state);
   }
 
   /** Import legacy browser-local data once (old key, old app shape). */
   private importLegacy(state: CacheState<T>): CacheState<T> {
-    if (this.legacyImported || !this.legacyKey || !this.legacyToRows) return state;
-    this.legacyImported = true;
+    // Ownerless legacy keys are available in local mode. Automatically
+    // assigning them to whichever authenticated account opens this origin
+    // would copy one person's workspace into another account.
+    if (ownerId() || this.legacyImported || !this.legacyKey || !this.legacyToRows) return state;
     if (state.rows.length > 0) return state;
     try {
       const raw = safeStorage.getItem(this.legacyKey);
@@ -318,11 +363,43 @@ export class SyncedCollection<T extends SyncRowBase> {
       const rows = this.legacyToRows(legacy).filter((r) => r.id);
       if (!rows.length) return state;
       const next = { rows, tombstones: state.tombstones };
-      this.writeState(next);
+      this.legacyImported = this.writeState(next);
       return next;
     } catch {
       return state;
     }
+  }
+
+  canBackUpLegacyKey(key: string, owner: string): boolean {
+    if (this.legacyKey !== key) return false;
+    const claim = safeStorage.getItem(this.cacheKey + ":legacy-owner");
+    return claim === null || claim === outboxKeyFor(owner);
+  }
+
+  /** Adopt unassigned Phase 2 data through the existing owner migration only. */
+  async adoptLegacyForOwner(owner: string, backup: Readonly<Record<string, string>>): Promise<void> {
+    const claimKey = this.cacheKey + ":legacy-owner";
+    const adopt = () => {
+      if (!this.legacyKey || !this.legacyToRows || ownerId() !== owner || !isOwnerSession()) return;
+      const state = this.readState();
+      if (state.rows.length > 0) return;
+      const claim = outboxKeyFor(owner);
+      const previousClaim = safeStorage.getItem(claimKey);
+      if (previousClaim !== null && previousClaim !== claim) return;
+      const raw = safeStorage.getItem(this.legacyKey);
+      if (!raw) return;
+      if (raw !== backup[this.legacyKey]) throw new Error("Legacy collection changed after its backup");
+      const rows = this.legacyToRows(JSON.parse(raw))
+        .filter((row) => row.id && (!row.user_id || row.user_id === owner))
+        .map((row) => ({ ...row, user_id: owner }));
+      if (!rows.length) return;
+      if (previousClaim === null && !safeStorage.setItem(claimKey, claim)) throw new Error("Legacy owner claim could not be stored");
+      if (safeStorage.getItem(claimKey) !== claim) return;
+      if (!this.writeState({ rows, tombstones: state.tombstones })) throw new Error("Legacy collection could not be stored");
+    };
+    const locks = getLockManager();
+    if (locks) await locks.request(claimKey, adopt);
+    else adopt();
   }
 
   /** Cached rows, excluding tombstones. Synchronous — safe for render paths. */
@@ -356,14 +433,21 @@ export class SyncedCollection<T extends SyncRowBase> {
    * returning the local cache.
    */
   async load(): Promise<T[]> {
-    const state = this.importLegacy(this.readState());
+    return await this.loadFromCloud() ?? this.getAll();
+  }
+
+  /** Distinguish a confirmed empty cloud collection from an unavailable one. */
+  async loadFromCloud(): Promise<T[] | null> {
     const user = ownerId();
-    if (!user) return this.getAll();
+    if (!user) return null;
     const remote = await supabaseRows.list<DbRow>(
       this.table,
       `user_id=eq.${encodeURIComponent(user)}&select=*&order=${this.orderBy}`,
     );
-    if (!remote) return this.getAll();
+    if (!remote || ownerId() !== user) return null;
+    // The request can outlive a local edit. Merge against the current
+    // cache so the completed request cannot replace a newer snapshot.
+    const state = this.importLegacy(this.readState());
     const byKey = new Map<string, T>();
     for (const row of state.rows) byKey.set(this.keyOf(row), row);
     for (const dbRow of remote) {
@@ -400,8 +484,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       // uploads it with a higher revision.
     }
     const next: CacheState<T> = { rows: [...byKey.values()], tombstones: state.tombstones };
-    this.writeState(next);
-    return this.getAll();
+    return this.writeState(next) ? this.getAll() : null;
   }
 
   // ── Writes ──
@@ -420,6 +503,7 @@ export class SyncedCollection<T extends SyncRowBase> {
    */
   async save(row: T): Promise<boolean> {
     const user = ownerId();
+    if (row.user_id && row.user_id !== user) return false;
     const state = this.importLegacy(this.readState());
     const key = this.keyOf(row);
     const existing = state.rows.find((r) => this.keyOf(r) === key);
@@ -443,7 +527,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     this.writeState({ rows, tombstones });
     if (!user) return false;
     const ok = await this.queueUpsert([saved]);
-    if (ok) this.markSynced(key, saved.revision);
+    if (ok && ownerId() === user) this.markSynced(key, saved.revision);
     return ok;
   }
 
@@ -465,6 +549,7 @@ export class SyncedCollection<T extends SyncRowBase> {
   /** Save several rows in one outbox write (one batch upsert). */
   async saveMany(items: T[]): Promise<boolean> {
     const user = ownerId();
+    if (items.some((row) => row.user_id && row.user_id !== user)) return false;
     const state = this.importLegacy(this.readState());
     const saved: T[] = [];
     const rows = [...state.rows];
@@ -489,7 +574,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     this.writeState({ rows, tombstones });
     if (!user || !saved.length) return false;
     const ok = await this.queueUpsert(saved);
-    if (ok) for (const row of saved) this.markSynced(this.keyOf(row), row.revision);
+    if (ok && ownerId() === user) for (const row of saved) this.markSynced(this.keyOf(row), row.revision);
     return ok;
   }
 
@@ -500,6 +585,8 @@ export class SyncedCollection<T extends SyncRowBase> {
    * to Supabase on a debounce via `flush()`.
    */
   saveLocal(items: T[]): void {
+    const user = ownerId();
+    if (items.some((row) => row.user_id && row.user_id !== user)) return;
     const state = this.importLegacy(this.readState());
     const rows = [...state.rows];
     const tombstones = { ...state.tombstones };
@@ -509,7 +596,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       const next: T = {
         ...item,
         id: idx >= 0 ? rows[idx]!.id : item.id,
-        user_id: idx >= 0 ? rows[idx]!.user_id : item.user_id,
+        user_id: user ?? "",
         revision: (idx >= 0 ? rows[idx]!.revision : 0) + 1,
         deleted_at: null,
         updated_at: nowIso(),
@@ -552,7 +639,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     this.writeState({ rows, tombstones });
     if (!user) return false;
     const ok = await this.queueUpsert([tombstoned]);
-    if (ok) this.markSynced(key, tombstoned.revision);
+    if (ok && ownerId() === user) this.markSynced(key, tombstoned.revision);
     return ok;
   }
 }
@@ -1266,24 +1353,22 @@ export const paperHistoryCollection = new SyncedCollection<PaperHistoryRow>({
  * local cache is still updated, so nothing is lost).
  */
 export async function savePaperSnapshot(snap: PaperSnapshot): Promise<boolean> {
-  const hadAccount = paperAccountsCollection.getAll();
   const hadPositions = paperPositionsCollection.getAll();
-  let ok = true;
-  if (snap.account) {
-    ok = (await paperAccountsCollection.save(snap.account)) && ok;
-  } else if (hadAccount.length) {
-    // No account in the snapshot — nothing to persist.
-  }
+  const writes: Promise<boolean>[] = [];
+  // Every collection commits its cache and outbox operation before awaiting
+  // its cloud acknowledgement. Submit the entire snapshot in one turn so
+  // an older network acknowledgement cannot interleave two snapshots.
+  if (snap.account) writes.push(paperAccountsCollection.save(snap.account));
   const currentIds = new Set(snap.positions.map((p) => p.id));
   for (const old of hadPositions) {
     if (!currentIds.has(old.id)) {
-      ok = (await paperPositionsCollection.remove(old.id)) && ok;
+      writes.push(paperPositionsCollection.remove(old.id));
     }
   }
-  if (snap.positions.length) ok = (await paperPositionsCollection.saveMany(snap.positions)) && ok;
-  if (snap.orders.length) ok = (await paperOrdersCollection.saveMany(snap.orders)) && ok;
-  if (snap.history.length) ok = (await paperHistoryCollection.saveMany(snap.history)) && ok;
-  return ok;
+  if (snap.positions.length) writes.push(paperPositionsCollection.saveMany(snap.positions));
+  if (snap.orders.length) writes.push(paperOrdersCollection.saveMany(snap.orders));
+  if (snap.history.length) writes.push(paperHistoryCollection.saveMany(snap.history));
+  return (await Promise.all(writes)).every(Boolean);
 }
 
 /** Load a paper snapshot (remote merged into the local cache). */
@@ -1355,32 +1440,43 @@ export const alertsCollection = new SyncedCollection<AlertRow>({
  * creating duplicates. Fire-and-forget: a failed sync never blocks the
  * toast/beep the user already saw.
  */
+/** Serialises alert creation / firing-record updates across tabs. */
+const ALERT_WRITE_LOCK = "nexus:alerts:write";
+export async function withAlertWriteLock<T>(work: () => Promise<T> | T): Promise<T> {
+  const locks = getLockManager();
+  return locks ? locks.request(ALERT_WRITE_LOCK, { mode: "exclusive" }, work) : work();
+}
+
 export function recordAlertFired(
   drawingId: string,
   symbol: string,
   price: number,
   atSec: number,
 ): void {
-  const existing = alertsCollection.getAll().find((r) => r.drawing_id === drawingId);
-  const at = new Date(atSec * 1000).toISOString();
-  const row: AlertRow = existing
-    ? { ...existing, trigger_count: existing.trigger_count + 1, last_triggered_at: at }
-    : {
-        id: uid(),
-        user_id: ownerId() ?? "",
-        symbol,
-        drawing_id: drawingId,
-        condition: { kind: "cross", price },
-        message: null,
-        enabled: true,
-        trigger_count: 1,
-        last_triggered_at: at,
-        revision: 1,
-        deleted_at: null,
-        created_at: at,
-        updated_at: at,
-      };
-  void alertsCollection.save(row);
+  void withAlertWriteLock(() => {
+    // Re-read INSIDE the lock: another tab may have recorded this
+    // drawing's firing after this tab read its rows.
+    const existing = alertsCollection.getAll().find((r) => r.drawing_id === drawingId);
+    const at = new Date(atSec * 1000).toISOString();
+    const row: AlertRow = existing
+      ? { ...existing, trigger_count: existing.trigger_count + 1, last_triggered_at: at }
+      : {
+          id: uid(),
+          user_id: ownerId() ?? "",
+          symbol,
+          drawing_id: drawingId,
+          condition: { kind: "cross", price },
+          message: null,
+          enabled: true,
+          trigger_count: 1,
+          last_triggered_at: at,
+          revision: 1,
+          deleted_at: null,
+          created_at: at,
+          updated_at: at,
+        };
+    void alertsCollection.save(row);
+  });
 }
 
 // ── Workspaces / layouts ──────────────────────────────────────────────────
@@ -1661,8 +1757,12 @@ export async function reloadCollection(table: SyncTable): Promise<void> {
 export async function resolveConflict(table: SyncTable, key: string, choice: "mine" | "cloud"): Promise<boolean> {
   const conflict = getConflicts().find((c) => c.table === table && c.key === key);
   if (!conflict) return false;
-  removeConflict(table, key);
-  if (choice === "cloud") return true;
+  if (choice === "cloud") {
+    removeConflict(table, key);
+    return true;
+  }
+  const scope = workspaceScope();
+  let saved: boolean;
   if (table === "drawings") {
     // Drawings are not a SyncedCollection (they are loaded per symbol by
     // their hook). The symbol is in the conflict meta.
@@ -1670,16 +1770,20 @@ export async function resolveConflict(table: SyncTable, key: string, choice: "mi
     const timeframe = typeof conflict.meta?.timeframe === "string" ? conflict.meta.timeframe : "";
     const drawing = conflict.local as DrawingLine;
     if (!symbol || !drawing || typeof drawing !== "object" || typeof (drawing as DrawingLine).id !== "string") return false;
-    return supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(drawingScope(symbol, drawing.id)));
-  }
-  if (table === "chart_preferences") {
+    saved = await supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(drawingScope(symbol, drawing.id)));
+  } else if (table === "chart_preferences") {
     // Prefs are not a SyncedCollection either (one row per user, symbol
     // ""). The local version is the full prefs object in the conflict.
     const prefs = conflict.local as Record<string, unknown>;
     if (!prefs || typeof prefs !== "object") return false;
-    return supabasePrefs.save("", prefs, bumpRevision(prefsScope("")));
+    saved = await supabasePrefs.save("", prefs, bumpRevision(prefsScope("")));
+  } else {
+    const col = COLLECTIONS_BY_TABLE[table];
+    if (!col) return false;
+    saved = await col.save(conflict.local as SyncRowBase);
   }
-  const col = COLLECTIONS_BY_TABLE[table];
-  if (!col) return false;
-  return col.save(conflict.local as SyncRowBase);
+  if (!saved || workspaceScope() !== scope) return false;
+  const current = getConflicts().find((c) => c.table === table && c.key === key);
+  if (JSON.stringify(current) === JSON.stringify(conflict)) removeConflict(table, key);
+  return true;
 }

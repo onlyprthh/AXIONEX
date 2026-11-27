@@ -1,4 +1,5 @@
 import { request } from "./request";
+import type { HistoryShortfall } from "../../adapter/types.ts";
 
 export interface MarketDataSymbol {
   id: string;
@@ -38,6 +39,14 @@ export interface MarketDataCandleMetadata {
   historicalCoverageStart: number | null;
   isPartial: boolean;
   backfillQueued: boolean;
+  /**
+   * The history load came back shorter than asked for (a custom interval
+   * built from finer bars hitting the provider's per-request cap). Null
+   * when the window is complete. Deliberately separate from `isPartial`:
+   * a capped window is permanent, not a backfill in progress, so it must
+   * not trigger the 3 s partial-data refetch.
+   */
+  historyShortfall?: HistoryShortfall | null;
 }
 
 export interface MarketDataCandlesPayload {

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { createDemoAdapter } from "./adapter/demo.ts";
 import { createLiveAdapter } from "./adapter/live.ts";
 import { OpenChartsProvider } from "./adapter/provider.tsx";
@@ -10,6 +10,7 @@ import { useTerminal } from "./terminal/use-terminal.ts";
 import { TradingPage } from "./pages/TradingPage.tsx";
 import { StartupStage } from "./owner/StartupScreen.tsx";
 import { StartupPhaseContext } from "./owner/startup-context.ts";
+import { initPaperPersistence } from "./services/paperSync.ts";
 
 /**
  * The hosted app's root.
@@ -32,34 +33,30 @@ function createAdapter(): OpenChartsAdapter {
 function HostedChartStartup() {
   const { candles } = useTerminal();
   const hasHistory = !!candles?.length;
-  const [minimumElapsed, setMinimumElapsed] = useState(false);
   const [deadlineReached, setDeadlineReached] = useState(false);
-  const [leaving, setLeaving] = useState(false);
-  const [hidden, setHidden] = useState(false);
+  const [released, setReleased] = useState(false);
   useEffect(() => {
-    const minimum = window.setTimeout(() => setMinimumElapsed(true), 750);
+    if (released) return;
     const deadline = window.setTimeout(() => setDeadlineReached(true), 8500);
-    return () => { window.clearTimeout(minimum); window.clearTimeout(deadline); };
-  }, []);
+    return () => window.clearTimeout(deadline);
+  }, [released]);
   useEffect(() => {
-    if (leaving || hidden || !minimumElapsed || (!hasHistory && !deadlineReached)) return;
-    const frame = window.requestAnimationFrame(() => setLeaving(true));
+    if (released || (!hasHistory && !deadlineReached)) return;
+    const frame = window.requestAnimationFrame(() => setReleased(true));
     return () => window.cancelAnimationFrame(frame);
-  }, [minimumElapsed, hasHistory, deadlineReached, leaving, hidden]);
-  useEffect(() => {
-    if (!leaving) return;
-    const timer = window.setTimeout(() => setHidden(true), 400);
-    return () => window.clearTimeout(timer);
-  }, [leaving]);
+  }, [hasHistory, deadlineReached, released]);
 
   return <>
-    <div style={{ width: "100%", height: "100%" }} inert={!hidden} aria-busy={!hidden}><TradingPage hosted /></div>
-    <StartupStage phase={leaving || hidden ? null : hasHistory ? "Opening workspace…" : "Preparing market data…"} />
+    <div style={{ width: "100%", height: "100%" }} inert={!released} aria-busy={!released}><TradingPage hosted /></div>
+    <StartupStage phase={released ? null : hasHistory ? "Opening workspace…" : "Preparing market data…"} />
   </>;
 }
 
 export function Workstation() {
   const [adapter] = useState<OpenChartsAdapter>(createAdapter);
+  // Restore the local simulator after owner access and before the provider's
+  // passive boot effect loads trading accounts.
+  useLayoutEffect(initPaperPersistence, []);
   const report = useContext(StartupPhaseContext);
   const onBootError = useCallback(() => report?.(null), [report]);
   return (

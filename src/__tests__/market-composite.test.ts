@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CandleRequest } from "../adapter/types.ts";
 import { abortError } from "../market/abort.ts";
-import { candlesFrom, createCompositeMarketData } from "../market/composite.ts";
+import { candlesFrom, candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
 import { createYahooProvider } from "../market/providers/yahoo.ts";
@@ -163,6 +163,59 @@ describe("composite market data", () => {
     expect(ticks.sort()).toEqual(["BINANCE:BTCUSDT", "NASDAQ:AAPL"]);
     // The last streamed price primes getQuote without a request.
     expect(await md.getQuote!("NASDAQ:AAPL")).toMatchObject({ bid: 1, ask: 2 });
+  });
+
+  it("leaves an unchanged venue subscribed when another venue changes", () => {
+    const forex = vi.fn();
+    const crypto = vi.fn();
+    const md = createCompositeMarketData([
+      fakeProvider("deriv", { handles: (id) => id.startsWith("FX:"), setInterest: forex }),
+      fakeProvider("bybit", { handles: (id) => id.startsWith("BYBIT:"), setInterest: crypto }),
+    ], { hybrid: true });
+    md.setSymbolInterest!(["FX:EURUSD", "BYBIT:BTCUSDT"]);
+    md.setSymbolInterest!(["FX:EURUSD", "BYBIT:ETHUSDT"]);
+    expect(forex.mock.calls.map(([ids]) => ids)).toEqual([["FX:EURUSD"]]);
+    expect(crypto.mock.calls.map(([ids]) => ids)).toEqual([["BYBIT:BTCUSDT"], ["BYBIT:ETHUSDT"]]);
+    md.setSymbolInterest!([]);
+    expect(forex.mock.calls.at(-1)?.[0]).toEqual([]);
+    expect(crypto.mock.calls.at(-1)?.[0]).toEqual([]);
+    md.disconnect?.();
+  });
+
+  it("publishes the shortfall when the caller that opened a shared history request cancels", async () => {
+    const controller = new AbortController();
+    let complete!: (rows: Candle[]) => void;
+    const candles = vi.fn(() => new Promise<Candle[]>((resolve) => { complete = resolve; }));
+    const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["1m"], getCandles: candles })], { hybrid: true });
+    const request = req({ symbol: "FX:EURUSD", timeframe: "3m", limit: 2 });
+    const first = md.getCandles({ ...request, signal: controller.signal });
+    const second = md.getCandles(request);
+    await Promise.resolve();
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    complete([candle(180), candle(240), candle(300)]);
+    expect(await second).toHaveLength(1);
+    expect(md.getHistoryShortfall(request.symbol, request.timeframe, request.limit)).toMatchObject({
+      provider: "deriv", requested: 2, loaded: 1,
+    });
+    expect(await md.getCandles(request)).toHaveLength(1);
+    expect(candles).toHaveBeenCalledTimes(1);
+    md.disconnect?.();
+  });
+
+  it("warms one native viewport only and never pins a venue until selection", async () => {
+    const candles = vi.fn(async () => [candle(60)]);
+    const interest = vi.fn();
+    const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["15m"], getCandles: candles, setInterest: interest })], { hybrid: true });
+    const request = req({ symbol: "FX:EURUSD", timeframe: "15m", limit: 400 });
+    await md.prefetchChartHistory(request);
+    await md.prefetchChartHistory({ ...request, symbol: "FX:GBPUSD" });
+    expect(md.getActiveProvider(request.symbol)).toBeNull();
+    expect(interest).not.toHaveBeenCalled();
+    expect(await md.getCandles(request)).toEqual([candle(60)]);
+    expect(md.getActiveProvider(request.symbol)).toBe("deriv");
+    expect(candles).toHaveBeenCalledTimes(1);
+    md.disconnect?.();
   });
 });
 
@@ -657,5 +710,125 @@ describe("hybrid market routing", () => {
     const [a, b] = await Promise.all([md.getQuoteStats("FX:EURUSD"), md.getQuoteStats("FX:EURUSD")]);
     expect(a).toEqual(b);
     expect(provider.getStats).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("aggregation shortfall (issue #18 D4)", () => {
+  // A Deriv-like provider: Deriv's native intervals, answering at most
+  // 10,000 base bars per history request (10 pages × 1,000), from bars
+  // starting at the epoch so the bucket arithmetic is exact.
+  const SEC: Record<string, number> = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+  };
+  const cappedDeriv = fakeProvider("deriv", {
+    timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+    getCandles: async (r) => {
+      const sec = SEC[r.timeframe] ?? 60;
+      const n = Math.min(r.limit ?? 10_000, 10_000);
+      return Array.from({ length: n }, (_, i) => candle(i * sec, 100 + i));
+    },
+  });
+
+  it("reports a prime-minute interval's truncated window instead of silently shorting it", async () => {
+    // 67m needs (5,000 + 1) × 67 = 335,067 1m bars for the full window;
+    // Deriv answers 10,000, which aggregate to 153 day-anchored 67m bars.
+    const { candles, shortfall } = await candlesFromMeta(cappedDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "67m",
+      limit: 5000,
+    });
+    expect(candles).toHaveLength(153);
+    expect(shortfall).toMatchObject({
+      provider: "deriv",
+      timeframe: "67m",
+      requested: 5000,
+      loaded: 153,
+      baseTimeframe: "1m",
+      baseRequested: 335_067,
+      baseLoaded: 10_000,
+      baseLimit: 10_000,
+    });
+  });
+
+  it("reports the same truncation for a non-prime interval that still overflows the cap", async () => {
+    // 45m needs (5,000 + 1) × 3 = 15,003 15m bars; Deriv answers 10,000.
+    const { candles, shortfall } = await candlesFromMeta(cappedDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "45m",
+      limit: 5000,
+    });
+    expect(candles).toHaveLength(3334);
+    expect(shortfall).toMatchObject({
+      provider: "deriv",
+      timeframe: "45m",
+      requested: 5000,
+      loaded: 3334,
+      baseTimeframe: "15m",
+      baseRequested: 15_003,
+      baseLoaded: 10_000,
+      baseLimit: 10_000,
+    });
+  });
+
+  it("reports no shortfall when the window fits inside the cap", async () => {
+    const { candles, shortfall } = await candlesFromMeta(cappedDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "67m",
+      limit: 100,
+    });
+    expect(candles).toHaveLength(100);
+    expect(shortfall).toBeNull();
+  });
+
+  it("exposes the shortfall on the composite, and clears it when a load is complete", async () => {
+    const md = createCompositeMarketData([cappedDeriv]);
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toBeNull();
+    const rows = await md.getCandles({ symbol: "FX:EURUSD", timeframe: "67m", limit: 5000 });
+    expect(rows).toHaveLength(153);
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toMatchObject({
+      requested: 5000,
+      loaded: 153,
+      baseLoaded: 10_000,
+    });
+    // A complete load for another key clears only that key.
+    await md.getCandles({ symbol: "FX:EURUSD", timeframe: "67m", limit: 100 });
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 100)).toBeNull();
+    expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toMatchObject({ loaded: 153 });
+  });
+});
+
+describe("quote honesty (issue #17)", () => {
+  it("drops a tick older than 60 s even when the provider calls it fresh", () => {
+    let push: ((tick: LiveTick) => void) | undefined;
+    const provider = fakeProvider("deriv", { setInterest: (_ids, callback) => { push = callback; } });
+    const md = createCompositeMarketData([provider], { hybrid: true });
+    const received: unknown[] = [];
+    const unsub = md.subscribe((event) => received.push(event));
+    md.setSymbolInterest!(["FX:EURUSD"]);
+    push?.({ symbol: "FX:EURUSD", bid: 1.1, ask: 1.2, timestamp: Date.now() - 120_000 });
+    expect(received).toHaveLength(0);
+    push?.({ symbol: "FX:EURUSD", bid: 1.1, ask: 1.2, timestamp: Date.now() - 30_000 });
+    expect(received).toHaveLength(1);
+    md.disconnect?.();
+    unsub();
+  });
+
+  it("non-hybrid getQuote never stamps a stats price with Date.now()", async () => {
+    const fixed = Date.parse("2026-11-27T14:49:34Z");
+    const withTime = fakeProvider("deriv", { getStats: vi.fn(async () => ({ symbol: "FX:EURUSD", last: 1.2, change: 0, changePct: 0, provider: "deriv", asOfMs: fixed })) });
+    const md = createCompositeMarketData([withTime]);
+    const q = await md.getQuote!("FX:EURUSD");
+    expect(q).not.toBeNull();
+    expect(q!.timestamp).toBe(fixed);
+    expect(q!.timestamp).not.toBe(Date.now());
+    const noTime = fakeProvider("deriv", { getStats: vi.fn(async () => ({ symbol: "FX:EURUSD", last: 1.2, change: 0, changePct: 0, provider: "deriv" })) });
+    const md2 = createCompositeMarketData([noTime]);
+    expect(await md2.getQuote!("FX:EURUSD")).toBeNull();
   });
 });

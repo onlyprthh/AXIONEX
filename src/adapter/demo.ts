@@ -216,10 +216,10 @@ export function createDemoAdapter(): OpenChartsAdapter {
     storage: {
       get: (key: string) => safeStorage.getItem(key),
       set: (key: string, value: string) => {
-        safeStorage.setItem(key, value);
+        if (!safeStorage.setItem(key, value)) throw new Error("Browser storage write failed");
       },
       remove: (key: string) => {
-        safeStorage.removeItem(key);
+        if (!safeStorage.removeItem(key)) throw new Error("Browser storage removal failed");
       },
     },
   };

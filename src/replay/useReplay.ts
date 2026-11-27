@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { safeStorage } from "../lib/safe-storage.ts";
+import { getLockManager } from "../lib/web-locks.ts";
 import type { Candle } from "../services/schemas.ts";
 import { ReplayEngine, type ReplayState } from "./engine.ts";
 import {
@@ -29,6 +30,7 @@ import { ProfileStore, type ProfileSummary } from "./profiles.ts";
  */
 
 export type ReplayMode = "off" | "picking" | "running";
+type ReplayStart = "started" | "locked" | "unavailable";
 
 /** Playback speeds in bar updates per second: TradingView's list. */
 export const REPLAY_SPEEDS = [10, 7, 5, 3, 1, 0.5, 0.3, 0.2, 0.1] as const;
@@ -71,6 +73,20 @@ function readSpeed(): number {
   return (REPLAY_SPEEDS as readonly number[]).includes(v) ? v : DEFAULT_SPEED;
 }
 
+/** Fallback for browsers without Web Locks keeps local single-tab replay usable. */
+function reserveReplay(name: string): Promise<(() => void) | null> {
+  const locks = getLockManager();
+  if (!locks) return Promise.resolve(() => {});
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  return new Promise((resolve) => {
+    void locks.request(name, { mode: "exclusive", ifAvailable: true }, (lock) => {
+      resolve(lock ? release : null);
+      return lock ? hold : undefined;
+    }).catch(() => resolve(null));
+  });
+}
+
 /** Candle times may arrive in seconds or milliseconds; the replay works in seconds. */
 function toBars(candles: Candle[]): ReplayBar[] {
   const out: ReplayBar[] = [];
@@ -84,6 +100,65 @@ function toBars(candles: Candle[]): ReplayBar[] {
   return out;
 }
 
+/** Cheap content fingerprint of a bar series: length + first/last time + an
+ *  FNV-1a hash over every bar's time and OHLCV. Two series with the same
+ *  bars fingerprint identically; any corrected bar — even with the same
+ *  length — fingerprints differently. Used so a same-length correction
+ *  still rebases the replay (issue #18), while a byte-identical refetch
+ *  still skips the rebuild. */
+export function replayBarsFingerprint(bars: ReplayBar[]): string {
+  let h = 0x811c9dc5;
+  const mix = (n: number) => {
+    const s = String(n);
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    h ^= 0x2c;
+    h = Math.imul(h, 0x01000193);
+  };
+  mix(bars.length);
+  for (const b of bars) {
+    mix(b.time); mix(b.open); mix(b.high); mix(b.low); mix(b.close);
+    mix(b.volume ?? NaN);
+  }
+  return `${bars.length}:${(h >>> 0).toString(36)}`;
+}
+
+/** Bars the user scroll-loaded, tagged with the view they belong to. */
+export interface HistoricalExtra {
+  view: string;
+  bars: Candle[];
+}
+
+/**
+ * The bars a replay may start on: the chart's loaded candles plus any older
+ * bars the user scroll-loaded for the same symbol/timeframe. Those bars live
+ * only in the chart panel's scroll-back state, so a replay built from the
+ * context candles alone can never start on one — startAt would clamp to the
+ * oldest loaded bar and silently start the replay at the wrong (much later)
+ * bar. Bars for another view are dropped, never mixed in. The result is
+ * sorted ascending and de-duplicated by time, so an overlap at the join
+ * (the scroll-back window and the deep load can share a bar) keeps one copy.
+ */
+export function mergeReplayCandles(
+  extra: HistoricalExtra | null | undefined,
+  view: string,
+  candles: Candle[] | null,
+): Candle[] | null {
+  if (!candles) return null;
+  if (!extra || extra.view !== view || extra.bars.length === 0) return candles;
+  const sec = (c: Candle) => (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time);
+  // Scroll-loaded bars first, then the current deep load overwrites them at
+  // any shared timestamp: the deep load is the newer fetch, so a corrected
+  // bar in it must win (issue #18). This matches useChartData's dedupeByTime
+  // (last row wins), so the chart and the replay can no longer disagree
+  // about the same timestamp.
+  const byTime = new Map<number, Candle>();
+  for (const c of [...extra.bars, ...candles]) byTime.set(sec(c), c);
+  return [...byTime.values()].sort((a, b) => sec(a) - sec(b));
+}
+
 export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }: Options) {
   const [mode, setMode] = useState<ReplayMode>("off");
   const [playing, setPlaying] = useState(false);
@@ -95,6 +170,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
 
   // The engine is held twice: as state for rendering, and in a ref so the
   // callbacks below always act on the current one without being recreated.
+  const appliedFingerprintRef = useRef<string | null>(null);
   const [engine, setEngineState] = useState<ReplayEngine | null>(null);
   const engineRef = useRef<ReplayEngine | null>(null);
   const setEngine = useCallback((next: ReplayEngine | null) => {
@@ -102,11 +178,21 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     setEngineState(next);
   }, []);
   const [store] = useState(() => new ProfileStore());
+  const starting = useRef(0);
+  const releaseReplay = useRef<(() => void) | null>(null);
+  const refreshProfiles = useCallback(() => void store.hydrate().then(bump), [store, bump]);
   const savedAt = useRef(0);
   const onClosedRef = useRef(onClosed);
   useEffect(() => {
     onClosedRef.current = onClosed;
   });
+  useEffect(() => {
+    let active = true;
+    void store.hydrate().then(() => { if (active) bump(); });
+    return () => { active = false; };
+  }, [store, bump]);
+  useLayoutEffect(() => () => { starting.current++; }, [symbol, timeframe]);
+  useLayoutEffect(() => () => { releaseReplay.current?.(); }, []);
 
   const save = useCallback(
     (force = false) => {
@@ -126,11 +212,19 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
 
   /** Settle the running session (if any) and forget the engine. */
   const finish = useCallback(() => {
+    starting.current++;
     const engine = engineRef.current;
     if (engine) {
-      engine.end();
+      // The close is real trading history, not a silent bookkeeping entry:
+      // route it through onClosed like any other close, so the user is told
+      // their positions closed at the cursor bar's price.
+      const closed = engine.end();
+      if (closed.length > 0) onClosedRef.current?.(closed);
       save(true);
     }
+    releaseReplay.current?.();
+    releaseReplay.current = null;
+    appliedFingerprintRef.current = null;
     setEngine(null);
     setPlaying(false);
   }, [save, setEngine]);
@@ -150,18 +244,28 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
 
   /** Start the replay on the bar nearest `time` (unix seconds). */
   const startAt = useCallback(
-    (time: number): boolean => {
-      if (!candles || candles.length < 2) return false;
+    async (time: number): Promise<ReplayStart> => {
+      if (!store.ready || !candles || candles.length < 2) return "unavailable";
       const bars = toBars(candles);
-      if (bars.length < 2) return false;
+      if (bars.length < 2) return "unavailable";
       finish();
+      const attempt = starting.current;
+      const release = await reserveReplay(store.lockName);
+      if (!release) return "locked";
+      if (starting.current !== attempt || !store.prepareStart()) {
+        release();
+        return "unavailable";
+      }
+      releaseReplay.current = release;
       const next = new ReplayEngine(symbol, timeframe, bars, store.active(), contractSize);
-      next.begin(next.nearestIndex(time));
+      appliedFingerprintRef.current = replayBarsFingerprint(bars);
+      const { closed } = next.begin(next.nearestIndex(time));
+      if (closed.length) onClosedRef.current?.(closed);
       setEngine(next);
       save(true);
       setMode("running");
       bump();
-      return true;
+      return "started";
     },
     [candles, symbol, timeframe, contractSize, finish, store, save, setEngine, bump],
   );
@@ -230,8 +334,18 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
       return;
     }
     if (!current || !candles || candles.length === 0) return;
-    if (current.timeframe === timeframe && candles.length <= current.total) return;
-    setEngine(current.rebase(toBars(candles), timeframe));
+    // Another timeframe, a longer series, or a same-length series whose
+    // *content* changed rebases the replay onto the new bars at the same
+    // moment, as TradingView does. A byte-identical refetch still skips
+    // the rebuild: the fingerprint, not the length, is the comparison —
+    // a corrected dataset with the same bar count used to be silently
+    // dropped here (issue #18).
+    const bars = toBars(candles);
+    if (bars.length === 0) return;
+    const fp = replayBarsFingerprint(bars);
+    if (current.timeframe === timeframe && appliedFingerprintRef.current === fp) return;
+    appliedFingerprintRef.current = fp;
+    setEngine(current.rebase(bars, timeframe));
     bump();
   }, [mode, symbol, timeframe, candles, exit, setEngine, bump]);
 
@@ -309,8 +423,8 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
         // engine does not keep marking tickets that no longer exist.
         if (engineRef.current && id === s.activeId) engineRef.current.end();
         s.reset(id, balance);
-        if (engineRef.current?.bar && id === s.activeId) {
-          s.active().beginSession(engineRef.current.bar, engineRef.current.contractSize);
+        if (engineRef.current?.observedBar && id === s.activeId) {
+          s.active().beginSession(engineRef.current.observedBar, engineRef.current.contractSize);
         }
       }),
     [withProfiles],
@@ -326,7 +440,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     void version; // the engine is mutable; `version` says when it changed
     if (mode !== "running" || !engine) return null;
     const visible = engine.visibleBars();
-    const price = engine.bar?.close ?? 0;
+    const price = engine.observedBar?.close ?? 0;
     const account = engine.account;
     return {
       state: engine.state(),
@@ -350,6 +464,8 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     speed,
     snapshot,
     profiles: profileList,
+    profilesReady: store.ready,
+    refreshProfiles,
     canStart: (candles?.length ?? 0) > 1,
     open,
     exit,

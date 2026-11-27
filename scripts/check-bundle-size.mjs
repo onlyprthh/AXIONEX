@@ -14,7 +14,7 @@
  * Usage: node scripts/check-bundle-size.mjs [--update]
  */
 import { gzipSync } from "node:zlib";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +45,15 @@ if (!existsSync(join(DIST, "index.html"))) {
 }
 
 const html = readFileSync(join(DIST, "index.html"), "utf8");
+
+// Vercel gives this directory immutable cache headers. An unhashed file
+// copied into it would keep serving stale bytes after a later deployment.
+const unhashedAssets = readdirSync(join(DIST, "assets"), { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && !/-[\w-]{8}\.[^.]+(?:\.map)?$/.test(entry.name));
+if (unhashedAssets.length) {
+  console.error("Immutable /assets contains files without a Vite content hash:", unhashedAssets.map((entry) => entry.name).join(", "));
+  process.exit(1);
+}
 
 // Entry script, modulepreloads and stylesheets all block first render.
 const refs = [...html.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+)"/g)]

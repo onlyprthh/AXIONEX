@@ -35,6 +35,7 @@ import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { CHANGE_INTERVAL_EVENT, ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
+import { HistoryShortfallBanner } from "./trading/HistoryShortfallBanner.tsx";
 import type { CursorMode } from "./trading/constants.ts";
 
 // Heavy dialogs and trading panels load only when explicitly opened.
@@ -128,6 +129,14 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     t.setDrawingTool("none");
   };
   const [crosshairBar, setCrosshairBar] = useState<CrosshairBar | null>(null);
+  const updateCrosshairBar = useCallback((bar: CrosshairBar | null) => {
+    setCrosshairBar(previous => {
+      if (previous && bar && previous.time === bar.time && previous.open === bar.open &&
+        previous.high === bar.high && previous.low === bar.low && previous.close === bar.close &&
+        previous.volume === bar.volume && previous.prevClose === bar.prevClose) return previous;
+      return bar;
+    });
+  }, []);
 
   // The bottom panel shows Replay Trading while a replay is on.
   const replayOn = replay.mode !== "off";
@@ -140,11 +149,17 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const bottomOpen = (tradeOpen && !replayOn && !paperCollapsed) || (replayOn && replayPanelOpen);
 
   // ── Live prices for the charted symbol; TradingView-style tab title
-  useMarketInterest([t.selectedSymbol]);
+  useMarketInterest([t.selectedSymbol], "chart");
   const stats = useQuoteStats([t.selectedSymbol])[t.selectedSymbol];
   const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;
   const currentStats = !activeProvider || stats?.provider === activeProvider ? stats : undefined;
-  const titlePrice = currentStats?.last ?? (quote ? (quote.bid + quote.ask) / 2 : undefined);
+  // A stats price without a timestamp, or older than 60 s, is not a live
+  // price: the header/tab show the live tick only, and the health chip
+  // (WorkspaceHealth, same 60 s line) says why. Never fall back to an
+  // un-aged Friday close as if it were now.
+  // eslint-disable-next-line react-hooks/purity -- freshness is render-time data: the stats price's age is evaluated when the title is read.
+  const statsFresh = currentStats?.asOfMs != null && Date.now() - currentStats.asOfMs <= 60_000;
+  const titlePrice = (statsFresh ? currentStats?.last : undefined) ?? (quote ? (quote.bid + quote.ask) / 2 : undefined);
   useEffect(() => {
     document.title = chartTitle(t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits);
   }, [t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits]);
@@ -304,25 +319,44 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     t.setDrawingTool("none");
     replay.open();
   };
+  // A start can fail (no bars loaded yet — e.g. an instrument the feed has
+  // no history for): say so instead of silently leaving the picker open.
+  const startReplayAt = (s: number) => {
+    if (!replay.profilesReady) {
+      replay.refreshProfiles();
+      toast.warning("Bar replay", "Connect to load your paper profiles, then try again.");
+      return;
+    }
+    void replay.startAt(s).then((result) => {
+      if (result === "started") {
+        window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      } else if (result === "locked") {
+        toast.warning("Bar replay", "Finish the replay in the other tab first.");
+      } else {
+        toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
+      }
+    });
+  };
   const candleSec = (i: number) => {
-    const c = t.candles?.[i];
+    // First / random start from the replay's own series, so they can land on
+    // a scroll-loaded bar too — not just the deep-load window.
+    const rows = t.replaySourceCandles ?? t.candles;
+    const c = rows?.[i];
     return c ? (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time) : null;
   };
   const replayFirst = () => {
     const s = candleSec(0);
     if (s != null) {
-      replay.startAt(s);
-      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      startReplayAt(s);
     }
   };
   const replayRandom = () => {
-    const n = t.candles?.length ?? 0;
+    const n = (t.replaySourceCandles ?? t.candles)?.length ?? 0;
     if (n < 2) return;
     // Anywhere but the very start and the last stretch: context before, bars after.
     const s = candleSec(Math.floor(n * (0.05 + Math.random() * 0.85)));
     if (s != null) {
-      replay.startAt(s);
-      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      startReplayAt(s);
     }
   };
 
@@ -505,6 +539,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             selected={t.selectedSymbol}
             symbolInfo={t.symbolInfo}
             onSelect={t.setSelectedSymbol}
+            onPrefetch={t.prefetchSymbol}
             onAdd={() => setSearch({ open: true, query: "", mode: "add" })}
             watchlist={watchlist}
           />
@@ -642,6 +677,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       {/* The feed-status lights live in the top toolbar's right area
           (Phase 4 issue 1, revised) — no separate strip row. */}
       {!replayOn && <MarketClosedBanner symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} />}
+      <HistoryShortfallBanner shortfall={t.historyShortfall} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
       <div className={`mt-[4px] flex min-h-0 flex-1 gap-[4px]${hosted ? " nexus-workspace-body" : ""}`}>
@@ -704,6 +740,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDraftExitDrag={(field,value) => changeDraft({...draftExits,[field]:String(value)})}
                 replayTradeEvents={t.replayTradeEvents}
                 isReplaying={t.isReplaying}
+                replayMarkPrice={t.replay.snapshot?.price}
+                historicalExtra={t.historicalExtra}
+                setHistoricalExtra={t.setHistoricalExtra}
                 activePlugins={t.activePlugins}
                 onTogglePlugin={t.togglePlugin}
                 accountEquity={replay.snapshot?.metrics.equity ?? t.account?.equity ?? t.account?.balance ?? 0}
@@ -713,15 +752,13 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onClearIndicators={t.clearIndicators}
                 replayPicking={replayPicking}
                 onReplayPick={(s) => {
-                  replay.startAt(s);
-                  window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+                  startReplayAt(s);
                 }}
                 onMarketOrder={marketOrder}
                 onChartApi={setChartApi}
                 snapshotLegendRef={snapshotLegendRef}
                 settingsRequest={settingsRequest}
-                // Only while the Data window can show it: this fires on every mouse move.
-                onCrosshairBar={sidePage === "objtree" ? setCrosshairBar : undefined}
+                onCrosshairBar={sidePage === "objtree" && !focusMode ? updateCrosshairBar : undefined}
                 onOpenObjectTree={() => setSidePage("objtree")}
                 tradingConnected={tradeOpen || replay.mode === "running"}
               />
@@ -744,8 +781,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onFirst={replayFirst}
                 onRandom={replayRandom}
                 onDate={(s) => {
-                  replay.startAt(s);
-                  window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+                  startReplayAt(s);
                 }}
               />
             )}

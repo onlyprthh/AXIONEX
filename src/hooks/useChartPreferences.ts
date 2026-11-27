@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import type { CursorMode, MagnetMode } from "../pages/trading/constants.ts";
 import { isTimeframe } from "../market/timeframes.ts";
 import { useAuthStore } from "../services/store.tsx";
+import { dispatchSyncStatus } from "../services/supabase.ts";
+import { toast } from "../services/toast.ts";
 import {
+  getTraderPrefsStorageKey,
   readTraderPrefs as readScopedTraderPrefs,
   writeTraderPrefs as writeScopedTraderPrefs,
 } from "./useTraderPreferences.ts";
@@ -246,7 +249,7 @@ export interface ChartPreferences {
 
 type TraderPrefs = Record<string, string>;
 
-const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
+export const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
 
 export const DEFAULT_CHART_PREFS: ChartPreferences = {
   // TradingView shows one last-price label, not bid/ask lines.
@@ -790,8 +793,7 @@ function toStringArray(input: string | undefined, fallback: string[]): string[] 
   }
 }
 
-export function getChartPreferencesFromStorage(): ChartPreferences {
-  const prefs = readTraderPrefs();
+export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): ChartPreferences {
   const result = { ...DEFAULT_CHART_PREFS };
   for (const key of BOOL_PREF_KEYS) {
     result[key] = toBool(prefs[key], DEFAULT_CHART_PREFS[key]);
@@ -851,7 +853,11 @@ export function updateChartPreferences(patch: Partial<ChartPreferences>): Trader
   }
 
   const userId = useAuthStore.getState().user?.id;
-  writeScopedTraderPrefs(next, userId);
+  if (!writeScopedTraderPrefs(next, userId)) {
+    dispatchSyncStatus("offline", "Chart preferences could not be saved to browser storage");
+    toast.warning("Chart settings could not be saved", "Browser storage rejected the change.");
+    return readTraderPrefs();
+  }
   dispatchChartPrefsUpdated();
   return next;
 }
@@ -861,12 +867,12 @@ export function notifyChartPreferencesUpdated(): void {
 }
 
 // A temporary, account-scoped preview is independent of persistent settings.
-let chartPreview: { owner: symbol; userId: string | undefined; patch: Partial<ChartPreferences> } | null = null;
+let chartPreview: { owner: symbol; storageKey: string; patch: Partial<ChartPreferences> } | null = null;
 
 export function previewChartPreferences(owner: symbol, patch: Partial<ChartPreferences>): void {
-  const userId = useAuthStore.getState().user?.id;
-  const previous = chartPreview?.owner === owner && chartPreview.userId === userId ? chartPreview.patch : {};
-  chartPreview = { owner, userId, patch: { ...previous, ...patch } };
+  const storageKey = getTraderPrefsStorageKey(useAuthStore.getState().user?.id);
+  const previous = chartPreview?.owner === owner && chartPreview.storageKey === storageKey ? chartPreview.patch : {};
+  chartPreview = { owner, storageKey, patch: { ...previous, ...patch } };
   dispatchChartPrefsUpdated();
 }
 
@@ -878,7 +884,7 @@ export function clearChartPreferencesPreview(owner: symbol): void {
 
 function getEffectiveChartPreferences(): ChartPreferences {
   const persisted = getChartPreferencesFromStorage();
-  return chartPreview && chartPreview.userId === useAuthStore.getState().user?.id
+  return chartPreview && chartPreview.storageKey === getTraderPrefsStorageKey(useAuthStore.getState().user?.id)
     ? { ...persisted, ...chartPreview.patch }
     : persisted;
 }

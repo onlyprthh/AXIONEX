@@ -6,6 +6,14 @@ export interface LiveTick {
   timestamp: number;
 }
 
+/** USD-base FX quote profit is converted back at the valuation or exit price. */
+export function isUsdBaseFxSymbol(symbol: string, knownForex = false): boolean {
+  const ticker = symbol.split(":").at(-1)?.replace(/^frx/i, "").replace(/[-/]/g, "").toUpperCase() ?? "";
+  const quoteCurrency = ticker.slice(3);
+  return /^USD[A-Z]{3}$/.test(ticker) && quoteCurrency !== "USD" &&
+    (knownForex || /^(CAD|CHF|CNH|CNY|CZK|DKK|HKD|HUF|ILS|INR|JPY|KRW|MXN|NOK|PLN|RON|SAR|SEK|SGD|THB|TRY|TWD|ZAR)$/.test(quoteCurrency));
+}
+
 // Linear scaling: server snapshot (currentPrice, unrealizedPnl) tells us
 // PnL-per-price-unit including contract size, side and FX conversion.
 // We multiply by the live price delta to get instantaneous PnL between

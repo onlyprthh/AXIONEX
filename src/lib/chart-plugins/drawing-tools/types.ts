@@ -46,6 +46,8 @@ export interface ResolvedEntry {
     label: { x: number; y: number };
     partialHistory: boolean;
     result: VolumeProfileResult;
+    /** Exact "Tick volume · N ticks" lines when the profile is tick-derived (issue #20). */
+    tickLines?: string[];
   };
   state: EntryState;
 }

@@ -6,6 +6,7 @@ import {
   nextSessionEdge,
   remainingTimeText,
   timezoneLabel,
+  zonedToUtc,
   type SymbolSessions,
 } from "../market/session.ts";
 
@@ -96,5 +97,46 @@ describe("texts and the day bar", () => {
   it("labels the time zone", () => {
     expect(timezoneLabel("America/New_York", at("2026-10-28T03:35:00Z"))).toBe("New York (UTC-4)");
     expect(timezoneLabel("Etc/UTC", at("2026-10-28T03:35:00Z"))).toBe("UTC");
+  });
+});
+
+describe("DST session boundaries (issue #18)", () => {
+  it("follows wall-clock session edges across the spring-forward change", () => {
+    expect(marketStatusAt(AAPL, at("2026-10-28T13:29:59Z"))).toBe("pre");
+    expect(marketStatusAt(AAPL, at("2026-10-28T13:30:00Z"))).toBe("open");
+    expect(marketStatusAt(AAPL, at("2026-10-28T20:00:00Z"))).toBe("post");
+    expect(marketStatusAt(EURUSD, at("2026-11-01T21:59:59Z"))).toBe("close");
+    expect(marketStatusAt(EURUSD, at("2026-11-01T22:00:00Z"))).toBe("open");
+    expect(marketStatusAt(AAPL, at("2026-03-09T13:30:00Z"))).toBe("open"); // Mon 09:30 EDT, first session after the change
+    expect(marketStatusAt(AAPL, at("2026-03-06T14:30:00Z"))).toBe("open");
+  });
+  it("follows wall-clock time in London across its fall-back change", () => {
+    const LONDON: SymbolSessions = { timezone: "Europe/London", session: "0800-1630", holidays: "" };
+    expect(marketStatusAt(LONDON, at("2026-10-23T07:00:00Z"))).toBe("open"); // 08:00 BST
+    expect(marketStatusAt(LONDON, at("2026-10-26T08:00:00Z"))).toBe("open"); // Mon 08:00 GMT, after the change (25 Oct is a Sunday)
+    expect(marketStatusAt(LONDON, at("2026-10-26T07:00:00Z"))).not.toBe("open"); // Mon 07:00 GMT, before the session
+  });
+  it("daySegments places the session at wall-clock minutes on DST days", () => {
+    // EURUSD trades on Sundays, so its 17:00 session starts on the DST day itself.
+    const spring = daySegments(EURUSD, at("2026-03-08T13:30:00Z"));
+    const springOpen = spring.segments.find((s) => s.status === "open");
+    expect(springOpen?.from).toBe(1020); // 17:00, not ~1002 from elapsed proportion
+    const fall = daySegments(EURUSD, at("2026-11-01T14:30:00Z"));
+    const fallOpen = fall.segments.find((s) => s.status === "open");
+    expect(fallOpen?.from).toBe(1020); // 17:00, not ~1037
+  });
+  it("zonedToUtc clamps a nonexistent local time forward to the first valid time", () => {
+    const day = Math.floor(Date.UTC(2026, 2, 8) / 86_400_000);
+    expect(zonedToUtc(day, 150, "America/New_York")).toBe(Date.parse("2026-03-08T07:00:00Z"));
+    expect(zonedToUtc(day, 120, "America/New_York")).toBe(Date.parse("2026-03-08T07:00:00Z"));
+    expect(zonedToUtc(day, 180, "America/New_York")).toBe(Date.parse("2026-03-08T07:00:00Z"));
+    expect(zonedToUtc(day, 570, "America/New_York")).toBe(Date.parse("2026-03-08T13:30:00Z"));
+  });
+  it("nextSessionEdge around the gap never lands inside 07:00–08:00Z", () => {
+    const edge = nextSessionEdge(AAPL, at("2026-03-08T06:30:00Z"));
+    expect(edge).not.toBeNull();
+    expect(edge!.remainingSeconds).toBeGreaterThan(0);
+    const lands = at("2026-03-08T06:30:00Z") + edge!.remainingSeconds * 1000;
+    expect(lands).toBe(Date.parse("2026-03-09T08:00:00Z")); // Monday pre-market; Sunday has no session
   });
 });

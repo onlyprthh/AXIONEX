@@ -1,3 +1,5 @@
+import { isUsdBaseFxSymbol } from "../lib/livePnl.ts";
+
 /**
  * Paper account for bar replay.
  *
@@ -118,7 +120,8 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 export function positionPnl(pos: PaperPosition, price: number): number {
   const dir = pos.side === "BUY" ? 1 : -1;
-  return (price - pos.priceOpen) * dir * pos.volume * pos.contractSize;
+  const pnl = (price - pos.priceOpen) * dir * pos.volume * pos.contractSize;
+  return price > 0 && isUsdBaseFxSymbol(pos.symbol) ? pnl / price : pnl;
 }
 
 export class PaperAccount {
@@ -190,7 +193,7 @@ export class PaperAccount {
    */
   beginSession(bar: ReplayBar, contractSize: number, reason: CloseReason = "session"): ClosedTrade[] {
     const leftovers = this.settleAll(null, reason);
-    this.contractSize = contractSize > 0 ? contractSize : 1;
+    this.contractSize = Number.isFinite(contractSize) && contractSize > 0 ? contractSize : 1;
     this.equityCurve = [];
     this.record(bar);
     return leftovers;
@@ -216,8 +219,11 @@ export class PaperAccount {
       return { ok: false, error: "Quantity must be greater than zero" };
     }
     const price = bar.close;
-    const sl = req.sl || 0;
-    const tp = req.tp || 0;
+    const sl = req.sl ?? 0;
+    const tp = req.tp ?? 0;
+    if (![price, sl, tp].every(Number.isFinite)) {
+      return { ok: false, error: "Entry, stop loss and take profit must be finite prices" };
+    }
     // Validate the stops against the entry like a broker would.
     if (sl) {
       if (req.side === "BUY" && sl >= price) return { ok: false, error: "Stop loss must be below the entry for a buy" };
@@ -249,8 +255,11 @@ export class PaperAccount {
     const pos = this.positions.get(ticket);
     if (!pos) return { ok: false, error: `Position ${ticket} not found` };
     const price = pos.markPrice;
-    const nextSl = sl === undefined ? pos.sl : sl || 0;
-    const nextTp = tp === undefined ? pos.tp : tp || 0;
+    const nextSl = sl === undefined ? pos.sl : sl ?? 0;
+    const nextTp = tp === undefined ? pos.tp : tp ?? 0;
+    if (![nextSl, nextTp].every(Number.isFinite)) {
+      return { ok: false, error: "Stop loss and take profit must be finite prices" };
+    }
     const buy = pos.side === "BUY";
     if (nextSl && (buy ? nextSl >= price : nextSl <= price)) {
       return { ok: false, error: `Stop loss must be ${buy ? "below" : "above"} the current price` };
@@ -278,8 +287,8 @@ export class PaperAccount {
 
   /**
    * Check the stops and targets against the bar's range and close what was
-   * hit. When a bar spans both, the stop is assumed to have come first (the
-   * conservative reading). A bar that opens beyond a level fills at the open.
+   * hit. A breached level at the open fills before any intrabar move. If both
+   * levels are reached after the open, assume the stop came first.
    */
   onBar(bar: ReplayBar): ClosedTrade[] {
     const made: ClosedTrade[] = [];
@@ -299,6 +308,15 @@ export class PaperAccount {
 
   /** Note the account's equity at the bar the replay is on. */
   mark(bar: ReplayBar): void {
+    this.record(bar);
+  }
+
+  /** Advance to a known close when the intervening price path is unavailable. */
+  markClose(bar: ReplayBar): void {
+    for (const position of this.positions.values()) {
+      position.markPrice = bar.close;
+      position.markTime = bar.time;
+    }
     this.record(bar);
   }
 
@@ -420,11 +438,15 @@ export class PaperAccount {
 
 function levelHit(pos: PaperPosition, bar: ReplayBar): { price: number; reason: CloseReason } | null {
   if (pos.side === "BUY") {
-    if (pos.sl && bar.low <= pos.sl) return { price: Math.min(pos.sl, bar.open), reason: "sl" };
-    if (pos.tp && bar.high >= pos.tp) return { price: Math.max(pos.tp, bar.open), reason: "tp" };
+    if (pos.sl && bar.open <= pos.sl) return { price: bar.open, reason: "sl" };
+    if (pos.tp && bar.open >= pos.tp) return { price: bar.open, reason: "tp" };
+    if (pos.sl && bar.low <= pos.sl) return { price: pos.sl, reason: "sl" };
+    if (pos.tp && bar.high >= pos.tp) return { price: pos.tp, reason: "tp" };
   } else {
-    if (pos.sl && bar.high >= pos.sl) return { price: Math.max(pos.sl, bar.open), reason: "sl" };
-    if (pos.tp && bar.low <= pos.tp) return { price: Math.min(pos.tp, bar.open), reason: "tp" };
+    if (pos.sl && bar.open >= pos.sl) return { price: bar.open, reason: "sl" };
+    if (pos.tp && bar.open <= pos.tp) return { price: bar.open, reason: "tp" };
+    if (pos.sl && bar.high >= pos.sl) return { price: pos.sl, reason: "sl" };
+    if (pos.tp && bar.low <= pos.tp) return { price: pos.tp, reason: "tp" };
   }
   return null;
 }
