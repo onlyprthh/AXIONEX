@@ -198,3 +198,57 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-starred-moving,.nexus-starred-moving *{cursor:grabbing!important}
 .nexus-starred-tool[data-reordering="true"]{opacity:.45;cursor:grabbing}
 .nexus-starred-tool[data-reorder-target="true"]{outline:1px solid #a0a9ad;outline-offset:-2px;background:#ffffff0a}
+
+/* Production precision pass: preserve existing workspace geometry and avoid
+   animation of the live canvas or draggable elements. */
+.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark{
+  --nexus-surface:#111315;--nexus-sheen:#1c1f21;--nexus-edge:#2b2e31;
+  --nexus-glass:#17191cf5;--nexus-ink:#e5e7e9;--ring:0 0% 64%;
+  --settings-surface:#111315;--settings-sheen:#1c1f21;--settings-field:#191c1e;
+  --settings-edge:#2b2e31;--settings-active:#272a2d;--settings-accent:#bfc3c7;
+}
+.opencharts.nexus-settings-portal[data-theme="dark"]{
+  --settings-surface:#111315;--settings-sheen:#1c1f21;--settings-field:#191c1e;
+  --settings-edge:#2b2e31;--settings-active:#272a2d;--settings-accent:#bfc3c7;
+}
+.nexus-shell{padding:4px;gap:4px;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.nexus-shell .nexus-command{min-height:44px;gap:9px;padding:0 9px;border-radius:9px;background:linear-gradient(116deg,var(--nexus-sheen),var(--nexus-surface) 66%);box-shadow:inset 0 1px #ffffff0c}
+.nexus-shell .nexus-brand-compact{letter-spacing:.13em;font-weight:650}
+.nexus-shell .nexus-brand-compact small{letter-spacing:.14em;font-weight:500}
+.nexus-shell .nexus-instrument-summary{text-align:left;padding:3px 6px;border-radius:5px;flex-shrink:0}
+.nexus-shell .nexus-instrument-summary:hover{background:hsl(var(--secondary))}
+.nexus-shell .nexus-command-view>span{font-size:8px;letter-spacing:.095em}
+.nexus-shell .nexus-command-view strong{font-size:13px;letter-spacing:-.015em}
+.nexus-shell .nexus-command-quote{display:flex;flex-direction:column;gap:1px;flex-shrink:0;padding-left:9px;border-left:1px solid var(--nexus-edge);font-variant-numeric:tabular-nums;text-align:right}
+.nexus-shell .nexus-command-quote strong{font-size:13px;line-height:1.1;font-weight:600}
+.nexus-shell .nexus-command-quote span{font-size:10px;color:hsl(var(--muted-foreground))}
+.nexus-shell .nexus-command-quote span[data-direction="up"]{color:hsl(var(--success))}
+.nexus-shell .nexus-command-quote span[data-direction="down"]{color:hsl(var(--destructive))}
+.nexus-shell .nexus-workspace-nav{background:transparent;border:0;padding:0;margin-left:3px;gap:3px}
+.nexus-shell .nexus-workspace-nav button{height:29px;font-size:11px;letter-spacing:0;padding:0 9px;border-radius:5px;font-weight:550}
+.nexus-shell .nexus-workspace-nav button[aria-pressed="true"]{background:hsl(var(--secondary));border-color:var(--nexus-edge);box-shadow:none;font-weight:650}
+.nexus-shell .nexus-command-end{gap:6px}
+.nexus-shell .nexus-chart-toolbar{min-height:38px;border-radius:7px;background:linear-gradient(110deg,var(--nexus-sheen),var(--nexus-surface) 70%);box-shadow:inset 0 1px #ffffff08}
+.nexus-shell .nexus-chart-toolbar #header-toolbar-symbol-search{border-radius:5px;background:hsl(var(--background));font-weight:650}
+.nexus-shell [aria-label="Starred intervals"]{gap:2px}
+.nexus-shell [aria-label="Starred intervals"] button{height:29px;min-width:28px;font-size:13px;color:hsl(var(--muted-foreground));border:1px solid transparent}
+.nexus-shell [aria-label="Starred intervals"] button[aria-pressed="true"]{background:hsl(var(--secondary));color:hsl(var(--foreground));border-color:var(--nexus-edge)}
+.nexus-shell [aria-label="Starred intervals"] button:hover{color:hsl(var(--foreground))}
+.nexus-shell :is(.nexus-chart-surface,.nexus-inspector-panel,.nexus-drawing-dock,.nexus-bottom-panel,.nexus-order-surface){border-radius:7px}
+.nexus-shell .nexus-drawing-dock{background:linear-gradient(180deg,var(--nexus-sheen),var(--nexus-surface) 26%)}
+.nexus-shell .nexus-watchlist-heading{height:42px;border-bottom:1px solid var(--nexus-edge);background:linear-gradient(110deg,var(--nexus-sheen),var(--nexus-surface))}
+.nexus-shell [data-testid="watchlist-header"]{font-size:10px;font-weight:600;background:var(--nexus-surface);border-top:0}
+.nexus-shell [data-testid="watchlist-header"]>span{border-left-color:var(--nexus-edge)}
+.nexus-shell [data-nexus-watch-row]{border-radius:0;box-shadow:none;cursor:pointer;transition:background-color .13s ease}
+.nexus-shell [data-nexus-watch-row][aria-current="true"]{background:hsl(var(--secondary));box-shadow:inset 2px 0 hsl(var(--muted-foreground)/.7)}
+.nexus-shell [data-nexus-watch-row]:focus-visible{outline:1px solid hsl(var(--ring));outline-offset:-2px}
+.nexus-shell .nexus-symbol-details{background:linear-gradient(120deg,var(--nexus-sheen),var(--nexus-surface) 64%);border-top:1px solid var(--nexus-edge)}
+.nexus-shell .nexus-starred-drawings{background:linear-gradient(125deg,var(--nexus-sheen),var(--nexus-surface) 80%);border-radius:7px;box-shadow:inset 0 1px #ffffff0b,0 4px 14px #0004}
+.nexus-shell :is(.nexus-sync-chip,.nexus-profile-trigger,.nexus-infrastructure-button){border-radius:5px}
+.nexus-shell :is(.nexus-command-view,.nexus-workspace-nav button,.nexus-drawing-dock button,.nexus-starred-tool,.nexus-profile-trigger,.nexus-sync-chip){transition:background-color .14s ease,color .14s ease,border-color .14s ease}
+.nexus-shell [role="menu"]{animation:nexus-menu-reveal .14s ease-out}
+@keyframes nexus-menu-reveal{from{opacity:0}to{opacity:1}}
+@media(max-width:1360px){.nexus-shell .nexus-command-quote{display:none}}
+@media(max-width:1180px){.nexus-shell .nexus-instrument-summary{display:none}.nexus-shell .nexus-workspace-nav button{padding:0 6px}}
+@media(max-width:767px){.nexus-shell{padding:3px;gap:3px}.nexus-shell .nexus-command{padding:0 5px;gap:4px}}
+@media(prefers-reduced-motion:reduce){.nexus-shell [role="menu"]{animation:none!important}.nexus-shell [data-nexus-watch-row]{transition:none!important}}
