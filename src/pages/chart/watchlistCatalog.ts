@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { safeStorage } from "../../lib/safe-storage.ts";
-import { uid } from "../../lib/uid.ts";
+import { isUuid, uid } from "../../lib/uid.ts";
 import type { WatchlistSection } from "../../market/index.ts";
 import { displayTicker, parseId, toYahooTicker } from "../../market/symbols.ts";
 import { DEMO_SYMBOL_NAMES } from "../../services/demo/instruments.ts";
@@ -231,8 +231,8 @@ export async function renameCloudWatchlist(previous: WatchlistList, next: Watchl
   if (!owner) return false;
   const rows = await watchlistsCollection.loadFromCloud();
   if (rows === null || ownerId() !== owner) return false;
-  const old = rows.find(r => r.name === previous.name) ?? listToRow(previous, isDefault);
-  if (rows.some(r => r.name === next.name && r.name !== previous.name)) return false;
+  const old = rows.find(r => r.name === previous.name);
+  if (!old || !isUuid(old.id) || rows.some(r => r.name === next.name && r.name !== previous.name)) return false;
   return watchlistsCollection.renameWatchlist(`name:${previous.name}`, old, listToRow({ ...next, id: uid() }, isDefault));
 }
 

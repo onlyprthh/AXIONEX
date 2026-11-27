@@ -621,3 +621,28 @@ test("hosted workstation uses one toolbar and a functional right navigation rail
   await rail.getByRole("button", { name: "Open workspace commands" }).click();
   await expect(page.getByRole("combobox", { name: "Search workspace commands" })).toBeVisible();
 });
+
+
+test("renames a watchlist and section and keeps the renamed catalog after reload", async ({ page, context, baseURL }) => {
+  await mockHosted(context, baseURL!);
+  await openHosted(page);
+  const panel = page.locator(".nexus-inspector-panel");
+  await panel.getByRole("button", { name: "Rename watchlist", exact: true }).click();
+  const name = panel.getByRole("textbox", { name: "Watchlist name" });
+  await name.fill("FX Majors");
+  await name.press("Enter");
+  await expect(panel.getByRole("button", { name: "Watchlists", exact: true })).toContainText("FX Majors");
+  await panel.getByRole("button", { name: "Rename section SECTION 1", exact: true }).click();
+  const section = panel.getByRole("textbox", { name: "Section name" });
+  await section.fill("Core FX");
+  const saved = page.waitForResponse(response => response.url().includes("/rest/v1/watchlists") && response.request().method() === "POST" && response.ok() && (response.request().postData() ?? "").includes("Core FX"));
+  await section.press("Enter");
+  await expect(panel.getByRole("button", { name: "Core FX", exact: true })).toBeVisible();
+  await saved;
+  await page.reload();
+  await waitHostedReady(page);
+  await expect(panel.getByRole("button", { name: "Watchlists", exact: true })).toContainText("FX Majors");
+  await expect(panel.getByRole("button", { name: "Core FX", exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Watchlists", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^forex(?:\s|$)/i })).toHaveCount(0);
+});

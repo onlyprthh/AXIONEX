@@ -211,8 +211,8 @@ export function useWatchlist() {
       try {
         if (syncTimerRef.current) { clearTimeout(syncTimerRef.current); syncTimerRef.current = null; }
         // Flush pending section/symbol changes before changing the name key.
-        await syncCatalogToCloud(before);
-        if (ownerId() !== owner) return false;
+        const flushed = await syncCatalogToCloud(before);
+        if (!flushed || ownerId() !== owner) return false;
         const ok = await renameCloudWatchlist(previous, renamed, before.activeId === id);
         if (!ok || ownerId() !== owner) return false;
         const current = catalogRef.current;

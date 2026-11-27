@@ -32,6 +32,8 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
   let writable = true;
   const writes: Array<{ path: string; body: unknown }> = [];
   const remote = new Map<string, Record<string, unknown>>();
+  const watchlists = new Map<string, Record<string, unknown>>();
+  let watchlistSequence = 0;
   await context.route(`${fixtureAuthHost}/**`, async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -47,6 +49,15 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
       try { body = request.postDataJSON(); } catch { body = null; }
       writes.push({ path, body });
       if (!writable) return route.fulfill({ status: 503, json: { message: "Fixture temporarily unavailable" }, headers });
+      if (path.endsWith("/watchlists") && Array.isArray(body)) {
+        for (const row of body) {
+          const key = `${row.user_id}:${row.name}`;
+          const previous = watchlists.get(key);
+          const id = previous?.id ?? row.id ?? `aaaaaaaa-aaaa-4aaa-8aaa-${String(++watchlistSequence).padStart(12, "0")}`;
+          watchlists.set(key, { ...previous, ...row, id });
+        }
+        return route.fulfill({ json: body, headers });
+      }
       if (path.endsWith("/drawings") && Array.isArray(body)) {
         for (const row of body) remote.set(`${row.user_id}:${row.symbol}:${row.drawing_id}`, row);
         return route.fulfill({ json: body, headers });
@@ -57,7 +68,8 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
     const requestedSymbol = filters.get("symbol")?.slice(3);
     const requestedOwner = filters.get("user_id")?.slice(3);
     const drawings = [...remote.values()].filter(row => row.symbol === requestedSymbol && row.user_id === requestedOwner);
-    return route.fulfill({ json: path.endsWith("/drawings") ? drawings : [], headers });
+    const lists = [...watchlists.values()].filter(row => row.user_id === requestedOwner);
+    return route.fulfill({ json: path.endsWith("/drawings") ? drawings : path.endsWith("/watchlists") ? lists : [], headers });
   });
   await context.route("https://api.bybit.com/**", async route => {
     const url = new URL(route.request().url());
