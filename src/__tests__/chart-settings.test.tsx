@@ -186,7 +186,8 @@ describe("chart settings and indicator library", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rising candle body" }));
     expect(screen.getAllByRole("button", { name: /Pick color #/ })).toHaveLength(80);
     expect(screen.getByLabelText("Opacity")).toBeInTheDocument();
-    expect(screen.getByLabelText("Opacity percent")).toHaveValue("15%");
+    // The graphite palette uses opaque candles for visibility on the dark canvas.
+    expect(screen.getByLabelText("Opacity percent")).toHaveValue("100%");
     fireEvent.click(screen.getByRole("button", { name: "Add custom color" }));
     expect(screen.getByLabelText("Hex color")).toBeInTheDocument();
     expect(screen.getByLabelText("Saturation and value")).toBeInTheDocument();
