@@ -43,7 +43,12 @@ export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline" | "c
 
 export const SUPABASE_SYNC_EVENT = "supabase-sync-status";
 
+// Retain the last status so late-mounting panels do not incorrectly show
+// "Saved locally" after an earlier successful sync or error.
+let currentSyncStatus: { state: SupabaseSyncState; detail: string } = { state: "local", detail: "Saved locally" };
+export function getCurrentSyncStatus() { return currentSyncStatus; }
 export function dispatchSyncStatus(state: SupabaseSyncState, detail = ""): void {
+  currentSyncStatus = { state, detail };
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(SUPABASE_SYNC_EVENT, { detail: { state, detail } }));
 }
