@@ -54,7 +54,7 @@ function HostedChartStartup() {
   }, [leaving]);
 
   return <>
-    <div style={{ width: "100%", height: "100%" }} inert={!hidden} aria-busy={!hidden}><TradingPage /></div>
+    <div style={{ width: "100%", height: "100%" }} inert={!hidden} aria-busy={!hidden}><TradingPage hosted /></div>
     {!hidden && <StartupScreen phase={hasHistory ? "Opening workspace…" : "Preparing market data…"} leaving={leaving} />}
   </>;
 }
@@ -62,7 +62,7 @@ function HostedChartStartup() {
 function Workstation() {
   const [adapter] = useState<OpenChartsAdapter>(createAdapter);
   return (
-    <OpenChartsProvider adapter={adapter} fallback={<StartupScreen phase="Connecting to market data…" />}>
+    <OpenChartsProvider adapter={adapter} className={import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? "nexus-hosted" : undefined} fallback={<StartupScreen phase="Connecting to market data…" />}>
       {import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? <TerminalProvider><HostedChartStartup /></TerminalProvider> : <Terminal />}
     </OpenChartsProvider>
   );

@@ -27,10 +27,10 @@ export function MarketOverviewPane({ symbol, timeframe, dark, primary, onFocus }
     if (!container.current) return;
     const instance = createChart(container.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: dark ? "#131722" : "#ffffff" }, textColor: dark ? "#b2b5be" : "#333333" },
-      grid: { vertLines: { color: dark ? "#20242d" : "#edf0f3" }, horzLines: { color: dark ? "#20242d" : "#edf0f3" } },
+      layout: { background: { type: ColorType.Solid, color: dark ? "#101113" : "#ffffff" }, textColor: dark ? "#d4d6da" : "#333333" },
+      grid: { vertLines: { color: dark ? "#1c1e21" : "#edf0f3" }, horzLines: { color: dark ? "#1c1e21" : "#edf0f3" } },
       timeScale: { timeVisible: true, secondsVisible: false },
-      rightPriceScale: { borderVisible: true, borderColor: dark ? "#b2b5be" : "#333333" },
+      rightPriceScale: { borderVisible: true, borderColor: dark ? "#d4d6da" : "#333333" },
     });
     const candles = instance.addCandlestickSeries({ upColor: "#089981", downColor: "#f23645", borderVisible: false, wickUpColor: "#089981", wickDownColor: "#f23645", priceFormat: { type: "price", precision: symbol.endsWith("JPY") ? 3 : symbol.endsWith("XAUUSD") ? 2 : 5, minMove: symbol.endsWith("JPY") ? 0.001 : symbol.endsWith("XAUUSD") ? 0.01 : 0.00001 } });
     chart.current = instance;

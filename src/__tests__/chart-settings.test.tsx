@@ -15,18 +15,20 @@ afterEach(() => {
 });
 
 describe("chart settings and indicator library", () => {
-  it("uses the reference palette and applies candle overrides by direction", () => {
+  it("uses the graphite dark palette and applies candle overrides by direction", () => {
     const colors = mergeChartColors(CHART_COLORS.dark, { ...DEFAULT_CHART_PREFS, candleUpColor: "#123456" });
-    expect(colors.background).toBe("#9d9fb6");
+    expect(colors.background).toBe("#101113");
+    expect(colors.text).toBe("#d4d6da");
     expect(colors.candles).toEqual({
       upColor: "#123456",
-      borderUpColor: "#000000",
-      wickUpColor: "#000000",
-      downColor: "#0f0f0fa9",
-      borderDownColor: "#000000",
-      wickDownColor: "#000000",
+      borderUpColor: "#46b39b",
+      wickUpColor: "#64bda8",
+      downColor: "#d97179",
+      borderDownColor: "#d97179",
+      wickDownColor: "#dc8a90",
     });
     expect(CHART_COLORS.light.candles.upColor).toBe("#3179f526");
+    expect(mergeChartColors(CHART_COLORS.dark, { ...DEFAULT_CHART_PREFS, colorBackground: "#9d9fb6", colorScaleText: "#000000" }).background).toBe("#9d9fb6");
   });
 
   it("preserves the legacy grid setting and live-applies new controls", () => {
@@ -195,7 +197,7 @@ describe("chart settings and indicator library", () => {
   it("reads rgba theme fallbacks as hex + alpha (grid 20%, crosshair 51%)", () => {
     // The theme grid/crosshair fallbacks are rgba strings; the picker must
     // read their base colour and alpha instead of defaulting to 100%.
-    expect(baseHex(CHART_COLORS.dark.grid)).toBe("#f2f2f2");
+    expect(baseHex(CHART_COLORS.dark.grid)).toBe("#55585d");
     expect(hexAlpha(CHART_COLORS.dark.grid)).toBeCloseTo(0.2, 2);
     expect(baseHex(CHART_COLORS.light.grid)).toBe("#1a1a1a");
     expect(hexAlpha(CHART_COLORS.light.grid)).toBeCloseTo(0.2, 2);

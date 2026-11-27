@@ -21,45 +21,45 @@ body {
   background: #ebebeb;
 }
 html.dark body {
-  background: #1a1a1a;
+  background: #090a0b;
 }
 
 /* Hosted Nexus authentication and startup, deliberately outside library scope. */
 .nexus-atmosphere {
-  color: #e9eef8; background: #080c14;
+  color: #eceef0; background: #08090a;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   isolation: isolate; box-sizing: border-box;
 }
 .nexus-atmosphere::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: radial-gradient(ellipse at 18% 35%, #192d4b80, transparent 55%),
-    radial-gradient(ellipse at 90% 80%, #172a4860, transparent 45%),
-    linear-gradient(130deg, #101725, #080c14 65%);
+  background: radial-gradient(ellipse at 18% 35%, #383a3e85, transparent 55%),
+    radial-gradient(ellipse at 90% 80%, #44464a38, transparent 45%),
+    linear-gradient(130deg, #18191b, #08090a 65%);
 }
 .nexus-atmosphere::after {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background-image: linear-gradient(#849cbd0c 1px, transparent 1px), linear-gradient(90deg, #849cbd0c 1px, transparent 1px);
+  background-image: linear-gradient(#b0b3ba0b 1px, transparent 1px), linear-gradient(90deg, #b0b3ba0b 1px, transparent 1px);
   background-size: 56px 56px; mask-image: radial-gradient(ellipse at 30% 50%, black, transparent 80%);
 }
 .nexus-login { position: relative; display: flex; flex-direction: column; width: 100%; min-height: 100%; height: 100dvh; overflow: auto; padding: clamp(22px, 4.4vw, 64px); }
-.nexus-brand { display: flex; align-items: center; gap: 12px; color: #edf3ff; font-size: 20px; font-weight: 650; letter-spacing: .2em; line-height: 1.2; }
-.nexus-brand small { display: block; margin-top: 5px; font-size: 8px; color: #8496b2; letter-spacing: .15em; font-weight: 500; }
+.nexus-brand { display: flex; align-items: center; gap: 12px; color: #f0f1f3; font-size: 20px; font-weight: 650; letter-spacing: .2em; line-height: 1.2; }
+.nexus-brand small { display: block; margin-top: 5px; font-size: 8px; color: #a0a2a6; letter-spacing: .15em; font-weight: 500; }
 .nexus-login-header, .nexus-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.nexus-eyebrow, .nexus-footer, .nexus-login-caption { font-size: 10px; color: #8497b6; letter-spacing: .19em; font-weight: 600; }
+.nexus-eyebrow, .nexus-footer, .nexus-login-caption { font-size: 10px; color: #9d9fa4; letter-spacing: .19em; font-weight: 600; }
 .nexus-login-grid { flex: 1; display: grid; grid-template-columns: minmax(0,1.15fr) minmax(290px,.75fr); gap: clamp(40px,8vw,125px); align-items: center; width: min(1100px,100%); margin: 35px auto; animation: nexus-arrive 650ms cubic-bezier(.2,.8,.2,1) both; }
 .nexus-login-hero h1 { font-size: clamp(36px, 5vw, 70px); line-height: 1.06; letter-spacing: -.055em; margin: 22px 0; font-weight: 550; }
-.nexus-login-hero h1 span { color: #83a8ed; }
-.nexus-login-hero > p:not(.nexus-eyebrow) { color: #a2b0c6; font-size: 15px; line-height: 1.7; max-width: 450px; }
+.nexus-login-hero h1 span { color: #b5b7bb; }
+.nexus-login-hero > p:not(.nexus-eyebrow) { color: #a6a8ad; font-size: 15px; line-height: 1.7; max-width: 450px; }
 .nexus-market-art { display: block; width: 100%; height: auto; margin-top: 36px; opacity: .85; }
 .nexus-login-caption { margin-top: 13px; }
-.nexus-login-card { padding: clamp(25px,4vw,42px); border: 1px solid #34425d; background: #121a28e8; border-radius: 16px; box-shadow: 0 24px 80px #0005; }
+.nexus-login-card { padding: clamp(25px,4vw,42px); border: 1px solid #424347; background: #17181bd9; border-radius: 16px; box-shadow: 0 24px 80px #0005; }
 .nexus-login-card h2 { font-size: 30px; letter-spacing: -.04em; margin: 18px 0 8px; font-weight: 550; }
-.nexus-login-card > p:not(.nexus-eyebrow):not(.nexus-login-error) { color: #a2b0c6; font-size: 14px; line-height: 1.6; }
-.nexus-google { display: flex; width: 100%; align-items: center; justify-content: center; gap: 10px; margin-top: 30px; min-height: 46px; border: 0; border-radius: 7px; background: #f5f7fa; color: #152033; font: 600 14px inherit; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .18s, box-shadow .18s; }
-.nexus-google:hover { background: #dfeaff; box-shadow: 0 0 20px #7ea5ee26; }
+.nexus-login-card > p:not(.nexus-eyebrow):not(.nexus-login-error) { color: #a6a8ad; font-size: 14px; line-height: 1.6; }
+.nexus-google { display: flex; width: 100%; align-items: center; justify-content: center; gap: 10px; margin-top: 30px; min-height: 46px; border: 0; border-radius: 7px; background: #f2f2f2; color: #151618; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .18s, box-shadow .18s; }
+.nexus-google:hover { background: #ffffff; box-shadow: 0 0 20px #ffffff26; }
 .nexus-google:disabled { opacity: .6; cursor: wait; }
-.nexus-google:focus-visible { outline: 3px solid #86b5ff; outline-offset: 4px; }
-.nexus-login-security { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 25px; color: #a2b0c6; font-size: 11px; }
+.nexus-google:focus-visible { outline: 3px solid #c1c3c7; outline-offset: 4px; }
+.nexus-login-security { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 25px; color: #a6a8ad; font-size: 11px; }
 .nexus-login-security span { width: 7px; height: 7px; background: #7bc9af; border-radius: 50%; }
 .nexus-login-error { margin-top: 12px; font-size: 13px; line-height: 1.5; color: #f1bbad; }
 .nexus-startup { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; overflow: hidden; opacity: 1; transition: opacity 380ms cubic-bezier(.2,.7,.2,1); }
@@ -67,16 +67,72 @@ html.dark body {
 .nexus-startup-content { position: relative; width: min(340px,85vw); display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; animation: nexus-arrive 500ms ease-out both; }
 .nexus-startup-content .nexus-brand { margin-bottom: 12px; }
 .nexus-startup-content .nexus-brand small { text-align: left; }
-.nexus-startup-phase { font-size: 13px; color: #b7c5dc; margin: 0; }
+.nexus-startup-phase { font-size: 13px; color: #b8babf; margin: 0; }
 .nexus-orbit { position: absolute; pointer-events: none; z-index: -1; width: 270px; height: 270px; top: 50%; left: 50%; transform: translate(-50%,-50%); opacity: .5; }
-.nexus-orbit i { position: absolute; inset: 0; border-radius: 50%; border: 1px solid #294263; border-top-color: #85aafa; animation: nexus-spin 4s linear infinite; }
-.nexus-orbit i:nth-child(2) { inset: 18px; border-top-color: transparent; border-bottom-color: #466a9a; animation: nexus-spin 7s linear infinite reverse; }
-.nexus-orbit i:nth-child(3) { inset: -20px; border-top-color: transparent; border-right-color: #3d5e8e; animation: nexus-spin 10s linear infinite; }
-.nexus-progress { width: 150px; height: 2px; overflow: hidden; border-radius: 2px; background: #29354c; margin-top: 8px; }
-.nexus-progress span { display: block; height: 100%; width: 48%; background: #8eaff1; border-radius: 2px; animation: nexus-scan 1.5s ease-in-out infinite; }
+.nexus-orbit i { position: absolute; inset: 0; border-radius: 50%; border: 1px solid #383a3e; border-top-color: #d8dadd; animation: nexus-spin 4s linear infinite; }
+.nexus-orbit i:nth-child(2) { inset: 18px; border-top-color: transparent; border-bottom-color: #737579; animation: nexus-spin 7s linear infinite reverse; }
+.nexus-orbit i:nth-child(3) { inset: -20px; border-top-color: transparent; border-right-color: #a3a5a8; animation: nexus-spin 10s linear infinite; }
+.nexus-progress { width: 150px; height: 2px; overflow: hidden; border-radius: 2px; background: #303236; margin-top: 8px; }
+.nexus-progress span { display: block; height: 100%; width: 48%; background: #d4d6d9; border-radius: 2px; animation: nexus-scan 1.5s ease-in-out infinite; }
 .nexus-startup .nexus-footer { position: absolute; bottom: 30px; left: 32px; right: 32px; }
 @keyframes nexus-arrive { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes nexus-spin { to { transform: rotate(360deg); } }
 @keyframes nexus-scan { from { transform: translateX(-100%); } to { transform: translateX(310%); } }
 @media (max-width: 760px) { .nexus-login-grid { grid-template-columns: 1fr; gap: 24px; } .nexus-login-hero h1 { font-size: 42px; } .nexus-market-art, .nexus-login-caption { display: none; } .nexus-footer { font-size: 8px; letter-spacing: .08em; } }
 @media (prefers-reduced-motion: reduce) { .nexus-atmosphere *, .nexus-startup { animation: none !important; transition: none !important; } }
+
+/* Graphite / smoked glass. The design is local to the hosted workstation;
+ * no global overrides on embedders, no filtering of the chart canvas. */
+.nexus-login-card { position: relative; overflow: hidden; border-radius: 22px; background: linear-gradient(145deg, #ffffff0c, #ffffff03 40%, #00000033), #151618cc; box-shadow: inset 0 1px 0 #ffffff1c, 0 32px 90px #0008; backdrop-filter: blur(20px); }
+.nexus-login-card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(ellipse at 0 0, #ffffff15, transparent 55%); }
+.nexus-atmosphere::before { background: radial-gradient(ellipse at 18% 23%, #44464b66, transparent 54%), radial-gradient(ellipse at 90% 80%, #46474a30, transparent 48%), linear-gradient(150deg,#17181a,#08090a 70%); }
+.nexus-login-hero h1 { color: #f1f2f3; }
+.nexus-login-hero h1 span { color: #a6a8ac; }
+.nexus-startup-content { padding: 34px 22px; border: 1px solid #ffffff13; border-radius: 26px; background: linear-gradient(145deg,#ffffff08,#ffffff02); box-shadow: inset 0 1px 0 #ffffff12; }
+.nexus-brand-compact { font-size: 11px; letter-spacing: .1em; gap: 7px; white-space: nowrap; color: inherit; }
+.nexus-brand-compact svg { width: 27px; height: 27px; flex-shrink: 0; }
+.nexus-brand-compact small { font-size: 7px; margin-top: 3px; color: hsl(var(--muted-foreground)); letter-spacing: .12em; }
+.opencharts.nexus-hosted { --nexus-surface: #f6f6f7; --nexus-edge: #d9dade; --nexus-sheen: #ffffff; }
+.dark .opencharts.nexus-hosted, .opencharts.nexus-hosted.dark {
+  --background: 220 7% 4%; --foreground: 220 5% 86%; --card: 220 5% 8%; --card-foreground: 220 5% 86%;
+  --popover: 220 6% 11%; --primary: 220 7% 85%; --primary-foreground: 220 8% 9%;
+  --secondary: 220 5% 16%; --secondary-foreground: 220 5% 92%; --muted: 220 5% 14%; --muted-foreground: 220 5% 64%;
+  --accent: 220 6% 75%; --accent-foreground: 220 8% 8%; --border: 220 5% 20%; --input: 220 5% 10%;
+  --ring: 220 6% 65%; --panel-header: 220 5% 10%; --pill: 220 5% 15%;
+  --tv-active: 220 5% 82%; --tv-active-foreground: 220 8% 8%;
+  --nexus-surface: #131416; --nexus-edge: #2d2e31; --nexus-sheen: #1e1f22;
+}
+.nexus-shell { padding: 6px; gap: 6px; font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+.nexus-command { flex-shrink: 0; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--nexus-edge); border-radius: 11px; background: linear-gradient(125deg,var(--nexus-sheen),var(--nexus-surface) 58%); box-shadow: inset 0 1px 0 #ffffff0b; }
+.nexus-command .nexus-brand { flex-shrink: 0; }
+.nexus-command-divider { height: 24px; width: 1px; background: var(--nexus-edge); flex-shrink: 0; }
+.nexus-command-view { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.nexus-command-view > span { color: hsl(var(--muted-foreground)); font-size: 8px; letter-spacing: .14em; font-weight: 650; }
+.nexus-command-view strong { font-size: 12px; font-weight: 650; white-space: nowrap; }
+.nexus-command-view small { font-size: 10px; color: hsl(var(--muted-foreground)); font-weight: 500; margin-left: 4px; }
+.nexus-workspace-nav { display: flex; align-items: center; gap: 3px; margin-left: 12px; white-space: nowrap; }
+.nexus-workspace-nav button { color: hsl(var(--muted-foreground)); border: 1px solid transparent; border-radius: 7px; height: 30px; padding: 0 11px; font-size: 12px; font-weight: 550; background: transparent; transition: background 150ms,color 150ms,border-color 150ms; }
+.nexus-workspace-nav button:hover, .nexus-workspace-nav button[aria-pressed="true"] { color: hsl(var(--foreground)); background: hsl(var(--secondary)); border-color: var(--nexus-edge); }
+.nexus-workspace-nav button:disabled { opacity: .4; }
+.nexus-command-end { display: flex; align-items: center; gap: 12px; margin-left: auto; flex-shrink: 0; }
+.nexus-feed { display: flex; align-items: center; gap: 6px; color: hsl(var(--muted-foreground)); font-size: 11px; white-space: nowrap; }
+.nexus-feed i { height: 6px; width: 6px; flex-shrink: 0; border-radius: 50%; background: #a97a58; }
+.nexus-feed i[data-connected="true"] { background: #72ba9f; box-shadow: 0 0 8px #72ba9f38; }
+.nexus-chart-toolbar { min-height: 40px; border: 1px solid var(--nexus-edge); border-radius: 9px; background: var(--nexus-surface); box-shadow: inset 0 1px 0 #ffffff09; padding: 0 5px; }
+.nexus-chart-toolbar [role="toolbar"] > button, .nexus-chart-toolbar [role="toolbar"] > div > button { transition: background-color .14s, color .14s; }
+.nexus-shell .nexus-workspace-body { margin-top: 0; gap: 6px; }
+.nexus-shell .nexus-chart-stack, .nexus-shell .nexus-inspector { gap: 6px; }
+.nexus-shell .nexus-drawing-dock, .nexus-shell .nexus-chart-surface, .nexus-shell .nexus-bottom-panel, .nexus-shell .nexus-order-surface, .nexus-shell .nexus-inspector-panel, .nexus-shell .nexus-utility-rail { border-radius: 9px; box-shadow: inset 0 0 0 1px var(--nexus-edge); }
+.nexus-shell .nexus-drawing-dock, .nexus-shell .nexus-inspector-panel, .nexus-shell .nexus-utility-rail { background: var(--nexus-surface); }
+.nexus-shell .nexus-utility-rail { border-left: 0; }
+.nexus-shell .nexus-chart-surface { border: 1px solid var(--nexus-edge); }
+.nexus-shell .nexus-drawing-dock button, .nexus-shell .nexus-utility-rail button { transition: background-color .15s, color .15s; }
+.nexus-shell .nexus-utility-rail button { border-radius: 8px; }
+.nexus-shell .nexus-utility-rail button[aria-pressed="true"] { box-shadow: inset 2px 0 0 hsl(var(--muted-foreground)); }
+.opencharts.nexus-hosted .tv-plate { background: #f4f4f5f2; color: #202124; border: 1px solid #ffffff66; border-radius: 11px; box-shadow: 0 12px 38px #0003,inset 0 1px 0 #ffffff70; backdrop-filter: blur(18px); }
+.dark .opencharts.nexus-hosted .tv-plate { background: #1a1b1eeb; color: #e0e1e4; border-color: #ffffff18; box-shadow: 0 16px 48px #0009,inset 0 1px 0 #ffffff10; }
+.nexus-hosted button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+.nexus-shell [role="toolbar"], .nexus-shell .nexus-inspector-panel { font-variant-numeric: tabular-nums; }
+@media (max-width: 980px) { .nexus-workspace-nav { margin-left: 0; } .nexus-workspace-nav button { padding: 0 7px; } .nexus-feed span { display: none; } .nexus-command { gap: 6px; padding: 0 8px; } }
+@media (max-width: 767px) { .nexus-shell { padding: 3px; gap: 4px; } .nexus-workspace-nav { display: none; } .nexus-command-divider { display: none; } .nexus-command .nexus-brand small { display: none; } .nexus-command .nexus-brand span { font-size: 9px; } .nexus-command-view > span { display: none; } .nexus-command-end { gap: 3px; } }
+@media (prefers-reduced-motion: reduce) { .nexus-shell button { transition: none; } }

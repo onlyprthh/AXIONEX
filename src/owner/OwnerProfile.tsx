@@ -30,7 +30,7 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
   }
 
   return (
-    <Popover open={open} onClose={() => { if (!busy) setOpen(false); }} align="left" className="w-[265px]" trigger={
+    <Popover open={open} onClose={() => { if (!busy) setOpen(false); }} align="right" className="w-[265px]" trigger={
       <button type="button" aria-label="Account profile" aria-haspopup="menu" aria-expanded={open} title="Account profile" onClick={() => setOpen(!open)}
         className="mx-1 flex h-8 shrink-0 items-center gap-1 rounded px-1.5 text-foreground hover:bg-secondary">
         <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full border border-border bg-secondary text-xs font-semibold">

@@ -2482,7 +2482,7 @@ export function ChartPanel({
     // data sync keeps them fed from the CandlestickSeries.
     const lineSeries = chart.addLineSeries({
       priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
-      color: "#000000",
+      color: colors.text,
       lineWidth: 1,
       lastValueVisible: false,
       priceLineVisible: false,
@@ -2493,9 +2493,9 @@ export function ChartPanel({
     lineSeriesRef.current = lineSeries;
     const areaSeries = chart.addAreaSeries({
       priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
-      lineColor: "#000000",
-      topColor: "rgba(0, 0, 0, 0.25)",
-      bottomColor: "rgba(0, 0, 0, 0)",
+      lineColor: colors.text,
+      topColor: withOpacity(colors.text, 0.25),
+      bottomColor: withOpacity(colors.text, 0),
       lineWidth: 1,
       lastValueVisible: false,
       priceLineVisible: false,
@@ -3039,7 +3039,7 @@ export function ChartPanel({
   // live options (line colour/width, area fill, bar colours, HA colours).
   useEffect(() => {
     const type = chartPrefs.chartType || "Candles";
-    const lineColor = chartPrefs.lineColor || "#000000";
+    const lineColor = chartPrefs.lineColor || colors.text;
     const lineWidth = Math.min(4, Math.max(1, Number(chartPrefs.lineWidth) || 1)) as LineWidth;
     const gradient = type === "Line" && chartPrefs.lineStyle === "Gradient";
     // The area fill fades from 28% of the picked opacity at the line to
@@ -3080,6 +3080,7 @@ export function ChartPanel({
     chartPrefs.lineColor,
     chartPrefs.lineWidth,
     colors.candles,
+    colors.text,
     chartEpoch,
     syncAltSeries,
   ]);

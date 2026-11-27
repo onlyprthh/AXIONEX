@@ -20,10 +20,17 @@ const CANDLE_COLORS = {
 
 export const CHART_COLORS = {
   dark: {
-    background: CHART_CANVAS,
-    text: "#000000",
-    candles: CANDLE_COLORS,
-    grid: "rgba(242, 242, 242, 0.2)",
+    background: "#101113",
+    text: "#d4d6da",
+    candles: {
+      upColor: "#46b39b",
+      downColor: "#d97179",
+      borderUpColor: "#46b39b",
+      borderDownColor: "#d97179",
+      wickUpColor: "#64bda8",
+      wickDownColor: "#dc8a90",
+    },
+    grid: "rgba(85, 88, 93, 0.2)",
     crosshair: "rgba(156, 156, 156, 0.51)",
     up: "#089981",
     down: "#f23645",

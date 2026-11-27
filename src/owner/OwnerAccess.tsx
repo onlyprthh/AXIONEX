@@ -108,13 +108,13 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       <div className="nexus-login-grid">
         <section className="nexus-login-hero">
           <p className="nexus-eyebrow">MARKET INTELLIGENCE / 01</p>
-          <h1>Nexus<span>.</span><br />Your edge, in focus.</h1>
-          <p>Precision charting, market intelligence and a private workspace. Built for the way you trade.</p>
+          <h1>Clarity<span>.</span><br />Without noise.</h1>
+          <p>A focused environment for market analysis, precision charting and personal trading.</p>
           <svg className="nexus-market-art" viewBox="0 0 620 190" fill="none" aria-hidden="true">
-            <defs><linearGradient id="nexus-line" x1="0" x2="620" gradientUnits="userSpaceOnUse"><stop stopColor="#29476d" /><stop offset="1" stopColor="#a4c8ff" /></linearGradient></defs>
-            {[30, 70, 110, 150].map(y => <path key={y} d={`M0 ${y}H620`} stroke="#243147" strokeDasharray="2 8" />)}
+            <defs><linearGradient id="nexus-line" x1="0" x2="620" gradientUnits="userSpaceOnUse"><stop stopColor="#53575c" /><stop offset="1" stopColor="#e2e5e9" /></linearGradient></defs>
+            {[30, 70, 110, 150].map(y => <path key={y} d={`M0 ${y}H620`} stroke="#34373b" strokeDasharray="2 8" />)}
             <path d="M0 160 55 148 85 160 128 115 164 133 211 99 244 115 283 60 319 78 363 42 401 83 438 69 468 37 505 56 546 17 580 37 620 11" stroke="url(#nexus-line)" strokeWidth="2" strokeLinejoin="round" />
-            <circle cx="620" cy="11" r="3" fill="#a4c8ff" />
+            <circle cx="620" cy="11" r="3" fill="#e2e5e9" />
           </svg>
           <div className="nexus-login-caption">WORKSPACE • ANALYSIS • EXECUTION</div>
         </section>
@@ -140,7 +140,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
           <div className="nexus-login-security"><span />Authorized owner access only</div>
         </section>
       </div>
-      <footer className="nexus-footer"><span>NEXUS / PRIVATE TERMINAL</span><span>ENCRYPTED CONNECTION</span></footer>
+      <footer className="nexus-footer"><span>PRIVATE FINANCIAL TERMINAL</span><span>ENCRYPTED CONNECTION</span></footer>
     </main>
   );
 }

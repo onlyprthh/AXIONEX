@@ -1,11 +1,11 @@
-export function NexusBrand() {
+export function NexusBrand({ compact = false }: { compact?: boolean } = {}) {
   return (
-    <div className="nexus-brand">
+    <div className={`nexus-brand${compact ? " nexus-brand-compact" : ""}`}>
       <svg width="35" height="35" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-        <path d="M6 32V8l28 24V8" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M13 32V20M27 20V8" stroke="#759bea" strokeWidth="2" strokeLinecap="round" />
+        <path d="M5 15 20 6l15 9-15 9-15-9Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        <path d="M5 24l15 9 15-9M5 19l15 9 15-9" stroke="#93979e" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      <span>NEXUS<small>PRIVATE WORKSTATION</small></span>
+      <span>WORKSTATION<small>PRIVATE TERMINAL</small></span>
     </div>
   );
 }

@@ -158,6 +158,7 @@ const PLUGIN_ITEMS: { id: string; label: string }[] = [
 ];
 
 export interface TopToolbarProps {
+  showProfile?: boolean;
   symbol: string;
   timeframe: Timeframe;
   onTimeframe: (tf: Timeframe) => void;
@@ -241,7 +242,7 @@ export function TopToolbar(p: TopToolbarProps) {
 
   return (
     <div role="toolbar" aria-label="Chart toolbar" className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
-      <OwnerProfile onSettings={p.onOpenSettings} />
+      {p.showProfile !== false && <OwnerProfile onSettings={p.onOpenSettings} />}
       <button
         id="header-toolbar-symbol-search"
         type="button"

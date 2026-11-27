@@ -1,7 +1,7 @@
 {
-  "name": "OpenCharts",
-  "short_name": "OpenCharts",
-  "description": "Open-source trading terminal — advanced charts, drawing tools, and paper trading.",
+  "name": "Private Financial Workstation",
+  "short_name": "Workstation",
+  "description": "Private market analysis, charting and paper trading.",
   "start_url": "./",
   "display": "standalone",
   "orientation": "any",

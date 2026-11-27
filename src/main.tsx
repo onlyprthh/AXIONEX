@@ -1,10 +1,10 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { safeSession } from "./lib/safe-storage.ts";
+import { safeSession, safeStorage } from "./lib/safe-storage.ts";
 import { Root } from "./Root.tsx";
 import { ensureChartPath } from "./routing.ts";
 import { initPaperPersistence } from "./services/paperSync.ts";
-import "./hooks/useTheme.ts";
+import { setTheme } from "./hooks/useTheme.ts";
 import "./styles/global.css";
 import "./styles/app.css";
 
@@ -49,6 +49,13 @@ window.addEventListener("unhandledrejection", handleChunkLoadError);
 
 // The app lives at /chart/?symbol=…&interval=…, like TradingView.
 ensureChartPath();
+
+// One-time visual migration for the private hosted terminal. Existing chart
+// overrides stay intact, and subsequent explicit theme choices are respected.
+if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && safeStorage.getItem("nexus_appearance_v2") !== "1") {
+  setTheme("dark");
+  safeStorage.setItem("nexus_appearance_v2", "1");
+}
 
 // Paper trading used to be memory-only (a refresh started a fresh session).
 // Restore the saved paper state before the first render so the account,

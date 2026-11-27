@@ -19,6 +19,8 @@ import { toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
 import type { LegendLine } from "../lib/chart-snapshot.ts";
 import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
+import { OwnerProfile } from "../owner/OwnerProfile.tsx";
+import { NexusBrand } from "../owner/StartupScreen.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
@@ -63,7 +65,7 @@ function isTypingTarget(t: EventTarget | null): boolean {
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
 }
 
-export function TradingPage() {
+export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const t = useTerminal();
   const { replay } = t;
   const theme = useTheme();
@@ -183,12 +185,12 @@ export function TradingPage() {
     const now = new Date();
     const date = `${now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} ${utcOffsetLabel()}`;
     return composeSnapshot(chartApi, {
-      header: [`Created with TradingView-Clone, ${date}`],
+      header: [`Created with ${hosted ? "Private Workstation" : "OpenCharts"}, ${date}`],
       legend: snapshotLegendRef.current?.() ?? [],
       colors: dark
         ? { background, border: "#2b2b2b", text: "#dbdbdb" }
         : { background, border: "#ebebeb", text: "#000000" },
-      brand: "TradingView-Clone",
+      brand: hosted ? "Private Workstation" : "OpenCharts",
     });
   };
   const snapshot = (action: "download" | "copy") => {
@@ -443,17 +445,38 @@ export function TradingPage() {
     }
   }, [sidePage, t, watchlist, crosshairBar, stats]);
 
+  const mainMenu = (
+    <MainMenu
+      dark={theme === "dark"}
+      onToggleTheme={toggleTheme}
+      onShortcuts={() => setShortcutsOpen(true)}
+      onSettings={() => setSettingsRequest((n) => n + 1)}
+    />
+  );
+
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
-      {/* ── Header row ───────────────────────────────────── */}
-      <div className="flex h-[38px] shrink-0 items-center bg-card">
-        <MainMenu
-          dark={theme === "dark"}
-          onToggleTheme={toggleTheme}
-          onShortcuts={() => setShortcutsOpen(true)}
-          onSettings={() => setSettingsRequest((n) => n + 1)}
-        />
+    <div className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
+      {hosted && (
+        <header className="nexus-command">
+          <NexusBrand compact />
+          {mainMenu}
+          <div className="nexus-command-divider" />
+          <div className="nexus-command-view"><span>WORKSPACE</span><strong>{t.selectedSymbol.split(":").pop()} <small>{intervalShort(t.timeframe)}</small></strong></div>
+          <nav className="nexus-workspace-nav" aria-label="Workspace panels">
+            <button type="button" aria-pressed={sidePage === "watchlist"} onClick={() => setSidePage(sidePage === "watchlist" ? null : "watchlist")}>Markets</button>
+            <button type="button" aria-pressed={sidePage === "objtree"} onClick={() => setSidePage(sidePage === "objtree" ? null : "objtree")}>Objects</button>
+            <button type="button" disabled={replayOn} aria-pressed={tradeOpen && !replayOn} onClick={() => setTradeOpen(v => !v)}>Paper trading</button>
+          </nav>
+          <div className="nexus-command-end">
+            <div className="nexus-feed" title={activeProvider ? `Selected source: ${activeProvider}` : "No selected data source"}><i data-connected={t.isFeedConnected} /><span>{t.isFeedConnected ? "Feed connected" : "Feed disconnected"}</span></div>
+            <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
+          </div>
+        </header>
+      )}
+      <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar" : ""}`}>
+        {!hosted && mainMenu}
         <TopToolbar
+          showProfile={!hosted}
           symbol={t.selectedSymbol}
           timeframe={t.timeframe}
           onTimeframe={t.setTimeframe}
@@ -495,8 +518,8 @@ export function TradingPage() {
       <MarketClosedBanner symbol={t.selectedSymbol} source={activeProvider} symbolInfo={t.symbolInfo} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
-      <div className="mt-[4px] flex min-h-0 flex-1 gap-[4px]">
-        <div className="hidden w-[52px] shrink-0 rounded-tr-[4px] bg-card md:block">
+      <div className={`mt-[4px] flex min-h-0 flex-1 gap-[4px]${hosted ? " nexus-workspace-body" : ""}`}>
+        <div className="nexus-drawing-dock hidden w-[52px] shrink-0 rounded-tr-[4px] bg-card md:block">
           <LeftToolbar
             drawingTool={t.drawingTool}
             onDrawingTool={t.setDrawingTool}
@@ -519,8 +542,8 @@ export function TradingPage() {
           />
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-[4px]">
-          <div className="flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
+        <div className="nexus-chart-stack flex min-w-0 flex-1 flex-col gap-[4px]">
+          <div className="nexus-chart-surface flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
             <div className={overviewOn ? "grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-[4px] overflow-hidden bg-background" : "flex min-h-0 flex-1 flex-col"}>
             <div className={`relative min-h-0 min-w-0 flex-1 overflow-hidden bg-card ${replayPicking ? "cursor-crosshair" : ""}`}>
               <ChartPanel
@@ -607,7 +630,7 @@ export function TradingPage() {
             <PaperTradingBar onOpen={() => setPaperCollapsed(false)} />
           )}
           {bottomOpen && (
-            <div className="relative flex shrink-0 flex-col rounded-t-[4px] bg-card" style={{ height: bottomHeight }}>
+            <div className="nexus-bottom-panel relative flex shrink-0 flex-col rounded-t-[4px] bg-card" style={{ height: bottomHeight }}>
               <div
                 onPointerDown={startResize}
                 // TradingView's bottom-widgetbar handle: the 4px gutter, ns-resize.
@@ -637,7 +660,7 @@ export function TradingPage() {
         </div>
 
         {tradeOpen && !replayOn && (
-          <div className="hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
+          <div className="nexus-order-surface hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
             <Suspense fallback={null}><OrderTicketPanel
               symbol={t.selectedSymbol}
               tick={t.tick}
@@ -651,7 +674,7 @@ export function TradingPage() {
           </div>
         )}
 
-        <div className="relative hidden shrink-0 md:flex">
+        <div className="nexus-inspector relative hidden shrink-0 md:flex">
           {sidePage && (
             <>
               {/* TradingView's widgetbar handle: a 5px ew-resize strip over the gutter. */}
@@ -660,12 +683,12 @@ export function TradingPage() {
                 className="absolute -left-[4px] top-0 z-10 h-full w-[5px] cursor-ew-resize"
                 aria-label="Resize panel"
               />
-              <div className="overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
+              <div className="nexus-inspector-panel overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
                 {sidePageBody}
               </div>
             </>
           )}
-          <div className="w-[45px] border-l border-background bg-card">
+          <div className="nexus-utility-rail w-[45px] border-l border-background bg-card">
             <RightRail page={sidePage} onPage={setSidePage} />
           </div>
         </div>
