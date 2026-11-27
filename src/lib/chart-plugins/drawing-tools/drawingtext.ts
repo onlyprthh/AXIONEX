@@ -45,7 +45,7 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
       const ay = rightFirst ? e.y2 : e.y1;
       const bx = rightFirst ? e.x1 : e.x2;
       const by = rightFirst ? e.y1 : e.y2;
-      return { x: ax, y: ay, angle: readableAngle(ax - bx, ay - by), h: h("right"), v: v("middle") };
+      return { x: ax, y: ay, angle: readableAngle(ax - bx, ay - by), h: h("right"), v: v("bottom") };
     }
     case "horizontal":
     case "horzray": {
@@ -58,7 +58,7 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
     }
     case "crossline": {
       if (e.x1 === null || e.y1 === null) return null;
-      return { x: e.x1 + 8, y: e.y1, angle: 0, h: h("left"), v: v("middle") };
+      return { x: e.x1 + 8, y: e.y1, angle: 0, h: h("left"), v: v("bottom") };
     }
     case "rectangle":
     case "ellipse": {
@@ -136,6 +136,9 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   ctx.scale(scope.horizontalPixelRatio, scope.verticalPixelRatio);
   ctx.translate(at.x, at.y);
   if (at.angle) ctx.rotate(at.angle);
+  // Offset line labels from the stroke, without moving shape-centred labels.
+  const lineLabel = ["trendline", "horizontal", "horzray", "vertical", "crossline", "channel", "flatbottom", "disjointchannel"].includes(d.type);
+  if (lineLabel) ctx.translate(0, at.v === "top" ? 5 : -5);
   if (d.text) {
     const box = textLabel(ctx, { x: 0, y: 0 }, d.text, {
       size,
@@ -146,7 +149,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       padY: 2,
       radius: 2,
       h: at.h,
-      v: at.v,
+      v: lineLabel && at.v === "middle" ? "bottom" : at.v,
       bold: d.bold,
       italic: d.italic,
     });
