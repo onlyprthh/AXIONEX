@@ -8,6 +8,7 @@ const Workstation = lazy(() => import("./Workstation.tsx").then(m => ({ default:
 export function Root() {
   const [phase, setPhase] = useState<string | null>("Initializing workspace…");
   const [visible, setVisible] = useState(true);
+  const [stalled, setStalled] = useState(false);
   const [lastPhase, setLastPhase] = useState("Initializing workspace…");
   useEffect(() => {
     if (phase !== null) {
@@ -18,10 +19,12 @@ export function Root() {
     const timer = window.setTimeout(() => setVisible(false), 400);
     return () => window.clearTimeout(timer);
   }, [phase]);
-  // A boot failure must not leave an opaque overlay trapping the retry UI.
+  // Do not uncover a blank Suspense fallback on a slow network. Offer a
+  // recovery action if a stage stops progressing instead of auto-reloading.
   useEffect(() => {
+    setStalled(false);
     if (phase === null) return;
-    const timer = window.setTimeout(() => setPhase(null), 25000);
+    const timer = window.setTimeout(() => setStalled(true), 25000);
     return () => window.clearTimeout(timer);
   }, [phase]);
   const workspace = <Suspense fallback={<StartupStage phase="Preparing workspace…" />}><Workstation /></Suspense>;
@@ -29,7 +32,7 @@ export function Root() {
     <StartupPhaseContext.Provider value={setPhase}>
       {import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1" ? workspace :
         <Suspense fallback={<StartupStage phase="Checking workstation access…" />}><OwnerAccess>{workspace}</OwnerAccess></Suspense>}
-      {visible && <StartupScreen phase={phase ?? lastPhase} leaving={phase === null} />}
+      {visible && <StartupScreen phase={phase ?? lastPhase} leaving={phase === null} stalled={stalled && phase !== null} />}
     </StartupPhaseContext.Provider>
   );
 }
