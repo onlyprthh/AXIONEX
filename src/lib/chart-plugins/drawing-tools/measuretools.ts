@@ -1,3 +1,4 @@
+import { tvDash } from "./geometry";
 import { firstPatternPrice, lastPatternPrice, modeValue } from "./barspattern";
 import { optimalCandlestickWidth } from "./ghostfeed";
 import { drawForecast, forecastStatus, tvTimeSpan } from "./forecast";
@@ -122,17 +123,29 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
     case "datepricerange": {
       const [a, b] = pts;
       if (!a || !b) break;
-      ctx.fillStyle = "rgba(41, 98, 255, 0.2)";
-      ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      const left = Math.min(a.x, b.x), topEdge = Math.min(a.y, b.y);
+      const width = Math.abs(b.x - a.x), height = Math.abs(b.y - a.y);
+      ctx.save();
+      ctx.globalAlpha = d.fillOpacity ?? 0.2;
+      ctx.fillStyle = d.fillColor ?? d.color;
+      ctx.fillRect(left, topEdge, width, height);
+      ctx.restore();
+      if (d.rangeShowBorder) {
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = lw;
+        ctx.setLineDash(tvDash(d.lineStyle, lw));
+        ctx.strokeRect(left, topEdge, width, height);
+        ctx.setLineDash([]);
+      }
       const midY = Math.round((a.y + b.y) / 2);
       const midX = Math.round((a.x + b.x) / 2);
       // The arrows across the middle, with heads once the span is 25 × the line width.
       if (type !== "pricerange") {
-        line({ x: a.x, y: midY }, { x: b.x, y: midY }, d.color);
+        line({ x: a.x, y: midY }, { x: b.x, y: midY }, d.color, lw, [...tvDash(d.lineStyle, lw)]);
         if (Math.abs(b.x - a.x) >= 25 * lw) arrowHead({ x: a.x, y: midY }, { x: b.x, y: midY }, d.color);
       }
       if (type !== "daterange") {
-        line({ x: midX, y: a.y }, { x: midX, y: b.y }, d.color);
+        line({ x: midX, y: a.y }, { x: midX, y: b.y }, d.color, lw, [...tvDash(d.lineStyle, lw)]);
         if (Math.abs(b.y - a.y) >= 25 * lw) arrowHead({ x: midX, y: a.y }, { x: midX, y: b.y }, d.color);
       }
       const lines: string[] = [];
@@ -146,14 +159,17 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
         const count = Math.max(0, range.length - 1) * Math.sign(times[1]! - times[0]! || 1);
         lines.push(`${count} bars, ${tvTimeSpan(times[1]! - times[0]!)}`);
         const vol = range.reduce((s, x) => s + (x.volume ?? 0), 0);
-        if (vol > 0) lines.push(`Vol ${compact(vol)}`);
+        if (d.rangeShowVolume !== false && vol > 0) lines.push(`Vol ${compact(vol)}`);
       }
       // Above the box when the price rose, else below.
       const up = prices[1]! > prices[0]!;
       const top = Math.min(a.y, b.y);
       const bottom = Math.max(a.y, b.y);
       const h = lines.length * 16 + 10;
-      box(lines, { x: midX, y: up ? top - 8 - h / 2 : bottom + 8 + h / 2 }, "#ffffff", "#000000", true);
+      if (d.rangeShowStats !== false) {
+        const labelY = Math.max(h / 2 + 4, Math.min(scope.mediaSize.height - h / 2 - 4, up ? top - 8 - h / 2 : bottom + 8 + h / 2));
+        box(lines, { x: midX, y: labelY }, d.rangeLabelColor ?? "#252a34", d.rangeTextColor ?? "#e4e7ed", true);
+      }
       break;
     }
     case "forecast": {
