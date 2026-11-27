@@ -501,14 +501,15 @@ describe("dead letters", () => {
   it("retries a dead letter (re-queues and drains it) and discards one on demand", async () => {
     signIn();
     const entry = { id: "op-poison", table: "journal_entries", path: "/journal_entries?on_conflict=id", method: "POST", body: "[]", status: 400, error: "sync failed (HTTP 400)", attempts: 5, quarantinedAt: "2026-11-27T02:00:00.000Z" };
-    localStorage.setItem(deadLetterKeyFor("user-123"), JSON.stringify([entry]));
+    // Per-entry dead-letter keys (Issue #19): one key per entry.
+    localStorage.setItem(deadLetterKeyFor("user-123") + "op-poison", JSON.stringify(entry));
     expect(listDeadLetters()).toHaveLength(1);
     // Discard removes it.
     expect(discardDeadLetter("op-poison")).toBe(true);
     expect(listDeadLetters()).toHaveLength(0);
     expect(discardDeadLetter("op-poison")).toBe(false);
     // Retry re-queues and drains it (fetch now OK).
-    localStorage.setItem(deadLetterKeyFor("user-123"), JSON.stringify([entry]));
+    localStorage.setItem(deadLetterKeyFor("user-123") + "op-poison", JSON.stringify(entry));
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
     vi.stubGlobal("fetch", fetchMock);
     expect(await retryDeadLetter("op-poison")).toBe(true);
@@ -576,5 +577,17 @@ describe("diagnostics with a poisoned outbox", () => {
     expect(diag.pendingTotal).toBe(1);
     expect(diag.tables.find((t) => t.table === "watchlists")?.pending).toBe(1);
     expect(diag.outbox.status).toBe("ok");
+  });
+});
+
+describe("ack latency (Issue #19, GAP-ACK)", () => {
+  it("lastAckDurationMs is recorded and is >= 0", async () => {
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
+    const ack = getTableAck("watchlist_favorites");
+    expect(typeof ack.lastAckDurationMs).toBe("number");
+    expect(ack.lastAckDurationMs!).toBeGreaterThanOrEqual(0);
   });
 });

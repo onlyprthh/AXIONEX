@@ -4,7 +4,6 @@ import type { LiveMarketData } from "../../market/composite.ts";
 import { isAbortError } from "../../market/abort.ts";
 import { toDerivSymbol } from "../../market/feeds/deriv.ts";
 import { profileTickCache } from "../../market/tickCache.ts";
-import { timeframeSeconds } from "../../market/timeframes.ts";
 import {
   backfillTicks,
   decideProfileBackfill,
@@ -53,6 +52,10 @@ export interface ProfileTickBackfillInput {
   timeframe: string;
   tickSize?: number;
   managerRef: RefObject<DrawingToolsManager | null>;
+  /** Active provider serving `selectedSymbol`; part of the invalidation key. */
+  activeProvider: string | null;
+  /** Inclusive last usable second while replaying (barEndSec of the cursor bar − 1); null when not replaying. */
+  replayEnd?: number | null;
 }
 
 function barTimeSec(c: Candle): number {
@@ -70,18 +73,19 @@ function barTimeSec(c: Candle): number {
 }
 
 export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
-  const { drawings, candles, selectedSymbol, timeframe, tickSize, managerRef } = input;
+  const { drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd } = input;
   const snapshotsRef = useRef(new Map<string, TickProfileSnapshot>());
   const prevViewRef = useRef("");
 
   useEffect(() => {
     const manager = managerRef.current;
     // A provider/instrument/timeframe switch invalidates every snapshot:
-    // ticks must never be reused across instruments or timeframes.
-    const view = `${selectedSymbol}:${timeframe}`;
+    // ticks must never be reused across providers, instruments or timeframes.
+    const view = `${activeProvider ?? "?"}:${selectedSymbol}:${timeframe}`;
     if (prevViewRef.current !== "" && prevViewRef.current !== view) {
       snapshotsRef.current.clear();
       manager?.clearTickProfiles();
+      profileTickCache.clear();
     }
     prevViewRef.current = view;
 
@@ -91,7 +95,6 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       manager?.setTickProfile(id, snap);
     };
 
-    const tfSec = timeframeSeconds(timeframe);
     const profiles = drawings.filter(
       (d) =>
         (d.type === "frvp" || d.type === "avp") &&
@@ -103,7 +106,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     for (const id of [...snapshotsRef.current.keys()]) {
       if (!liveIds.has(id)) setSnap(id, null);
     }
-    if (!hasAdapter() || !manager || tfSec <= 0 || profiles.length === 0) return;
+    if (!hasAdapter() || !manager || profiles.length === 0) return;
 
     const bars = candles
       .map((c) => ({
@@ -124,10 +127,6 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     const md = getAdapter().marketData as Partial<LiveMarketData>;
     const fetchTicksFn =
       typeof md.fetchTicks === "function" ? md.fetchTicks.bind(md) : undefined;
-    const activeProvider =
-      typeof md.getActiveProvider === "function"
-        ? md.getActiveProvider(selectedSymbol)
-        : null;
     const derivSymbol = toDerivSymbol(selectedSymbol);
 
     interface Job {
@@ -135,6 +134,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       derivSymbol: string;
       start: number;
       end: number;
+      drawnRange: { start: number; end: number };
       rangeBars: readonly ProfileBar[];
       rows: number | undefined;
       valueArea: number | undefined;
@@ -146,10 +146,22 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         setSnap(d.id, null);
         continue;
       }
-      const rangeBars = effectiveTickRange(range, bars, tfSec);
+      const rangeBars = effectiveTickRange(range, bars, timeframe);
       if (rangeBars.rangeBars.length === 0) {
         setSnap(d.id, null);
         continue;
+      }
+      // Replay clamp: nothing after the cursor is fetched, counted or kept.
+      const clampedEnd = replayEnd != null ? Math.min(rangeBars.end, replayEnd) : rangeBars.end;
+      if (replayEnd != null && rangeBars.start > replayEnd) {
+        // Whole profile is beyond the cursor: show nothing, not the stale profile.
+        setSnap(d.id, null);
+        continue;
+      }
+      if (replayEnd != null && clampedEnd < rangeBars.end) {
+        // The previous snapshot (if any) was built past the new cursor: drop it
+        // now instead of keeping it visible as "updating…" during the refetch.
+        setSnap(d.id, null);
       }
       const decision = decideProfileBackfill({
         activeProvider,
@@ -160,12 +172,20 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         setSnap(d.id, null);
         continue;
       }
+      // Recompute the effective range on the clamped end so the job's
+      // bars, start and end all agree on one code path.
+      const clamped = replayEnd != null ? effectiveTickRange({ start: range.start, end: clampedEnd }, bars, timeframe) : rangeBars;
+      if (clamped.rangeBars.length === 0) {
+        setSnap(d.id, null);
+        continue;
+      }
       jobs.push({
         id: d.id,
         derivSymbol,
-        start: rangeBars.start,
-        end: rangeBars.end,
-        rangeBars: rangeBars.rangeBars,
+        start: clamped.start,
+        end: clamped.end,
+        drawnRange: range,
+        rangeBars: clamped.rangeBars,
         rows: d.profileRows,
         valueArea: d.profileValueArea,
       });
@@ -187,7 +207,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         void (async () => {
           try {
             const backfill = await profileTickCache.read(
-              ["deriv", job.derivSymbol, job.start, job.end],
+              [activeProvider ?? "deriv", job.derivSymbol, job.start, job.end],
               (signal) =>
                 backfillTicks(
                   (req, pageSignal) => fetchTicksFn!(selectedSymbol, req, pageSignal),
@@ -198,13 +218,18 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             const { profile, provenance } = tickVolumeProfile({
               ticks: backfill.ticks,
               bars: job.rangeBars,
-              timeframeSec: tfSec,
+              timeframe,
               rows: job.rows,
               valueArea: job.valueArea,
               tickSize,
               derivSymbol: job.derivSymbol,
+              // The gate already ensures a fetch only runs when the active
+              // provider is Deriv; "deriv" here is only the null-until-loads fallback.
+              provider: activeProvider ?? "deriv",
               rangeStart: job.start,
               rangeEnd: job.end,
+              drawnRange: job.drawnRange,
+              cutoff: replayEnd ?? undefined,
               requestsUsed: backfill.requestsUsed,
               truncated: backfill.truncated,
               fetchedAt: Date.now(),
@@ -214,10 +239,14 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             // An abort means a newer range already superseded this fetch.
             if (isAbortError(err) || controller.signal.aborted) return;
             const prev = snapshotsRef.current.get(job.id) ?? null;
+            // After a rewind, the previous profile may extend past the new
+            // cursor: never keep it as "showing last fetch".
+            const keepPrev =
+              prev != null && !(replayEnd != null && prev.provenance != null && prev.provenance.rangeEnd > replayEnd);
             setSnap(job.id, {
               status: "error",
-              profile: prev?.profile ?? null,
-              provenance: prev?.provenance ?? null,
+              profile: keepPrev ? prev?.profile ?? null : null,
+              provenance: keepPrev ? prev?.provenance ?? null : null,
               error: (err as Error)?.message ?? "tick backfill failed",
             });
           }
@@ -228,5 +257,5 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       window.clearTimeout(timer);
       for (const controller of controllers.values()) controller.abort();
     };
-  }, [drawings, candles, selectedSymbol, timeframe, tickSize, managerRef]);
+  }, [drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd]);
 }

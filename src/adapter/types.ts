@@ -187,6 +187,9 @@ export interface SymbolSearchResponse {
 export interface QuoteStats {
   symbol: string;
   last: number;
+  /** Epoch ms the `last` price was quoted at (not the fetch time).
+   * Absent = unknown age: callers must not treat the price as fresh. */
+  asOfMs?: number;
   change: number;
   changePct: number;
   open?: number;

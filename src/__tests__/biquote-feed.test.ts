@@ -3,6 +3,7 @@ import { createBiquoteProvider, toBiquoteSymbol, type BiquoteHub, type BiquoteTi
 import { BROWSER_PROVIDERS } from "../market/config.ts";
 import { FEED_MANIFESTS } from "../market/feeds/manifest.ts";
 import { feedStatus } from "../market/feeds/status.ts";
+import { runFeedHealthCheck } from "../market/feeds/health.ts";
 import { ProviderError } from "../market/types.ts";
 
 /**
@@ -129,6 +130,8 @@ describe("registration", () => {
     expect(m!.notice).toMatch(/MT5 broker CFD/i);
     expect(m!.notice).toMatch(/not exchange data/i);
     expect(m!.notice).toMatch(/Yahoo Finance/i);
+    expect(m!.notice).toMatch(/indicative/i);
+    expect(m!.notice).not.toContain("single unnamed");
     expect(FEED_MANIFESTS.map((x) => x.id).indexOf("biquote")).toBe(
       FEED_MANIFESTS.map((x) => x.id).indexOf("deriv") + 1,
     );
@@ -372,7 +375,7 @@ describe("live streaming", () => {
   });
 
   it("selftest answers from a single quote fetch", async () => {
-    const fetchImpl = fakeFetch([[/\/api\/EURUSD$/, () => jsonResponse(freshTick("EURUSD"))]]);
+    const fetchImpl = fakeFetch([[/\/api\/EURUSD/, () => jsonResponse(freshTick("EURUSD"))]]);
     const p = createBiquoteProvider({ fetchImpl });
     if (!p.selftest) throw new Error("selftest missing");
     const result = await p.selftest();
@@ -416,5 +419,112 @@ describe("search and resolve", () => {
     expect(rows.length).toBeGreaterThan(40);
     expect(rows.every((r) => r.ticker.startsWith("BIQUOTE:"))).toBe(true);
     expect(rows.find((r) => r.ticker === "BIQUOTE:EURUSD")?.key).toBe("EURUSD");
+  });
+});
+
+// ── Issue #17: health honesty, closed-market selftest, stats clock ──
+describe("health honesty (issue #17)", () => {
+  it("a passing REST probe does not claim a live stream", async () => {
+    const closed = { ...freshTick("EURUSD"), marketState: "closed", stale: true, quoteAgeSeconds: 99999 };
+    const fetchImpl = fakeFetch([
+      [/\/api\/latest/, () => jsonResponse([closed])],
+      [/EURUSD/, () => jsonResponse(freshTick("EURUSD"))],
+    ]);
+    const p = createBiquoteProvider({
+      fetchImpl,
+      hubFactory: async () => { throw new Error("hub unavailable"); },
+      pollMs: 60_000,
+    });
+    p.setInterest(["FX:EURUSD"], () => undefined);
+    await flush(5);
+    expect(feedStatus.get("biquote").state).toBe("cached");
+    await runFeedHealthCheck([p]);
+    expect(feedStatus.get("biquote").state).toBe("cached");
+    p.dispose?.();
+  });
+
+  it("a fresh hub tick reads online and a passing probe does not demote it", async () => {
+    const { hub, fireTick } = fakeHub();
+    const p = createBiquoteProvider({ fetchImpl: fakeFetch([]), hubFactory: async () => hub });
+    p.setInterest(["FX:EURUSD"], () => undefined);
+    await flush();
+    fireTick(freshTick("EURUSD"));
+    expect(feedStatus.get("biquote").state).toBe("online");
+    await runFeedHealthCheck([p]);
+    expect(feedStatus.get("biquote").state).toBe("online");
+    p.dispose?.();
+  });
+
+  it("a REST-probe feed reads Cached, a live-probe feed reads Online, a dead feed reads Offline", async () => {
+    const rest = { id: "restfeed", selftest: async () => ({ ok: true, msg: "reachable" }) } as never;
+    const live = { id: "livefeed", selftest: async () => ({ ok: true, msg: "live", live: true }) } as never;
+    const dead = { id: "deadfeed", selftest: async () => ({ ok: false, msg: "no answer" }) } as never;
+    await runFeedHealthCheck([rest, live, dead]);
+    expect(feedStatus.get("restfeed").state).toBe("cached");
+    expect(feedStatus.get("livefeed").state).toBe("online");
+    expect(feedStatus.get("deadfeed").state).toBe("offline");
+  });
+
+  it("a cached or reconnecting feed stays that way after a passing probe", async () => {
+    feedStatus.report("restfeed", "cached", "polling");
+    const rest = { id: "restfeed", selftest: async () => ({ ok: true, msg: "reachable" }) } as never;
+    await runFeedHealthCheck([rest]);
+    expect(feedStatus.get("restfeed").state).toBe("cached");
+    feedStatus.report("restfeed", "reconnecting", "retrying");
+    await runFeedHealthCheck([rest]);
+    expect(feedStatus.get("restfeed").state).toBe("reconnecting");
+  });
+
+  it("selftest fails honestly when the market is closed and asks with allowStale=false", async () => {
+    const seen: string[] = [];
+    const closed = { ...freshTick("EURUSD"), marketState: "closed", stale: true, quoteAgeSeconds: 99999 };
+    const fetchImpl = fakeFetch([[/EURUSD/, () => jsonResponse(closed)]], seen);
+    const p = createBiquoteProvider({ fetchImpl });
+    const result = await p.selftest!();
+    expect(result.ok).toBe(false);
+    expect(result.msg).toMatch(/market closed/i);
+    expect(seen.some((u) => u.includes("allowStale=false"))).toBe(true);
+  });
+
+  it("selftest fails honestly on a stale quote (quoteAgeSeconds > 300)", async () => {
+    const stale = { ...freshTick("EURUSD"), marketState: "open", stale: false, quoteAgeSeconds: 600 };
+    const fetchImpl = fakeFetch([[/EURUSD/, () => jsonResponse(stale)]]);
+    const p = createBiquoteProvider({ fetchImpl });
+    expect((await p.selftest!()).ok).toBe(false);
+  });
+
+  it("getStats carries the quote time and delayed=false after a hub tick, true while polling", async () => {
+    const ts = "2026-11-27T14:49:34Z";
+    const tick = { ...freshTick("EURUSD", 1.09516, 1.09522), timestamp: ts };
+    const dailyBars = [
+      bar("2026-11-26T00:00:00Z", 1.09, 1.095, 1.089, 1.094),
+      bar("2026-11-25T00:00:00Z", 1.085, 1.091, 1.084, 1.09),
+    ];
+    const fetchImpl = fakeFetch([
+      [/\/api\/EURUSD$/, () => jsonResponse(tick)],
+      [/ohlc/, () => jsonResponse({ symbol: "EURUSD", interval: "1d", bars: dailyBars })],
+    ]);
+    const p = createBiquoteProvider({ fetchImpl });
+    const stats = await p.getStats("FX:EURUSD");
+    expect(stats).not.toBeNull();
+    expect(stats!.asOfMs).toBe(Date.parse(ts));
+    expect(stats!.delayed).toBe(true);
+    const { hub, fireTick } = fakeHub();
+    const p2 = createBiquoteProvider({ fetchImpl, hubFactory: async () => hub });
+    p2.setInterest(["FX:EURUSD"], () => undefined);
+    await flush();
+    fireTick(freshTick("EURUSD"));
+    const stats2 = await p2.getStats("FX:EURUSD");
+    expect(stats2!.delayed).toBe(false);
+    p2.dispose?.();
+  });
+
+  it("caps a maximally deep request at the documented window (live returns +1)", async () => {
+    const startSec = Date.parse("2026-11-27T02:00:00Z") / 1000;
+    const fetchImpl = fakeFetch([[/ohlc/, () => jsonResponse({ symbol: "EURUSD", interval: "1m", bars: manyBars(301, startSec) })]]);
+    const p = createBiquoteProvider({ fetchImpl });
+    const out = await p.getCandles({ symbol: "FX:EURUSD", timeframe: "1m", limit: 500 });
+    expect(out.length).toBeLessThanOrEqual(301);
+    expect(out.length).toBeGreaterThan(0);
   });
 });

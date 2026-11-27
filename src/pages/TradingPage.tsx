@@ -145,7 +145,13 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const stats = useQuoteStats([t.selectedSymbol])[t.selectedSymbol];
   const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;
   const currentStats = !activeProvider || stats?.provider === activeProvider ? stats : undefined;
-  const titlePrice = currentStats?.last ?? (quote ? (quote.bid + quote.ask) / 2 : undefined);
+  // A stats price without a timestamp, or older than 60 s, is not a live
+  // price: the header/tab show the live tick only, and the health chip
+  // (WorkspaceHealth, same 60 s line) says why. Never fall back to an
+  // un-aged Friday close as if it were now.
+  // eslint-disable-next-line react-hooks/purity -- freshness is render-time data: the stats price's age is evaluated when the title is read.
+  const statsFresh = currentStats?.asOfMs != null && Date.now() - currentStats.asOfMs <= 60_000;
+  const titlePrice = (statsFresh ? currentStats?.last : undefined) ?? (quote ? (quote.bid + quote.ask) / 2 : undefined);
   useEffect(() => {
     document.title = chartTitle(t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits);
   }, [t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits]);

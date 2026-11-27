@@ -29,10 +29,17 @@ import { DERIV_STATIC, instrumentKeyOfSymbol } from "./deriv.ts";
  * answers empty.
  *
  * Provenance (read before trusting a price): every quote comes from a
- * single unnamed MT5 broker CFD feed ("MetaTrader 5 (Broker 1)") — NOT
- * exchange or aggregated data, NOT licensed exchange data, NOT tradable
- * here. OHLC history is partly bootstrapped from Yahoo Finance (Biquote's
- * own docs say so). Free use is allowed by Biquote's Terms of Use
+ * single MT5 broker CFD feed ("MetaTrader 5 (Broker 1)") for the FX /
+ * metals / crypto instruments served here — NOT exchange data, NOT
+ * licensed exchange data, NOT tradable here. Biquote as a service
+ * aggregates third-party sources (broker feeds, crypto/derivatives
+ * venues, public dealer rates — Terms of Use, "What the data is"), so
+ * other Biquote instruments may come from other sources; only the
+ * served universe is pinned to the MT5 feed. Prices are indicative:
+ * they may be delayed, interrupted, incomplete or wrong (Terms of Use),
+ * and use may also be subject to the original sources' terms. OHLC
+ * history is partly bootstrapped from Yahoo Finance (Biquote's own
+ * docs say so). Free use is allowed by Biquote's Terms of Use
  * (https://biquote.io/terms.html): display and caching in your own
  * product are fine; reselling/redistributing the raw feed, or presenting
  * it as exchange-licensed data, is not. No key, no signup, no SLA.
@@ -78,6 +85,10 @@ const HUB_URL = "https://biquote.io/hubs/tick";
 /** Native intervals, exactly as the OHLC endpoint lists them. */
 const NATIVE_TFS = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
 /** Newest bars kept per interval — a rolling window, not an archive. */
+/** Live the server returns window + 1 when over-asked (the prepended open
+ *  bar): M1 301, M5 289, M15 193, H1 169 for limit=500 on 27 Nov 2026. The
+ *  caps below are the documented windows; one bar may go unfetched on a
+ *  maximally deep request — never padded, never fabricated. */
 const ROLLING_WINDOW: Record<string, number> = {
   "1m": 300,
   "5m": 288,
@@ -435,17 +446,23 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
 
     /**
      * A single quote fetch: ok only when Biquote actually answers with a
-     * usable bid/ask. Note the health runner reports a passing probe as
-     * "online" for every selftest feed (see src/market/feeds/health.ts),
-     * so a reachable Biquote reads Online on the strip even while its
-     * hub is down — the provider itself only claims "online" on live hub
-     * ticks (onTick) and "cached" while REST-polling.
+     * usable bid/ask. This is a liveness probe, not a stats fetch:
+     * allowStale=false makes a closed/stale market answer 404 instead of
+     * a last price, so a Friday-night quote can never read healthy.
+     * The health runner reports Cached (not Online) for a passing
+     * REST probe — only live hub ticks claim Online (onTick).
      */
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
-        const tick = await getJson<BiquoteTick>(`${REST}/EURUSD`);
+        const tick = await getJson<BiquoteTick>(`${REST}/EURUSD?allowStale=false`);
         const parsed = parseQuote(tick);
         if (!parsed) return { ok: false, msg: "no usable quote" };
+        if (tick.marketState === "closed" || tick.stale === true) {
+          return { ok: false, msg: "market closed — last price" };
+        }
+        if (tick.quoteAgeSeconds != null && tick.quoteAgeSeconds > STALE_AFTER_S) {
+          return { ok: false, msg: "stale quote" };
+        }
         const state = tick.marketState ?? (tick.stale ? "stale" : "open");
         return { ok: true, msg: `EURUSD ${parsed.mid} (${state})` };
       } catch (err) {
@@ -537,6 +554,8 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
         return {
           symbol: `BIQUOTE:${pair}`,
           last: parsed.mid,
+          asOfMs: parsed.timestampMs,
+          delayed: !hubLive,
           change,
           changePct: prevClose ? (change / prevClose) * 100 : 0,
           open: days[days.length - 1]?.open,

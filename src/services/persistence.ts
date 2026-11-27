@@ -37,6 +37,7 @@ import {
   type SyncTable,
 } from "./supabase.ts";
 import { bumpRevision, drawingScope, prefsScope } from "./revisions.ts";
+import { getLockManager } from "../lib/web-locks.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 // ── Cross-tab cache refresh (G3) ──────────────────────────────────────────
@@ -1377,32 +1378,43 @@ export const alertsCollection = new SyncedCollection<AlertRow>({
  * creating duplicates. Fire-and-forget: a failed sync never blocks the
  * toast/beep the user already saw.
  */
+/** Serialises alert creation / firing-record updates across tabs. */
+const ALERT_WRITE_LOCK = "nexus:alerts:write";
+export async function withAlertWriteLock<T>(work: () => Promise<T> | T): Promise<T> {
+  const locks = getLockManager();
+  return locks ? locks.request(ALERT_WRITE_LOCK, { mode: "exclusive" }, work) : work();
+}
+
 export function recordAlertFired(
   drawingId: string,
   symbol: string,
   price: number,
   atSec: number,
 ): void {
-  const existing = alertsCollection.getAll().find((r) => r.drawing_id === drawingId);
-  const at = new Date(atSec * 1000).toISOString();
-  const row: AlertRow = existing
-    ? { ...existing, trigger_count: existing.trigger_count + 1, last_triggered_at: at }
-    : {
-        id: uid(),
-        user_id: ownerId() ?? "",
-        symbol,
-        drawing_id: drawingId,
-        condition: { kind: "cross", price },
-        message: null,
-        enabled: true,
-        trigger_count: 1,
-        last_triggered_at: at,
-        revision: 1,
-        deleted_at: null,
-        created_at: at,
-        updated_at: at,
-      };
-  void alertsCollection.save(row);
+  void withAlertWriteLock(() => {
+    // Re-read INSIDE the lock: another tab may have recorded this
+    // drawing's firing after this tab read its rows.
+    const existing = alertsCollection.getAll().find((r) => r.drawing_id === drawingId);
+    const at = new Date(atSec * 1000).toISOString();
+    const row: AlertRow = existing
+      ? { ...existing, trigger_count: existing.trigger_count + 1, last_triggered_at: at }
+      : {
+          id: uid(),
+          user_id: ownerId() ?? "",
+          symbol,
+          drawing_id: drawingId,
+          condition: { kind: "cross", price },
+          message: null,
+          enabled: true,
+          trigger_count: 1,
+          last_triggered_at: at,
+          revision: 1,
+          deleted_at: null,
+          created_at: at,
+          updated_at: at,
+        };
+    void alertsCollection.save(row);
+  });
 }
 
 // ── Workspaces / layouts ──────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import { useEffect,useState } from "react";
 import { Modal } from "./ui.tsx";
-import { alertsCollection,SYNC_REMOTE_EVENT,type AlertRow } from "../../services/persistence.ts";
+import { alertsCollection,withAlertWriteLock,SYNC_REMOTE_EVENT,type AlertRow } from "../../services/persistence.ts";
 import { useTradingStore } from "../../services/store.tsx";
 import { uid } from "../../lib/uid.ts";
 import { alreadyPastLevel, findDuplicateAlert, quoteIsFresh, PRICE_ALERT_TYPES,PRICE_ALERT_NAMES,type PriceAlertType } from "../../lib/price-alerts.ts";
@@ -30,8 +30,17 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
     const audio=await enableAlertAudio();
     const at=new Date().toISOString();
     try {
-      const pending=alertsCollection.save({id:uid(),user_id:"",symbol,drawing_id:null,condition:{kind,price:n},message:null,enabled:true,trigger_count:0,last_triggered_at:null,created_at:at,updated_at:at,revision:1,deleted_at:null});
-      refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));
+      // Re-read INSIDE the lock: another tab may have created the
+      // identical alert after this panel rendered its rows. The lock is
+      // held only for the check + local cache write + outbox enqueue,
+      // not for the network ack (save returns its promise un-awaited).
+      const pending=await withAlertWriteLock(async () => {
+        if(findDuplicateAlert(readPriceAlerts(),symbol,kind,n)) return null;
+        const p=alertsCollection.save({id:uid(),user_id:"",symbol,drawing_id:null,condition:{kind,price:n},message:null,enabled:true,trigger_count:0,last_triggered_at:null,created_at:at,updated_at:at,revision:1,deleted_at:null});
+        refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));
+        return p;
+      });
+      if(!pending){setMessage(`An identical armed alert already exists — ${displayTicker(symbol)} · ${PRICE_ALERT_NAMES[kind]} ${n}.`);return;}
       const ok=await pending;
       // G6: say so at creation when the price is already past the level —
       // the alert waits for a round trip instead of firing immediately.

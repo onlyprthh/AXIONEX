@@ -1,4 +1,4 @@
-import { parseTimeframe, timeframeSeconds } from "../market/timeframes.ts";
+import { barEndSec } from "../market/timeframes.ts";
 import {
   type ClosedTrade,
   type OrderRequest,
@@ -179,13 +179,10 @@ export class ReplayEngine {
 }
 
 function barEnd(time: number, timeframe: string): number {
-  const parsed = parseTimeframe(timeframe);
-  if (parsed?.unit === "M") {
-    const date = new Date(time * 1000);
-    date.setUTCMonth(date.getUTCMonth() + parsed.n);
-    return date.getTime() / 1000;
-  }
-  return time + timeframeSeconds(timeframe);
+  // Monthly bars close at the calendar month end (barEndSec pins the day
+  // to the 1st); setUTCMonth preserves the day and overflows Jan 31 + 1M
+  // into March. Non-monthly bars are unchanged (barEndSec === time + tf).
+  return barEndSec(time, timeframe);
 }
 
 function clamp(v: number, lo: number, hi: number): number {

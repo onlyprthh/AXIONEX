@@ -17,10 +17,15 @@ Biquote when Deriv throws or answers empty.
 
 ## Biquote provenance — read before trusting a price
 
-- Every Biquote quote comes from a **single unnamed MT5 broker CFD
-  feed** ("MetaTrader 5 (Broker 1)"). It is NOT exchange data, NOT
-  aggregated data, NOT exchange-licensed data, and NOT tradable here.
-  The strip tooltip and the feed manifest say so.
+- Every Biquote quote **served here** (FX, metals, crypto) comes from a
+  single MT5 broker CFD feed ("MetaTrader 5 (Broker 1)"). It is NOT
+  exchange data, NOT exchange-licensed data, and NOT tradable here.
+  Biquote as a service **aggregates** third-party sources (broker feeds,
+  crypto/derivatives venues, public dealer rates — see its Terms of Use),
+  so other Biquote instruments may come from other sources. Prices are
+  **indicative**: they may be delayed, interrupted, incomplete or wrong,
+  and use may also be subject to the original sources' terms. There is
+  no SLA. The strip tooltip and the feed manifest say so.
 - **OHLC history is partly bootstrapped from Yahoo Finance** (Biquote's
   own docs say so). Bars are mid-price; `volume` is always 0 for FX and
   is shown as N/A, never 0.
@@ -28,6 +33,12 @@ Biquote when Deriv throws or answers empty.
   M5, 192 M15/M30, 168 H1, 180 H4, 500 D1 bars. Deep scrollback returns
   fewer bars; the chart shows what exists, never padded or fabricated
   bars.
+- Live the server returns one bar over the documented window when
+  over-asked (301 M1 / 289 M5 / 193 M15 / 169 H1 for `limit=500`,
+  observed 27 Nov 2026) — the prepended open bar. The `/api/active`
+  catalogue returned 701 rows on the same day vs the documented "~280
+  quote at any moment"; the app does not use that endpoint for pickers,
+  so the number does not affect the chart.
 - Free use is allowed by Biquote's Terms of Use
   (https://biquote.io/terms.html, updated 30 Sep 2026): display and
   caching in your own product are fine; reselling/redistributing the raw
@@ -37,16 +48,18 @@ Biquote when Deriv throws or answers empty.
 - A closed market returns its last price with `marketState: "closed"`.
   That renders as "market closed — last price", never as live. A quote
   older than 5 minutes is stale, never live.
-- Status honesty: the provider reports **Online only on live SignalR
-  ticks**; while it serves via the REST poll fallback it reports
-  **Cached**. One caveat: the shared health runner
-  (`src/market/feeds/health.ts`) reports any feed whose selftest probe
-  answers as Online, so a reachable Biquote can read Online on the
-  strip from its REST probe even while its hub is down — the same rule
-  applies to every other selftest feed (Coinbase, Kraken, OKX). The
-  strip tooltip shows the probe message, so the two are
-  distinguishable; the provider itself never claims Online without a
-  live hub connection.
+- Status honesty: **Online means a live stream** (live SignalR ticks
+  for Biquote, a live WebSocket for Deriv). A feed that is merely
+  reachable by a REST probe reads **Cached** — it is answering, but no
+  live stream is behind the price. The health runner never overwrites
+  a stream-owned state (see `src/market/feeds/health.ts`).
+- Failover is **first-load-only**: once Deriv has served a symbol,
+  the composite pins that venue so histories are never spliced across
+  venues. If Deriv drops mid-session the chart keeps Deriv's last
+  candles, ticks stop, and the chip reads "Reconnecting" / "No recent
+  quote" — Biquote does not silently take over mid-session. (An
+  unpin-on-proven-death path was not implemented in this cycle; it
+  needs owner approval.)
 - Only ~280 of ~1,700 catalogue instruments quote at any moment, so
   Biquote is never used to build symbol pickers. Its symbol universe
   here is Deriv's FX/metals/crypto list; 13 of Deriv's 20 crypto pairs

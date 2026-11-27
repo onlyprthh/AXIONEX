@@ -88,17 +88,18 @@ import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
 import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
-import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, timeframeSeconds } from "../../market/timeframes.ts";
+import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, sessionOpenOffsets, timeframeSeconds } from "../../market/timeframes.ts";
 import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
 import { InlineTextEditor } from "./InlineTextEditor.tsx";
 import { MarketStatusPill } from "./MarketStatusPill.tsx";
 import { useSymbolSessions } from "../../market/index.ts";
+import { useActiveProvider } from "../../market/hooks.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
-import { syncSeries } from "../../lib/series-sync.ts";
+import { syncSeries, type SeriesSink } from "../../lib/series-sync.ts";
 
 const ChartSettingsDialog = lazy(() => import("./ChartSettingsDialog.tsx").then((m) => ({ default: m.ChartSettingsDialog })));
 
@@ -573,6 +574,7 @@ interface RtCtx {
   previousClose: Ref<number | undefined>;
   colorByPreviousClose: boolean;
   sessionOffset: Ref<number>;
+  sessionOpenByDay?: Ref<Map<number, number>>;
   liveCandleTs: Ref<number>;
   legendVol: Ref<number | null>;
   /** The volume axis label: flipped to its empty text when the newest bar has no volume. */
@@ -734,7 +736,7 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   // A quote with no price (0 / 0, or not a number) is no trade: never paint it.
   if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
   const mid = (tick.bid + tick.ask) / 2;
-  const bucketTime = toChartTime(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current)) as Time;
+  const bucketTime = toChartTime(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current, ctx.sessionOpenByDay?.current)) as Time;
   const isContinuation = prev.time === bucketTime;
   const bar = buildTickBar(prev, isContinuation, bucketTime, mid, ctx);
   if (!bar) return;
@@ -1757,6 +1759,8 @@ export function ChartPanel({
   useEffect(() => {
     // Async so the mutation happens after commit rather than in the body.
     const id = setTimeout(() => {
+      // The local (non-host) scroll history belongs to the old view too.
+      setLocalHistoricalExtra({ view: `${selectedSymbol}:${timeframe}`, bars: [] });
       loadMoreRef.current = {
         loading: false,
         noMoreData: false,
@@ -2071,6 +2075,16 @@ export function ChartPanel({
   // on demand only — when a profile is created, dragged, or loaded and its
   // range carries no traded volume. Never when Bybit/crypto already
   // supplies real volume, and never on chart load or interval change.
+  // Replay cursor end, inclusive seconds: the close of the last visible bar.
+  // allCandles is already the replay-truncated series while replaying
+  // (panels.tsx passes replayCandles as `candles`), so this is the cursor
+  // bar's calendar close — never a later bar. Null when not replaying.
+  const replayCursorEnd = useMemo(() => {
+    if (!isReplaying || allCandles.length === 0) return null;
+    const last = allCandles[allCandles.length - 1]!;
+    const lastTime = typeof last.time === "number" && last.time > 1e11 ? Math.floor(last.time / 1000) : last.time;
+    return barEndSec(lastTime, timeframe) - 1;
+  }, [isReplaying, allCandles, timeframe]);
   useProfileTickBackfill({
     drawings,
     candles: allCandles,
@@ -2078,6 +2092,8 @@ export function ChartPanel({
     timeframe,
     tickSize: symbolInfo?.tickSize,
     managerRef: drawingManagerRef,
+    activeProvider: useActiveProvider(selectedSymbol),
+    replayEnd: replayCursorEnd,
   });
 
   // Previous-day close and today's high/low, for the legend's last-day-change
@@ -2919,11 +2935,17 @@ export function ChartPanel({
       (bars) => {
         if (historyLoadCancelled) return;
         const view = `${selectedSymbol}:${timeframeRef.current}`;
-        setHistoricalExtra((prev) =>
-          prev.view === view
-            ? { view, bars: [...bars, ...prev.bars] }
-            : { view, bars: [...bars] },
-        );
+        setHistoricalExtra((prev) => {
+          // The fetched window is [fromMs, toMs) with toMs = the oldest loaded
+          // bar, so it should not overlap — but a provider that returns the
+          // boundary bar anyway (or a repeated scroll event) must not duplicate
+          // a timestamp in the accumulated history (issue #18): dedupe by time,
+          // newer fetch wins, oldest first.
+          const byTime = new Map<number, Candle>();
+          const sec = (c: Candle) => (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time);
+          for (const c of [...(prev.view === view ? prev.bars : []), ...bars]) byTime.set(sec(c), c);
+          return { view, bars: [...byTime.values()].sort((a, b) => sec(a) - sec(b)) };
+        });
       },
     );
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleRangeChange);
@@ -3102,17 +3124,10 @@ export function ChartPanel({
       data: T[],
     ) => {
       if (!series || data.length === 0) return;
-      const existing = series.data();
-      const last = data[data.length - 1];
-      if (!last) return;
-      const lastExisting = existing[existing.length - 1];
-      if (lastExisting && lastExisting.time === last.time) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (series as any).update(last);
-      } else {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (series as any).setData(data);
-      }
+      // Same helper as the candlestick series: a same-length correction in a
+      // middle bar resets the series, an identical series is untouched, and
+      // only a changed tail is updated one bar at a time (issue #18).
+      syncSeries(series as unknown as SeriesSink<T>, data);
     };
     if (type === "Line" && chartPrefs.lineStyle === "Gradient") {
       setOrUpdate(areaSeriesRef.current, candles.map((b) => ({ time: b.time, value: linePriceSourceValue(b, source) }) as AreaData<Time>));
@@ -3300,6 +3315,7 @@ export function ChartPanel({
   const previousCloseRef = useRef<number | undefined>(undefined);
   // Where the history's intraday bars start each day, for live bucketing.
   const sessionOffsetRef = useRef(0);
+  const sessionOpenByDayRef = useRef<Map<number, number>>(new Map());
   const lastLoadKeyRef = useRef<string>("");
   // Symbol of the last data load that got the default range fit. The fit
   // runs only for a new symbol (or the first load) — TradingView carries
@@ -3335,6 +3351,7 @@ export function ChartPanel({
       previousClose: previousCloseRef,
       colorByPreviousClose: chartPrefs.colorByPreviousClose,
       sessionOffset: sessionOffsetRef,
+      sessionOpenByDay: sessionOpenByDayRef,
       liveCandleTs: liveCandleTsRef,
       legendVol: legendVolRef,
       volumeLabel: volumeLabelRef,
@@ -3399,6 +3416,7 @@ export function ChartPanel({
       futureBarTimes(chartData.map((c) => c.time as number), timeframe, FUTURE_BARS).map((t) => ({ time: t as Time })),
     );
     sessionOffsetRef.current = sessionOpenOffset(chartData.map((c) => ({ time: fromChartTime(c.time as number) })));
+    sessionOpenByDayRef.current = sessionOpenOffsets(chartData.map((c) => ({ time: fromChartTime(c.time as number) })));
     // These two refs are bookkeeping for the lightweight-charts instance — the
     // external system this effect synchronises — not render state. The React
     // Compiler rule cannot tell the difference, and restructuring the real-time

@@ -203,6 +203,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     const reject = (reason: string) => diagnostics.tick(source, tick.symbol, tick.timestamp, false, reason);
     if (!streamEnabled || !interest.includes(tick.symbol) || providerFor(tick.symbol)?.id !== source) { reject("inactive source or subscription"); return; }
     if (![tick.bid, tick.ask, tick.timestamp].every(Number.isFinite) || tick.bid <= 0 || tick.ask < tick.bid || tick.timestamp < 0 || (options.hybrid && (tick.timestamp <= 0 || tick.timestamp > Date.now() + 5000))) { reject("invalid or future quote"); return; }
+    // A tick older than 60 s is not live, whatever the provider's own
+    // freshness line says (Biquote allows 300 s). Same 60 s line as the
+    // "No recent quote" chip — the chart, the store and the paper engine
+    // must never be fed a stale tick as if it just arrived.
+    if (options.hybrid && Date.now() - tick.timestamp > 60_000) { reject("stale tick"); return; }
     const previous = lastQuote.get(tick.symbol);
     if (previous && quoteSources.get(tick.symbol) === source && (tick.timestamp < previous.timestamp || (tick.timestamp === previous.timestamp && tick.bid === previous.bid && tick.ask === previous.ask))) { reject("duplicate or out-of-order tick"); return; }
     diagnostics.tick(source, tick.symbol, tick.timestamp, true);
@@ -624,7 +629,10 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const hit = await firstUsable(symbol, (p) => p.getStats(symbol), (s) => s != null, "a quote").catch(() => null);
       const stats = hit?.value;
       if (!stats) return null;
-      return { symbol, bid: stats.last, ask: stats.last, timestamp: Date.now(), priceBasis: "last", source: hit?.provider };
+      // No quote time, no fresh quote: a stats price must never be
+      // stamped "now". (Hybrid already returns null here.)
+      if (stats.asOfMs == null) return null;
+      return { symbol, bid: stats.last, ask: stats.last, timestamp: stats.asOfMs, priceBasis: "last", source: hit?.provider };
     },
 
     async getQuoteStats(symbol: string): Promise<QuoteStats | null> {

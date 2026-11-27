@@ -13,6 +13,9 @@ export interface TickCacheOptions {
 
 interface Entry {
   value: BackfillResult;
+  /** Provider the cached ticks came from (key[0]); a hit whose stored
+   *  provider differs from the requested one is treated as a miss. */
+  provider: string;
   expires: number;
 }
 
@@ -58,12 +61,13 @@ export class TickCache {
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
-  private put(key: string, rangeEndSec: number, value: BackfillResult): void {
+  private put(key: TickCacheKey, rangeEndSec: number, value: BackfillResult): void {
     if (!value.ticks.length) return;
-    this.entries.delete(key);
+    const k = keyOf(key);
+    this.entries.delete(k);
     const historical = rangeEndSec * 1000 < this.now() - 86_400_000;
     const ttl = historical ? this.historicalTtl : this.latestTtl;
-    this.entries.set(key, { value, expires: this.now() + ttl });
+    this.entries.set(k, { value, provider: key[0], expires: this.now() + ttl });
     while (this.entries.size > this.maxEntries) {
       const first = this.entries.keys().next().value;
       if (first === undefined) break;
@@ -81,7 +85,7 @@ export class TickCache {
     const cached = this.entries.get(k);
     if (cached) {
       this.entries.delete(k);
-      if (cached.expires > this.now()) {
+      if (cached.expires > this.now() && cached.provider === key[0]) {
         this.entries.set(k, cached);
         return cached.value;
       }
@@ -108,7 +112,7 @@ export class TickCache {
         deadline,
       ])
         .then((value) => {
-          if (!controller.signal.aborted) this.put(k, key[3], value);
+          if (!controller.signal.aborted) this.put(key, key[3], value);
           return value;
         })
         .finally(() => {

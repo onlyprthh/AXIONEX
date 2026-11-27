@@ -3,6 +3,16 @@ import { chartRoute, mockHosted, openHosted } from "./hosted-fixtures";
 
 test.skip(process.env.NEXUS_BROWSER_HOSTED !== "1", "Requires the local owner-enabled fixture build");
 
+// After a reload the shell mounts asynchronously: the outbox drain can
+// finish (and a write poll resolve) before TradingPage's keydown listener
+// exists, so a bare Control+k is swallowed. Wait for the hosted shell to
+// be ready before driving the command palette.
+async function waitHostedReady(page: Page) {
+  await page.locator(".nexus-shell").waitFor();
+  await page.locator(".nexus-startup").waitFor({ state: "hidden" });
+  await page.locator(".nexus-chart-surface canvas").first().waitFor();
+}
+
 async function runCommand(page: Page, title: string, keyboard = true) {
   await page.keyboard.press("Control+k");
   const search = page.getByRole("combobox", { name: "Search workspace commands" });
@@ -204,8 +214,11 @@ test("keeps a failed drawing write in the owner outbox and acknowledges a retry"
   const plot = (await page.locator(".nexus-chart-surface canvas").first().boundingBox())!;
   await page.keyboard.press("Alt+h");
   await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
+  // Per-entry outbox keys (Issue #19): each entry lives under its own
+  // `...:entry:<seq>:<id>` key — scan the entry prefix, not the old
+  // single-array key.
   const pendingDrawing = () => page.evaluate(() => Object.keys(localStorage).some(key =>
-    key.startsWith("nexus-sync-v1:") && key.includes("11111111-1111-4111-8111-111111111111") && (localStorage.getItem(key)?.includes("drawing_id") ?? false)));
+    key.startsWith("nexus-sync-v1:") && key.includes(":entry:") && key.includes("11111111-1111-4111-8111-111111111111") && (localStorage.getItem(key)?.includes("drawing_id") ?? false)));
   await expect.poll(pendingDrawing).toBe(true);
   fixture.setWritable(true);
   await runCommand(page, "Cloud synchronization status");
@@ -321,4 +334,152 @@ test("routes the remaining commands and leaves the paper account unchanged when 
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText("Confirm BUY Order", { exact: true })).toHaveCount(0);
   expect(fixture.writes.filter(write => /\/(orders|positions)$/.test(write.path))).toHaveLength(0);
+});
+
+test("two tabs, one crossing: exactly one alarm sounds and trigger_count is 1", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  // Second tab, SAME context (same origin + localStorage partition).
+  const second = await context.newPage();
+  await openHosted(second);
+
+  // Create one "above 60200" alert on BTCUSDT from the first tab.
+  await runCommand(page, "Create price alert");
+  const dialog = page.getByRole("dialog", { name: "Price alerts" });
+  await dialog.getByRole("combobox", { name: "Condition" }).selectOption("above");
+  await dialog.getByRole("spinbutton", { name: "Target price" }).fill("60200");
+  await dialog.getByRole("button", { name: "Create alert" }).click();
+  await expect(dialog.getByText("Armed", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+
+  // The second tab must see the armed alert too (storage-event refresh, G3).
+  await runCommand(second, "Create price alert");
+  const dialog2 = second.getByRole("dialog", { name: "Price alerts" });
+  await expect(dialog2.getByText("Armed", { exact: true })).toBeVisible();
+  await dialog2.getByRole("button", { name: "Close", exact: true }).click();
+
+  // One crossing, delivered to both tabs by the same fixture tick stream.
+  const time = Date.now();
+  fixture.emitTick(60160, time);
+  fixture.emitTick(60220, time + 1);
+
+  const alarm1 = page.getByRole("alert", { name: "Active price alarms" });
+  const alarm2 = second.getByRole("alert", { name: "Active price alarms" });
+  // Exactly one tab shows the banner. (Which one is unspecified — the lock
+  // winner depends on tick delivery order; assert the XOR, not the winner.)
+  await expect.poll(async () => (await alarm1.count()) + (await alarm2.count())).toBe(1);
+
+  // Exactly one trigger recorded: the alert row is disabled with trigger_count 1.
+  const fired = await page.evaluate(() => {
+    const raw = localStorage.getItem("nexus:alerts:v1");
+    if (!raw) return null;
+    const rows = (JSON.parse(raw) as { rows?: Array<{ enabled: boolean; trigger_count: number }> }).rows ?? [];
+    return rows.filter((r) => !r.enabled && r.trigger_count === 1).length;
+  });
+  expect(fired).toBe(1);
+
+  // Clean up: stop the alarm so it does not leak into the next test.
+  const winner = (await alarm1.count()) ? page : second;
+  await winner.getByRole("alert", { name: "Active price alarms" })
+    .getByRole("button", { name: "Stop alarm" }).click();
+  await expect(winner.getByRole("alert", { name: "Active price alarms" })).toHaveCount(0);
+});
+
+test("interrupted autosave survives reload (drawing + prefs)", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  // Draw a trendline, then reload immediately — no wait for the drain.
+  const plot = (await page.locator(".nexus-chart-surface canvas").first().boundingBox())!;
+  await page.keyboard.press("Alt+h");
+  await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
+  await page.reload();
+  // The write survived the reload and reached the cloud (or the outbox
+  // drained on the reloaded page's retry loop).
+  await expect.poll(() => fixture.writes.some(write => write.path.endsWith("/drawings"))).toBe(true);
+  await waitHostedReady(page);
+
+  // Prefs twin: change a chart preference, reload immediately (inside
+  // the 350 ms debounce) — the unload flush must persist it.
+  await runCommand(page, "Chart settings");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const wick = dialog.getByRole("checkbox", { name: "Wick", exact: true });
+  await expect(wick).toBeChecked();
+  await wick.uncheck();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await page.reload();
+  await waitHostedReady(page);
+  await runCommand(page, "Chart settings");
+  await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("checkbox", { name: "Wick", exact: true })).not.toBeChecked();
+});
+
+test("reconnect re-arms alerts (browser)", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  await runCommand(page, "Create price alert");
+  const dialog = page.getByRole("dialog", { name: "Price alerts" });
+  await dialog.getByRole("combobox", { name: "Condition" }).selectOption("above");
+  await dialog.getByRole("spinbutton", { name: "Target price" }).fill("60200");
+  await dialog.getByRole("button", { name: "Create alert" }).click();
+  await expect(dialog.getByText("Armed", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  const health = page.locator(".nexus-quote-health");
+  fixture.closeConnection();
+  await expect(health).toHaveAttribute("data-health", "reconnecting");
+  await expect(health).toHaveAttribute("data-health", "recent");
+  // Fresh baseline after reconnect: a crossing now fires exactly once.
+  const time = Date.now();
+  fixture.emitTick(60160, time);
+  fixture.emitTick(60220, time + 1);
+  const alarm = page.getByRole("alert", { name: "Active price alarms" });
+  await expect(alarm).toHaveCount(1);
+  await alarm.getByRole("button", { name: "Stop alarm" }).click();
+  await expect(alarm).toHaveCount(0);
+});
+
+test("cloud ack is recorded in the diagnostics ledger with latency", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  // Save a drawing so the drawings table gets an ack.
+  const plot = (await page.locator(".nexus-chart-surface canvas").first().boundingBox())!;
+  await page.keyboard.press("Alt+h");
+  await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
+  await expect.poll(() => fixture.writes.some(write => write.path.endsWith("/drawings"))).toBe(true);
+  // The per-table ledger key (Issue #19, C2.5) carries the latency.
+  const latency = await page.evaluate(() => {
+    const raw = localStorage.getItem("nexus:sync:ack:v1:drawings");
+    if (!raw) return null;
+    return (JSON.parse(raw) as { lastAckDurationMs?: number | null }).lastAckDurationMs ?? null;
+  });
+  expect(typeof latency).toBe("number");
+  expect(latency!).toBeGreaterThanOrEqual(0);
+  // And the panel surfaces it — scoped to the Drawings row (every
+  // synced table shows its own "Ack took N ms" line).
+  await runCommand(page, "Cloud synchronization status");
+  const drawingsRow = page.getByRole("dialog", { name: "Sync diagnostics" })
+    .locator("div.rounded.border", { hasText: "Drawings" });
+  await expect(drawingsRow.getByText(/Ack took \d+ ms/)).toBeVisible();
+});
+
+test("session restore keeps alarms", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  await runCommand(page, "Create price alert");
+  const dialog = page.getByRole("dialog", { name: "Price alerts" });
+  await dialog.getByRole("combobox", { name: "Condition" }).selectOption("above");
+  await dialog.getByRole("spinbutton", { name: "Target price" }).fill("60200");
+  await dialog.getByRole("button", { name: "Create alert" }).click();
+  await expect(dialog.getByText("Armed", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  const time = Date.now();
+  fixture.emitTick(60160, time);
+  fixture.emitTick(60220, time + 1);
+  const alarm = page.getByRole("alert", { name: "Active price alarms" });
+  await expect(alarm).toBeVisible();
+  // Reload: the unacknowledged alarm banner reappears with no new tick.
+  // (Audio is suspended until a gesture after reload — assert the banner,
+  // never the sound.)
+  await page.reload();
+  await expect(page.getByRole("alert", { name: "Active price alarms" })).toBeVisible();
+  await page.getByRole("alert", { name: "Active price alarms" }).getByRole("button", { name: "Stop alarm" }).click();
+  await expect(page.getByRole("alert", { name: "Active price alarms" })).toHaveCount(0);
 });

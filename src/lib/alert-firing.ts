@@ -1,27 +1,35 @@
-// Cross-tab price-alert firing coordination (Issue #19, G2).
+// Cross-tab price-alert firing coordination (Issue #19, G2 — corrected).
 //
-// Every open tab runs its own usePriceAlerts subscription with its own
-// firing set, so without coordination two tabs sound the same crossing,
-// both save enabled:false with trigger_count+1 from the same base
-// revision, and the user hears the alarm twice.
+// Exactly one tab fires a given alert occurrence. The mechanism is an
+// exclusive Web Lock per alert (`nexus:alert-fire:<alertId>`), held for
+// the whole fire-and-save critical section (re-read, sound, broadcast,
+// save). The browser grants the lock to one tab and releases a dead
+// tab's locks on close/crash, so there is no timing window and no TTL.
+// A tab that loses (or waits and then finds the alert disabled) never
+// sounds. BroadcastChannel remains the UI-refresh path only — it is
+// best-effort and is never the correctness mechanism.
 //
-// Coordination is a lightweight claim, not leader election: the tab that
-// sees a crossing writes a localStorage claim (tab id + timestamp) for
-// that alert, waits one short beat, and fires only if its claim is still
-// the stored one. A competing tab's later write wins the read-back, so
-// exactly one tab fires; a crashed tab's claim expires via CLAIM_TTL_MS.
-// The firing tab also broadcasts the outcome, so the other tabs add the
-// alert to their firing set immediately and refresh their UI from the
-// shared collection row (G3's storage refresh carries the same update).
+// Fallback (no Web Locks: Safari < 15.4, some embedded webviews): a
+// localStorage lease with a 60 ms beat, re-checked immediately before
+// sounding. Best-effort only — it cannot guarantee exactly-once under
+// adversarial scheduling — and it is not the path any modern browser
+// takes.
 //
-// BroadcastChannel is best-effort: when it is unavailable (older
-// browsers, some test environments) the localStorage claim alone still
-// guarantees a single firing, and the UI refresh still arrives via the
-// storage event the firing tab's save produces.
+// The old 60 ms claim (`nexus:alert-fire-claim:<id>`) is gone: it was
+// write → sleep → read-back, not a compare-and-swap, and it did not
+// cover the whole fire+save section. Old claim keys left in a user's
+// localStorage are inert (nothing reads them after this change); no
+// migration is needed. The fallback uses a *new* key
+// (`nexus:alert-fire-lease:<id>`) so a half-upgraded pair of tabs
+// cannot confuse each other's claims.
+
+import { getLockManager } from "./web-locks.ts";
 
 export const ALERT_FIRE_CHANNEL = "nexus-price-alerts";
-export const ALERT_FIRE_CLAIM_TTL_MS = 30_000;
-const CLAIM_BEAT_MS = 60;
+export const ALERT_FIRE_LOCK_PREFIX = "nexus:alert-fire:";
+/** Lease TTL for the no-Web-Locks fallback only (modern browsers never use it). */
+export const ALERT_FIRE_LEASE_TTL_MS = 30_000;
+const LEASE_BEAT_MS = 60;
 
 export interface AlertFiredMessage {
   type: "fired";
@@ -32,22 +40,33 @@ export interface AlertFiredMessage {
   at: string;
 }
 
-function claimKey(alertId: string): string {
-  return "nexus:alert-fire-claim:" + alertId;
+export function alertFireLockName(alertId: string): string {
+  return ALERT_FIRE_LOCK_PREFIX + alertId;
 }
 
-interface FiringClaim {
+function leaseKey(alertId: string): string {
+  return "nexus:alert-fire-lease:" + alertId;
+}
+
+interface FiringLease {
   tabId: string;
+  token: string;
   at: number;
 }
 
-function readClaim(alertId: string): FiringClaim | null {
+function readLease(alertId: string): FiringLease | null {
   try {
-    const raw = window.localStorage.getItem(claimKey(alertId));
+    const raw = window.localStorage.getItem(leaseKey(alertId));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && typeof (parsed as FiringClaim).tabId === "string"
-      && typeof (parsed as FiringClaim).at === "number") return parsed as FiringClaim;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof (parsed as FiringLease).tabId === "string" &&
+      typeof (parsed as FiringLease).token === "string" &&
+      typeof (parsed as FiringLease).at === "number"
+    )
+      return parsed as FiringLease;
     return null;
   } catch {
     return null;
@@ -55,35 +74,69 @@ function readClaim(alertId: string): FiringClaim | null {
 }
 
 /**
- * Claim the right to fire one alert crossing for this tab. Writes the
- * claim, waits one beat, and resolves true only when this tab's claim is
- * still the stored one. Resolves true immediately when localStorage is
- * unavailable (single-tab assumption — nothing else can coordinate).
+ * Run `work` as the single tab that fires this alert occurrence.
+ * Resolves true when this tab held the lock/lease and ran `work`,
+ * false when another tab fired it (or this tab must not fire).
+ * With Web Locks the lock is held for the whole `work` body; the
+ * fallback lease is re-checked immediately before `work` runs and
+ * released only if this tab still owns it (token-checked).
+ *
+ * Note: with Web Locks a second tab's request *waits* (it does not
+ * resolve false) until the holder finishes — that is intended. The
+ * caller must re-check `enabled` inside `work`, because the alert
+ * will be disabled by the time the waiter runs.
  */
-export function claimAlertFiring(alertId: string, tabId: string): Promise<boolean> {
-  if (typeof window === "undefined") return Promise.resolve(true);
-  try {
-    window.localStorage.setItem(claimKey(alertId), JSON.stringify({ tabId, at: Date.now() } satisfies FiringClaim));
-  } catch {
-    return Promise.resolve(true);
+export async function withAlertFiring(
+  alertId: string,
+  tabId: string,
+  work: () => Promise<void> | void,
+): Promise<boolean> {
+  if (typeof window === "undefined") {
+    await work();
+    return true;
   }
-  return new Promise((resolve) => {
-    window.setTimeout(() => {
-      const claim = readClaim(alertId);
-      // A missing claim means another tab already consumed it; a stale
-      // claim means the claiming tab died before firing — either way this
-      // tab does not fire on this beat.
-      resolve(claim !== null && claim.tabId === tabId && Date.now() - claim.at < ALERT_FIRE_CLAIM_TTL_MS);
-    }, CLAIM_BEAT_MS);
-  });
-}
-
-/** Release a claim (best effort — stale claims expire on their own). */
-export function releaseAlertFiring(alertId: string): void {
+  const locks = getLockManager();
+  if (locks) {
+    return locks.request(alertFireLockName(alertId), { mode: "exclusive" }, async () => {
+      await work();
+      return true;
+    });
+  }
+  // --- Fallback: no Web Locks. Best-effort lease (see header). ---
+  const token =
+    globalThis.crypto?.randomUUID?.() ?? "lease-" + Date.now() + "-" + Math.floor(Math.random() * 1e9);
   try {
-    window.localStorage.removeItem(claimKey(alertId));
+    window.localStorage.setItem(
+      leaseKey(alertId),
+      JSON.stringify({ tabId, token, at: Date.now() } satisfies FiringLease),
+    );
   } catch {
-    // The claim expires on its own; a full store must not break firing.
+    await work();
+    return true;
+  } // single-tab assumption, as before
+  const owned = await new Promise<boolean>((resolve) => {
+    window.setTimeout(() => {
+      const lease = readLease(alertId);
+      resolve(
+        lease !== null &&
+          lease.tabId === tabId &&
+          lease.token === token &&
+          Date.now() - lease.at < ALERT_FIRE_LEASE_TTL_MS,
+      );
+    }, LEASE_BEAT_MS);
+  });
+  if (!owned) return false;
+  try {
+    await work();
+    return true;
+  } finally {
+    try {
+      const lease = readLease(alertId);
+      if (lease?.tabId === tabId && lease?.token === token)
+        window.localStorage.removeItem(leaseKey(alertId));
+    } catch {
+      /* the lease expires on its own */
+    }
   }
 }
 
@@ -103,7 +156,7 @@ export function broadcastAlertFired(message: Omit<AlertFiredMessage, "type">): v
   try {
     getChannel()?.postMessage({ type: "fired", ...message } satisfies AlertFiredMessage);
   } catch {
-    // The claim alone still guarantees a single firing.
+    // The lock alone still guarantees a single firing.
   }
 }
 
@@ -113,8 +166,13 @@ export function subscribeAlertFired(handler: (message: AlertFiredMessage) => voi
   if (!ch) return () => undefined;
   const onMessage = (event: MessageEvent) => {
     const data: unknown = event.data;
-    if (data && typeof data === "object" && (data as AlertFiredMessage).type === "fired"
-      && typeof (data as AlertFiredMessage).alertId === "string") handler(data as AlertFiredMessage);
+    if (
+      data &&
+      typeof data === "object" &&
+      (data as AlertFiredMessage).type === "fired" &&
+      typeof (data as AlertFiredMessage).alertId === "string"
+    )
+      handler(data as AlertFiredMessage);
   };
   ch.addEventListener("message", onMessage);
   return () => ch.removeEventListener("message", onMessage);

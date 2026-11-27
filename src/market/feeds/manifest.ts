@@ -57,7 +57,7 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
     default_on: true,
     markets: "forex, metals, crypto (free, no key — Deriv failover)",
     terms: "https://biquote.io/terms.html",
-    notice: "Single unnamed MT5 broker CFD feed — not exchange data; OHLC history partly bootstrapped from Yahoo Finance.",
+    notice: "MT5 broker CFD feed ('MetaTrader 5 (Broker 1)') for the FX/metals/crypto served here — indicative prices, not exchange data; OHLC history partly bootstrapped from Yahoo Finance. Biquote aggregates other third-party sources for other instruments.",
   },
   {
     id: "bybit",

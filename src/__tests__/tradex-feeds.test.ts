@@ -140,7 +140,7 @@ describe("feed health (TradeX selftest)", () => {
           { symbol: "cryBTCUSD", display_name: "BTC/USD", market: "cryptocurrency", exchange_is_open: true, pip_size: 0.01 },
         ],
       });
-      await expect(promise).resolves.toEqual({ ok: true, msg: "2 symbols" });
+      await expect(promise).resolves.toEqual({ ok: true, msg: "2 symbols", live: true });
     } finally {
       p.dispose?.();
     }
@@ -158,7 +158,7 @@ describe("feed health (TradeX selftest)", () => {
       ws.receive({ req_id: req.req_id, active_symbols: [
         { underlying_symbol: "frxEURUSD", underlying_symbol_name: "EUR/USD", market: "forex", pip_size: 0.00001 },
       ] });
-      await expect(promise).resolves.toEqual({ ok: true, msg: "1 symbols" });
+      await expect(promise).resolves.toEqual({ ok: true, msg: "1 symbols", live: true });
     } finally {
       p.dispose?.();
     }
@@ -233,17 +233,19 @@ describe("feed health (TradeX selftest)", () => {
     p.dispose?.();
   });
 
-  it("reads every reachable feed Online at the same time", async () => {
-    // The point of TradeX's per-feed health: all six feeds are probed
-    // independently of the current symbol, so all six read Online at once
-    // — never just the one serving the chart.
+  it("reads every reachable feed at the same time — Online only for a live probe, Cached for REST probes (issue #17)", async () => {
+    // TradeX parity, corrected: all six feeds are probed independently
+    // of the current symbol, but reachability is not liveness — only
+    // the live-probe feed (Deriv) reads Online; REST-probe feeds read
+    // Cached.
     const ids = ["deriv", "bybit", "binance", "coinbase", "kraken", "okx"];
     const providers = ids.map((id): MarketProvider => ({
       ...fakeProvider(id, []),
-      selftest: async () => ({ ok: true, msg: "ok" }),
+      selftest: async () => (id === "deriv" ? { ok: true, msg: "ok", live: true } : { ok: true, msg: "ok" }),
     }));
     await runFeedHealthCheck(providers);
-    for (const id of ids) expect(feedStatus.get(id).state).toBe("online");
+    expect(feedStatus.get("deriv").state).toBe("online");
+    for (const id of ids.filter((x) => x !== "deriv")) expect(feedStatus.get(id).state).toBe("cached");
   });
 
   it("a failed probe does not hide a live stream or an active retry, but an idle feed reads Offline", async () => {
@@ -651,6 +653,7 @@ describe("deriv provider over a fake socket", () => {
         candles: [{ epoch: 1760000000, open: "1.10", high: "1.11", low: "1.09", close: "1.105" }],
       });
       await expect(promise).resolves.toHaveLength(1);
+      expect(diagnostics.getMarketClosed("FX:EURUSD", "deriv")).toBe("Market closed — last traded bars");
     } finally {
       p.dispose?.();
     }

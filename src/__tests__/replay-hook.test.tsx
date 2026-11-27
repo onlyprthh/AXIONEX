@@ -100,3 +100,96 @@ describe("useReplay exit (issue #18 D5)", () => {
     ]);
   });
 });
+
+describe("useReplay same-length corrections and timeframe switching (issue #18)", () => {
+  it("rebases a running replay onto a same-length corrected dataset", () => {
+    const deep = series(100, 3000);
+    const { result, rerender } = renderHook(
+      ({ candles }: { candles: Candle[] }) =>
+        useReplay({ symbol: "X", timeframe: "15m", candles, contractSize: 1 }),
+      { initialProps: { candles: deep } },
+    );
+    act(() => {
+      result.current.startAt(6000);
+    });
+    expect(result.current.snapshot?.state).toMatchObject({ index: 50, cursorTime: 6000, total: 100 });
+    const corrected = deep.map((c, i) => (i === 50 ? { ...c, close: 150 } : c));
+    rerender({ candles: corrected });
+    expect(result.current.snapshot?.state).toMatchObject({ index: 50, cursorTime: 6000, total: 100 });
+    expect(result.current.snapshot?.candles[50]?.close).toBe(150);
+  });
+
+  it("does not rebuild the engine for a byte-identical refetch", async () => {
+    const { ReplayEngine } = await import("@/replay/engine");
+    const spy = vi.spyOn(ReplayEngine.prototype, "rebase");
+    try {
+      const deep = series(100, 3000);
+      const { result, rerender } = renderHook(
+        ({ candles }: { candles: Candle[] }) =>
+          useReplay({ symbol: "X", timeframe: "15m", candles, contractSize: 1 }),
+        { initialProps: { candles: deep } },
+      );
+      act(() => {
+        result.current.startAt(6000);
+      });
+      spy.mockClear();
+      rerender({ candles: deep.map((c) => ({ ...c })) });
+      expect(spy).not.toHaveBeenCalled();
+      expect(result.current.snapshot?.state).toMatchObject({ index: 50, cursorTime: 6000 });
+      const corrected = deep.map((c, i) => (i === 10 ? { ...c, close: 999 } : c));
+      rerender({ candles: corrected });
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a shorter corrected dataset still rebases", () => {
+    const deep = series(100, 3000);
+    const { result, rerender } = renderHook(
+      ({ candles }: { candles: Candle[] }) =>
+        useReplay({ symbol: "X", timeframe: "15m", candles, contractSize: 1 }),
+      { initialProps: { candles: deep } },
+    );
+    act(() => {
+      result.current.startAt(6000);
+    });
+    rerender({ candles: deep.slice(0, 90) });
+    expect(result.current.snapshot?.state).toMatchObject({ total: 90, cursorTime: 6000 });
+  });
+
+  it("switching 15m → 1h → 15m applies each overlapping bar exactly once", () => {
+    const bars15 = series(100, 3000);
+    const bars1h = Array.from({ length: 20 }, (_, i) => candle(i * 3600, 500 + i));
+    const { result, rerender } = renderHook(
+      ({ candles, timeframe }: { candles: Candle[]; timeframe: string }) =>
+        useReplay({ symbol: "X", timeframe, candles, contractSize: 1 }),
+      { initialProps: { candles: bars15, timeframe: "15m" } },
+    );
+    act(() => {
+      result.current.startAt(6000);
+    });
+    expect(result.current.snapshot?.state).toMatchObject({ index: 50, cursorTime: 6000, total: 100 });
+    rerender({ candles: bars1h, timeframe: "1h" });
+    expect(result.current.snapshot?.state.total).toBe(20);
+    // Return to 15m with the same bars plus one corrected close in the overlap.
+    // (The cursor re-derives from the 1h bar end on rebase — the engine-level
+    // test pins exact preservation for aligned rebases; here we pin that the
+    // round trip neither duplicates bars nor loses the correction.)
+    const corrected15 = bars15.map((c, i) => (i === 50 ? { ...c, close: 150 } : c));
+    rerender({ candles: corrected15, timeframe: "15m" });
+    const snap = result.current.snapshot!;
+    expect(snap.state.total).toBe(100);
+    expect(new Set(snap.candles.map((c) => c.time)).size).toBe(snap.candles.length);
+    expect(snap.candles.find((c) => c.time === 6000)?.close).toBe(150);
+    // The stale-extra path: merging stale scroll bars over the fresh load
+    // still yields each timestamp once, fresh wins.
+    const merged = mergeReplayCandles(
+      { view: "X:15m", bars: bars15.map((c, i) => (i === 50 ? { ...c, close: 100 } : c)) },
+      "X:15m",
+      corrected15,
+    )!;
+    expect(merged).toHaveLength(100);
+    expect(merged[50]!.close).toBe(150);
+  });
+});

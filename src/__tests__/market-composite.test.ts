@@ -749,3 +749,33 @@ describe("aggregation shortfall (issue #18 D4)", () => {
     expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toMatchObject({ loaded: 153 });
   });
 });
+
+describe("quote honesty (issue #17)", () => {
+  it("drops a tick older than 60 s even when the provider calls it fresh", () => {
+    let push: ((tick: LiveTick) => void) | undefined;
+    const provider = fakeProvider("deriv", { setInterest: (_ids, callback) => { push = callback; } });
+    const md = createCompositeMarketData([provider], { hybrid: true });
+    const received: unknown[] = [];
+    const unsub = md.subscribe((event) => received.push(event));
+    md.setSymbolInterest!(["FX:EURUSD"]);
+    push?.({ symbol: "FX:EURUSD", bid: 1.1, ask: 1.2, timestamp: Date.now() - 120_000 });
+    expect(received).toHaveLength(0);
+    push?.({ symbol: "FX:EURUSD", bid: 1.1, ask: 1.2, timestamp: Date.now() - 30_000 });
+    expect(received).toHaveLength(1);
+    md.disconnect?.();
+    unsub();
+  });
+
+  it("non-hybrid getQuote never stamps a stats price with Date.now()", async () => {
+    const fixed = Date.parse("2026-11-27T14:49:34Z");
+    const withTime = fakeProvider("deriv", { getStats: vi.fn(async () => ({ symbol: "FX:EURUSD", last: 1.2, change: 0, changePct: 0, provider: "deriv", asOfMs: fixed })) });
+    const md = createCompositeMarketData([withTime]);
+    const q = await md.getQuote!("FX:EURUSD");
+    expect(q).not.toBeNull();
+    expect(q!.timestamp).toBe(fixed);
+    expect(q!.timestamp).not.toBe(Date.now());
+    const noTime = fakeProvider("deriv", { getStats: vi.fn(async () => ({ symbol: "FX:EURUSD", last: 1.2, change: 0, changePct: 0, provider: "deriv" })) });
+    const md2 = createCompositeMarketData([noTime]);
+    expect(await md2.getQuote!("FX:EURUSD")).toBeNull();
+  });
+});

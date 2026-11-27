@@ -155,7 +155,10 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
       const base = data?.[s];
       const tick = ticks[s];
       if (!base) continue;
-      if (!tick || !(tick.bid > 0) || (tick.source && tick.source !== base.provider)) {
+      // A stored tick can be arbitrarily old after a disconnect — never
+      // merge one older than 60 s (same line as the health chip).
+      // eslint-disable-next-line react-hooks/purity -- freshness is render-time data: the tick's age is evaluated when the stats are read, exactly like the health chip.
+      if (!tick || !(tick.bid > 0) || (tick.source && tick.source !== base.provider) || Date.now() - (tick.timestamp < 1e12 ? tick.timestamp * 1000 : tick.timestamp) > 60_000) {
         out[s] = base;
         continue;
       }
@@ -166,6 +169,7 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
       out[s] = {
         ...base,
         last,
+        asOfMs: tick.timestamp < 1e12 ? tick.timestamp * 1000 : tick.timestamp,
         change,
         changePct: prev ? (change / prev) * 100 : base.changePct,
         high: base.high != null ? Math.max(base.high, last) : undefined,

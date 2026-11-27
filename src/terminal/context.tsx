@@ -470,6 +470,17 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     view: chartKey,
     bars: [],
   });
+  // Scroll-loaded bars belong to exactly one symbol/timeframe view. The
+  // render-time view filter hides a previous view's bars, but switching back
+  // (15m → 1h → 15m) used to resurrect the stale 15m bars on top of the
+  // fresh 15m deep load, re-processing an overlapping range (issue #18).
+  // Clear them when the view changes; the current view's scroll-back
+  // re-accumulates from its own loader.
+  useEffect(() => {
+    // Async so the mutation happens after commit rather than in the body.
+    const id = setTimeout(() => setHistoricalExtra({ view: chartKey, bars: [] }), 0);
+    return () => clearTimeout(id);
+  }, [chartKey]);
   // The bars a replay may start on: the loaded candles plus any older bars
   // the user scroll-loaded for this view. Without the extra bars, picking
   // one of them would start the replay at the oldest loaded bar instead —

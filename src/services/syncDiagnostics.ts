@@ -60,17 +60,34 @@ function emptyTableAck(): TableAck {
 }
 
 function readLedger(): SyncLedger {
+  // The ledger is one key per table (`nexus:sync:ack:v1:<table>`, Issue
+  // #19). A legacy single-key value is merged in when present (the sync
+  // engine migrates it on write); per-table keys win on a conflict.
+  const tables: Record<string, TableAck> = {};
   try {
     const raw = safeStorage.getItem(SYNC_ACK_STORAGE_KEY);
-    if (!raw) return { tables: {} };
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && (parsed as SyncLedger).tables && typeof (parsed as SyncLedger).tables === "object") {
-      return parsed as SyncLedger;
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && (parsed as SyncLedger).tables && typeof (parsed as SyncLedger).tables === "object") {
+        for (const [table, ack] of Object.entries((parsed as SyncLedger).tables)) {
+          if (ack && typeof ack === "object") tables[table] = ack;
+        }
+      }
     }
-    return { tables: {} };
   } catch {
-    return { tables: {} };
+    // Corrupt legacy ledger: per-table keys below still load.
   }
+  for (const table of SYNC_TABLES) {
+    try {
+      const raw = safeStorage.getItem(SYNC_ACK_STORAGE_KEY + ":" + table);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") tables[table] = parsed as TableAck;
+    } catch {
+      // A corrupt per-table record is ignored; the table reports "local".
+    }
+  }
+  return { tables };
 }
 
 /** A snapshot of the ack ledger (for the diagnostics surface and tests). */

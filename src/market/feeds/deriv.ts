@@ -609,11 +609,11 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
      * a health probe must test the live socket instead. A direct
      * active_symbols RPC: ok only when Deriv actually answers.
      */
-    async selftest(): Promise<{ ok: boolean; msg: string }> {
+    async selftest(): Promise<{ ok: boolean; msg: string; live?: boolean }> {
       try {
         const r = await rpc({ active_symbols: "brief" });
         const n = normalizeSymbols(r.active_symbols).length;
-        return n > 0 ? { ok: true, msg: `${n} symbols` } : { ok: false, msg: "no symbols" };
+        return n > 0 ? { ok: true, msg: `${n} symbols`, live: true } : { ok: false, msg: "no symbols" };
       } catch (err) {
         return { ok: false, msg: (err as Error)?.message ?? "Deriv is not answering from here" };
       }
@@ -677,6 +677,10 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       // explicit end, letting adjust_start_time find the last traded bars.
       const backfillEnd = Date.now() - 60_000;
       const rows = await fetchWindow(symbol, sec, want, backfillEnd, startMs, req.signal);
+      // These are frozen pre-closure bars, not live data: record the same
+      // notice the subscribe path records so the MarketClosedBanner can
+      // say so instead of leaving the chart to look live.
+      diagnostics.marketClosed("deriv", req.symbol, "Market closed — last traded bars");
       return windowCandles(rows, req);
     },
 

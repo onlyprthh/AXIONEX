@@ -19,6 +19,8 @@
  * and must never be mixed with traded volume in one profile or one label.
  */
 
+import { barEndSec } from "./timeframes.ts";
+
 export interface DerivTick {
   /** Epoch seconds (Deriv `history.times` are integer seconds). */
   time: number;
@@ -72,6 +74,8 @@ export interface TickGap {
  */
 export interface TickVolumeProvenance {
   source: "deriv-ticks";
+  /** Provider that served the ticks (always "deriv" today — the only tick source). */
+  provider: string;
   derivSymbol: string;
   rangeStart: number;
   rangeEnd: number;
@@ -86,6 +90,9 @@ export interface TickVolumeProvenance {
   requestsUsed: number;
   truncated: boolean;
   fetchedAt: number;
+  /** True when the drawn range extends beyond the loaded bars (the
+   *  effective range was narrowed to what is loaded). */
+  drawnRangeTruncated: boolean;
 }
 
 /** One price row of a volume profile. */
@@ -131,16 +138,18 @@ export function tickVolumeTitle(provenance: TickVolumeProvenance): string {
 }
 
 export function tickCoverageLine(provenance: TickVolumeProvenance): string {
+  // Floor, never round up: a partial range must never print 100%.
   const pct =
     provenance.rangeSeconds > 0
-      ? Math.round((100 * provenance.coveredSeconds) / provenance.rangeSeconds)
+      ? Math.min(100, Math.floor((100 * provenance.coveredSeconds) / provenance.rangeSeconds))
       : 0;
   return `· ${provenance.coveredBars}/${provenance.rangeBars} bars · ${pct}% of range covered`;
 }
 
 export function tickPartialLine(provenance: TickVolumeProvenance): string | null {
-  if (!provenance.truncated && provenance.gaps.length === 0) return null;
-  return `Partial — ${provenance.tickCount} ticks, ${provenance.gaps.length} gaps`;
+  if (!provenance.truncated && provenance.gaps.length === 0 && !provenance.drawnRangeTruncated) return null;
+  const tail = provenance.drawnRangeTruncated ? " · drawn range extends beyond loaded bars" : "";
+  return `Partial — ${provenance.tickCount} ticks, ${provenance.gaps.length} gaps${tail}`;
 }
 
 export interface ProfileBar {
@@ -187,14 +196,16 @@ export function profileRange(
 export function effectiveTickRange<B extends ProfileBar>(
   range: { start: number; end: number },
   bars: readonly B[],
-  timeframeSec: number,
+  timeframe: string,
 ): { start: number; end: number; rangeBars: B[] } {
-  const tf = timeframeSec > 0 ? timeframeSec : 60;
-  const rangeBars = bars.filter((b) => b.time + tf > range.start && b.time <= range.end);
+  // Bar ends are calendar-correct (barEndSec): a nominal 30-day month span
+  // drops Jan 31 ticks and leaks Mar 1 ticks into February (issue #20).
+  const barEnd = (b: B): number => barEndSec(b.time, timeframe);
+  const rangeBars = bars.filter((b) => barEnd(b) > range.start && b.time <= range.end);
   const last = rangeBars[rangeBars.length - 1];
   return {
     start: range.start,
-    end: last ? last.time + tf - 1 : range.end,
+    end: last ? barEnd(last) - 1 : range.end,
     rangeBars,
   };
 }
@@ -284,12 +295,12 @@ export async function backfillTicks(
     // moving to strictly older ticks only.
     const oldest = Math.min(...ticks.map((t) => t.time));
     all.push(...ticks);
+    if (ticks.length < TICK_PAGE_COUNT) break; // window exhausted: complete
+    if (oldest <= args.start) break; // start reached: complete, even at exactly 50,000 ticks
     if (all.length >= TICK_MAX_TICKS) {
       truncated = true;
       break;
     }
-    if (ticks.length < TICK_PAGE_COUNT) break;
-    if (oldest <= args.start) break;
     pageEnd = oldest - 1;
     if (page === TICK_MAX_PAGES - 1) truncated = true;
   }
@@ -305,14 +316,20 @@ export interface TickProfileInput {
   ticks: readonly DerivTick[];
   /** Chart-timeframe bars covering the range, oldest first. */
   bars: readonly ProfileBar[];
-  /** Chart timeframe in seconds — the bar step for coverage. */
-  timeframeSec: number;
+  /** Chart timeframe (string): bar spans are calendar bars, not nominal seconds. */
+  timeframe: string;
   rows?: number;
   valueArea?: number;
   tickSize?: number;
   derivSymbol: string;
+  /** Provider that served the ticks. */
+  provider: string;
   rangeStart: number;
   rangeEnd: number;
+  /** Drawn range before narrowing to the loaded bars (for the Partial label). */
+  drawnRange?: { start: number; end: number };
+  /** Inclusive last usable second (replay cursor): ticks after it are excluded. */
+  cutoff?: number;
   requestsUsed: number;
   truncated: boolean;
   fetchedAt: number;
@@ -356,30 +373,33 @@ export function tickVolumeProfile(input: TickProfileInput): {
       b.close <= b.high,
   );
   const rangeBars = input.bars.length;
-  const rangeSeconds = Math.max(0, input.rangeEnd - input.rangeStart);
+  // Inclusive seconds: rangeEnd is the last covered second, so a fully
+  // covered range has coveredSeconds === rangeSeconds (never rangeSeconds + 1).
+  const rangeSeconds = Math.max(0, input.rangeEnd - input.rangeStart + 1);
   const perBarTicks = new Array<number>(rangeBars).fill(0);
   const gaps: TickGap[] = [];
   let coveredBars = 0;
 
   // Time coverage first, from the bar grid alone: a bar is covered iff
-  // at least one in-range tick lands in its span.
-  const tf = input.timeframeSec > 0 ? input.timeframeSec : 60;
+  // at least one in-range tick lands in its span. Bar spans are calendar
+  // bars (barEndSec), not nominal seconds.
   const inRange = input.ticks.filter(
     (t) =>
       Number.isFinite(t.time) &&
       Number.isFinite(t.price) &&
       t.time >= input.rangeStart &&
-      t.time <= input.rangeEnd,
+      t.time <= input.rangeEnd &&
+      t.time <= (input.cutoff ?? input.rangeEnd),
   );
   const barIndex = (time: number): number => {
-    // Bars are ascending; find the bar whose [time, time + tf) holds it.
+    // Bars are ascending; find the bar whose [time, barEnd) holds it.
     let lo = 0;
     let hi = input.bars.length - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
       const start = input.bars[mid]!.time;
       if (time < start) hi = mid - 1;
-      else if (time >= start + tf) lo = mid + 1;
+      else if (time >= barEndSec(start, input.timeframe)) lo = mid + 1;
       else return mid;
     }
     return -1;
@@ -400,7 +420,7 @@ export function tickVolumeProfile(input: TickProfileInput): {
     coveredBars++;
     const spanStart = input.bars[i]!.time;
     coveredSeconds +=
-      Math.min(spanStart + tf, input.rangeEnd + 1) - Math.max(spanStart, input.rangeStart);
+      Math.min(barEndSec(spanStart, input.timeframe), input.rangeEnd + 1) - Math.max(spanStart, input.rangeStart);
   }
   let runStart = -1;
   for (let i = 0; i < rangeBars; i++) {
@@ -408,7 +428,7 @@ export function tickVolumeProfile(input: TickProfileInput): {
       if (runStart >= 0) {
         gaps.push({
           from: Math.max(input.bars[runStart]!.time, input.rangeStart),
-          to: Math.min(input.bars[i - 1]!.time + tf, input.rangeEnd + 1),
+          to: Math.min(barEndSec(input.bars[i - 1]!.time, input.timeframe), input.rangeEnd + 1),
           reason: "no ticks observed",
         });
         runStart = -1;
@@ -420,12 +440,13 @@ export function tickVolumeProfile(input: TickProfileInput): {
   if (runStart >= 0) {
     gaps.push({
       from: Math.max(input.bars[runStart]!.time, input.rangeStart),
-      to: Math.min(input.bars[rangeBars - 1]!.time + tf, input.rangeEnd + 1),
+      to: Math.min(barEndSec(input.bars[rangeBars - 1]!.time, input.timeframe), input.rangeEnd + 1),
       reason: "no ticks observed",
     });
   }
   const provenance: TickVolumeProvenance = {
     source: "deriv-ticks",
+    provider: input.provider,
     derivSymbol: input.derivSymbol,
     rangeStart: input.rangeStart,
     rangeEnd: input.rangeEnd,
@@ -440,6 +461,9 @@ export function tickVolumeProfile(input: TickProfileInput): {
     requestsUsed: input.requestsUsed,
     truncated: input.truncated,
     fetchedAt: input.fetchedAt,
+    drawnRangeTruncated:
+      input.drawnRange != null &&
+      (input.drawnRange.start < input.rangeStart || input.drawnRange.end > input.rangeEnd),
   };
 
   if (!valid.length || inRange.length === 0) return { profile: null, provenance };

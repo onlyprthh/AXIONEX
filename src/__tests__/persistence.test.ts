@@ -15,6 +15,7 @@ import {
   type JournalEntryShape,
 } from "../services/persistence.ts";
 import { getSupabaseUserId } from "../services/supabase.ts";
+import { installLocksMock } from "./locks-mock.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
@@ -241,5 +242,60 @@ describe("outbox accepts the Phase 2 tables", () => {
     const post = calls.find(([url, init]) => url.includes("/journal_entries?") && init.method === "POST");
     expect(post).toBeTruthy();
     expect(post![0]).toContain("on_conflict=id");
+  });
+});
+
+describe("alert write lock (Issue #19, dedup)", () => {
+  it("creating the same price alert twice across the write lock creates one row", async () => {
+    installLocksMock();
+    try {
+      const { alertsCollection, withAlertWriteLock } = await import("../services/persistence.ts");
+      const { findDuplicateAlert } = await import("../lib/price-alerts.ts");
+      const at = new Date().toISOString();
+      const create = () =>
+        withAlertWriteLock(async () => {
+          if (findDuplicateAlert(alertsCollection.getAll(), "EURUSD", "above", 1.5)) return false;
+          await alertsCollection.save({
+            id: `new-${Math.random()}`,
+            user_id: "",
+            symbol: "EURUSD",
+            drawing_id: null,
+            condition: { kind: "above", price: 1.5 },
+            message: null,
+            enabled: true,
+            trigger_count: 0,
+            last_triggered_at: null,
+            created_at: at,
+            updated_at: at,
+            revision: 1,
+            deleted_at: null,
+          });
+          return true;
+        });
+      const [a, b] = await Promise.all([create(), create()]);
+      expect([a, b].sort()).toEqual([false, true]);
+      const armed = alertsCollection
+        .getAll()
+        .filter((r) => r.symbol === "EURUSD" && r.enabled && Number(r.condition.price) === 1.5);
+      expect(armed).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("recordAlertFired bumps one row per drawing, never creates a second row", async () => {
+    installLocksMock();
+    try {
+      const { alertsCollection, recordAlertFired, withAlertWriteLock } = await import("../services/persistence.ts");
+      recordAlertFired("drawing-1", "EURUSD", 1.5, 1_700_000_000);
+      recordAlertFired("drawing-1", "EURUSD", 1.5, 1_700_000_100);
+      // Flush behind the same lock so both recordings have landed.
+      await withAlertWriteLock(() => undefined);
+      const rows = alertsCollection.getAll().filter((r) => r.drawing_id === "drawing-1");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.trigger_count).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

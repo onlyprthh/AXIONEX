@@ -299,6 +299,7 @@ export const api = {
     return {
       symbol,
       last,
+      asOfMs: today.time < 1e12 ? today.time * 1000 : today.time,
       change,
       changePct: prevClose ? (change / prevClose) * 100 : 0,
       open: today.open,

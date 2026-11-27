@@ -84,6 +84,31 @@ function toBars(candles: Candle[]): ReplayBar[] {
   return out;
 }
 
+/** Cheap content fingerprint of a bar series: length + first/last time + an
+ *  FNV-1a hash over every bar's time and OHLCV. Two series with the same
+ *  bars fingerprint identically; any corrected bar — even with the same
+ *  length — fingerprints differently. Used so a same-length correction
+ *  still rebases the replay (issue #18), while a byte-identical refetch
+ *  still skips the rebuild. */
+export function replayBarsFingerprint(bars: ReplayBar[]): string {
+  let h = 0x811c9dc5;
+  const mix = (n: number) => {
+    const s = String(n);
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    h ^= 0x2c;
+    h = Math.imul(h, 0x01000193);
+  };
+  mix(bars.length);
+  for (const b of bars) {
+    mix(b.time); mix(b.open); mix(b.high); mix(b.low); mix(b.close);
+    mix(b.volume ?? NaN);
+  }
+  return `${bars.length}:${(h >>> 0).toString(36)}`;
+}
+
 /** Bars the user scroll-loaded, tagged with the view they belong to. */
 export interface HistoricalExtra {
   view: string;
@@ -108,16 +133,14 @@ export function mergeReplayCandles(
   if (!candles) return null;
   if (!extra || extra.view !== view || extra.bars.length === 0) return candles;
   const sec = (c: Candle) => (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time);
-  const seen = new Set<number>();
-  const out: Candle[] = [];
-  for (const c of [...extra.bars, ...candles]) {
-    const t = sec(c);
-    if (seen.has(t)) continue;
-    seen.add(t);
-    out.push(c);
-  }
-  out.sort((a, b) => sec(a) - sec(b));
-  return out;
+  // Scroll-loaded bars first, then the current deep load overwrites them at
+  // any shared timestamp: the deep load is the newer fetch, so a corrected
+  // bar in it must win (issue #18). This matches useChartData's dedupeByTime
+  // (last row wins), so the chart and the replay can no longer disagree
+  // about the same timestamp.
+  const byTime = new Map<number, Candle>();
+  for (const c of [...extra.bars, ...candles]) byTime.set(sec(c), c);
+  return [...byTime.values()].sort((a, b) => sec(a) - sec(b));
 }
 
 export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }: Options) {
@@ -131,6 +154,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
 
   // The engine is held twice: as state for rendering, and in a ref so the
   // callbacks below always act on the current one without being recreated.
+  const appliedFingerprintRef = useRef<string | null>(null);
   const [engine, setEngineState] = useState<ReplayEngine | null>(null);
   const engineRef = useRef<ReplayEngine | null>(null);
   const setEngine = useCallback((next: ReplayEngine | null) => {
@@ -171,6 +195,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
       if (closed.length > 0) onClosedRef.current?.(closed);
       save(true);
     }
+    appliedFingerprintRef.current = null;
     setEngine(null);
     setPlaying(false);
   }, [save, setEngine]);
@@ -196,6 +221,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
       if (bars.length < 2) return false;
       finish();
       const next = new ReplayEngine(symbol, timeframe, bars, store.active(), contractSize);
+      appliedFingerprintRef.current = replayBarsFingerprint(bars);
       next.begin(next.nearestIndex(time));
       setEngine(next);
       save(true);
@@ -270,8 +296,18 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
       return;
     }
     if (!current || !candles || candles.length === 0) return;
-    if (current.timeframe === timeframe && candles.length <= current.total) return;
-    setEngine(current.rebase(toBars(candles), timeframe));
+    // Another timeframe, a longer series, or a same-length series whose
+    // *content* changed rebases the replay onto the new bars at the same
+    // moment, as TradingView does. A byte-identical refetch still skips
+    // the rebuild: the fingerprint, not the length, is the comparison —
+    // a corrected dataset with the same bar count used to be silently
+    // dropped here (issue #18).
+    const bars = toBars(candles);
+    if (bars.length === 0) return;
+    const fp = replayBarsFingerprint(bars);
+    if (current.timeframe === timeframe && appliedFingerprintRef.current === fp) return;
+    appliedFingerprintRef.current = fp;
+    setEngine(current.rebase(bars, timeframe));
     bump();
   }, [mode, symbol, timeframe, candles, exit, setEngine, bump]);
 

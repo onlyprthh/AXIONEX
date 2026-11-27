@@ -42,11 +42,16 @@ export interface MarketProvider {
    * the symbol caches); Coinbase / Kraken / OKX fetch 3 M1 candles for
    * their canonical symbol (TradeX's per-plugin selftest). The feed-health
    * runner calls this for every feed at once, so every reachable provider
-   * reads Online at the same time instead of only the one serving the
-   * current symbol. Omitted for sources that have no live feed to probe
-   * (Yahoo / TradingView fallbacks report "cached" when serving instead).
+   * reads Online at the same time.
+   *
+   * `live` says whether a passing probe proves a live stream behind the
+   * price. Only a probe that itself uses a live connection (Deriv's WS
+   * RPC) may set it; a REST/cached probe (Biquote quote, Bybit symbol
+   * list, Coinbase/Kraken/OKX candles, Binance exchangeInfo) must leave
+   * it unset/false, and the health runner then reports Cached, never
+   * Online. Reachability is not liveness.
    */
-  selftest?(): Promise<{ ok: boolean; msg: string }>;
+  selftest?(): Promise<{ ok: boolean; msg: string; live?: boolean }>;
   /**
    * The ids this provider should stream now (replaces the previous set).
    * Ticks go to `emit`; an empty list stops streaming.

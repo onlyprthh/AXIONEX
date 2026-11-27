@@ -41,3 +41,9 @@ describe("live price alerts",()=>{
    expect(findDuplicateAlert([],"EURUSD","above",1.5)).toBe(null);
  });
 });
+
+ it("treats 1.50 and 1.5 as the same level and never matches a NaN price", () => {
+   const rows = [alertRow("EURUSD", "above", 1.5, true)];
+   expect(findDuplicateAlert(rows, "EURUSD", "above", 1.5)).toBe(rows[0]);
+   expect(findDuplicateAlert(rows, "EURUSD", "above", NaN)).toBe(null);
+ });

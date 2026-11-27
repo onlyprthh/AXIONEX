@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ReplayEngine, lastIndexAtOrBefore } from "@/replay/engine";
 import { PaperAccount, type ReplayBar } from "@/replay/paper";
 import { ProfileStore } from "@/replay/profiles";
-import { mergeReplayCandles } from "@/replay/useReplay";
+import { mergeReplayCandles, replayBarsFingerprint } from "@/replay/useReplay";
 import type { Candle } from "@/services/schemas";
 
 const candle = (time: number): Candle => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
@@ -303,5 +303,67 @@ describe("mergeReplayCandles (issue #18 D1)", () => {
     const rows = [candle(120)];
     expect(mergeReplayCandles(null, "X:15m", rows)).toBe(rows);
     expect(mergeReplayCandles({ view: "X:15m", bars: [] }, "X:15m", rows)).toBe(rows);
+  });
+});
+
+describe("replayBarsFingerprint (issue #18)", () => {
+  it("is identical for identical content and differs on any corrected field", () => {
+    const a = series();
+    const b = series();
+    expect(replayBarsFingerprint(a)).toBe(replayBarsFingerprint(b));
+    const closeChanged = series();
+    closeChanged[3]!.close = 150;
+    expect(replayBarsFingerprint(closeChanged)).not.toBe(replayBarsFingerprint(a));
+    const highChanged = series();
+    highChanged[3]!.high = 999;
+    expect(replayBarsFingerprint(highChanged)).not.toBe(replayBarsFingerprint(a));
+    const reordered = [series()[1]!, series()[0]!, ...series().slice(2)];
+    expect(replayBarsFingerprint(reordered)).not.toBe(replayBarsFingerprint(a));
+  });
+  it("mergeReplayCandles prefers the fresh deep-load bar at the same timestamp", () => {
+    const stale = { ...candle(0), close: 100 };
+    const fresh = { ...candle(0), close: 105 };
+    const merged = mergeReplayCandles({ view: "X:15m", bars: [stale] }, "X:15m", [fresh, candle(120)]);
+    expect(merged).toHaveLength(2);
+    expect(merged![0]!.close).toBe(105);
+  });
+  it("mergeReplayCandles yields each overlapping timestamp once, fresh wins", () => {
+    const merged = mergeReplayCandles(
+      { view: "X:15m", bars: [{ ...candle(0), close: 100 }, candle(60)] },
+      "X:15m",
+      [{ ...candle(60), close: 200 }, candle(120)],
+    );
+    expect(merged?.map((c) => c.time)).toEqual([0, 60, 120]);
+    expect(merged![1]!.close).toBe(200);
+  });
+  it("stepping across a weekend gap reveals no synthetic bars", () => {
+    const fri = bar(0, 100, 101, 99, 100);
+    const fri2 = bar(60, 100, 101, 99, 101);
+    const mon = bar(3 * 86_400, 102, 103, 101, 102);
+    const mon2 = bar(3 * 86_400 + 60, 102, 103, 101, 103);
+    const e = new ReplayEngine("TEST:X", "1m", [fri, fri2, mon, mon2], new PaperAccount(10_000));
+    e.begin(1);
+    const moved = e.step(1);
+    expect(moved.state.index).toBe(2);
+    expect(e.visibleBars()).toHaveLength(3);
+    expect(e.visibleBars()[2]!.time).toBe(3 * 86_400);
+    expect(e.visibleBars()[2]!.close).toBe(102);
+  });
+});
+
+describe("monthly barEnd (issue #20)", () => {
+  it("does not overflow on day-31 bars when rebasing", () => {
+    // Off-calendar monthly bar opening Jan 31: the old setUTCMonth math
+    // put its end in March; the calendar end is Feb 1.
+    const jan31 = bar(Date.UTC(2024, 0, 31) / 1000, 100, 101, 99, 100);
+    const jan1 = bar(Date.UTC(2024, 0, 1) / 1000, 99, 100, 98, 99);
+    const e = new ReplayEngine("TEST:X", "1M", [jan1, jan31], new PaperAccount(10_000));
+    e.begin(1);
+    const daily = [bar(Date.UTC(2024, 0, 31) / 1000, 100, 101, 99, 100), bar(Date.UTC(2024, 1, 1) / 1000, 101, 102, 100, 101)];
+    const rebased = e.rebase(daily, "1d");
+    // Revealed through the Jan 31 bar's true end (Feb 1): the Feb 1 daily
+    // bar is the first bar after the cursor, not a March bar.
+    expect(rebased.state().cursorTime).toBe(Date.UTC(2024, 0, 31) / 1000);
+    expect(rebased.visibleBars()).toHaveLength(1);
   });
 });

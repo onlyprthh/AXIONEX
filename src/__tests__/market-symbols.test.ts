@@ -169,3 +169,12 @@ describe("static cloud provider selection", () => {
     expect(providersForMode("yahoo,tradingview", "cloud")).toEqual(BROWSER_PROVIDERS);
   });
 });
+
+describe("provider order (issue #17)", () => {
+  it("VITE_DATA_PROVIDERS cannot put Biquote before Deriv", () => {
+    expect(parseProviders("biquote,deriv")).toEqual(["deriv", "biquote"]);
+    expect(parseProviders("bybit,biquote,deriv")).toEqual(["bybit", "deriv", "biquote"]);
+    expect(parseProviders("biquote")).toEqual(["biquote"]);
+    expect(providersForMode("biquote,deriv", "cloud")).toEqual(["deriv", "biquote"]);
+  });
+});

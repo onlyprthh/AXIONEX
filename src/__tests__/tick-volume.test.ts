@@ -44,7 +44,8 @@ function profileInput(ticks: DerivTick[], extra: Record<string, unknown> = {}) {
   return {
     ticks,
     bars,
-    timeframeSec: TF,
+    timeframe: "1h",
+    provider: "deriv",
     rows: 4,
     valueArea: 70,
     tickSize: 0.00001,
@@ -86,7 +87,7 @@ describe("tickVolumeProfile counting", () => {
     expect(provenance.rangeBars).toBe(6);
     // Two covered 1h bars of a six-bar range.
     expect(provenance.coveredSeconds).toBe(2 * TF);
-    expect(provenance.rangeSeconds).toBe(range.end - range.start);
+    expect(provenance.rangeSeconds).toBe(range.end - range.start + 1);
     expect(provenance.truncated).toBe(false);
     expect(provenance.requestsUsed).toBe(1);
   });
@@ -141,7 +142,7 @@ describe("tick volume labelling", () => {
     );
     expect(tickVolumeTitle(provenance)).toBe("Tick volume · 1 ticks");
     expect(tickVolumeTitle(provenance)).not.toContain("Volume ·");
-    expect(tickCoverageLine(provenance)).toBe("· 1/6 bars · 17% of range covered");
+    expect(tickCoverageLine(provenance)).toBe("· 1/6 bars · 16% of range covered"); // floor(3600/21600), never rounded up
     expect(tickPartialLine(provenance)).toBe("Partial — 1 ticks, 1 gaps");
     expect(TICK_VOLUME_TOOLTIP).toBe("Tick count from Deriv quote ticks — not traded volume.");
     // A fully covered, untruncated range has no partial line.
@@ -181,11 +182,11 @@ describe("profile ranges and the no-fetch gate", () => {
 
   it("extends the drawn end to the close of its bar and keeps the containing first bar", () => {
     // Drawn end at the last bar's open: the effective range runs to its close.
-    const eff = effectiveTickRange({ start: T0, end: T0 + 5 * TF }, bars, TF);
+    const eff = effectiveTickRange({ start: T0, end: T0 + 5 * TF }, bars, "1h");
     expect(eff.end).toBe(T0 + 6 * TF - 1);
     expect(eff.rangeBars).toHaveLength(6);
     // A mid-bar start still keeps the bar that contains it.
-    const mid = effectiveTickRange({ start: T0 + 1800, end: T0 + 2 * TF }, bars, TF);
+    const mid = effectiveTickRange({ start: T0 + 1800, end: T0 + 2 * TF }, bars, "1h");
     expect(mid.rangeBars.map((b) => b.time)).toEqual([T0, T0 + TF, T0 + 2 * TF]);
     expect(mid.end).toBe(T0 + 3 * TF - 1);
   });
@@ -481,5 +482,147 @@ describe("composite fetchTicks routing", () => {
       md.fetchTicks("BYBIT:BTCUSD", { symbol: "cryBTCUSD", start: 0, end: 100 }),
     ).rejects.toThrow(/no tick history/);
     expect(fetchTicks).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("monthly calendar boundaries (issue #20)", () => {
+  const jan1 = Date.UTC(2024, 0, 1) / 1000;
+  const feb1 = Date.UTC(2024, 1, 1) / 1000;
+  const mar1 = Date.UTC(2024, 2, 1) / 1000;
+  const monthBar = (time: number) => ({ time, open: 1.1, high: 1.101, low: 1.099, close: 1.1005 });
+  const monthBars = [monthBar(jan1), monthBar(feb1), monthBar(mar1)];
+
+  it("January bar keeps Jan 31 ticks and February bar excludes Mar 1 ticks", () => {
+    const eff = effectiveTickRange({ start: jan1, end: Date.UTC(2024, 1, 15) / 1000 }, monthBars, "1M");
+    expect(eff.end).toBe(Date.UTC(2024, 2, 1) / 1000 - 1); // Feb 29 23:59:59 (leap year), not Mar 1/2
+    const { profile, provenance } = tickVolumeProfile(
+      profileInput(
+        [
+          { time: Date.UTC(2024, 0, 31, 12) / 1000, price: 1.1 },
+          { time: Date.UTC(2024, 2, 1, 0, 0, 30) / 1000, price: 1.1 },
+        ],
+        { bars: monthBars, timeframe: "1M", rangeStart: jan1, rangeEnd: Date.UTC(2024, 2, 1) / 1000 - 1 },
+      ),
+    );
+    expect(profile!.perBarTicks[0]).toBe(1);
+    expect(provenance.tickCount).toBe(1);
+  });
+
+  it("February 2023 (28 days) ends Feb 28, not Mar 2", () => {
+    const bars23 = [monthBar(Date.UTC(2023, 1, 1) / 1000), monthBar(Date.UTC(2023, 2, 1) / 1000)];
+    const eff = effectiveTickRange({ start: Date.UTC(2023, 1, 1) / 1000, end: Date.UTC(2023, 1, 15) / 1000 }, bars23, "1M");
+    expect(eff.end).toBe(Date.UTC(2023, 2, 1) / 1000 - 1);
+  });
+
+  it("December rolls into January of the next year", () => {
+    const dec1 = Date.UTC(2024, 11, 1) / 1000;
+    const jan25 = Date.UTC(2025, 0, 1) / 1000;
+    const barsDec = [monthBar(dec1), monthBar(jan25)];
+    const eff = effectiveTickRange({ start: dec1, end: Date.UTC(2025, 0, 15) / 1000 }, barsDec, "1M");
+    // The drawn range reaches Jan 15, so the last bar in range is January:
+    // its calendar close is Jan 31 23:59:59, not Dec 31.
+    expect(eff.end).toBe(Date.UTC(2025, 1, 1) / 1000 - 1);
+    const { profile } = tickVolumeProfile(
+      profileInput(
+        [
+          { time: Date.UTC(2024, 11, 31, 12) / 1000, price: 1.1 },
+          { time: Date.UTC(2025, 0, 1, 0, 0, 30) / 1000, price: 1.1 },
+        ],
+        { bars: barsDec, timeframe: "1M", rangeStart: dec1, rangeEnd: Date.UTC(2025, 0, 1) / 1000 - 1 },
+      ),
+    );
+    expect(profile!.perBarTicks).toEqual([1, 0]);
+  });
+
+  it("3M bars end at the calendar quarter end", () => {
+    const apr1 = Date.UTC(2024, 3, 1) / 1000;
+    const jul1 = Date.UTC(2024, 6, 1) / 1000;
+    const barsQ = [monthBar(apr1), monthBar(jul1)];
+    const eff = effectiveTickRange({ start: apr1, end: Date.UTC(2024, 5, 15) / 1000 }, barsQ, "3M");
+    expect(eff.end).toBe(Date.UTC(2024, 6, 1) / 1000 - 1); // Jun 30, not Jun 29 (nominal 90d)
+  });
+
+  it("coverage is exactly 100% when fully covered, never 102%", () => {
+    const { provenance } = tickVolumeProfile(
+      profileInput([{ time: T0 + 10, price: 1.1 }], {
+        bars: [bars[0]!],
+        timeframe: "1m",
+        rangeStart: T0,
+        rangeEnd: T0 + 59,
+      }),
+    );
+    expect(provenance.rangeSeconds).toBe(60);
+    expect(provenance.coveredSeconds).toBe(60);
+    expect(tickCoverageLine(provenance)).toBe("· 1/1 bars · 100% of range covered");
+  });
+
+  it("a range missing one bar rounds down, never up to 100%", () => {
+    const ticks = [0, 1, 2, 3, 4].map((i) => ({ time: T0 + i * TF + 10, price: 1.1 }));
+    const { provenance } = tickVolumeProfile(profileInput(ticks));
+    expect(tickCoverageLine(provenance)).toContain("83%");
+    expect(tickPartialLine(provenance)).not.toBeNull();
+  });
+
+  it("exactly 50,000 ticks that reach the range start are not truncated", async () => {
+    const start = 50_001;
+    const end = 100_000;
+    const fetchPage = vi.fn(async (req: TickHistoryRequest) => ({
+      ticks: Array.from({ length: 5000 }, (_, i) => ({ time: req.end - 4999 + i, price: 1.1 })),
+      pipSize: 0.00001,
+    }));
+    const result = await backfillTicks(fetchPage, { symbol: "frxEURUSD", start, end });
+    expect(result.ticks).toHaveLength(50_000);
+    expect(result.truncated).toBe(false);
+    expect(fetchPage).toHaveBeenCalledTimes(10);
+  });
+
+  it("a drawn range past the loaded bars is labelled Partial", () => {
+    const ticks = [
+      { time: jan1 + 100, price: 1.1 },
+      { time: feb1 + 100, price: 1.1 },
+    ];
+    const { provenance } = tickVolumeProfile(
+      profileInput(ticks, {
+        bars: [monthBar(jan1), monthBar(feb1)],
+        timeframe: "1M",
+        rangeStart: jan1,
+        rangeEnd: Date.UTC(2024, 2, 1) / 1000 - 1,
+        drawnRange: { start: jan1, end: Date.UTC(2024, 3, 1) / 1000 },
+      }),
+    );
+    expect(provenance.drawnRangeTruncated).toBe(true);
+    expect(tickPartialLine(provenance)).toContain("drawn range extends beyond loaded bars");
+    const inRange = tickVolumeProfile(
+      profileInput(ticks, {
+        bars: [monthBar(jan1), monthBar(feb1)],
+        timeframe: "1M",
+        rangeStart: jan1,
+        rangeEnd: Date.UTC(2024, 2, 1) / 1000 - 1,
+        drawnRange: { start: jan1, end: Date.UTC(2024, 2, 1) / 1000 - 1 },
+      }),
+    );
+    expect(inRange.provenance.drawnRangeTruncated).toBe(false);
+    expect(tickPartialLine(inRange.provenance)).toBeNull();
+  });
+
+  it("ticks after the replay cutoff are excluded even from a wider range", () => {
+    const ticks = [
+      { time: T0 + 10, price: 1.1 },
+      { time: T0 + 3 * TF + 10, price: 1.1 },
+    ];
+    const { provenance } = tickVolumeProfile(profileInput(ticks, { cutoff: T0 + 2 * TF }));
+    expect(provenance.tickCount).toBe(1);
+    expect(provenance.lastTickTime).toBeLessThanOrEqual(T0 + 2 * TF);
+  });
+});
+
+describe("TickCache provider identity (issue #20)", () => {
+  it("same range, different provider → no reuse", async () => {
+    const cache = new TickCache();
+    const load = vi.fn(async () => ({ ticks: [{ time: 1, price: 1.1 }], requestsUsed: 1, truncated: false }));
+    const a = await cache.read(["deriv", "frxEURUSD", 0, 100], load);
+    const b = await cache.read(["biquote", "frxEURUSD", 0, 100], load);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(a).not.toBe(b);
   });
 });

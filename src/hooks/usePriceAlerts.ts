@@ -6,7 +6,7 @@ import { useTradingStore } from "../services/store.tsx";
 import { toast } from "../services/toast.ts";
 import { alreadyPastLevel, crossesPrice, belongsToAlertOwner, isPriceAlert, quoteIsFresh, quoteSeriesChanged, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
 import { raisePriceAlarm, readPersistedAlarms, stopLocalAlarms } from "../lib/alert-sound.ts";
-import { broadcastAlertFired, claimAlertFiring, newTabId, releaseAlertFiring, subscribeAlertFired } from "../lib/alert-firing.ts";
+import { broadcastAlertFired, newTabId, subscribeAlertFired, withAlertFiring } from "../lib/alert-firing.ts";
 import { displayTicker } from "../market/symbols.ts";
 
 export const ALERTS_CHANGED = "nexus-price-alerts-changed";
@@ -72,13 +72,11 @@ export function usePriceAlerts() {
     });
 
     async function fireAlert(row: AlertRow, q: AlertQuote): Promise<void> {
-      // G2: claim the crossing for this tab before sounding or saving —
-      // exactly one tab fires a given crossing. The claim waits one short
-      // beat so a competing tab's later write wins the read-back.
+      // G2 (corrected): hold the per-alert Web Lock for the whole
+      // fire-and-save section. A competing tab waits, then re-reads
+      // and finds the alert disabled — it never sounds.
       firing.add(row.id);
-      const claimed = await claimAlertFiring(row.id, tabId);
-      if (!claimed) { firing.delete(row.id); return; }
-      try {
+      const fired = await withAlertFiring(row.id, tabId, async () => {
         // Re-read immediately before firing: a deleted or paused alert must
         // not fire from an older in-memory definition.
         const current = alertsCollection.get(row.id);
@@ -91,8 +89,8 @@ export function usePriceAlerts() {
         broadcastAlertFired({ alertId: row.id, tabId, symbol, detail, at: new Date().toISOString() });
         const basis = q.priceBasis === "bid-ask" ? "" : " · Indicative/last quote";
         toast.warning(`${symbol} · Price alert`, `${detail}${basis}${played ? "" : " · Sound not enabled"}`);
-        // G2: re-read once more before saving, so two tabs racing the
-        // same crossing cannot both bump trigger_count from one base.
+        // Re-read once more before saving, inside the same lock, so the
+        // trigger_count bump is atomic with respect to other tabs.
         const fresh = alertsCollection.get(row.id) ?? current;
         const saved = alertsCollection.save({ ...fresh, enabled: false, trigger_count: fresh.trigger_count + 1, last_triggered_at: new Date().toISOString() });
         window.dispatchEvent(new Event(ALERTS_CHANGED));
@@ -101,9 +99,8 @@ export function usePriceAlerts() {
         // write retries from the outbox (see the sync panel's dead letters).
         const ok = await saved.catch(() => false);
         if (!ok) toast.warning(`${symbol} · Price alert`, "Alert fired, but the trigger could not be saved to the cloud yet — it will retry. Check the sync panel if it stays pending.");
-      } finally {
-        releaseAlertFiring(row.id);
-      }
+      });
+      if (!fired) firing.delete(row.id);
     }
 
     // The UI coalesces store updates to animation frames. An alert must see

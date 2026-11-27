@@ -21,7 +21,16 @@ export function parseProviders(raw: string | undefined | null): ProviderId[] {
     if ((KNOWN_PROVIDERS as readonly string[]).includes(id)) seen.add(id as ProviderId);
     else if (id) console.warn(`[market] unknown provider "${id}" in VITE_DATA_PROVIDERS — ignored`);
   }
-  return seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
+  const list = seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
+  // Deriv is the primary feed and Biquote its failover: no env ordering
+  // may invert them. A lone Biquote stays usable (explicit choice).
+  const d = list.indexOf("deriv");
+  const b = list.indexOf("biquote");
+  if (d > -1 && b > -1 && b < d) {
+    list.splice(b, 1);
+    list.splice(list.indexOf("deriv") + 1, 0, "biquote");
+  }
+  return list;
 }
 
 /** Static cloud mode has no Vite middleware. Never call the local-only bridges. Biquote is browser-native (REST + SignalR), so it stays in cloud mode as the Deriv failover. */

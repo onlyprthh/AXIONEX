@@ -147,6 +147,7 @@ export function createYahooProvider(options: YahooOptions = {}): MarketProvider 
       prevClose: prev,
       volume: meta.regularMarketVolume,
       provider: "yahoo",
+      delayed: true,
     };
   };
 

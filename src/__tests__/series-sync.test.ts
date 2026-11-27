@@ -27,3 +27,11 @@ describe("incremental chart history sync", () => {
     expect(syncSeries(s, [bar(2)])).toBe("reset");
   });
 });
+describe("alt-series correction (issue #18)", () => {
+  it("a corrected middle bar with identical length and last-bar time resets", () => {
+    const s = sink([bar(1), bar(2), bar(3)]);
+    const corrected = [bar(1), bar(2, 9), bar(3)];
+    expect(syncSeries(s, corrected)).toBe("reset");
+    expect(s.setData).toHaveBeenCalledWith(corrected);
+  });
+});

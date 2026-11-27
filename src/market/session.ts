@@ -77,7 +77,7 @@ export function zonedParts(ms: number, timeZone: string): { y: number; m: number
 }
 
 /** The UTC instant of a wall-clock time (day index from epoch, minute) in a time zone. */
-function zonedToUtc(dayIndex: number, minute: number, timeZone: string): number {
+function zonedToUtcRaw(dayIndex: number, minute: number, timeZone: string): number {
   const guess = dayIndex * 86_400_000 + minute * 60_000;
   // Two passes settle the offset, also across a DST change.
   let t = guess;
@@ -85,6 +85,23 @@ function zonedToUtc(dayIndex: number, minute: number, timeZone: string): number 
     const z = zonedParts(t, timeZone);
     const wall = Date.UTC(z.y, z.m - 1, z.d) + z.minute * 60_000;
     t += guess - wall;
+  }
+  return t;
+}
+
+export function zonedToUtc(dayIndex: number, minute: number, timeZone: string): number {
+  const t = zonedToUtcRaw(dayIndex, minute, timeZone);
+  // A nonexistent local time (02:30 on a spring-forward day) settles
+  // backwards to 01:30 under the two-pass iteration; clamp it forward
+  // to the first valid time at or after the requested minute instead
+  // (issue #18). Valid and fall-back-ambiguous times read back exactly
+  // and are untouched. The scan uses the raw helper, never this function,
+  // so it cannot recurse.
+  if (zonedParts(t, timeZone).minute !== minute) {
+    for (let m = minute + 1; m <= minute + 240; m++) {
+      const cand = zonedToUtcRaw(dayIndex, m, timeZone);
+      if (zonedParts(cand, timeZone).minute === m) return cand;
+    }
   }
   return t;
 }
@@ -227,13 +244,20 @@ export function daySegments(sessions: SymbolSessions, ms: number): { weekday: st
   const day = dayIndexOf(z.y, z.m, z.d);
   const start = zonedToUtc(day, 0, tz);
   const end = zonedToUtc(day + 1, 0, tz);
-  const span = end - start;
   const segments: SessionSegment[] = [];
   for (const i of intervalsAround(sessions, ms, 2, 1)) {
     const from = Math.max(i.from, start);
     const to = Math.min(i.to, end);
     if (to <= from) continue;
-    segments.push({ from: Math.round(((from - start) / span) * 1440), to: Math.round(((to - start) / span) * 1440), status: i.status });
+    // Wall-clock minutes, not elapsed proportion: on a DST day the day is
+    // 23h or 25h long, so (from - start) / span * 1440 puts 09:30 at 532
+    // (spring-forward) instead of 570 (issue #18). The end edge is
+    // exclusive: a session ending exactly at midnight maps to 1440.
+    segments.push({
+      from: zonedParts(from, tz).minute,
+      to: to >= end ? 1440 : zonedParts(to, tz).minute,
+      status: i.status,
+    });
   }
   // The regular session hides the sub-sessions it overlaps (e.g. "extended").
   segments.sort((a, b) => a.from - b.from || PRIORITY[a.status] - PRIORITY[b.status]);
