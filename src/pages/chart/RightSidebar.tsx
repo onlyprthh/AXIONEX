@@ -1,5 +1,5 @@
 import { displayTicker } from "../../market/symbols.ts";
-import { AlarmClock, ChevronDown, CircleHelp, Columns3, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
+import { AlarmClock, ChevronDown, CircleHelp, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { priceDigits, type useWatchlist } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
@@ -135,7 +135,7 @@ export function WatchlistPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-[50px] shrink-0 items-center justify-between pl-4 pr-1.5">
+      <div className="nexus-watchlist-heading flex h-[50px] shrink-0 items-center justify-between pl-3 pr-1.5">
         <button
           type="button"
           title="Watchlists"
@@ -154,14 +154,6 @@ export function WatchlistPage({
             className="flex h-[34px] w-[34px] items-center justify-center rounded hover:bg-secondary"
           >
             <Plus className="h-[22px] w-[22px]" strokeWidth={1.25} />
-          </button>
-          <button
-            type="button"
-            title="Advanced view"
-            onClick={() => notAvailable("Advanced watchlist view")}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded hover:bg-secondary"
-          >
-            <Columns3 className="h-[22px] w-[22px]" strokeWidth={1.25} />
           </button>
           <Popover
             open={columnsOpen}
@@ -629,8 +621,10 @@ function WatchRow({
       role="button"
       tabIndex={0}
       onClick={onSelect}
-      onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === "Enter") onSelect(); }}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelect(); } }}
       title={symbol}
+      aria-current={active ? "true" : undefined}
+      data-nexus-watch-row=""
       style={{gridTemplateColumns}}
       className={cn(
         "group relative grid cursor-default items-center rounded-[4px] text-[13px] tabular-nums",
@@ -638,8 +632,6 @@ function WatchRow({
         active ? "bg-secondary ring-1 ring-inset ring-border" : "hover:bg-secondary",
       )}
     >
-      {/* TradingView's flag stub at the row's left edge. */}
-      <span aria-hidden="true" className="absolute left-0 top-1/2 h-[14px] w-[7px] -translate-y-1/2 bg-border [clip-path:polygon(0_0,100%_0,60%_50%,100%_100%,0_100%)]" />
       <span className="flex min-w-0 items-center gap-1.5 pl-3">
         {display.showLogo && <SymbolFlags symbol={symbol} />}
         <span className="truncate">{label}</span>
@@ -692,7 +684,7 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
   const statusLabel = status === "open" ? "Market open" : status === "pre" ? "Pre-market" : status === "post" ? "Post-market" : status === "holiday" ? "Market holiday" : status === "overnight" ? "Overnight session" : status ? "Market closed" : null;
   const statusDot = status === "open" ? "bg-success" : status === "pre" || status === "post" || status === "overnight" ? "bg-warning" : "bg-destructive";
   return (
-    <div className="max-h-[48%] shrink-0 overflow-y-auto px-4 pb-4 pt-3">
+    <div className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto px-4 pb-4 pt-3">
       <div className="flex items-center gap-2">
         <SymbolFlags symbol={symbol} size={26} />
         <span className="text-[16px] font-semibold">{ticker}</span>
