@@ -45,7 +45,7 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
       const ay = rightFirst ? e.y2 : e.y1;
       const bx = rightFirst ? e.x1 : e.x2;
       const by = rightFirst ? e.y1 : e.y2;
-      return { x: ax, y: ay, angle: readableAngle(ax - bx, ay - by), h: h("right"), v: v("bottom") };
+      return { x: ax, y: ay, angle: readableAngle(ax - bx, ay - by), h: h("right"), v: v("middle") };
     }
     case "horizontal":
     case "horzray": {
@@ -58,7 +58,7 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
     }
     case "crossline": {
       if (e.x1 === null || e.y1 === null) return null;
-      return { x: e.x1 + 8, y: e.y1, angle: 0, h: h("left"), v: v("bottom") };
+      return { x: e.x1 + 8, y: e.y1, angle: 0, h: h("left"), v: v("middle") };
     }
     case "rectangle":
     case "ellipse": {
