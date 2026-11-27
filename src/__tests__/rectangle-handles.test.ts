@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hitTest } from "../lib/chart-plugins/drawing-tools/hit-test.ts";
+import { drawingInteractionCursor, hitTest } from "../lib/chart-plugins/drawing-tools/hit-test.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 
 // A rectangle from (100,100) to (300,200) in pane pixels: anchor 1 is the
@@ -120,5 +120,30 @@ describe("rectangle handles", () => {
       timeKey: "time",
       priceKey: "price",
     });
+  });
+});
+
+describe("rectangle resize cursors", () => {
+  const positions = [
+    [100,100,"nwse-resize"], [300,200,"nwse-resize"],
+    [100,200,"nesw-resize"], [300,100,"nesw-resize"],
+    [200,100,"ns-resize"], [200,200,"ns-resize"],
+    [100,150,"ew-resize"], [300,150,"ew-resize"],
+  ] as const;
+  it.each(positions)("shows the correct cursor at %i,%i", (x,y,cursor) => {
+    for (const entry of [rect(),rect(300,200,100,100),rect(300,100,100,200)]) {
+      const hit = hitTest([entry], { x,y })!;
+      expect(drawingInteractionCursor(hit, entry)).toBe(cursor);
+      expect(drawingInteractionCursor(hit, entry, true)).toBe(cursor);
+    }
+  });
+  it("retains the hand cursor for body movement and locked objects", () => {
+    const entry = rect();
+    const body = hitTest([entry], {x:200,y:150})!;
+    expect(drawingInteractionCursor(body,entry)).toBe("pointer");
+    expect(drawingInteractionCursor(body,entry,true)).toBe("grabbing");
+    const locked = {...entry,d:{...entry.d,locked:true}};
+    const corner = hitTest([locked],{x:100,y:100})!;
+    expect(drawingInteractionCursor(corner,locked)).toBe("pointer");
   });
 });
