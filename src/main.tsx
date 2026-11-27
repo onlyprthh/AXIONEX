@@ -62,8 +62,19 @@ if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && safeStorage.getItem("nexu
 // positions, orders and history survive a reload.
 initPaperPersistence();
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <Root />
-  </React.StrictMode>,
-);
+// Vercel deployment URLs have independent browser storage. Always enter the
+// hosted terminal through the stable project hostname, before OAuth starts.
+// Do not forward OAuth codes or tokens between origins: PKCE is origin-bound.
+const canonicalHost = "nexus-trading-workstation-git-main-onlyprthhs-projects.vercel.app";
+const location = window.location;
+const deploymentHost = /^nexus-trading-workstation-[a-z0-9-]+-onlyprthhs-projects\.vercel\.app$/i.test(location.hostname);
+const callback = new URLSearchParams(location.search).has("code") || /(?:access_token|refresh_token)=/.test(location.hash);
+if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && deploymentHost && location.hostname !== canonicalHost && !callback) {
+  const canonical = new URL(location.href);
+  canonical.hostname = canonicalHost;
+  location.replace(canonical.href);
+} else {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode><Root /></React.StrictMode>,
+  );
+}
