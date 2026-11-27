@@ -611,6 +611,66 @@ describe("deriv provider over a fake socket", () => {
     FakeWS.instances = [];
   });
 
+  it("prefers the public Deriv endpoint in cloud mode and retains explicit legacy override", () => {
+    vi.stubEnv("MODE", "cloud");
+    vi.stubEnv("VITE_DERIV_TRANSPORT", "");
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    const legacy = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "legacy", appId: "1089" });
+    try {
+      p.setInterest(["FX:EURUSD"], vi.fn());
+      legacy.setInterest(["FX:EURUSD"], vi.fn());
+      expect(FakeWS.instances[0]?.url).toBe("wss://api.derivws.com/trading/v1/options/ws/public");
+      expect(FakeWS.instances[1]?.url).toContain("app_id=1089");
+    } finally {
+      p.dispose?.();
+      legacy.dispose?.();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("retries a rejected non-closure subscription without dropping other symbols", () => {
+    vi.useFakeTimers();
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const emit = vi.fn();
+      p.setInterest(["FX:EURUSD", "FX:GBPUSD"], emit);
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      const requests = ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+      const euro = requests.find((req) => req.ticks === "frxEURUSD")!;
+      const pound = requests.find((req) => req.ticks === "frxGBPUSD")!;
+      ws.receive({ req_id: euro.req_id, error: { code: "RateLimit", message: "Retry later" } });
+      ws.receive({ req_id: pound.req_id, msg_type: "tick", subscription: { id: "gbp-stream" }, tick: { quote: 1.25, epoch: 1760000000, symbol: "frxGBPUSD" } });
+      vi.advanceTimersByTime(60_000);
+      const after = ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+      expect(after.filter((req) => req.ticks === "frxEURUSD")).toHaveLength(2);
+      expect(after.filter((req) => req.ticks === "frxGBPUSD")).toHaveLength(1);
+      expect(FakeWS.instances).toHaveLength(1);
+      expect(emit).toHaveBeenCalledTimes(1);
+    } finally {
+      p.dispose?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves the actual provider timestamp on Deriv quote statistics", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    try {
+      const promise = p.getStats("FX:EURUSD");
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      await flush();
+      const requests = ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+      const quote = requests.find((req) => req.ticks === "frxEURUSD")!;
+      const daily = requests.find((req) => req.ticks_history === "frxEURUSD")!;
+      ws.receive({ req_id: quote.req_id, tick: { quote: 1.1, epoch: 1760000000 } });
+      ws.receive({ req_id: daily.req_id, candles: [] });
+      await expect(promise).resolves.toMatchObject({ last: 1.1, asOfMs: 1760000000000, provider: "deriv" });
+    } finally {
+      p.dispose?.();
+    }
+  });
+
   it("loads candles from ticks_history, volume stays missing", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {
