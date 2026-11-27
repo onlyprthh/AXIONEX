@@ -34,6 +34,7 @@ import { CustomIntervalDialog } from "./CustomIntervalDialog.tsx";
 const SymbolComparison = lazy(() => import("./SymbolComparison.tsx").then((m) => ({ default: m.SymbolComparison })));
 const ChartTemplatesMenu = lazy(() => import("../trading/ChartTemplatesMenu.tsx").then((m) => ({ default: m.ChartTemplatesMenu })));
 import { FeedStatusStrip } from "../../components/FeedStatusStrip.tsx";
+import { OwnerProfile } from "../../owner/OwnerProfile.tsx";
 import { notAvailable } from "./notAvailable.ts";
 import { type DateRange, intervalLong, intervalShort, useCustomIntervals, useFavorites } from "./shared.ts";
 import { FavoriteButton, HeaderButton, MenuDivider, MenuItem, MenuTitle, Popover, ToolbarSeparator } from "./ui.tsx";
@@ -240,6 +241,7 @@ export function TopToolbar(p: TopToolbarProps) {
 
   return (
     <div role="toolbar" aria-label="Chart toolbar" className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
+      <OwnerProfile onSettings={p.onOpenSettings} />
       <button
         id="header-toolbar-symbol-search"
         type="button"

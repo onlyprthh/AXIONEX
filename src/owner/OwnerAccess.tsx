@@ -1,5 +1,8 @@
 import { GoTrueClient } from "@supabase/auth-js";
 import { useEffect, useState, type ReactNode } from "react";
+import { NexusBrand, StartupScreen } from "./StartupScreen.tsx";
+import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
+import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
 
 type AccessState = "checking" | "authorized" | "required" | "denied";
 
@@ -31,15 +34,22 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   const [access, setAccess] = useState<AccessState>("checking");
   const [signingIn, setSigningIn] = useState(false);
   const [message, setMessage] = useState("");
+  const [profile, setProfile] = useState<Omit<OwnerProfileValue, "signOut"> | null>(null);
 
   useEffect(() => {
     if (!auth) return;
     const { data: { subscription } } = auth.onAuthStateChange((_event, session) => {
       if (!session) {
+        setProfile(null);
         setAccess("required");
         return;
       }
-      setAccess(session.user.app_metadata.nexus_owner === true ? "authorized" : "denied");
+      const user = session.user;
+      const metadata = user.user_metadata;
+      const name = typeof metadata?.full_name === "string" ? metadata.full_name : typeof metadata?.name === "string" ? metadata.name : user.email || "Owner";
+      const avatar = typeof metadata?.avatar_url === "string" && metadata.avatar_url.startsWith("https://") ? metadata.avatar_url : null;
+      setProfile({ name, email: user.email ?? "", avatar });
+      setAccess(user.app_metadata.nexus_owner === true ? "authorized" : "denied");
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -70,37 +80,67 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     }
   }
 
-  if (access === "authorized") return <>{children}</>;
+  async function signOut(keepPending = false) {
+    if (!auth) throw new Error("Owner authentication is unavailable.");
+    if (!keepPending && pendingSupabaseWrites() > 0) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([retrySupabaseWrites(), new Promise<boolean>((resolve) => { timeout = setTimeout(() => resolve(false), 3500); })]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      if (pendingSupabaseWrites() > 0) throw new Error("Pending changes remain. Retry when connected, or sign out and keep the local recovery queue.");
+    }
+    const { error } = await auth.signOut({ scope: "local" });
+    if (error) throw new Error("Sign out failed. Your session has not been cleared.");
+    setProfile(null);
+    setAccess("required");
+  }
+
+  if (access === "authorized" && profile) {
+    return <OwnerProfileProvider value={{ ...profile, signOut }}>{children}</OwnerProfileProvider>;
+  }
+  if (auth && access === "checking") return <StartupScreen phase="Checking your session…" />;
 
   return (
-    <main className="grid min-h-dvh place-items-center bg-background p-6 text-foreground">
-      <section className="w-full max-w-sm rounded-lg border border-border bg-card p-6">
-        <h1 className="text-lg font-semibold">Nexus workstation</h1>
-        {!auth ? (
-          <p role="alert" className="mt-3 text-sm text-muted-foreground">Owner access configuration is missing.</p>
-        ) : access === "checking" ? (
-          <p role="status" className="mt-3 text-sm text-muted-foreground">Checking your session…</p>
-        ) : (
-          <div className="mt-4 space-y-3">
-            {access === "denied" && <p role="alert" className="text-sm">This Google account has no workstation access.</p>}
-            <button
-              type="button"
-              onClick={() => { void signInWithGoogle(); }}
-              disabled={signingIn}
-              className="flex w-full items-center justify-center gap-2 rounded bg-white px-3 py-2 text-sm font-medium text-zinc-800 disabled:opacity-50"
-            >
+    <main className="nexus-login nexus-atmosphere">
+      <header className="nexus-login-header"><NexusBrand /><span className="nexus-eyebrow">PRIVATE ACCESS</span></header>
+      <div className="nexus-login-grid">
+        <section className="nexus-login-hero">
+          <p className="nexus-eyebrow">MARKET INTELLIGENCE / 01</p>
+          <h1>Nexus<span>.</span><br />Your edge, in focus.</h1>
+          <p>Precision charting, market intelligence and a private workspace. Built for the way you trade.</p>
+          <svg className="nexus-market-art" viewBox="0 0 620 190" fill="none" aria-hidden="true">
+            <defs><linearGradient id="nexus-line" x1="0" x2="620" gradientUnits="userSpaceOnUse"><stop stopColor="#29476d" /><stop offset="1" stopColor="#a4c8ff" /></linearGradient></defs>
+            {[30, 70, 110, 150].map(y => <path key={y} d={`M0 ${y}H620`} stroke="#243147" strokeDasharray="2 8" />)}
+            <path d="M0 160 55 148 85 160 128 115 164 133 211 99 244 115 283 60 319 78 363 42 401 83 438 69 468 37 505 56 546 17 580 37 620 11" stroke="url(#nexus-line)" strokeWidth="2" strokeLinejoin="round" />
+            <circle cx="620" cy="11" r="3" fill="#a4c8ff" />
+          </svg>
+          <div className="nexus-login-caption">WORKSPACE • ANALYSIS • EXECUTION</div>
+        </section>
+        <section className="nexus-login-card">
+          <p className="nexus-eyebrow">OWNER AUTHENTICATION</p>
+          <h2>Welcome back.</h2>
+          <p>Sign in to restore your private workspace.</p>
+          {!auth ? <p role="alert" className="nexus-login-error">Owner access configuration is missing.</p> : (
+            <>
+              {access === "denied" && <p role="alert" className="nexus-login-error">This Google account has no workstation access.</p>}
+              <button type="button" onClick={() => { void signInWithGoogle(); }} disabled={signingIn} className="nexus-google">
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
                 <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.5 6.1 29.5 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z" />
                 <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.5 6.1 29.5 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
                 <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
                 <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z" />
               </svg>
-              {signingIn ? "Opening Google…" : "Sign in with Google"}
-            </button>
-            {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
-          </div>
-        )}
-      </section>
+                {signingIn ? "Opening Google…" : "Sign in with Google"}
+              </button>
+              {message && <p role="status" className="nexus-login-error">{message}</p>}
+            </>
+          )}
+          <div className="nexus-login-security"><span />Authorized owner access only</div>
+        </section>
+      </div>
+      <footer className="nexus-footer"><span>NEXUS / PRIVATE TERMINAL</span><span>ENCRYPTED CONNECTION</span></footer>
     </main>
   );
 }
