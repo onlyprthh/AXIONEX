@@ -216,7 +216,7 @@ interface ActiveSymbolRow {
 export interface DerivOptions {
   webSocketImpl?: typeof WebSocket;
   appId?: string;
-  /** New unauthenticated endpoint; keep legacy default until live verification. */
+  /** Explicit transport override; hosted builds prefer the supported public API. */
   transport?: "legacy" | "public";
 }
 
@@ -224,7 +224,10 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
   const appId = options.appId ?? derivAppId();
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const transport = options.transport ?? (env?.VITE_DERIV_TRANSPORT === "public" ? "public" : "legacy");
+  const configuredTransport = env?.VITE_DERIV_TRANSPORT;
+  const transport = options.transport ?? (configuredTransport === "public" || configuredTransport === "legacy"
+    ? configuredTransport
+    : env?.MODE === "cloud" ? "public" : "legacy");
   const wsUrl = transport === "public" ? PUBLIC_WS_URL : `${WS_URL}?app_id=${encodeURIComponent(appId)}`;
 
   let socket: WebSocket | null = null;
@@ -342,9 +345,13 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
             subscriptions.set(upstream, streamId);
           }
           const error = m.error as { code?: string; message?: string } | undefined;
-          if (error?.code === "MarketIsClosed") {
+          if (error) {
             const aliases = wanted.get(upstream);
-            for (const id of aliases ?? []) diagnostics.marketClosed("deriv", id, error.message || "Market closed");
+            if (error.code === "MarketIsClosed") {
+              for (const id of aliases ?? []) diagnostics.marketClosed("deriv", id, error.message || "Market closed");
+            }
+            // Non-closure subscription errors also need a bounded retry.
+            // Keep other symbols connected rather than restarting their streams.
             if (aliases?.size) {
               closedRetries.set(upstream, setTimeout(() => {
                 closedRetries.delete(upstream);
@@ -702,11 +709,13 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const want = barsWanted(req);
       const endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
       const startMs = req.fromMs != null ? Math.floor(req.fromMs) : undefined;
+      let confirmedClosed = false;
       try {
         const rows = await fetchWindow(symbol, sec, want, endMs, startMs, req.signal);
         if (rows.length > 0 || endMs != null) return windowCandles(rows, req);
       } catch (err) {
         if (endMs != null || !(err instanceof ProviderError) || !/MarketIsClosed/i.test(err.message)) throw err;
+        confirmedClosed = true;
       }
       // During scheduled and holiday closures, both Deriv transports can
       // withhold "latest" history. Ask for the same instrument at a bounded
@@ -716,7 +725,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       // These are frozen pre-closure bars, not live data: record the same
       // notice the subscribe path records so the MarketClosedBanner can
       // say so instead of leaving the chart to look live.
-      diagnostics.marketClosed("deriv", req.symbol, "Market closed — last traded bars");
+      if (confirmedClosed) diagnostics.marketClosed("deriv", req.symbol, "Market closed — last traded bars");
       return windowCandles(rows, req);
     },
 
@@ -728,14 +737,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           rpc({ ticks: symbol }),
           fetchCandles(symbol, 86400, 2, "latest").catch(() => [] as Candle[]),
         ]);
-        const tick = (tickRes.tick as { quote?: number | string } | undefined)?.quote;
-        const last = Number(tick);
+        const tick = tickRes.tick as { quote?: number | string; epoch?: number | string } | undefined;
+        const last = Number(tick?.quote);
+        const epoch = Number(tick?.epoch);
+        const asOfMs = Number.isFinite(epoch) && epoch > 0 ? epoch * 1000 : undefined;
         if (!Number.isFinite(last) || last <= 0) return null;
         const prevClose = daily.length > 1 ? daily[daily.length - 2]!.close : daily[0]?.open;
         const change = prevClose != null ? last - prevClose : 0;
         return {
           symbol: `DERIV:${symbol}`,
           last,
+          asOfMs,
           change,
           changePct: prevClose ? (change / prevClose) * 100 : 0,
           open: daily[daily.length - 1]?.open,
