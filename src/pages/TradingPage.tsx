@@ -439,12 +439,14 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     return () => window.removeEventListener("resize", clamp);
   }, []);
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const save = () => {
       safeStorage.setJSON(WORKSPACE_LAYOUT_KEY, { mode: workspaceMode, sideWidth, bottomHeight });
       safeStorage.setItem(SIDE_W_KEY, String(sideWidth));
       safeStorage.setItem(BOTTOM_H_KEY, String(bottomHeight));
-    }, 160);
-    return () => window.clearTimeout(timer);
+    };
+    const timer = window.setTimeout(save, 160);
+    window.addEventListener("pagehide", save);
+    return () => { window.clearTimeout(timer); window.removeEventListener("pagehide", save); };
   }, [workspaceMode, sideWidth, bottomHeight]);
   const beginResize = (e: React.PointerEvent, axis: "x" | "y") => {
     if (e.button !== 0) return;
