@@ -152,6 +152,8 @@ export interface ChartPreferences {
   colorWatermark: string;
   /** Watermark content: "Ticker, Interval" | "Ticker" | "Hidden". */
   watermarkMode: string;
+  /** Center watermark font size in CSS pixels. */
+  watermarkFontSize: string;
   /** Scale lines (axis border) colour (empty = theme default). */
   colorScaleLines: string;
   /** Bottom-bar navigation buttons: "Always visible" | "Visible on mouse over" | "Hidden". */
@@ -344,6 +346,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   backgroundStyle: "Solid",
   colorWatermark: "",
   watermarkMode: "Ticker, Interval",
+  watermarkFontSize: "64",
   colorScaleLines: "",
   navigationButtons: "Visible on mouse over",
   paneButtons: "Visible on mouse over",
@@ -533,6 +536,7 @@ const STRING_PREF_KEYS = [
   "backgroundStyle",
   "colorWatermark",
   "watermarkMode",
+  "watermarkFontSize",
   "colorScaleLines",
   "navigationButtons",
   "paneButtons",
@@ -640,6 +644,7 @@ export const TEMPLATE_PREF_KEYS = [
   "backgroundStyle",
   "colorWatermark",
   "watermarkMode",
+  "watermarkFontSize",
   "colorScaleLines",
   "navigationButtons",
   "paneButtons",
@@ -717,6 +722,7 @@ export const CHART_NUMBER_LIMITS = {
   // Precision is not a plain number: "" (Default), "integer", "0"–"15" or a
   // fraction ("1/2" … "1/320") — validated by isValidPrecision below.
   scaleFontSize: { min: 8, max: 40 },
+  watermarkFontSize: { min: 24, max: 160 },
   topMargin: { min: 0, max: 45 },
   bottomMargin: { min: 0, max: 45 },
   rightMargin: { min: 0, max: 40 },
