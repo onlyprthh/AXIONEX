@@ -86,3 +86,6 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell{padding:4px;gap:4px}.nexus-shell .nexus-workspace-body,.nexus-shell .nexus-chart-stack,.nexus-shell .nexus-inspector{gap:4px}
 .nexus-shell .nexus-drawing-dock{width:46px}.nexus-shell .nexus-drawing-dock>div,.nexus-shell .nexus-drawing-dock button[class~="group/tool"]{width:46px}.nexus-shell .nexus-drawing-dock .group{max-width:46px}
 @media(max-width:980px){.nexus-sync-chip{padding:4px 5px}}
+
+.nexus-infrastructure-button{padding:4px 6px;border:1px solid var(--nexus-edge);font-size:10px}.nexus-command-feeds{max-width:430px}.nexus-workspace-nav .nexus-alert-entry{color:hsl(var(--foreground));border-color:var(--nexus-edge)}
+@media(max-width:1180px){.nexus-infrastructure-button span{display:none}.nexus-command-view{display:none}}

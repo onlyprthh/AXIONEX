@@ -80,7 +80,7 @@ export function FeedStatusStrip({
       role="status"
       aria-label="Market data source status"
     >
-      <button type="button" title="Market infrastructure monitor" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={15} /></button>
+      <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
       {monitor && <Suspense fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></Suspense>}
       {sources.map((m) => {
         const s = statuses[m.id] ?? { state: "idle" as FeedState, msg: "not contacted yet", updatedAt: 0 };

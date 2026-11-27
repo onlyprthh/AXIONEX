@@ -325,7 +325,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       quantity: 1,
     };
     if (t.oneClick) {
-      void t.submitOrderDirect(input).then(result=>{t.onOrderSuccess(result);changeDraft(EMPTY_DRAFT_EXITS);}).catch(() => undefined);
+      void t.submitOrderDirect(input).then(()=>{t.onOrderSuccess();changeDraft(EMPTY_DRAFT_EXITS);}).catch(() => undefined);
     } else {
       t.requestOrderConfirmation({ ...input, _submit: () => t.submitOrderDirect(input) });
     }
