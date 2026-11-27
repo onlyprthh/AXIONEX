@@ -1942,7 +1942,7 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
           className="tv-plate tv-settings-v4 nexus-chart-settings flex h-[min(640px,calc(100dvh-32px))] w-[min(850px,calc(100vw-32px))] flex-col overflow-hidden"
         >
           <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[64px] shrink-0 items-center justify-between px-5">
-            <div><h2 className="text-[18px] font-semibold">Settings</h2><p className="text-[11px] text-[var(--settings-muted)]">Chart appearance and workspace preferences</p></div>
+            <div><h2 className="text-[18px] font-semibold">Settings</h2><p className="text-[11px] text-[var(--settings-muted)]">Chart appearance and workspace preferences · Build {document.querySelector<HTMLMetaElement>('meta[name="workstation-build"]')?.content ?? "development"}</p></div>
             <button
               type="button"
               aria-label="Close settings"
