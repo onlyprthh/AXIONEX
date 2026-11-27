@@ -15,14 +15,15 @@ export function quoteIsFresh(q: AlertQuote, now = Date.now()): boolean {
   return [q.bid,q.ask,ms].every(Number.isFinite) && q.bid>0 && q.ask>=q.bid && ms>0 && now-ms<=60000 && ms-now<=10000;
 }
 export function crossesPrice(kind: PriceAlertType, level:number, prev:AlertQuote, next:AlertQuote): boolean {
-  if (prev.source !== next.source || next.timestamp < prev.timestamp) return false;
-  // Order-style alerts are notifications only. Use the side of the quote an
-  // order would encounter, and refuse single-price feeds for order triggers.
-  const order = kind.includes("-");
-  if (order && (prev.bid===prev.ask || next.bid===next.ask)) return false;
-  const price=(q:AlertQuote)=>kind.startsWith("buy-")?q.ask:kind.startsWith("sell-")?q.bid:(q.bid+q.ask)/2;
+  if (prev.source !== next.source || prev.priceBasis !== next.priceBasis || next.timestamp < prev.timestamp) return false;
+  // This is a price notification, not execution. Only a genuine bid/ask
+  // quote can supply an executable side; indicative/last prices are chart levels.
+  const price=(q:AlertQuote)=>q.priceBasis==="bid-ask"&&kind.startsWith("buy-")?q.ask:q.priceBasis==="bid-ask"&&kind.startsWith("sell-")?q.bid:(q.bid+q.ask)/2;
   const a=price(prev), b=price(next);
   const up=a<level&&b>=level, down=a>level&&b<=level;
   if(kind==="cross")return up||down;
   return kind==="above"||kind==="buy-stop"||kind==="sell-limit"?up:down;
 }
+
+/** Keep account-specific alerts out of unrelated browser sessions. */
+export function belongsToAlertOwner(row:AlertRow,owner:string|null):boolean{return owner?row.user_id===owner:!row.user_id;}

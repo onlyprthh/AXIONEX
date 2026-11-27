@@ -84,5 +84,5 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-sync-chip{display:flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid var(--nexus-edge);border-radius:7px;padding:5px 7px;font-size:10px;color:hsl(var(--muted-foreground));flex-shrink:0}
 .nexus-sync-chip:hover{background:hsl(var(--secondary))}.nexus-sync-chip i{width:6px;height:6px;border-radius:50%;background:#85878b}.nexus-sync-chip i[data-state="supabase"]{background:#72ba9f}.nexus-sync-chip i[data-state="saving"]{background:#d9bd7c}.nexus-sync-chip i[data-state="offline"],.nexus-sync-chip i[data-state="stuck"],.nexus-sync-chip i[data-state="conflict"]{background:#d97179}
 .nexus-shell{padding:4px;gap:4px}.nexus-shell .nexus-workspace-body,.nexus-shell .nexus-chart-stack,.nexus-shell .nexus-inspector{gap:4px}
-.nexus-shell .nexus-drawing-dock{width:46px}.nexus-shell .nexus-drawing-dock>div,.nexus-shell .nexus-drawing-dock .group\/tool{width:46px}.nexus-shell .nexus-drawing-dock .group{max-width:46px}
+.nexus-shell .nexus-drawing-dock{width:46px}.nexus-shell .nexus-drawing-dock>div,.nexus-shell .nexus-drawing-dock button[class~="group/tool"]{width:46px}.nexus-shell .nexus-drawing-dock .group{max-width:46px}
 @media(max-width:980px){.nexus-sync-chip{padding:4px 5px}}

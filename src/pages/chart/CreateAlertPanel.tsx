@@ -2,18 +2,18 @@ import { useEffect,useState } from "react";
 import { Modal } from "./ui.tsx";
 import { alertsCollection,SYNC_REMOTE_EVENT,type AlertRow } from "../../services/persistence.ts";
 import { uid } from "../../lib/uid.ts";
-import { PRICE_ALERT_TYPES,PRICE_ALERT_NAMES,isPriceAlert,type PriceAlertType } from "../../lib/price-alerts.ts";
+import { PRICE_ALERT_TYPES,PRICE_ALERT_NAMES,type PriceAlertType } from "../../lib/price-alerts.ts";
 import { enableAlertAudio,playPriceAlert } from "../../lib/alert-sound.ts";
-import { ALERTS_CHANGED } from "../../hooks/usePriceAlerts.ts";
+import { ALERTS_CHANGED,readPriceAlerts } from "../../hooks/usePriceAlerts.ts";
 export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolean;onClose:()=>void;symbol:string;price?:number;digits:number}) {
   const [kind,setKind]=useState<PriceAlertType>("cross");
   const [level,setLevel]=useState(()=>price!=null?price.toFixed(digits):"");
-  const [rows,setRows]=useState<AlertRow[]>(()=>alertsCollection.getAll().filter(isPriceAlert));
+  const [rows,setRows]=useState<AlertRow[]>(()=>readPriceAlerts());
   const [message,setMessage]=useState("");
   const [busy,setBusy]=useState(false);
-  const refresh=()=>setRows(alertsCollection.getAll().filter(isPriceAlert));
+  const refresh=()=>setRows(readPriceAlerts());
   useEffect(()=>{
-    const read=()=>setRows(alertsCollection.getAll().filter(isPriceAlert));
+    const read=()=>setRows(readPriceAlerts());
     window.addEventListener(ALERTS_CHANGED,read);window.addEventListener(SYNC_REMOTE_EVENT,read);
     return()=>{window.removeEventListener(ALERTS_CHANGED,read);window.removeEventListener(SYNC_REMOTE_EVENT,read);};
   },[]);
@@ -39,7 +39,7 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
         <button type="button" className="h-9 rounded-md border border-border px-3 hover:bg-secondary" onClick={()=>{void enableAlertAudio().then(ok=>setMessage(ok&&playPriceAlert()?"Sound enabled.":"Browser blocked audio."));}}>Test alert sound</button>
         <button type="submit" disabled={busy||!(Number(level)>0)} className="block h-10 w-full rounded-md bg-tv-active text-tv-active-foreground disabled:opacity-50">{busy?"Saving…":"Create alert"}</button>
       </form>
-      <p className="my-3 text-xs text-muted-foreground">One-shot alerts fire on new live quote crossings while this workstation is open. Order-style alerts require a two-sided quote. Browser and system volume control actual loudness.</p>
+      <p className="my-3 text-xs text-muted-foreground">One-shot alerts fire on new live quote crossings while this workstation is open. Order-style alerts use genuine bid/ask when available, otherwise the displayed indicative/last price. They do not place orders. Browser and system volume control actual loudness.</p>
       {message&&<p role="status" className="my-2 text-xs">{message}</p>}
       <div className="border-t border-border pt-3 font-semibold">Saved alerts ({rows.length})</div>
       {rows.length===0&&<p className="py-3 text-xs text-muted-foreground">No price alerts yet.</p>}

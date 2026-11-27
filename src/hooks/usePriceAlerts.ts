@@ -1,19 +1,20 @@
 import { useEffect, useState } from "react";
 import { useMarketInterest } from "../market/index.ts";
-import { alertsCollection, SYNC_REMOTE_EVENT, type AlertRow } from "../services/persistence.ts";
+import { alertsCollection, ownerId, SYNC_REMOTE_EVENT, type AlertRow } from "../services/persistence.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { toast } from "../services/toast.ts";
-import { crossesPrice, isPriceAlert, quoteIsFresh, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
+import { crossesPrice, belongsToAlertOwner, isPriceAlert, quoteIsFresh, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
 import { playPriceAlert } from "../lib/alert-sound.ts";
 
 export const ALERTS_CHANGED = "nexus-price-alerts-changed";
+export function readPriceAlerts(){const owner=ownerId();return alertsCollection.getAll().filter(row=>isPriceAlert(row)&&belongsToAlertOwner(row,owner));}
 
 export function usePriceAlerts() {
-  const [rows,setRows]=useState<AlertRow[]>(()=>alertsCollection.getAll().filter(isPriceAlert));
+  const [rows,setRows]=useState<AlertRow[]>(()=>readPriceAlerts());
   useMarketInterest(rows.filter(r=>r.enabled).map(r=>r.symbol));
   useEffect(()=>{
     let cancelled=false;
-    const refresh=()=>{if(!cancelled)setRows(alertsCollection.getAll().filter(isPriceAlert));};
+    const refresh=()=>{if(!cancelled)setRows(readPriceAlerts());};
     void alertsCollection.load().then(refresh).catch(()=>undefined);
     window.addEventListener(ALERTS_CHANGED,refresh);
     window.addEventListener(SYNC_REMOTE_EVENT,refresh);
@@ -22,6 +23,7 @@ export function usePriceAlerts() {
   useEffect(()=>{
     const prev=new Map<string,AlertQuote>();
     const firing=new Set<string>();
+    for(const row of rows){const q=useTradingStore.getState().ticks[row.symbol];if(q&&quoteIsFresh(q))prev.set(row.id,q); }
     return useTradingStore.subscribe((state,old)=>{
       if(state.ticks===old.ticks)return;
       for(const row of rows){
@@ -35,10 +37,10 @@ export function usePriceAlerts() {
         // Re-read immediately before firing: a deleted or paused alert must
         // not fire from an older in-memory definition.
         const current=alertsCollection.get(row.id);
-        if(!current?.enabled||current.revision!==row.revision)continue;
+        if(!current?.enabled||current.revision!==row.revision||!belongsToAlertOwner(current,ownerId()))continue;
         firing.add(row.id);
         const played=playPriceAlert();
-        toast.warning(row.symbol.split(":").pop()+" · Price alert",`${PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} ${row.condition.price}${played?"":" · Sound not enabled"}`);
+        toast.warning(row.symbol.split(":").pop()+" · Price alert",`${PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} ${row.condition.price}${q.priceBasis==="bid-ask"?"":" · Indicative/last quote"}${played?"":" · Sound not enabled"}`);
         const saved=alertsCollection.save({...current,enabled:false,trigger_count:current.trigger_count+1,last_triggered_at:new Date().toISOString()});
         window.dispatchEvent(new Event(ALERTS_CHANGED));
         void saved.catch(()=>undefined);

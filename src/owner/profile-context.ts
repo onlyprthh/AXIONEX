@@ -5,6 +5,7 @@ export interface OwnerProfileValue {
   email: string;
   avatar: string | null;
   avatarStyle?: "graphite" | "silver" | "google";
+  avatarStored?: boolean;
   saveAvatar?: (style: "graphite" | "silver" | "google") => Promise<void>;
   signOut: (keepPending?: boolean) => Promise<void>;
 }

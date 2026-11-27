@@ -1,5 +1,5 @@
 import { GoTrueClient } from "@supabase/auth-js";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupScreen } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
@@ -34,12 +34,14 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   const [access, setAccess] = useState<AccessState>("checking");
   const [signingIn, setSigningIn] = useState(false);
   const [message, setMessage] = useState("");
+  const avatarAttempted = useRef(false);
   const [profile, setProfile] = useState<Omit<OwnerProfileValue, "signOut"> | null>(null);
 
   useEffect(() => {
     if (!auth) return;
     const { data: { subscription } } = auth.onAuthStateChange((_event, session) => {
       if (!session) {
+        avatarAttempted.current = false;
         setProfile(null);
         setAccess("required");
         return;
@@ -49,11 +51,21 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       const name = typeof metadata?.full_name === "string" ? metadata.full_name : typeof metadata?.name === "string" ? metadata.name : user.email || "Owner";
       const avatar = typeof metadata?.avatar_url === "string" && metadata.avatar_url.startsWith("https://") ? metadata.avatar_url : null;
       const avatarStyle = metadata?.workstation_avatar === "silver" || metadata?.workstation_avatar === "google" ? metadata.workstation_avatar : "graphite";
-      setProfile({ name, email: user.email ?? "", avatar, avatarStyle });
+      setProfile({ name, email: user.email ?? "", avatar, avatarStyle, avatarStored: metadata?.workstation_avatar === avatarStyle });
       setAccess(user.app_metadata.nexus_owner === true ? "authorized" : "denied");
     });
     return () => subscription.unsubscribe();
   }, []);
+
+  // Persist the default avatar once, outside the auth callback (which must
+  // not await another auth request). Existing custom choices are preserved.
+  useEffect(() => {
+    if (!auth || access !== "authorized" || !profile || profile.avatarStored || avatarAttempted.current) return;
+    avatarAttempted.current = true;
+    void auth.updateUser({ data: { workstation_avatar: "graphite" } }).then(({ error }) => {
+      if (!error) setProfile(p => p && p.avatarStyle === "graphite" ? { ...p, avatarStored: true } : p);
+    }).catch(() => undefined);
+  }, [access, profile]);
 
   // Normal Google sign-in: pick the Google account, come back signed in.
   // The session is persisted, so returning later opens the workstation
@@ -102,7 +114,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     if (!auth || access !== "authorized") throw new Error("Owner session required.");
     const { error } = await auth.updateUser({ data: { workstation_avatar: style } });
     if (error) throw new Error("Avatar could not be saved.");
-    setProfile(p => p ? { ...p, avatarStyle: style } : p);
+    setProfile(p => p ? { ...p, avatarStyle: style, avatarStored: true } : p);
   }
   if (access === "authorized" && profile) {
     return <OwnerProfileProvider value={{ ...profile, signOut, saveAvatar }}>{children}</OwnerProfileProvider>;

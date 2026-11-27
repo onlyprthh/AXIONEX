@@ -702,7 +702,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       </div>
 
       <Suspense fallback={null}>
-      {alertPanelOpen && <CreateAlertPanel open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={titlePrice} digits={t.pipDigits} />}
+      {alertPanelOpen && <CreateAlertPanel key={t.selectedSymbol} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={titlePrice} digits={t.pipDigits} />}
       {search.open && <SymbolSearchDialog
         open={search.open}
         initialQuery={search.query}
