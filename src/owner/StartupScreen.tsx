@@ -1,3 +1,14 @@
+import { createContext, useContext, useLayoutEffect } from "react";
+
+export const StartupPhaseContext = createContext<((phase: string | null) => void) | null>(null);
+
+/** Report progress to the single hosted startup overlay instead of remounting it. */
+export function StartupStage({ phase }: { phase: string | null }) {
+  const report = useContext(StartupPhaseContext);
+  useLayoutEffect(() => { report?.(phase); }, [report, phase]);
+  return !report && phase ? <StartupScreen phase={phase} /> : null;
+}
+
 export function NexusBrand({ compact = false }: { compact?: boolean } = {}) {
   return (
     <div className={`nexus-brand${compact ? " nexus-brand-compact" : ""}`}>
