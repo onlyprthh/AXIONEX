@@ -500,7 +500,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             <button type="button" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}>Markets</button>
             <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
             <button type="button" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}>Paper trading</button>
-            <button type="button" onClick={addAlert} className="nexus-alert-entry">Alerts</button>
+            <button type="button" aria-pressed={alertPanelOpen} onClick={addAlert}>Alerts</button>
             <button type="button" aria-pressed={focusMode} onClick={() => setFocusMode(v => !v)} title="Hide side panels for chart focus">{focusMode ? "Exit focus" : "Focus"}</button>
           </nav>
           <div className="nexus-command-end">
