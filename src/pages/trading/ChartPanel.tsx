@@ -1548,6 +1548,7 @@ function DrawingOverlays({
   if (showSettings) {
     return (
       <Suspense fallback={null}><DrawingSettingsDialog
+        key={drawing.id}
         drawing={drawing}
         currentTf={currentTf}
         onUpdate={onUpdate}
