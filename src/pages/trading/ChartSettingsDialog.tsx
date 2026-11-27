@@ -91,9 +91,9 @@ type BooleanPreference = { [K in keyof ChartPreferences]: ChartPreferences[K] ex
 type Patch = Partial<ChartPreferences>;
 type SettingsFields = { prefs: ChartPreferences; set: (patch: Patch) => void; setLocal: (patch: Patch) => void };
 
-const rowClass = "grid min-h-10 grid-cols-[170px_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-1 py-0.5";
-const labelClass = "text-[14px] text-[#d1d4dc]";
-const fieldClass = "h-9 w-[240px] max-w-full truncate rounded-lg border border-[#3a3f4b] bg-[#262932]/90 px-2.5 text-[14px] text-white disabled:opacity-50";
+const rowClass = "nexus-settings-row grid min-h-10 grid-cols-[minmax(120px,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-1 py-0.5";
+const labelClass = "text-[14px] text-[var(--settings-ink)]";
+const fieldClass = "h-9 w-[240px] max-w-full truncate rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white disabled:opacity-50";
 
 // ── Option lists (TradingView's own lists, verified live) ──────────────────
 type Option = { value: string; label: string };
@@ -338,7 +338,7 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
   // fixed positioning and the grid/flex classes inside all apply, while the
   // popup itself stays a direct body child (viewport-relative `fixed`).
   return createPortal(
-    <div className="opencharts">
+    <div className="opencharts nexus-settings-portal">
       <div
         ref={ref}
         data-tv-popup
@@ -348,11 +348,11 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
           left: pos.left,
           width,
           visibility: pos.top < -1000 ? "hidden" : "visible",
-          background: "#1e222d",
+          background: "var(--settings-surface)",
           backdropFilter: "none",
           WebkitBackdropFilter: "none",
           borderRadius: 8,
-          border: "1px solid #2b2f3a",
+          border: "1px solid var(--settings-edge)",
           boxShadow: "0 16px 48px rgba(0,0,0,0.55)",
           animation: "none",
         }}
@@ -368,7 +368,7 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h4 className="border-b border-white/10 pb-1 text-[13px] font-semibold uppercase tracking-[0.08em] text-[#7d828d]">{title}</h4>
+      <h4 className="border-b border-[var(--settings-edge)] pb-1 text-[13px] font-semibold uppercase tracking-[0.08em] text-[var(--settings-muted)]">{title}</h4>
       <div>{children}</div>
     </section>
   );
@@ -381,7 +381,7 @@ function Check({ label, checked, disabled, onChange }: {
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className={cn("inline-flex items-center gap-2.5 text-[14px] text-[#d1d4dc]", disabled && "opacity-50")}>
+    <label className={cn("inline-flex items-center gap-2.5 text-[14px] text-[var(--settings-ink)]", disabled && "opacity-50")}>
       <input
         type="checkbox"
         checked={checked}
@@ -480,7 +480,7 @@ function Dropdown({ label, value, options, onChange, disabled }: {
         className={cn(fieldClass, "flex items-center justify-between gap-2")}
       >
         <span className="truncate">{display}</span>
-        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-[#9aa0ab] transition-transform", open && "rotate-180")} />
+        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-[var(--settings-muted)] transition-transform", open && "rotate-180")} />
       </button>
       {open && (
         <Popup id={id} anchorRef={btnRef} onClose={() => setOpen(false)} width={290}>
@@ -497,7 +497,7 @@ function Dropdown({ label, value, options, onChange, disabled }: {
                 }}
                 className={cn(
                   "flex h-9 w-full items-center rounded-md px-3 text-left text-[14px]",
-                  o.value === value ? "bg-white font-medium text-black" : "text-[#d1d4dc] hover:bg-white/5",
+                  o.value === value ? "bg-white font-medium text-black" : "text-[var(--settings-ink)] hover:bg-white/5",
                 )}
               >
                 <span className="truncate">{o.label}</span>
@@ -542,7 +542,7 @@ function DropdownField({ label, value, options, onChange, disabled, narrow }: {
         className={cn(fieldClass, "flex items-center justify-between gap-2", narrow && "w-32")}
       >
         <span className="truncate">{display}</span>
-        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-[#9aa0ab] transition-transform", open && "rotate-180")} />
+        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-[var(--settings-muted)] transition-transform", open && "rotate-180")} />
       </button>
       {open && (
         <Popup id={id} anchorRef={btnRef} onClose={() => setOpen(false)} width={narrow ? 128 : 290}>
@@ -559,7 +559,7 @@ function DropdownField({ label, value, options, onChange, disabled, narrow }: {
                 }}
                 className={cn(
                   "flex h-9 w-full items-center rounded-md px-3 text-left text-[14px]",
-                  o.value === value ? "bg-white font-medium text-black" : "text-[#d1d4dc] hover:bg-white/5",
+                  o.value === value ? "bg-white font-medium text-black" : "text-[var(--settings-ink)] hover:bg-white/5",
                 )}
               >
                 <span className="truncate">{o.label}</span>
@@ -619,7 +619,7 @@ function CheckMenu({ label, value, options, onChange, disabled }: {
         className={cn(fieldClass, "flex items-center justify-between gap-2")}
       >
         <span className="truncate">{summary}</span>
-        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-[#9aa0ab] transition-transform", open && "rotate-180")} />
+        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 shrink-0 text-[var(--settings-muted)] transition-transform", open && "rotate-180")} />
       </button>
       {open && (
         <Popup id={id} anchorRef={btnRef} onClose={() => setOpen(false)} width={220}>
@@ -627,7 +627,7 @@ function CheckMenu({ label, value, options, onChange, disabled }: {
             {options.map((o) => (
               <label
                 key={o.value}
-                className="flex h-8 cursor-pointer items-center gap-3 rounded-md px-2 text-[14px] text-[#d1d4dc] hover:bg-white/5"
+                className="flex h-8 cursor-pointer items-center gap-3 rounded-md px-2 text-[14px] text-[var(--settings-ink)] hover:bg-white/5"
               >
                 <input type="checkbox" checked={checked.has(o.value)} onChange={() => toggle(o.value)} className="tv-check" />
                 {o.label}
@@ -764,7 +764,7 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
                 setHsv(hexToHsv(h));
                 apply(h, o);
               }}
-              className="h-[18px] w-[18px] rounded-[3px] border border-[#3a3f4b]"
+              className="h-[18px] w-[18px] rounded-[3px] border border-[var(--settings-edge)]"
               style={{ backgroundColor: c }}
             />
           ))}
@@ -773,7 +773,7 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
             aria-label="Add custom color"
             title="Add custom color"
             onClick={() => setCustomOpen((o) => !o)}
-            className="grid h-[18px] w-[18px] place-items-center rounded-[3px] border border-[#3a3f4b] text-[#d1d4dc] hover:bg-[#262932]"
+            className="grid h-[18px] w-[18px] place-items-center rounded-[3px] border border-[var(--settings-edge)] text-[var(--settings-ink)] hover:bg-[var(--settings-field)]"
           >
             <Plus aria-hidden="true" className="h-3 w-3" />
           </button>
@@ -786,7 +786,7 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
                 aria-label="Opacity percent"
                 value={`${opacity}%`}
                 onChange={(e) => onOpacityText(e.target.value)}
-                className="h-7 w-16 rounded-md border border-[#3a3f4b] bg-[#262932] px-2 text-right text-[13px] text-white"
+                className="h-7 w-16 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-right text-[13px] text-white"
               />
             </div>
             {/*
@@ -831,8 +831,8 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
                       aria-pressed={line.width === w}
                       onClick={() => onLineChange({ ...line, width: w })}
                       className={cn(
-                        "flex h-8 w-[45px] items-center justify-center rounded-md border border-[#3a3f4b]",
-                        line.width === w ? "bg-white" : "bg-[#262932]",
+                        "flex h-8 w-[45px] items-center justify-center rounded-md border border-[var(--settings-edge)]",
+                        line.width === w ? "bg-white" : "bg-[var(--settings-field)]",
                       )}
                     >
                       <span className="w-6 rounded" style={{ height: `${w}px`, backgroundColor: line.width === w ? "#000" : "#d1d4dc" }} />
@@ -853,8 +853,8 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
                       aria-pressed={line.style === s.value}
                       onClick={() => onLineChange({ ...line, style: s.value })}
                       className={cn(
-                        "flex h-8 w-[45px] items-center justify-center rounded-md border border-[#3a3f4b]",
-                        line.style === s.value ? "bg-white" : "bg-[#262932]",
+                        "flex h-8 w-[45px] items-center justify-center rounded-md border border-[var(--settings-edge)]",
+                        line.style === s.value ? "bg-white" : "bg-[var(--settings-field)]",
                       )}
                     >
                       <span className="w-6" style={{ borderTop: `2px ${s.value} ${line.style === s.value ? "#000" : "#d1d4dc"}` }} />
@@ -869,14 +869,14 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
           <div className="border-t border-[#2b2f3a] px-3 py-3">
             <div className="mb-2 flex items-center gap-2">
               <span
-                className="h-8 w-8 shrink-0 rounded-md border border-[#3a3f4b]"
+                className="h-8 w-8 shrink-0 rounded-md border border-[var(--settings-edge)]"
                 style={{ backgroundImage: `linear-gradient(${current}, ${current}), ${CHECKER}`, backgroundSize: "auto, 8px 8px" }}
               />
               <input
                 aria-label="Hex color"
                 value={hex}
                 onChange={(e) => onHexInput(e.target.value)}
-                className="h-8 min-w-0 flex-1 rounded-md border border-[#3a3f4b] bg-[#262932] px-2 text-[13px] text-white"
+                className="h-8 min-w-0 flex-1 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-[13px] text-white"
               />
               <button
                 type="button"
@@ -974,10 +974,10 @@ function Swatch({ label, color, fallback, variant, line, showLineSample, onPick,
           title={label}
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
-          className="flex h-9 w-[70px] shrink-0 items-center rounded-lg border border-[#3a3f4b] bg-[#27282a] px-1 disabled:opacity-50"
+          className="flex h-9 w-[70px] shrink-0 items-center rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-1 disabled:opacity-50"
         >
           <span
-            className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-white/10"
+            className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--settings-edge)]"
             style={{ backgroundImage: `linear-gradient(${shown}, ${shown}), ${GRID_CHECKER}`, backgroundSize: "auto, 8px 8px" }}
           />
         </button>
@@ -989,9 +989,9 @@ function Swatch({ label, color, fallback, variant, line, showLineSample, onPick,
           title={label}
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
-          className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[#3a3f4b] px-2 disabled:opacity-50"
+          className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--settings-edge)] px-2 disabled:opacity-50"
         >
-          <span className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-white/10" style={swatchBg} />
+          <span className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--settings-edge)]" style={swatchBg} />
           <LineSample color={shown} width={line.width} style={line.style} />
         </button>
       ) : (
@@ -1002,7 +1002,7 @@ function Swatch({ label, color, fallback, variant, line, showLineSample, onPick,
           title={label}
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
-          className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[#3a3f4b] disabled:opacity-50"
+          className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[var(--settings-edge)] disabled:opacity-50"
         >
           <span
             className="absolute inset-0"
@@ -1046,7 +1046,7 @@ function SplitSwatch({ up, down, fallbackUp, fallbackDown, onPickUp, onPickDown,
   const upShown = up || fallbackUp;
   const downShown = down || fallbackDown;
   return (
-    <span className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[#3a3f4b] px-2">
+    <span className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--settings-edge)] px-2">
       <span
         className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px]"
         style={{ background: `linear-gradient(135deg, ${upShown} 0 50%, ${downShown} 50% 100%)` }}
@@ -1114,7 +1114,7 @@ function Numeric({ label, pref, unit, placeholder, prefs, set, setLocal }: Setti
             if (/^-?\d+$/.test(value) && Number(value) >= min && Number(value) <= max) set({ [pref]: value });
             else setLocal({ [pref]: value });
           }}
-          className="h-9 w-24 rounded-lg border border-[#3a3f4b] bg-[#262932]/90 px-2.5 text-[14px] text-white"
+          className="h-9 w-24 rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white"
         />
         {unit && <span className="w-8 text-[13px] text-[#8a8f9a]">{unit}</span>}
       </span>
@@ -1254,7 +1254,7 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
                   const value = event.target.value;
                   if (value === "" || /^\d*\.?\d*$/.test(value)) setLocal({ priceToBarRatio: value });
                 }}
-                className="h-9 w-24 rounded-lg border border-[#3a3f4b] bg-[#262932]/90 px-2.5 text-[14px] text-white"
+                className="h-9 w-24 rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white"
               />
             </div>
             <Dropdown label="Scales placement" value={prefs.scalesPlacement} options={SCALES_PLACEMENT_OPTIONS} onChange={(value) => set({ scalesPlacement: value })} />
@@ -1751,18 +1751,18 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
           setSaving(false);
         }}
         className={cn(
-          "flex h-9 w-[150px] items-center justify-between rounded-full border px-3 text-[14px] text-[#d1d4dc]",
-          open ? "border-[#2962ff] shadow-[0_0_0_1px_#2962ff]" : "border-[#3a3f4b]",
+          "flex h-9 w-[150px] items-center justify-between rounded-full border px-3 text-[14px] text-[var(--settings-ink)]",
+          open ? "border-[#2962ff] shadow-[0_0_0_1px_#2962ff]" : "border-[var(--settings-edge)]",
         )}
-        style={{ background: "rgba(38,41,50,0.9)" }}
+        style={{ background: "var(--settings-field)" }}
       >
         Template
-        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 text-[#9aa0ab] transition-transform", open && "rotate-180")} />
+        <ChevronDown aria-hidden="true" className={cn("h-4 w-4 text-[var(--settings-muted)] transition-transform", open && "rotate-180")} />
       </button>
       {open && (
         <Popup id="template-menu" anchorRef={btnRef} onClose={() => { setOpen(false); setSaving(false); }} width={220} preferAbove>
           <div className="p-1.5">
-            <button type="button" onClick={applyDefaults} className="flex h-9 w-full items-center rounded-md px-3 text-left text-[14px] text-[#d1d4dc] hover:bg-white/5">
+            <button type="button" onClick={applyDefaults} className="flex h-9 w-full items-center rounded-md px-3 text-left text-[14px] text-[var(--settings-ink)] hover:bg-white/5">
               Apply defaults
             </button>
             {saving ? (
@@ -1776,14 +1776,14 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
                   onKeyDown={(e) => {
                     if (e.key === "Enter") saveTemplate();
                   }}
-                  className="h-9 min-w-0 flex-1 rounded-md border border-[#3a3f4b] bg-[#262932] px-2 text-[14px] text-white"
+                  className="h-9 min-w-0 flex-1 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-[14px] text-white"
                 />
                 <button type="button" onClick={saveTemplate} className="h-9 shrink-0 rounded-full bg-white px-3 text-[13px] font-medium text-black hover:bg-[#e6e6e6]">
                   Save
                 </button>
               </div>
             ) : (
-              <button type="button" onClick={() => setSaving(true)} className="flex h-9 w-full items-center rounded-md px-3 text-left text-[14px] text-[#d1d4dc] hover:bg-white/5">
+              <button type="button" onClick={() => setSaving(true)} className="flex h-9 w-full items-center rounded-md px-3 text-left text-[14px] text-[var(--settings-ink)] hover:bg-white/5">
                 Save as…
               </button>
             )}
@@ -1797,7 +1797,7 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
                     set(templates[n] as Patch);
                     setOpen(false);
                   }}
-                  className="h-9 min-w-0 flex-1 truncate px-3 text-left text-[14px] text-[#d1d4dc]"
+                  className="h-9 min-w-0 flex-1 truncate px-3 text-left text-[14px] text-[var(--settings-ink)]"
                 >
                   {n}
                 </button>
@@ -1926,7 +1926,7 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
   // to a transformed ancestor inside the chart panel — otherwise the dialog
   // can land off-centre instead of in the middle of the screen.
   return createPortal(
-    <div className="opencharts">
+    <div className="opencharts nexus-settings-portal" data-theme={isDark ? "dark" : "light"}>
       <PopupContext.Provider value={popupApi}>
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4">
         <div
@@ -1934,21 +1934,21 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
-          className="tv-plate tv-settings-v4 flex h-[562px] w-[750px] flex-col overflow-hidden"
+          className="tv-plate tv-settings-v4 nexus-chart-settings flex h-[min(640px,calc(100dvh-32px))] w-[min(850px,calc(100vw-32px))] flex-col overflow-hidden"
         >
-          <header className="flex h-[52px] shrink-0 items-center justify-between px-5">
-            <h2 className="text-[18px] font-semibold text-white">Settings</h2>
+          <header className="nexus-settings-header flex h-[64px] shrink-0 items-center justify-between px-5">
+            <div><h2 className="text-[18px] font-semibold">Settings</h2><p className="text-[11px] text-[var(--settings-muted)]">Chart appearance and workspace preferences</p></div>
             <button
               type="button"
               aria-label="Close settings"
               onClick={cancel}
-              className="grid h-8 w-8 place-items-center rounded-lg text-[#9aa0ab] hover:bg-white/5 hover:text-white focus:outline-none"
+              className="grid h-8 w-8 place-items-center rounded-lg text-[var(--settings-muted)] hover:bg-white/5 hover:text-white focus:outline-none"
             >
               <X aria-hidden="true" className="h-4 w-4" />
             </button>
           </header>
           <div className="flex min-h-0 flex-1">
-            <nav aria-label="Settings sections" className="flex w-[245px] shrink-0 flex-col gap-0.5 overflow-y-auto p-2">
+            <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[205px] shrink-0 flex-col gap-1 overflow-y-auto p-3">
               {SECTIONS.map(({ id, label, Icon }) => (
                 <button
                   key={id}
@@ -1956,8 +1956,8 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
                   aria-pressed={section === id}
                   onClick={() => setSection(id)}
                   className={cn(
-                    "flex min-h-10 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-3 text-left text-[14px]",
-                    section === id ? "bg-[#222222] font-medium text-white" : "text-[#c3c8d1] hover:bg-white/5 hover:text-white",
+                    "nexus-settings-tab flex min-h-10 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md px-3 text-left text-[13px]",
+                    section === id ? "font-medium" : "",
                   )}
                 >
                   <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -1965,7 +1965,8 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
                 </button>
               ))}
             </nav>
-            <div key={section} className="tv-scroll min-h-0 min-w-0 flex-1 space-y-2 overflow-y-auto px-5 py-3">
+            <div key={section} className="tv-scroll nexus-settings-content min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+              <h3 className="text-[15px] font-semibold">{SECTIONS.find((item) => item.id === section)?.label}</h3>
               {error && (
                 <p role="alert" className="text-[14px] text-[#f23645]">
                   {error}
@@ -1987,17 +1988,17 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
               />
             </div>
           </div>
-          <footer className="flex h-[52px] shrink-0 items-center justify-between px-5">
+          <footer className="nexus-settings-footer flex h-[62px] shrink-0 items-center justify-between px-5">
             <TemplateMenu settings={settings} set={set} />
             <div className="ml-auto flex items-center gap-3">
               <button
                 type="button"
                 onClick={cancel}
-                className="rounded-full border border-[#4a4f5a] bg-transparent px-4 py-1.5 text-[13px] text-white hover:bg-white/5"
+                className="nexus-settings-cancel rounded-md border px-4 py-2 text-[13px]"
               >
                 Cancel
               </button>
-              <button type="button" onClick={apply} className="rounded-full bg-white px-5 py-1.5 text-[13px] font-medium text-black hover:bg-[#e6e6e6]">
+              <button type="button" onClick={apply} className="nexus-settings-apply rounded-md px-5 py-2 text-[13px] font-semibold">
                 Ok
               </button>
             </div>
