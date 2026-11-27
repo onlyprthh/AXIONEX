@@ -15,15 +15,16 @@ import { renderPattern } from "./patterns";
 /**
  * The one handle system for every drawing tool. Real TradingView's
  * selected-drawing handles measure 9-11px across with a ~2px bright-blue
- * outline and a pale (near-white) fill — measured live 26 Nov 2026 (anchor
+ * outline and a muted graphite fill — measured live 26 Nov 2026 (anchor
  * at (141..149, 252..260) on real TV EURUSD 1h) and again 27 Nov 2026 on a
  * rectangle (4 corner circles + 4 edge-midpoint squares). Every handle is
  * the same blue whatever the drawing's own colour is. Hover produces no
  * visible change on real TV, so there is deliberately no hover variant.
  */
-const HANDLE_RADIUS = 4.5;
+const HANDLE_RADIUS = 3.5;
+const HANDLE_FILL = "#202631";
 const HANDLE_COLOR = "#2962ff";
-const HANDLE_LINE_WIDTH = 2;
+const HANDLE_LINE_WIDTH = 1.5;
 const LINE_WIDTH = 2;
 // TradingView fills fib bands at transparency 80.
 const FIB_BAND_ALPHA = 0.2;
@@ -90,7 +91,7 @@ function drawHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void {
   ctx.save();
   ctx.beginPath();
   ctx.arc(p.x, p.y, HANDLE_RADIUS * scope.horizontalPixelRatio, 0, Math.PI * 2);
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = HANDLE_FILL;
   ctx.fill();
   ctx.lineWidth = HANDLE_LINE_WIDTH * scope.horizontalPixelRatio;
   ctx.strokeStyle = HANDLE_COLOR;
@@ -477,8 +478,8 @@ function renderPosition(
   if (d.stopPrice == null || d.targetPrice == null) return;
   const xa = Math.min(x1, x2);
   const xb = Math.max(x1, x2);
-  posFill(scope, xa, xb, y1, yTarget, hexToRgba(POS_PROFIT, 0.2));
-  posFill(scope, xa, xb, y1, yStop, hexToRgba(POS_STOP, 0.2));
+  posFill(scope, xa, xb, y1, yTarget, hexToRgba(d.positionProfitColor ?? POS_PROFIT, d.fillOpacity ?? 0.2));
+  posFill(scope, xa, xb, y1, yStop, hexToRgba(d.positionStopColor ?? POS_STOP, d.fillOpacity ?? 0.2));
 
   const input = {
     side: d.side === "short" ? ("short" as const) : ("long" as const),
@@ -503,7 +504,7 @@ function renderPosition(
     const xc = info.timeToX(outcome.closeTime);
     if (xe !== null && xc !== null) {
       const yc = yOf(outcome.closePrice);
-      posFill(scope, Math.max(xa, xe), Math.min(xb, xc), y1, yc, hexToRgba(outcome.pnl >= 0 ? POS_PROFIT : POS_STOP, 0.2));
+      posFill(scope, Math.max(xa, xe), Math.min(xb, xc), y1, yc, hexToRgba(outcome.pnl >= 0 ? d.positionProfitColor ?? POS_PROFIT : d.positionStopColor ?? POS_STOP, d.fillOpacity ?? 0.2));
       // Entry → close path: dashed, ending in an arrow (TradingView's rightend Arrow).
       const pa = toBitmap(scope, xe, y1);
       const pb = toBitmap(scope, xc, yc);
@@ -512,13 +513,13 @@ function renderPosition(
     }
   }
   // Level edges in the zone colours, then the entry line.
-  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), hexToRgba(POS_PROFIT, 0.2), 1);
-  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), hexToRgba(POS_STOP, 0.2), 1);
-  strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xb, y1), POS_LINE, 1);
+  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), hexToRgba(d.positionProfitColor ?? POS_PROFIT, d.fillOpacity ?? 0.2), 1);
+  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), hexToRgba(d.positionStopColor ?? POS_STOP, d.fillOpacity ?? 0.2), 1);
+  strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xb, y1), d.color, d.width ?? 1, dashFor(d.lineStyle, d.width ?? 1));
 
   // Drawn in TradingView's order: lines, then the labels over them, then the
   // drag handles on top of everything.
-  if (e.state !== "normal") renderPositionLabels(scope, e, info, input, outcome, { xa, xb, y1, yTarget, yStop });
+  if (d.alwaysShowStats || e.state !== "normal") renderPositionLabels(scope, e, info, input, outcome, { xa, xb, y1, yTarget, yStop });
   if (showHandles(e)) {
     drawSquareHandle(scope, toBitmap(scope, xa, yTarget));
     drawSquareHandle(scope, toBitmap(scope, xa, yStop));
@@ -568,10 +569,10 @@ function renderPositionLabels(
     yMid = y1 + dir * side * (posLabelSize(scope, middle).h / 2 + POS_ANCHOR_RADIUS + 8);
   }
   const targetAbove = yTarget < yStop;
-  posLabel(scope, xm, yTarget, targetAbove ? "above" : "below", target, POS_PROFIT, undefined, levelGap);
-  posLabel(scope, xm, yStop, targetAbove ? "below" : "above", stop, POS_STOP, undefined, levelGap);
+  posLabel(scope, xm, yTarget, targetAbove ? "above" : "below", target, d.positionProfitColor ?? POS_PROFIT, undefined, levelGap);
+  posLabel(scope, xm, yStop, targetAbove ? "below" : "above", stop, d.positionStopColor ?? POS_STOP, undefined, levelGap);
   // Grey at zero, else green / red, with a white border.
-  posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? POS_PROFIT : pnl < 0 ? POS_STOP : POS_LINE, "#ffffff");
+  posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? d.positionProfitColor ?? POS_PROFIT : pnl < 0 ? d.positionStopColor ?? POS_STOP : POS_LINE, "#39414f");
 }
 
 function posFill(
@@ -598,7 +599,7 @@ function drawSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void 
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(p.x - r, p.y - r, r * 2, r * 2, 2 * scope.horizontalPixelRatio);
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = HANDLE_FILL;
   ctx.fill();
   ctx.lineWidth = HANDLE_LINE_WIDTH * scope.horizontalPixelRatio;
   ctx.strokeStyle = HANDLE_COLOR;
@@ -805,12 +806,12 @@ function drawRectangleHandles(scope: BitmapCoordinatesRenderingScope, a: BPt, b:
 }
 
 function renderFibonacci(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.x1 === null || e.x2 === null || !e.fibLevels || e.fibLevels.length === 0) return;
-  const xA = Math.round(Math.min(e.x1, e.x2) * scope.horizontalPixelRatio);
-  const xB = Math.round(Math.max(e.x1, e.x2) * scope.horizontalPixelRatio);
-  renderFibBands(scope, e.fibLevels, xA, xB);
-  for (const lvl of e.fibLevels) renderFibLevel(scope, lvl, xA, xB);
+  if (e.x1 === null || e.x2 === null || !e.fibLevels) return;
+  const xA = Math.round((e.d.extendLeft ? 0 : Math.min(e.x1, e.x2)) * scope.horizontalPixelRatio);
+  const xB = Math.round((e.d.extendRight ? scope.mediaSize.width : Math.max(e.x1, e.x2)) * scope.horizontalPixelRatio);
+  renderFibBands(scope, e.fibLevels, xA, xB, e.d.fillOpacity ?? FIB_BAND_ALPHA);
   renderFibConnector(scope, e);
+  for (const lvl of e.fibLevels) renderFibLevel(scope, lvl, xA, xB, e);
 }
 
 function renderFibBands(
@@ -818,6 +819,7 @@ function renderFibBands(
   levels: ResolvedFibLevel[],
   xA: number,
   xB: number,
+  alpha: number,
 ): void {
   const ctx = scope.context;
   for (let i = 0; i < levels.length - 1; i++) {
@@ -826,7 +828,7 @@ function renderFibBands(
     if (top.y === null || bottom.y === null) continue;
     const yA = Math.round(top.y * scope.verticalPixelRatio);
     const yB = Math.round(bottom.y * scope.verticalPixelRatio);
-    ctx.fillStyle = hexToRgba(bottom.color, FIB_BAND_ALPHA);
+    ctx.fillStyle = hexToRgba(bottom.color, Math.max(0, Math.min(1, alpha)));
     ctx.fillRect(xA, Math.min(yA, yB), xB - xA, Math.abs(yB - yA));
   }
 }
@@ -836,18 +838,30 @@ function renderFibLevel(
   lvl: ResolvedFibLevel,
   xA: number,
   xB: number,
+  e: ResolvedEntry,
 ): void {
   if (lvl.y === null) return;
   const y = Math.round(lvl.y * scope.verticalPixelRatio);
   // TradingView: 2px level lines, 12px labels left of the levels.
-  strokeLine(scope, { x: xA, y }, { x: xB, y }, lvl.color, 2);
+  strokeLine(scope, { x: xA, y }, { x: xB, y }, lvl.color, e.d.width ?? 2, dashFor(e.d.lineStyle, e.d.width ?? 2));
+  if (!lvl.label) return;
   const ctx = scope.context;
   ctx.save();
   ctx.font = `${Math.round(12 * scope.verticalPixelRatio)}px ${POS_FONT}`;
-  ctx.textAlign = "right";
+  const gap = 6 * scope.horizontalPixelRatio;
+  const w = ctx.measureText(lvl.label).width;
+  const paneW = scope.bitmapSize.width;
+  const right = e.d.fibLabelSide === "right";
+  const preferred = right ? xB + gap : xA - gap - w;
+  const x = Math.max(gap, Math.min(paneW - w - gap, preferred));
+  ctx.textAlign = "left";
   ctx.textBaseline = "middle";
+  ctx.strokeStyle = "#101113";
+  ctx.lineWidth = 3 * scope.verticalPixelRatio;
+  ctx.lineJoin = "round";
+  ctx.strokeText(lvl.label, x, y);
   ctx.fillStyle = lvl.color;
-  ctx.fillText(lvl.label, xA - 6 * scope.horizontalPixelRatio, y);
+  ctx.fillText(lvl.label, x, y);
   ctx.restore();
 }
 
@@ -858,7 +872,7 @@ function renderFibConnector(scope: BitmapCoordinatesRenderingScope, e: ResolvedE
   const a = toBitmap(scope, e.x1, e.y1);
   const b = toBitmap(scope, e.x2, e.y2);
   // The trend line: cold grey, 2px, dashed.
-  strokeLine(scope, a, b, "#808080", 2, [6, 4]);
+  if (e.d.fibShowConnector !== false) strokeLine(scope, a, b, e.d.color, 1, [6, 4]);
   if (showHandles(e)) {
     drawHandle(scope, a);
     drawHandle(scope, b);
