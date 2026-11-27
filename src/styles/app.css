@@ -155,5 +155,9 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   .nexus-settings-content{padding:12px!important}
   .nexus-settings-row{grid-template-columns:minmax(0,1fr);gap:4px}
 }
-.nexus-starred-drawings{background:var(--nexus-surface,hsl(var(--popover)));border-color:var(--nexus-edge,hsl(var(--border)));box-shadow:0 5px 20px #0004}
-.nexus-starred-drawings button[aria-pressed="true"]{background:var(--nexus-sheen,hsl(var(--secondary)));color:#a1c6ba;box-shadow:inset 0 -2px #79a89b}
+.nexus-starred-drawings{background:var(--nexus-surface,hsl(var(--popover)));border-color:var(--nexus-edge,hsl(var(--border)));box-shadow:0 4px 14px #0003;isolation:isolate}
+.nexus-starred-tool{color:hsl(var(--foreground));background:transparent;transition:background-color .12s ease,color .12s ease}
+.nexus-starred-tool:hover,.nexus-starred-tool[aria-pressed="true"]{background:hsl(var(--secondary));color:hsl(var(--foreground))}
+.nexus-starred-tool svg{display:block;flex:none}
+.nexus-starred-grip{border-right:1px solid var(--nexus-edge,hsl(var(--border)));border-radius:0;padding-right:3px;opacity:.8}
+.nexus-starred-grip:hover{opacity:1}
