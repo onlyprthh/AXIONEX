@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseProviders, providersForMode, BROWSER_PROVIDERS } from "../market/config.ts";
+import { parseProviders, providersForMode, BROWSER_PROVIDERS, getDefaultSymbol, getDefaultWatchlist } from "../market/config.ts";
+import { toBiquoteSymbol } from "../market/feeds/biquote.ts";
 import {
   aggregateCandles,
   barsWanted,
@@ -90,6 +91,13 @@ describe("symbol ids", () => {
 });
 
 describe("providers config", () => {
+  it("opens a supported default chart and watchlist when Biquote is the only enabled provider", () => {
+    const providers = providersForMode("biquote", "cloud");
+    const symbols = getDefaultWatchlist(providers).flatMap(section => section.symbols);
+    expect(getDefaultSymbol(providers)).toBe("FX:EURUSD");
+    expect(symbols.map(toBiquoteSymbol)).toEqual(["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]);
+  });
+
   it("defaults to direct providers and leaves legacy bridges opt-in", () => {
     expect(parseProviders(undefined)).toEqual([
       "deriv",

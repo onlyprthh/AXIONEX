@@ -1,6 +1,8 @@
-import { getSupabaseUserId, outboxKeyFor } from "./supabase.ts";
+import { getStoredSupabaseUserId, outboxKeyFor } from "./supabase.ts";
 
-export function workspaceScope(owner = getSupabaseUserId()): string | null {
+export const WORKSPACE_FLUSH_EVENT = "nexus-workspace-flush";
+
+export function workspaceScope(owner = getStoredSupabaseUserId()): string | null {
   return owner ? outboxKeyFor(owner) : null;
 }
 

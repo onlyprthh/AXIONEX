@@ -83,4 +83,14 @@ describe("workstation storage scope", () => {
     expect(engine.getPositions()).toEqual([]);
     expect(engine.getOrders()).toEqual([]);
   });
+
+  it("leaves the hosted account untouched if the initial paper snapshot cannot be loaded", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+    vi.stubGlobal("fetch", fetchMock);
+    signIn("paper", "paper-offline-start");
+    initPaperPersistence();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    for (const [, request] of fetchMock.mock.calls) expect(request.method).toBe("GET");
+  });
 });

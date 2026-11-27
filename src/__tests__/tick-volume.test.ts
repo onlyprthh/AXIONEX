@@ -133,6 +133,14 @@ describe("tickVolumeProfile counting", () => {
     expect(profile!.up.length).toBe(1);
     expect(profile!.pocPrice).toBeCloseTo(1.1, 7);
   });
+
+  it("bins observed quote extremes even when a visible candle is stale", () => {
+    const { profile } = tickVolumeProfile(profileInput([
+      { time: T0 + 5, price: 1.096 },
+      { time: T0 + 6, price: 1.104 },
+    ]));
+    expect(profile).toMatchObject({ lo: 1.096, hi: 1.104, up: [1, 0, 0, 1] });
+  });
 });
 
 describe("tick volume labelling", () => {
@@ -178,6 +186,16 @@ describe("profile ranges and the no-fetch gate", () => {
     ).toEqual({ start: T0 + 100, end: T0 + 9 * TF });
     expect(profileRange({ type: "frvp", points: [{ time: T0 }] }, T0)).toBeNull();
     expect(profileRange({ type: "avp", points: [] }, T0)).toBeNull();
+  });
+
+  it("keeps an anchored profile beyond the replay range empty until its bar is revealed", () => {
+    const revealed = bars.slice(0, 2);
+    const anchor = T0 + 2 * TF + 20;
+    const drawing = { type: "avp", points: [{ time: anchor }] };
+    const before = profileRange(drawing, revealed.at(-1)!.time)!;
+    expect(effectiveTickRange(before, revealed, "1h")).toEqual({ start: anchor, end: anchor, rangeBars: [] });
+    const after = profileRange(drawing, bars[2]!.time)!;
+    expect(effectiveTickRange(after, bars.slice(0, 3), "1h")).toEqual({ start: anchor, end: T0 + 3 * TF - 1, rangeBars: [bars[2]] });
   });
 
   it("extends the drawn end to the close of its bar and keeps the containing first bar", () => {

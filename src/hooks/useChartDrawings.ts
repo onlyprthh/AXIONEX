@@ -10,7 +10,7 @@ import {
 import { bumpRevision, drawingScope, getWritten, observeRevision, recordWritten } from "../services/revisions";
 import { recordConflict } from "../services/persistence";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
-import { workspaceScope } from "../services/workspace-scope.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 // One reversible mutation for the undo/redo stacks.
 type HistoryOp =
@@ -149,7 +149,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
     const scope = workspaceScope();
-    if (!canSyncToSupabase() || pendingOwnerRef.current !== scope) return;
+    if (!scope || pendingOwnerRef.current !== scope) return;
     // Each write carries a revision (optimistic concurrency). The revision
     // is bumped immediately so two concurrent flushes never stamp the
     // same one; the written content is recorded so the load merge can
@@ -182,7 +182,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
-    if (!canSyncToSupabase() || pendingOwnerRef.current !== workspaceScope()) return;
+    const scope = workspaceScope();
+    if (!scope || pendingOwnerRef.current !== scope) return;
     const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
     const saved = supabaseDrawings.upsertManySync(symbol, timeframe, rows);
     if (saved) {
@@ -193,8 +194,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
 
   const queueSupabaseUpsert = useCallback(
     (d: DrawingLine) => {
-      if (!canSyncToSupabase()) return;
       const owner = workspaceScope();
+      if (!owner) return;
       if (pendingOwnerRef.current !== owner) pendingSupabaseRef.current.clear();
       pendingOwnerRef.current = owner;
       pendingSupabaseRef.current.set(d.id, d);
@@ -212,7 +213,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
-    if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === workspaceScope()) {
+    const scope = workspaceScope();
+    if (pending.length > 0 && scope && pendingOwnerRef.current === scope) {
       const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
       if (supabaseDrawings.upsertManySync(symbol, timeframe, rows)) {
         for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
@@ -228,9 +230,11 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const onPageHide = () => flushSupabaseSync();
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onPageHide);
+    window.addEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onPageHide);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
     };
   }, [flushSupabaseSync]);
 
@@ -338,8 +342,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
     reportLocalWrite(api.chartDrawings.remove(id, symbol).then(({ deleted }) => deleted));
-    if (canSyncToSupabase()) {
-      const scope = workspaceScope();
+    const scope = workspaceScope();
+    if (scope) {
       dispatchSyncStatus("saving", "Saving…");
       // A tombstone, not a hard delete: the row is upserted with
       // deleted_at set and the revision bumped, so the deletion
@@ -396,8 +400,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     drawingsRef.current = [];
     setDrawings([]);
     reportLocalWrite(api.chartDrawings.clear(symbol).then(({ cleared }) => cleared));
-    if (canSyncToSupabase()) {
-      const scope = workspaceScope();
+    const scope = workspaceScope();
+    if (scope) {
       // Tombstone every drawing (one batch), each with a bumped revision,
       // so the deletion propagates instead of resurrecting on another
       // device. The drawings are captured before the clear above.

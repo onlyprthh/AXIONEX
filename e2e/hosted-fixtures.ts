@@ -11,7 +11,7 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
   const hostname = new URL(origin).hostname;
   if (hostname !== "127.0.0.1" && hostname !== "localhost") throw new Error("Hosted fixtures require a local build");
 
-  const user = {
+  let user = {
     id: userId,
     email: "owner-fixture@example.test",
     app_metadata: { nexus_owner: owner },
@@ -53,8 +53,10 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
       }
       return route.fulfill({ json: Array.isArray(body) ? body : [], headers });
     }
-    const requestedSymbol = new URL(request.url()).searchParams.get("symbol")?.slice(3);
-    const drawings = [...remote.values()].filter(row => row.symbol === requestedSymbol);
+    const filters = new URL(request.url()).searchParams;
+    const requestedSymbol = filters.get("symbol")?.slice(3);
+    const requestedOwner = filters.get("user_id")?.slice(3);
+    const drawings = [...remote.values()].filter(row => row.symbol === requestedSymbol && row.user_id === requestedOwner);
     return route.fulfill({ json: path.endsWith("/drawings") ? drawings : [], headers });
   });
   await context.route("https://api.bybit.com/**", async route => {
@@ -112,6 +114,16 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
     refreshes: () => refreshes,
     writes,
     setWritable(value: boolean) { writable = value; },
+    async switchOwner(page: Page, id: string) {
+      user = { ...user, id };
+      await page.evaluate(next => {
+        const key = "sb-nexus-fixture-auth-token";
+        localStorage.setItem(key, JSON.stringify(next));
+        const channel = new BroadcastChannel(key);
+        channel.postMessage({ event: "SIGNED_IN", session: next });
+        channel.close();
+      }, session(Math.floor(Date.now() / 1000) + 3600));
+    },
     closeConnection() { for (const ws of clients.keys()) ws.close({ code: 1012 }); },
     emitTick(price: number, time = Date.now()) {
       for (const [ws, topics] of clients) for (const topic of topics) send(ws, topic, price, time);

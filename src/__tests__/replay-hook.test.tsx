@@ -20,7 +20,7 @@ function series(n: number, start = 0): Candle[] {
 beforeEach(() => localStorage.clear());
 
 describe("useReplay picking (issue #18 D1)", () => {
-  it("starts on a scroll-loaded bar, not the oldest loaded bar", () => {
+  it("starts on a scroll-loaded bar, not the oldest loaded bar", async () => {
     const extra = series(50, 0); // times 0..2940, scroll-loaded
     const deep = series(100, 3000); // times 3000..8940, deep-loaded
     const merged = mergeReplayCandles({ view: "X:15m", bars: extra }, "X:15m", deep)!;
@@ -29,11 +29,9 @@ describe("useReplay picking (issue #18 D1)", () => {
     const { result } = renderHook(() =>
       useReplay({ symbol: "X", timeframe: "15m", candles: merged, contractSize: 1 }),
     );
-    let started = false;
-    act(() => {
-      started = result.current.startAt(1800);
+    await act(async () => {
+      expect(await result.current.startAt(1800)).toBe("started");
     });
-    expect(started).toBe(true);
     expect(result.current.snapshot?.state).toMatchObject({ index: 30, cursorTime: 1800, total: 150 });
 
     // Without the scroll-loaded bars the same pick clamps to the oldest
@@ -41,22 +39,21 @@ describe("useReplay picking (issue #18 D1)", () => {
     const { result: unmerged } = renderHook(() =>
       useReplay({ symbol: "X", timeframe: "15m", candles: deep, contractSize: 1 }),
     );
-    act(() => {
-      started = unmerged.current.startAt(1800);
+    await act(async () => {
+      expect(await unmerged.current.startAt(1800)).toBe("started");
     });
-    expect(started).toBe(true);
     expect(unmerged.current.snapshot?.state).toMatchObject({ index: 0, cursorTime: 3000 });
   });
 
-  it("rebases a running replay onto scroll-loaded bars at the same moment", () => {
+  it("rebases a running replay onto scroll-loaded bars at the same moment", async () => {
     const deep = series(100, 3000);
     const { result, rerender } = renderHook(
       ({ candles }: { candles: Candle[] }) =>
         useReplay({ symbol: "X", timeframe: "15m", candles, contractSize: 1 }),
       { initialProps: { candles: deep } },
     );
-    act(() => {
-      result.current.startAt(6000);
+    await act(async () => {
+      await result.current.startAt(6000);
     });
     expect(result.current.snapshot?.state).toMatchObject({ index: 50, cursorTime: 6000, total: 100 });
 
@@ -66,27 +63,25 @@ describe("useReplay picking (issue #18 D1)", () => {
     expect(result.current.snapshot?.state).toMatchObject({ index: 100, cursorTime: 6000, total: 150 });
   });
 
-  it("refuses to start with no bars", () => {
+  it("refuses to start with no bars", async () => {
     const { result } = renderHook(() =>
       useReplay({ symbol: "X", timeframe: "15m", candles: [], contractSize: 1 }),
     );
-    let started = true;
-    act(() => {
-      started = result.current.startAt(0);
+    await act(async () => {
+      expect(await result.current.startAt(0)).toBe("unavailable");
     });
-    expect(started).toBe(false);
     expect(result.current.snapshot).toBeNull();
   });
 });
 
 describe("useReplay exit (issue #18 D5)", () => {
-  it("tells onClosed about the positions settled on exit, at the cursor bar", () => {
+  it("tells onClosed about the positions settled on exit, at the cursor bar", async () => {
     const onClosed = vi.fn();
     const { result } = renderHook(() =>
       useReplay({ symbol: "X", timeframe: "15m", candles: series(10), contractSize: 1, onClosed }),
     );
-    act(() => {
-      result.current.startAt(0);
+    await act(async () => {
+      await result.current.startAt(0);
     });
     act(() => {
       result.current.order("BUY", 1);
@@ -102,15 +97,15 @@ describe("useReplay exit (issue #18 D5)", () => {
 });
 
 describe("useReplay same-length corrections and timeframe switching (issue #18)", () => {
-  it("rebases a running replay onto a same-length corrected dataset", () => {
+  it("rebases a running replay onto a same-length corrected dataset", async () => {
     const deep = series(100, 3000);
     const { result, rerender } = renderHook(
       ({ candles }: { candles: Candle[] }) =>
         useReplay({ symbol: "X", timeframe: "15m", candles, contractSize: 1 }),
       { initialProps: { candles: deep } },
     );
-    act(() => {
-      result.current.startAt(6000);
+    await act(async () => {
+      await result.current.startAt(6000);
     });
     expect(result.current.snapshot?.state).toMatchObject({ index: 50, cursorTime: 6000, total: 100 });
     const corrected = deep.map((c, i) => (i === 50 ? { ...c, close: 150 } : c));
@@ -129,8 +124,8 @@ describe("useReplay same-length corrections and timeframe switching (issue #18)"
           useReplay({ symbol: "X", timeframe: "15m", candles, contractSize: 1 }),
         { initialProps: { candles: deep } },
       );
-      act(() => {
-        result.current.startAt(6000);
+      await act(async () => {
+        await result.current.startAt(6000);
       });
       spy.mockClear();
       rerender({ candles: deep.map((c) => ({ ...c })) });
@@ -144,21 +139,21 @@ describe("useReplay same-length corrections and timeframe switching (issue #18)"
     }
   });
 
-  it("a shorter corrected dataset still rebases", () => {
+  it("a shorter corrected dataset still rebases", async () => {
     const deep = series(100, 3000);
     const { result, rerender } = renderHook(
       ({ candles }: { candles: Candle[] }) =>
         useReplay({ symbol: "X", timeframe: "15m", candles, contractSize: 1 }),
       { initialProps: { candles: deep } },
     );
-    act(() => {
-      result.current.startAt(6000);
+    await act(async () => {
+      await result.current.startAt(6000);
     });
     rerender({ candles: deep.slice(0, 90) });
     expect(result.current.snapshot?.state).toMatchObject({ total: 90, cursorTime: 6000 });
   });
 
-  it("switching 15m → 1h → 15m applies each overlapping bar exactly once", () => {
+  it("switching 15m → 1h → 15m applies each overlapping bar exactly once", async () => {
     const bars15 = series(100, 3000);
     const bars1h = Array.from({ length: 20 }, (_, i) => candle(i * 3600, 500 + i));
     const { result, rerender } = renderHook(
@@ -166,8 +161,8 @@ describe("useReplay same-length corrections and timeframe switching (issue #18)"
         useReplay({ symbol: "X", timeframe, candles, contractSize: 1 }),
       { initialProps: { candles: bars15, timeframe: "15m" } },
     );
-    act(() => {
-      result.current.startAt(6000);
+    await act(async () => {
+      await result.current.startAt(6000);
     });
     expect(result.current.snapshot?.state).toMatchObject({ index: 50, cursorTime: 6000, total: 100 });
     rerender({ candles: bars1h, timeframe: "1h" });

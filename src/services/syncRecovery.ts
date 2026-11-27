@@ -14,10 +14,10 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import {
   MAX_OUTBOX_BYTES,
   MAX_OUTBOX_WRITES,
+  getStoredSupabaseUserId,
   isValidOutboxEntry,
   outboxKeyFor,
   resetRetryState,
-  syncUserId,
 } from "./supabase.ts";
 
 export type OutboxHealthStatus = "empty" | "ok" | "corrupt" | "oversized";
@@ -42,8 +42,10 @@ export interface OutboxHealth {
  * it parses as a valid array — the drain migrates it on its next listing.
  */
 export function getOutboxHealth(userId?: string | null): OutboxHealth {
-  const owner = userId ?? syncUserId();
-  if (!owner) return { status: "empty", count: 0, bytes: 0, preview: [] };
+  const owner = getStoredSupabaseUserId();
+  if (!owner || (userId != null && userId !== owner)) {
+    return { status: "empty", count: 0, bytes: 0, preview: [] };
+  }
   const prefix = outboxKeyFor(owner) + ":entry:";
   const legacyKey = outboxKeyFor(owner);
   let count = 0;
@@ -108,6 +110,10 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
 
 const QUARANTINE_PREFIX = "nexus-sync-v1:quarantine:";
 
+function ownerQuarantinePrefix(owner: string): string {
+  return QUARANTINE_PREFIX + encodeURIComponent(outboxKeyFor(owner)) + ":";
+}
+
 export interface QuarantineResult {
   quarantined: boolean;
   count: number;
@@ -124,7 +130,7 @@ export interface QuarantineResult {
  * stays available for inspection/download. Returns what was preserved.
  */
 export function quarantineOutbox(): QuarantineResult {
-  const owner = syncUserId();
+  const owner = getStoredSupabaseUserId();
   const health = getOutboxHealth(owner);
   if (!owner || health.status === "empty" || health.status === "ok") {
     return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey: null, reason: health.status === "ok" ? "outbox is healthy" : "outbox is empty" };
@@ -132,7 +138,7 @@ export function quarantineOutbox(): QuarantineResult {
   const prefix = outboxKeyFor(owner) + ":entry:";
   const legacyKey = outboxKeyFor(owner);
   const backupId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
-  const quarantineKey = `${QUARANTINE_PREFIX}${encodeURIComponent(legacyKey)}:${Date.now()}:${backupId}`;
+  const quarantineKey = `${ownerQuarantinePrefix(owner)}${Date.now()}:${backupId}`;
   const backedUp = new Map<string, string>();
   try {
     // Preserve every per-entry key under its own quarantine key, plus the
@@ -171,10 +177,13 @@ export interface QuarantineInfo {
 
 /** Quarantined outboxes, newest first. */
 export function listQuarantines(): QuarantineInfo[] {
+  const owner = getStoredSupabaseUserId();
+  if (!owner) return [];
+  const prefix = ownerQuarantinePrefix(owner);
   const out: QuarantineInfo[] = [];
   try {
     for (const key of safeStorage.keys()) {
-      if (!key.startsWith(QUARANTINE_PREFIX)) continue;
+      if (!key.startsWith(prefix)) continue;
       const raw = safeStorage.getItem(key);
       if (raw == null) continue;
       let count = 0;
@@ -186,7 +195,7 @@ export function listQuarantines(): QuarantineInfo[] {
       } catch {
         // Unparseable — still listed, count unknown.
       }
-      const stamp = key.slice(QUARANTINE_PREFIX.length).split(":")[1] ?? "";
+      const stamp = key.slice(prefix.length).split(":")[0] ?? "";
       const createdAt = /^\d+$/.test(stamp) ? new Date(Number(stamp)).toISOString() : "";
       out.push({ key, count, bytes: raw.length, createdAt });
     }
@@ -198,7 +207,8 @@ export function listQuarantines(): QuarantineInfo[] {
 
 /** Download a quarantined queue as JSON (for inspection / manual replay). */
 export function downloadQuarantine(key: string): boolean {
-  if (typeof document === "undefined") return false;
+  const owner = getStoredSupabaseUserId();
+  if (!owner || !key.startsWith(ownerQuarantinePrefix(owner)) || typeof document === "undefined") return false;
   const raw = safeStorage.getItem(key);
   if (raw == null) return false;
   try {

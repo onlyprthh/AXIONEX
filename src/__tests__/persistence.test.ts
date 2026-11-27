@@ -9,12 +9,13 @@ import {
   journalRowToEntry,
   loadPaperSnapshot,
   ownerId,
+  paperPositionsCollection,
   savePaperSnapshot,
   setFavorite,
   templatesCollection,
   type JournalEntryShape,
 } from "../services/persistence.ts";
-import { getSupabaseUserId } from "../services/supabase.ts";
+import { getSupabaseUserId, pendingSupabaseWrites } from "../services/supabase.ts";
 import { installLocksMock } from "./locks-mock.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
@@ -215,6 +216,37 @@ describe("templates collection (upsert by name)", () => {
 });
 
 describe("paper snapshot (local cache)", () => {
+  it("records related writes in order without waiting for the older snapshot's network acknowledgement", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    signIn();
+    const response = { ok: true, json: async () => [] };
+    let release!: (reply: typeof response) => void;
+    const pending = new Promise<typeof response>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(pending).mockResolvedValue(response));
+    const now = "2026-11-27T00:00:00Z";
+    const base = { user_id: "user-123", revision: 1, deleted_at: null, created_at: now, updated_at: now };
+    const account = {
+      ...base, id: "11111111-1111-4111-8111-111111111111", label: "Demo Account",
+      balance: 1000, equity: 1000, margin: 1, free_margin: 999, starting_balance: 1000,
+      leverage: 100, status: "ACTIVE", phase: "LIVE",
+    };
+    const position = {
+      ...base, id: "22222222-2222-4222-8222-222222222222", account_id: account.id,
+      symbol: "EURUSD", side: "BUY", quantity: 1, entry_price: 1, current_price: 1,
+      unrealized_pnl: 0, margin: 1, take_profit: null, stop_loss: null,
+      opened_at: now, idempotency_key: null,
+    };
+    const opened = savePaperSnapshot({ account, positions: [position], orders: [], history: [] });
+    expect(paperPositionsCollection.get(position.id)).not.toBeNull();
+    const closed = savePaperSnapshot({ account: { ...account, margin: 0 }, positions: [], orders: [], history: [] });
+    expect(paperPositionsCollection.get(position.id)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(4);
+    release(response);
+    await expect(Promise.all([opened, closed])).resolves.toEqual([true, true]);
+    expect(paperPositionsCollection.get(position.id)).toBeNull();
+  });
+
   it("saves and loads a snapshot from the local cache with no session", async () => {
     const ok = await savePaperSnapshot({
       account: {

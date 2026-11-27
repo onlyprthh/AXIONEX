@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { safeStorage } from "../lib/safe-storage.ts";
+import { getLockManager } from "../lib/web-locks.ts";
 import type { Candle } from "../services/schemas.ts";
 import { ReplayEngine, type ReplayState } from "./engine.ts";
 import {
@@ -29,6 +30,7 @@ import { ProfileStore, type ProfileSummary } from "./profiles.ts";
  */
 
 export type ReplayMode = "off" | "picking" | "running";
+type ReplayStart = "started" | "locked" | "unavailable";
 
 /** Playback speeds in bar updates per second: TradingView's list. */
 export const REPLAY_SPEEDS = [10, 7, 5, 3, 1, 0.5, 0.3, 0.2, 0.1] as const;
@@ -69,6 +71,20 @@ interface Options {
 function readSpeed(): number {
   const v = Number(safeStorage.getItem(SPEED_KEY));
   return (REPLAY_SPEEDS as readonly number[]).includes(v) ? v : DEFAULT_SPEED;
+}
+
+/** Fallback for browsers without Web Locks keeps local single-tab replay usable. */
+function reserveReplay(name: string): Promise<(() => void) | null> {
+  const locks = getLockManager();
+  if (!locks) return Promise.resolve(() => {});
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  return new Promise((resolve) => {
+    void locks.request(name, { mode: "exclusive", ifAvailable: true }, (lock) => {
+      resolve(lock ? release : null);
+      return lock ? hold : undefined;
+    }).catch(() => resolve(null));
+  });
 }
 
 /** Candle times may arrive in seconds or milliseconds; the replay works in seconds. */
@@ -162,11 +178,21 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     setEngineState(next);
   }, []);
   const [store] = useState(() => new ProfileStore());
+  const starting = useRef(0);
+  const releaseReplay = useRef<(() => void) | null>(null);
+  const refreshProfiles = useCallback(() => void store.hydrate().then(bump), [store, bump]);
   const savedAt = useRef(0);
   const onClosedRef = useRef(onClosed);
   useEffect(() => {
     onClosedRef.current = onClosed;
   });
+  useEffect(() => {
+    let active = true;
+    void store.hydrate().then(() => { if (active) bump(); });
+    return () => { active = false; };
+  }, [store, bump]);
+  useLayoutEffect(() => () => { starting.current++; }, [symbol, timeframe]);
+  useLayoutEffect(() => () => { releaseReplay.current?.(); }, []);
 
   const save = useCallback(
     (force = false) => {
@@ -186,6 +212,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
 
   /** Settle the running session (if any) and forget the engine. */
   const finish = useCallback(() => {
+    starting.current++;
     const engine = engineRef.current;
     if (engine) {
       // The close is real trading history, not a silent bookkeeping entry:
@@ -195,6 +222,8 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
       if (closed.length > 0) onClosedRef.current?.(closed);
       save(true);
     }
+    releaseReplay.current?.();
+    releaseReplay.current = null;
     appliedFingerprintRef.current = null;
     setEngine(null);
     setPlaying(false);
@@ -215,19 +244,28 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
 
   /** Start the replay on the bar nearest `time` (unix seconds). */
   const startAt = useCallback(
-    (time: number): boolean => {
-      if (!candles || candles.length < 2) return false;
+    async (time: number): Promise<ReplayStart> => {
+      if (!store.ready || !candles || candles.length < 2) return "unavailable";
       const bars = toBars(candles);
-      if (bars.length < 2) return false;
+      if (bars.length < 2) return "unavailable";
       finish();
+      const attempt = starting.current;
+      const release = await reserveReplay(store.lockName);
+      if (!release) return "locked";
+      if (starting.current !== attempt || !store.prepareStart()) {
+        release();
+        return "unavailable";
+      }
+      releaseReplay.current = release;
       const next = new ReplayEngine(symbol, timeframe, bars, store.active(), contractSize);
       appliedFingerprintRef.current = replayBarsFingerprint(bars);
-      next.begin(next.nearestIndex(time));
+      const { closed } = next.begin(next.nearestIndex(time));
+      if (closed.length) onClosedRef.current?.(closed);
       setEngine(next);
       save(true);
       setMode("running");
       bump();
-      return true;
+      return "started";
     },
     [candles, symbol, timeframe, contractSize, finish, store, save, setEngine, bump],
   );
@@ -426,6 +464,8 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     speed,
     snapshot,
     profiles: profileList,
+    profilesReady: store.ready,
+    refreshProfiles,
     canStart: (candles?.length ?? 0) > 1,
     open,
     exit,

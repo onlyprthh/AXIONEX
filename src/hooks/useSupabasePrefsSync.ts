@@ -5,14 +5,13 @@ import {
   type ChartPreferences,
 } from "./useChartPreferences.ts";
 import {
-  canSyncToSupabase,
   dispatchSyncStatus,
   startSyncRetryLoop,
   supabasePrefs,
 } from "../services/supabase.ts";
 import { bumpRevision, getWritten, observeRevision, prefsScope, recordWritten } from "../services/revisions.ts";
 import { recordConflict } from "../services/persistence.ts";
-import { workspaceScope } from "../services/workspace-scope.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 /**
  * Chart-preference autosave to Supabase (table `chart_preferences`).
@@ -50,7 +49,7 @@ export function useSupabasePrefsSync(): void {
   // subscribes the 13 collections to postgres_changes and falls back to
   // a 45 s poll when the socket cannot connect (see services/realtime.ts).
   useEffect(() => {
-    if (!canSyncToSupabase()) return;
+    if (!workspaceScope()) return;
     let stop: (() => void) | undefined;
     let cancelled = false;
     void import("../services/realtime.ts").then((mod) => {
@@ -132,9 +131,9 @@ export function useSupabasePrefsSync(): void {
     };
     const onPrefsUpdated = () => {
       if (applyingRemoteRef.current) return;
-      if (!canSyncToSupabase()) return;
-      if (timerRef.current) clearTimeout(timerRef.current);
       const scope = workspaceScope();
+      if (!scope) return;
+      if (timerRef.current) clearTimeout(timerRef.current);
       const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
       pendingPrefsRef.current = { scope, prefs };
       dispatchSyncStatus("saving", "Saving…");
@@ -154,10 +153,12 @@ export function useSupabasePrefsSync(): void {
     window.addEventListener("chart-preferences-updated", onPrefsUpdated);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onPageHide);
+    window.addEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
     return () => {
       window.removeEventListener("chart-preferences-updated", onPrefsUpdated);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onPageHide);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
       flushPending();
     };
   }, []);

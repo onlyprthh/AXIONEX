@@ -32,7 +32,7 @@ import {
   type PaperPositionRow,
   type PaperSnapshot,
 } from "./persistence.ts";
-import { workspaceScope } from "./workspace-scope.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "./workspace-scope.ts";
 
 const SAVE_DEBOUNCE_MS = 800;
 
@@ -253,9 +253,8 @@ let lifecycle: { scope: string | null; stop: () => void } | undefined;
 
 /**
  * Start paper persistence. Call once at app startup (before the first
- * render). Restores the saved state synchronously from the local cache,
- * then merges the remote snapshot (authoritative) and persists the
- * (possibly fresh) account so its id is stable across refreshes.
+ * render). Restores the saved state synchronously from the local cache
+ * and merges the remote snapshot, preserving any newer engine changes.
  */
 export function initPaperPersistence(): void {
   const scope = workspaceScope();
@@ -274,14 +273,24 @@ export function initPaperPersistence(): void {
       if (active()) void persistNow(scope);
     }, SAVE_DEBOUNCE_MS);
   });
+  const flush = () => {
+    if (!saveTimer || !active()) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    void persistNow(scope);
+  };
   const current = {
     scope,
     stop: () => {
       unsubscribe();
       if (saveTimer) clearTimeout(saveTimer);
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT, flush);
     },
   };
   lifecycle = current;
+  window.addEventListener("pagehide", flush);
+  window.addEventListener(WORKSPACE_FLUSH_EVENT, flush);
 
   // 1. Restore synchronously from the local cache (no await — before render).
   const cached = readCachedSnapshot();
@@ -297,7 +306,9 @@ export function initPaperPersistence(): void {
       const remoteSnap = rowsToSnapshot(remote);
       if (remoteSnap) engine.restorePaperState(remoteSnap);
     }
-    // 3. Persist the (possibly fresh) account so its id survives a refresh.
-    if (!changed) void persistNow(scope);
+    // Opening the hosted workspace is a read. A failed cloud load must
+    // never turn a default balance and ID into an update to an existing
+    // account. Paper trades and edits persist through the change listener.
+    if (!scope && !cachedSnap && !changed) void persistNow(scope);
   });
 }

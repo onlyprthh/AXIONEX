@@ -14,7 +14,7 @@
  */
 
 import {
-  SYNC_ACK_STORAGE_KEY,
+  getTableAck,
   SYNC_TABLES,
   getRetryState,
   listDeadLetters,
@@ -28,77 +28,7 @@ import {
 import { getOutboxHealth, type OutboxHealth } from "./syncRecovery.ts";
 import { getConflicts, type SyncConflict } from "./persistence.ts";
 import { getLastMigrationSummary, type MigrationSummary } from "./migration.ts";
-import { safeStorage } from "../lib/safe-storage.ts";
-
-// ── Ack ledger (read side) ────────────────────────────────────────────────
-// The ledger is WRITTEN by the sync engine in supabase.ts (on every ack /
-// error). These read functions live here (lazy) because only the
-// diagnostics surface needs them — the first-load bundle does not.
-
-export interface TableAck {
-  /** ISO time of the last write the database acknowledged for this table. */
-  lastAckAt: string | null;
-  /** ISO time of the last local change queued for this table. */
-  lastLocalChangeAt: string | null;
-  /** Last sync error for this table (null when the last attempt acked). */
-  lastError: string | null;
-  /** ISO time of that last error. */
-  lastErrorAt: string | null;
-  /** Total acknowledged writes / total failed attempts (this browser). */
-  acks: number;
-  errors: number;
-  /** Wall-clock ms from queueWrite to the database ack, for the last acked write (null = never acked). */
-  lastAckDurationMs: number | null;
-}
-
-export interface SyncLedger {
-  tables: Record<string, TableAck>;
-}
-
-function emptyTableAck(): TableAck {
-  return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0, lastAckDurationMs: null };
-}
-
-function readLedger(): SyncLedger {
-  // The ledger is one key per table (`nexus:sync:ack:v1:<table>`, Issue
-  // #19). A legacy single-key value is merged in when present (the sync
-  // engine migrates it on write); per-table keys win on a conflict.
-  const tables: Record<string, TableAck> = {};
-  try {
-    const raw = safeStorage.getItem(SYNC_ACK_STORAGE_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && (parsed as SyncLedger).tables && typeof (parsed as SyncLedger).tables === "object") {
-        for (const [table, ack] of Object.entries((parsed as SyncLedger).tables)) {
-          if (ack && typeof ack === "object") tables[table] = ack;
-        }
-      }
-    }
-  } catch {
-    // Corrupt legacy ledger: per-table keys below still load.
-  }
-  for (const table of SYNC_TABLES) {
-    try {
-      const raw = safeStorage.getItem(SYNC_ACK_STORAGE_KEY + ":" + table);
-      if (!raw) continue;
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") tables[table] = parsed as TableAck;
-    } catch {
-      // A corrupt per-table record is ignored; the table reports "local".
-    }
-  }
-  return { tables };
-}
-
-/** A snapshot of the ack ledger (for the diagnostics surface and tests). */
-export function getSyncLedger(): SyncLedger {
-  return readLedger();
-}
-
-/** The ack record for one table (empty when nothing has happened yet). */
-export function getTableAck(table: SyncTable): TableAck {
-  return readLedger().tables[table] ?? emptyTableAck();
-}
+export { getSyncLedger, getTableAck, type SyncLedger, type TableAck } from "./supabase.ts";
 
 /**
  * Honest per-table state, from the ledger + outbox depth. This is the

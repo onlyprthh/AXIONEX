@@ -1,4 +1,5 @@
 import { uid } from "../../lib/uid.ts";
+import { isUsdBaseFxSymbol } from "../../lib/livePnl.ts";
 import type { Account, ClosedPosition, Fill, Order, Position, Symbol } from "../schemas.ts";
 import { DEMO_CHANNELS, publish } from "./bus.ts";
 import { getDemoSymbol } from "./instruments.ts";
@@ -285,8 +286,7 @@ function marginFor(symbol: string, qty: number, price: number): number {
  * requires a separate conversion feed and is not solved by this helper.
  */
 function isUsdBaseFx(symbol: string): boolean {
-  const ticker = symbol.split(":").at(-1)?.replace(/^frx/i, "").replace(/[-/]/g, "").toUpperCase() ?? "";
-  return getDemoSymbol(symbol)?.category === "FOREX" && /^USD[A-Z]{3}$/.test(ticker) && ticker !== "USDUSD";
+  return getDemoSymbol(symbol)?.category === "FOREX" && isUsdBaseFxSymbol(symbol, true);
 }
 
 function pnlOf(pos: Position, price: number): number {
@@ -611,6 +611,7 @@ export function placeOrder(input: PlaceOrderArgs): Order {
       order.status = "REJECTED";
       order.updatedAt = new Date().toISOString();
       publishOrder("OrderRejected", order);
+      notifyPaperChanged();
       throw new EngineError(
         "INSUFFICIENT_MARGIN",
         `Order needs ${required.toFixed(2)} margin, only ${account.freeMargin.toFixed(2)} free`,
@@ -632,6 +633,7 @@ export function placeOrder(input: PlaceOrderArgs): Order {
       order.status = "REJECTED";
       order.updatedAt = new Date().toISOString();
       publishOrder("OrderRejected", order);
+      notifyPaperChanged();
       throw new EngineError("INSUFFICIENT_MARGIN", "Insufficient margin for marketable limit order");
     }
     fillOrder(order, fillPrice);
@@ -710,7 +712,7 @@ function orderTriggered(order: Order, price: number): boolean {
 }
 
 function fillTriggered(symbolName: string): boolean {
-  let filledAny = false;
+  let changed = false;
   for (const order of orders) {
     if (order.status !== "PENDING" || order.symbolName !== symbolName) continue;
     const price = executionPrice(symbolName, order.side);
@@ -722,6 +724,7 @@ function fillTriggered(symbolName: string): boolean {
       order.status = "REJECTED";
       order.updatedAt = new Date().toISOString();
       publishOrder("OrderRejected", order);
+      changed = true;
       continue;
     }
     // A limit fills at its price or better; a stop becomes a market order and
@@ -735,9 +738,9 @@ function fillTriggered(symbolName: string): boolean {
     fillOrder(order, fillPrice);
     // Reserve this order's margin before checking the next triggered order.
     recomputeEquity();
-    filledAny = true;
+    changed = true;
   }
-  return filledAny;
+  return changed;
 }
 
 /**
@@ -775,7 +778,7 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
   else lastBidAsk.delete(symbol);
 
   recomputeEquity();
-  // Structural changes only (a fill, or an SL/TP close). Per-tick
+  // Structural changes only (orders transitioning, or an SL/TP close). Per-tick
   // mark-to-market updates are derived and are NOT persisted.
   let structural = fillTriggered(symbol);
   let changed = structural;

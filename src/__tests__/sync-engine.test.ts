@@ -19,6 +19,7 @@ import {
   tableSyncState,
 } from "../services/syncDiagnostics.ts";
 import {
+  downloadQuarantine,
   getOutboxHealth,
   listQuarantines,
   quarantineOutbox,
@@ -30,6 +31,7 @@ import {
   journalEntryToRow,
   paperAccountsCollection,
   paperHistoryCollection,
+  recordConflict,
   reloadCollection,
   resolveConflict,
   templatesCollection,
@@ -44,18 +46,18 @@ import {
 
 const REF = "sgnnvnvejarygpzydaqk";
 
-function fakeJwt(sub: string): string {
-  const payload = btoa(JSON.stringify({ sub, app_metadata: { nexus_owner: true }, exp: Math.floor(Date.now() / 1000) + 3600 }))
+function fakeJwt(sub: string, remainingSeconds = 3600): string {
+  const payload = btoa(JSON.stringify({ sub, app_metadata: { nexus_owner: true }, exp: Math.floor(Date.now() / 1000) + remainingSeconds }))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
   return `header.${payload}.signature`;
 }
 
-function signIn(sub = "user-123"): void {
+function signIn(sub = "user-123", remainingSeconds = 3600): void {
   vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
   vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-  localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(sub) }));
+  localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(sub, remainingSeconds) }));
 }
 
 function outboxKey(): string {
@@ -80,6 +82,7 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
   resetRetryState();
+  vi.useRealTimers();
 });
 
 describe("exponential backoff", () => {
@@ -113,6 +116,18 @@ describe("exponential backoff", () => {
     expect(getRetryState().stuck).toBe(false);
     expect(getRetryState().attempts).toBe(0);
     expect(getRetryState().lastError).toBeNull();
+  });
+
+  it("advances exponential backoff when the automatic timer retries a failed write", async () => {
+    vi.useFakeTimers();
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    expect(getRetryState().attempts).toBe(1);
+    await vi.advanceTimersByTimeAsync(getRetryState().nextRetryAtMs - Date.now());
+    expect(getRetryState().attempts).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -178,6 +193,15 @@ describe("conflict detection and resolution", () => {
     // The local version is back and was re-saved with a higher revision.
     expect(favoritesCollection.get("GBPUSD")?.sort_order).toBe(7);
     expect(favoritesCollection.get("GBPUSD")!.revision).toBeGreaterThan(2);
+  });
+
+  it("preserves the recovery copy when the cloud rejects 'Keep mine'", async () => {
+    signIn();
+    const local = favRow("EURUSD", 7);
+    recordConflict("watchlist_favorites", "EURUSD", local, favRow("EURUSD", 3), 2, 3);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 409 }));
+    expect(await resolveConflict("watchlist_favorites", "EURUSD", "mine")).toBe(false);
+    expect(getConflicts()).toEqual([expect.objectContaining({ key: "EURUSD", local })]);
   });
 
   it("resolves 'Keep cloud' by keeping the cloud version and clearing the conflict", async () => {
@@ -285,6 +309,26 @@ describe("tombstone propagation", () => {
 });
 
 describe("outbox recovery", () => {
+  it("preserves a local account edit and queues it while the access token is expired", async () => {
+    signIn();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
+    signIn("user-123", -1);
+    expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(0);
+    expect(await favoritesCollection.save(favRow("EURUSD", 4))).toBe(false);
+    expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(4);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    signIn("other-owner");
+    expect(favoritesCollection.get("EURUSD")).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(0);
+    signIn();
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+
   it("keeps the live bytes when localStorage rejects the quarantine backup", () => {
     signIn();
     localStorage.setItem(outboxKey(), "invalid queue");
@@ -359,7 +403,13 @@ describe("outbox recovery", () => {
     const quarantines = listQuarantines();
     expect(quarantines).toHaveLength(1);
     expect(quarantines[0]!.key).toBe(result.quarantineKey);
+    expect(quarantines[0]!.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(localStorage.getItem(result.quarantineKey!)!).toBe("this is not json");
+    signIn("another-owner");
+    expect(listQuarantines()).toEqual([]);
+    expect(downloadQuarantine(result.quarantineKey!)).toBe(false);
+    signIn();
+    expect(listQuarantines().map((item) => item.key)).toEqual([result.quarantineKey]);
   });
 
   it("detects an oversized outbox", () => {
@@ -417,6 +467,10 @@ describe("diagnostics honesty", () => {
     expect(row.state).toBe("synced");
     expect(row.lastAckAt).toBe(ack.lastAckAt);
     expect(row.pending).toBe(0);
+    signIn("another-owner");
+    expect(getTableAck("watchlist_favorites").lastAckAt).toBeNull();
+    signIn();
+    expect(getTableAck("watchlist_favorites").lastAckAt).toBe(ack.lastAckAt);
   });
 
   it("reports 'saving' while writes are pending and 'stuck' when the retry gives up", async () => {

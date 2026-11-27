@@ -314,16 +314,26 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   } = useChartDrawings(selectedSymbol, timeframe);
 
   // ── Trading preferences
+  // The owner gate remounts this terminal when the account changes. A
+  // device-wide opt-in must never enable immediate execution for that owner.
+  const [oneClickKey] = useState(() => {
+    const scope = workspaceScope();
+    if (!scope && import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1") return null;
+    return workspaceKey("oneClickTrading", scope);
+  });
   const [oneClick, setOneClick] = useState(
-    () => safeStorage.getItem("oneClickTrading") === "true",
+    () => !!oneClickKey && safeStorage.getItem(oneClickKey) === "true",
   );
   const toggleOneClick = useCallback(() => {
-    setOneClick((prev) => {
-      const next = !prev;
-      safeStorage.setItem("oneClickTrading", String(next));
-      return next;
-    });
-  }, []);
+    const next = !oneClick;
+    if (!oneClickKey || !safeStorage.setItem(oneClickKey, String(next))) {
+      // Turning it off in this session is safe even when storage is down.
+      if (!next) setOneClick(false);
+      toast.error("One-click preference could not be saved", "Browser storage is unavailable.");
+      return;
+    }
+    setOneClick(next);
+  }, [oneClick, oneClickKey]);
   const { muted: soundMuted, toggleMute: toggleSoundMute, playTradeSound } = useTradeSound();
 
   // No analytics: a library must not ship telemetry into the host's bundle.

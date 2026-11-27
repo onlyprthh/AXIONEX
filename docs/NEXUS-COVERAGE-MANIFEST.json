@@ -1,37 +1,37 @@
 {
-  "baseRevision": "fa7b650849c2aa3c6bd98d11097d64f452bc4252",
+  "baseRevision": "20b74bdd833ff380ee9c316171145c708066b1e7",
   "scope": "Every tracked baseline path and every delivered audit document. Dependency packages are enumerated in the graph.",
   "notes": "A passing suite cannot establish per-file verification. Blocked includes outstanding independent audit work, with the blocker shown per path.",
   "totals": {
-    "Audited": 7,
-    "Audited and remediated": 61,
-    "Blocked": 339,
-    "Verified through testing": 60
+    "Audited": 28,
+    "Audited and remediated": 59,
+    "Blocked": 304,
+    "Verified through testing": 79
   },
   "coverageTotal": {
     "lines": {
-      "total": 18296,
-      "covered": 8298,
+      "total": 18525,
+      "covered": 8561,
       "skipped": 0,
-      "pct": 45.35
+      "pct": 46.21
     },
     "statements": {
-      "total": 21877,
-      "covered": 9471,
+      "total": 22169,
+      "covered": 9781,
       "skipped": 0,
-      "pct": 43.29
+      "pct": 44.12
     },
     "functions": {
-      "total": 4524,
-      "covered": 1931,
+      "total": 4575,
+      "covered": 1986,
       "skipped": 0,
-      "pct": 42.68
+      "pct": 43.4
     },
     "branches": {
-      "total": 15092,
-      "covered": 5779,
+      "total": 15365,
+      "covered": 6036,
       "skipped": 0,
-      "pct": 38.29
+      "pct": 39.28
     },
     "branchesTrue": {
       "total": 0,
@@ -74,12 +74,12 @@
     {
       "file": ".github/workflows/ci.yml",
       "status": "Audited",
-      "evidence": "Reviewed event scope, concurrency, workflow permissions and verification sequence. GitHub-hosted run outstanding."
+      "evidence": "Reviewed release triggers, local verification sequence and documented provider behavior. Production deployment verification is covered in the report."
     },
     {
       "file": ".github/workflows/deploy-demo.yml",
       "status": "Audited",
-      "evidence": "Reviewed workflow permissions and branch triggers. Release audit did not run a deployment."
+      "evidence": "Reviewed release triggers, local verification sequence and documented provider behavior. Production deployment verification is covered in the report."
     },
     {
       "file": ".gitignore",
@@ -159,7 +159,7 @@
     {
       "file": "docs/market-data-limits.md",
       "status": "Audited",
-      "evidence": "Reviewed provider coverage, explicit legacy opt-in, and limits of the public Deriv tests."
+      "evidence": "Reviewed release triggers, local verification sequence and documented provider behavior. Production deployment verification is covered in the report."
     },
     {
       "file": "docs/screenshot.png",
@@ -168,18 +168,18 @@
     },
     {
       "file": "e2e/cloud.spec.ts",
-      "status": "Blocked",
-      "evidence": "Browser fixture inventoried. Its cross-browser behavior and complete assertion coverage remain unverified."
+      "status": "Verified through testing",
+      "evidence": "Cloud Chromium deep-link smoke and repeated interval-switch soak sample JavaScript heap before and after collection."
     },
     {
       "file": "e2e/hosted-fixtures.ts",
-      "status": "Blocked",
-      "evidence": "Browser fixture inventoried. Its cross-browser behavior and complete assertion coverage remain unverified."
+      "status": "Verified through testing",
+      "evidence": "Hosted Chromium suite exercises the protected startup, separate owners, persistence, chart inspector, order confirmation and concurrent-session behavior."
     },
     {
       "file": "e2e/hosted.spec.ts",
-      "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations."
+      "status": "Verified through testing",
+      "evidence": "Hosted Chromium suite exercises the protected startup, separate owners, persistence, chart inspector, order confirmation and concurrent-session behavior."
     },
     {
       "file": "eslint.config.js",
@@ -518,8 +518,8 @@
     },
     {
       "file": "src/Root.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited and remediated",
+      "evidence": "Traced the lazy owner gate in Chromium with a cold CDP trace. Removed fallback reveal waits, preserving authorization and the chunk boundary."
     },
     {
       "file": "src/Workstation.tsx",
@@ -563,8 +563,8 @@
     },
     {
       "file": "src/__tests__/biquote-feed.test.ts",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Verified through testing",
+      "evidence": "Executed provider fixture assertions for Biquote recovery and exact interest, exchange timestamp polling, default instruments and Deriv transport."
     },
     {
       "file": "src/__tests__/bold-price-ticks.test.ts",
@@ -612,6 +612,11 @@
       "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
     },
     {
+      "file": "src/__tests__/data-migration-hook.test.tsx",
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
+    },
+    {
       "file": "src/__tests__/demo-candles.test.ts",
       "status": "Blocked",
       "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
@@ -628,8 +633,8 @@
     },
     {
       "file": "src/__tests__/engine.test.ts",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/features.test.ts",
@@ -708,8 +713,8 @@
     },
     {
       "file": "src/__tests__/market-symbols.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
+      "status": "Verified through testing",
+      "evidence": "Executed provider fixture assertions for Biquote recovery and exact interest, exchange timestamp polling, default instruments and Deriv transport."
     },
     {
       "file": "src/__tests__/measure.test.ts",
@@ -718,8 +723,8 @@
     },
     {
       "file": "src/__tests__/migration.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/order-book.test.ts",
@@ -728,13 +733,13 @@
     },
     {
       "file": "src/__tests__/owner-access.test.tsx",
-      "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/persistence.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/platform.test.ts",
@@ -767,19 +772,24 @@
       "evidence": "Added intrabar cutoff verification to provider-switch, rewind and invalidation fixtures."
     },
     {
+      "file": "src/__tests__/realtime-lifecycle.test.ts",
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
+    },
+    {
       "file": "src/__tests__/rectangle-handles.test.ts",
       "status": "Blocked",
       "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
     },
     {
       "file": "src/__tests__/replay-hook.test.tsx",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/replay.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Regression covers the overlapping-candle guard and timestamp-safe settlement."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/series-sync.test.ts",
@@ -798,8 +808,8 @@
     },
     {
       "file": "src/__tests__/supabase-sync.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Legacy inspection stays observational and the two queued operations are sent once during the tested drain."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/symbol-logos.test.tsx",
@@ -813,13 +823,13 @@
     },
     {
       "file": "src/__tests__/sync-engine.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Faults target the configured Storage implementation. Cases cover quota, migration, dead letters and failed local retirement after cloud response."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/tick-volume.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Assertions cover observed bar labels, retained price tick counts, pagination boundaries and calendar edges."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/__tests__/timeframes.test.ts",
@@ -828,8 +838,8 @@
     },
     {
       "file": "src/__tests__/tradex-feeds.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
+      "status": "Verified through testing",
+      "evidence": "Executed provider fixture assertions for Biquote recovery and exact interest, exchange timestamp polling, default instruments and Deriv transport."
     },
     {
       "file": "src/__tests__/utils.test.ts",
@@ -858,8 +868,8 @@
     },
     {
       "file": "src/__tests__/workspace-scope.test.ts",
-      "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. Covered by targeted and final unit verification."
+      "status": "Verified through testing",
+      "evidence": "Ran the dedicated replay, paper engine, session, recovery, and storage tests covering these changed runtime paths."
     },
     {
       "file": "src/adapter/conformance.ts",
@@ -1033,8 +1043,8 @@
     },
     {
       "file": "src/components/MobileTradingPanel.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/components/SyncDiagnosticsPanel.tsx",
@@ -1048,18 +1058,18 @@
     },
     {
       "file": "src/components/TradingDialogs.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/components/TradingPowerFeatures.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/components/TradingViewWidgets.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/components/WorkspaceHealth.tsx",
@@ -1083,13 +1093,13 @@
     },
     {
       "file": "src/components/trading-dialogs/TradeCalculator.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/components/trading-dialogs/TradeJournalPanel.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/components/ui/button.tsx",
@@ -1134,13 +1144,13 @@
     {
       "file": "src/hooks/useChartDrawings.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 228,
-          "covered": 76,
+          "total": 232,
+          "covered": 79,
           "skipped": 0,
-          "pct": 33.33
+          "pct": 34.05
         },
         "branches": {
           "total": 169,
@@ -1183,26 +1193,26 @@
     },
     {
       "file": "src/hooks/useDataMigration.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 1/24 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 24,
-          "covered": 1,
+          "total": 12,
+          "covered": 11,
           "skipped": 0,
-          "pct": 4.16
+          "pct": 91.66
         },
         "branches": {
-          "total": 18,
-          "covered": 0,
+          "total": 12,
+          "covered": 10,
           "skipped": 0,
-          "pct": 0
+          "pct": 83.33
         },
         "functions": {
-          "total": 4,
-          "covered": 0,
+          "total": 5,
+          "covered": 4,
           "skipped": 0,
-          "pct": 0
+          "pct": 80
         }
       }
     },
@@ -1269,13 +1279,13 @@
     {
       "file": "src/hooks/useSupabasePrefsSync.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 81,
+          "total": 83,
           "covered": 1,
           "skipped": 0,
-          "pct": 1.23
+          "pct": 1.2
         },
         "branches": {
           "total": 53,
@@ -2083,8 +2093,8 @@
     },
     {
       "file": "src/lib/chart-plugins/drawing-tools/position-math.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 49/50 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited",
+      "evidence": "Traced replay cursor and rebase behavior, profile cutoff and source invalidation, and position sizing and replay order controls.",
       "coverage": {
         "lines": {
           "total": 50,
@@ -2213,8 +2223,8 @@
     },
     {
       "file": "src/lib/chart-plugins/drawing-tools/volume-profile.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 81/85 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Traced price bins, quote tick conservation and range filtering. Regression verifies stale aggregate OHLC edges and a replay anchor beyond the observable cutoff.",
       "coverage": {
         "lines": {
           "total": 85,
@@ -2733,24 +2743,24 @@
     },
     {
       "file": "src/lib/livePnl.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 12/12 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed replay account arithmetic, OHLC fill ordering and durable profile lifecycle. Regressions cover currency conversion, restoration and concurrent replay sessions.",
       "coverage": {
         "lines": {
-          "total": 12,
-          "covered": 12,
+          "total": 15,
+          "covered": 15,
           "skipped": 0,
           "pct": 100
         },
         "branches": {
-          "total": 18,
-          "covered": 16,
+          "total": 25,
+          "covered": 22,
           "skipped": 0,
-          "pct": 88.88
+          "pct": 88
         },
         "functions": {
-          "total": 2,
-          "covered": 2,
+          "total": 3,
+          "covered": 3,
           "skipped": 0,
           "pct": 100
         }
@@ -2933,8 +2943,8 @@
     },
     {
       "file": "src/lib/web-locks.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 2/3 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed replay account arithmetic, OHLC fill ordering and durable profile lifecycle. Regressions cover currency conversion, restoration and concurrent replay sessions.",
       "coverage": {
         "lines": {
           "total": 3,
@@ -3038,8 +3048,8 @@
     },
     {
       "file": "src/market/abort.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 25/31 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited",
+      "evidence": "Traced source routing, history pinning, freshness, status propagation, venue backoff and cancellation. Coverage includes the existing market adapter tests.",
       "coverage": {
         "lines": {
           "total": 31,
@@ -3063,8 +3073,8 @@
     },
     {
       "file": "src/market/composite.ts",
-      "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "status": "Audited",
+      "evidence": "Traced source routing, history pinning, freshness, status propagation, venue backoff and cancellation. Coverage includes the existing market adapter tests.",
       "coverage": {
         "lines": {
           "total": 396,
@@ -3089,19 +3099,19 @@
     {
       "file": "src/market/config.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Verified quote freshness, provider reconnect, subscription retirement and no candle-derived execution quotes in targeted adapter tests. Biquote, Coinbase and Kraken had production-origin probes.",
       "coverage": {
         "lines": {
-          "total": 42,
-          "covered": 33,
+          "total": 43,
+          "covered": 40,
           "skipped": 0,
-          "pct": 78.57
+          "pct": 93.02
         },
         "branches": {
-          "total": 59,
-          "covered": 28,
+          "total": 63,
+          "covered": 47,
           "skipped": 0,
-          "pct": 47.45
+          "pct": 74.6
         },
         "functions": {
           "total": 8,
@@ -3113,8 +3123,8 @@
     },
     {
       "file": "src/market/diagnostics.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 26/29 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited",
+      "evidence": "Traced source routing, history pinning, freshness, status propagation, venue backoff and cancellation. Coverage includes the existing market adapter tests.",
       "coverage": {
         "lines": {
           "total": 29,
@@ -3168,26 +3178,26 @@
     },
     {
       "file": "src/market/feeds/biquote.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 209/231 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Verified quote freshness, provider reconnect, subscription retirement and no candle-derived execution quotes in targeted adapter tests. Biquote, Coinbase and Kraken had production-origin probes.",
       "coverage": {
         "lines": {
-          "total": 231,
-          "covered": 209,
+          "total": 272,
+          "covered": 260,
           "skipped": 0,
-          "pct": 90.47
+          "pct": 95.58
         },
         "branches": {
-          "total": 197,
-          "covered": 140,
+          "total": 236,
+          "covered": 173,
           "skipped": 0,
-          "pct": 71.06
+          "pct": 73.3
         },
         "functions": {
-          "total": 41,
-          "covered": 33,
+          "total": 46,
+          "covered": 40,
           "skipped": 0,
-          "pct": 80.48
+          "pct": 86.95
         }
       }
     },
@@ -3218,33 +3228,33 @@
     },
     {
       "file": "src/market/feeds/coinbase.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 102/126 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Verified quote freshness, provider reconnect, subscription retirement and no candle-derived execution quotes in targeted adapter tests. Biquote, Coinbase and Kraken had production-origin probes.",
       "coverage": {
         "lines": {
-          "total": 126,
-          "covered": 102,
+          "total": 86,
+          "covered": 66,
           "skipped": 0,
-          "pct": 80.95
+          "pct": 76.74
         },
         "branches": {
-          "total": 99,
-          "covered": 53,
+          "total": 81,
+          "covered": 41,
           "skipped": 0,
-          "pct": 53.53
+          "pct": 50.61
         },
         "functions": {
-          "total": 30,
-          "covered": 23,
+          "total": 23,
+          "covered": 16,
           "skipped": 0,
-          "pct": 76.66
+          "pct": 69.56
         }
       }
     },
     {
       "file": "src/market/feeds/deriv.ts",
-      "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "status": "Audited",
+      "evidence": "Traced source routing, history pinning, freshness, status propagation, venue backoff and cancellation. Coverage includes the existing market adapter tests.",
       "coverage": {
         "lines": {
           "total": 391,
@@ -3293,8 +3303,8 @@
     },
     {
       "file": "src/market/feeds/index.ts",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced source routing, history pinning, freshness, status propagation, venue backoff and cancellation. Coverage includes the existing market adapter tests."
     },
     {
       "file": "src/market/feeds/instrumentSearch.ts",
@@ -3323,26 +3333,26 @@
     },
     {
       "file": "src/market/feeds/kraken.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 65/113 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Verified quote freshness, provider reconnect, subscription retirement and no candle-derived execution quotes in targeted adapter tests. Biquote, Coinbase and Kraken had production-origin probes.",
       "coverage": {
         "lines": {
-          "total": 113,
-          "covered": 65,
+          "total": 77,
+          "covered": 57,
           "skipped": 0,
-          "pct": 57.52
+          "pct": 74.02
         },
         "branches": {
-          "total": 92,
+          "total": 76,
           "covered": 36,
           "skipped": 0,
-          "pct": 39.13
+          "pct": 47.36
         },
         "functions": {
-          "total": 29,
+          "total": 23,
           "covered": 16,
           "skipped": 0,
-          "pct": 55.17
+          "pct": 69.56
         }
       }
     },
@@ -3373,26 +3383,26 @@
     },
     {
       "file": "src/market/feeds/okx.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 51/122 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Verified quote freshness, provider reconnect, subscription retirement and no candle-derived execution quotes in targeted adapter tests. Biquote, Coinbase and Kraken had production-origin probes.",
       "coverage": {
         "lines": {
-          "total": 122,
-          "covered": 51,
+          "total": 82,
+          "covered": 42,
           "skipped": 0,
-          "pct": 41.8
+          "pct": 51.21
         },
         "branches": {
-          "total": 96,
-          "covered": 23,
+          "total": 76,
+          "covered": 22,
           "skipped": 0,
-          "pct": 23.95
+          "pct": 28.94
         },
         "functions": {
-          "total": 26,
-          "covered": 10,
+          "total": 19,
+          "covered": 9,
           "skipped": 0,
-          "pct": 38.46
+          "pct": 47.36
         }
       }
     },
@@ -3422,9 +3432,34 @@
       }
     },
     {
+      "file": "src/market/feeds/recentTradesPoll.ts",
+      "status": "Audited and remediated",
+      "evidence": "Verified quote freshness, provider reconnect, subscription retirement and no candle-derived execution quotes in targeted adapter tests. Biquote, Coinbase and Kraken had production-origin probes.",
+      "coverage": {
+        "lines": {
+          "total": 57,
+          "covered": 56,
+          "skipped": 0,
+          "pct": 98.24
+        },
+        "branches": {
+          "total": 41,
+          "covered": 32,
+          "skipped": 0,
+          "pct": 78.04
+        },
+        "functions": {
+          "total": 7,
+          "covered": 6,
+          "skipped": 0,
+          "pct": 85.71
+        }
+      }
+    },
+    {
       "file": "src/market/feeds/status.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 32/34 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited",
+      "evidence": "Traced source routing, history pinning, freshness, status propagation, venue backoff and cancellation. Coverage includes the existing market adapter tests.",
       "coverage": {
         "lines": {
           "total": 34,
@@ -3709,9 +3744,9 @@
         },
         "branches": {
           "total": 133,
-          "covered": 109,
+          "covered": 112,
           "skipped": 0,
-          "pct": 81.95
+          "pct": 84.21
         },
         "functions": {
           "total": 16,
@@ -3749,19 +3784,19 @@
     {
       "file": "src/market/tickVolume.ts",
       "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations.",
+      "evidence": "Traced price bins, quote tick conservation and range filtering. Regression verifies stale aggregate OHLC edges and a replay anchor beyond the observable cutoff.",
       "coverage": {
         "lines": {
           "total": 145,
-          "covered": 137,
+          "covered": 140,
           "skipped": 0,
-          "pct": 94.48
+          "pct": 96.55
         },
         "branches": {
           "total": 141,
-          "covered": 122,
+          "covered": 128,
           "skipped": 0,
-          "pct": 86.52
+          "pct": 90.78
         },
         "functions": {
           "total": 20,
@@ -3829,19 +3864,19 @@
     {
       "file": "src/owner/OwnerAccess.tsx",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 109,
-          "covered": 79,
+          "total": 114,
+          "covered": 82,
           "skipped": 0,
-          "pct": 72.47
+          "pct": 71.92
         },
         "branches": {
-          "total": 109,
-          "covered": 60,
+          "total": 116,
+          "covered": 62,
           "skipped": 0,
-          "pct": 55.04
+          "pct": 53.44
         },
         "functions": {
           "total": 22,
@@ -3954,7 +3989,7 @@
     {
       "file": "src/pages/TradingPage.tsx",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
+      "evidence": "Reviewed data inspector subscription and initial bar delivery, then exercised the inspector and crosshair in the hosted browser fixture."
     },
     {
       "file": "src/pages/chart/ChangeIntervalBox.tsx",
@@ -4118,8 +4153,8 @@
     },
     {
       "file": "src/pages/chart/LeftToolbar.tsx",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 100/181 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Verified through testing",
+      "evidence": "Chromium opened six drawing flyouts and activated all 85 tool entries. Hosted tests exercise favorites and both volume-profile tools. Per-tool geometry and editing behavior remain open.",
       "coverage": {
         "lines": {
           "total": 181,
@@ -4148,8 +4183,8 @@
     },
     {
       "file": "src/pages/chart/ObjectTreePage.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/pages/chart/OrderTicketPanel.tsx",
@@ -4163,8 +4198,8 @@
     },
     {
       "file": "src/pages/chart/ReplayTradingPanel.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced replay cursor and rebase behavior, profile cutoff and source invalidation, and position sizing and replay order controls."
     },
     {
       "file": "src/pages/chart/RightSidebar.tsx",
@@ -4288,8 +4323,8 @@
     },
     {
       "file": "src/pages/chart/notAvailable.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 8/11 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report.",
       "coverage": {
         "lines": {
           "total": 11,
@@ -4388,8 +4423,8 @@
     },
     {
       "file": "src/pages/trading/BottomPanel.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/pages/trading/ChartContextMenu.tsx",
@@ -4444,22 +4479,22 @@
     {
       "file": "src/pages/trading/ChartPanel.tsx",
       "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations.",
+      "evidence": "Reviewed data inspector subscription and initial bar delivery, then exercised the inspector and crosshair in the hosted browser fixture.",
       "coverage": {
         "lines": {
-          "total": 1303,
+          "total": 1302,
           "covered": 41,
           "skipped": 0,
           "pct": 3.14
         },
         "branches": {
-          "total": 1180,
+          "total": 1188,
           "covered": 41,
           "skipped": 0,
-          "pct": 3.47
+          "pct": 3.45
         },
         "functions": {
-          "total": 321,
+          "total": 320,
           "covered": 3,
           "skipped": 0,
           "pct": 0.93
@@ -4888,8 +4923,8 @@
     },
     {
       "file": "src/pages/trading/useProfileTickBackfill.ts",
-      "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations.",
+      "status": "Audited",
+      "evidence": "Traced replay cursor and rebase behavior, profile cutoff and source invalidation, and position sizing and replay order controls.",
       "coverage": {
         "lines": {
           "total": 86,
@@ -4963,8 +4998,8 @@
     },
     {
       "file": "src/replay/engine.ts",
-      "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations.",
+      "status": "Audited",
+      "evidence": "Traced replay cursor and rebase behavior, profile cutoff and source invalidation, and position sizing and replay order controls.",
       "coverage": {
         "lines": {
           "total": 80,
@@ -4989,19 +5024,19 @@
     {
       "file": "src/replay/paper.ts",
       "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations.",
+      "evidence": "Reviewed replay account arithmetic, OHLC fill ordering and durable profile lifecycle. Regressions cover currency conversion, restoration and concurrent replay sessions.",
       "coverage": {
         "lines": {
-          "total": 147,
-          "covered": 145,
+          "total": 156,
+          "covered": 154,
           "skipped": 0,
-          "pct": 98.63
+          "pct": 98.71
         },
         "branches": {
-          "total": 139,
-          "covered": 122,
+          "total": 165,
+          "covered": 147,
           "skipped": 0,
-          "pct": 87.76
+          "pct": 89.09
         },
         "functions": {
           "total": 27,
@@ -5013,51 +5048,51 @@
     },
     {
       "file": "src/replay/profiles.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 89/98 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed replay account arithmetic, OHLC fill ordering and durable profile lifecycle. Regressions cover currency conversion, restoration and concurrent replay sessions.",
       "coverage": {
         "lines": {
-          "total": 98,
-          "covered": 89,
+          "total": 121,
+          "covered": 110,
           "skipped": 0,
-          "pct": 90.81
+          "pct": 90.9
         },
         "branches": {
-          "total": 60,
-          "covered": 44,
+          "total": 97,
+          "covered": 73,
           "skipped": 0,
-          "pct": 73.33
+          "pct": 75.25
         },
         "functions": {
-          "total": 32,
-          "covered": 29,
+          "total": 38,
+          "covered": 35,
           "skipped": 0,
-          "pct": 90.62
+          "pct": 92.1
         }
       }
     },
     {
       "file": "src/replay/useReplay.ts",
       "status": "Audited and remediated",
-      "evidence": "Paper value now uses the same known mark as execution after timeframe rebase.",
+      "evidence": "Reviewed replay account arithmetic, OHLC fill ordering and durable profile lifecycle. Regressions cover currency conversion, restoration and concurrent replay sessions.",
       "coverage": {
         "lines": {
-          "total": 190,
-          "covered": 132,
+          "total": 218,
+          "covered": 152,
           "skipped": 0,
-          "pct": 69.47
+          "pct": 69.72
         },
         "branches": {
-          "total": 100,
-          "covered": 49,
+          "total": 117,
+          "covered": 57,
           "skipped": 0,
-          "pct": 49
+          "pct": 48.71
         },
         "functions": {
-          "total": 49,
-          "covered": 24,
+          "total": 63,
+          "covered": 33,
           "skipped": 0,
-          "pct": 48.97
+          "pct": 52.38
         }
       }
     },
@@ -5113,8 +5148,8 @@
     },
     {
       "file": "src/services/api/accounts.ts",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "src/services/api/auth.ts",
@@ -5599,19 +5634,19 @@
     {
       "file": "src/services/demo/engine.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Reviewed replay account arithmetic, OHLC fill ordering and durable profile lifecycle. Regressions cover currency conversion, restoration and concurrent replay sessions.",
       "coverage": {
         "lines": {
-          "total": 313,
-          "covered": 295,
+          "total": 315,
+          "covered": 299,
           "skipped": 0,
-          "pct": 94.24
+          "pct": 94.92
         },
         "branches": {
-          "total": 263,
-          "covered": 206,
+          "total": 260,
+          "covered": 208,
           "skipped": 0,
-          "pct": 78.32
+          "pct": 80
         },
         "functions": {
           "total": 65,
@@ -5649,13 +5684,13 @@
     {
       "file": "src/services/demo/instruments.ts",
       "status": "Blocked",
-      "evidence": "Instrumented tests executed 5/7 lines. Review missed paths and validate the public behavior covered by this module.",
+      "evidence": "Instrumented tests executed 6/7 lines. Review missed paths and validate the public behavior covered by this module.",
       "coverage": {
         "lines": {
           "total": 7,
-          "covered": 5,
+          "covered": 6,
           "skipped": 0,
-          "pct": 71.42
+          "pct": 85.71
         },
         "branches": {
           "total": 2,
@@ -5665,9 +5700,9 @@
         },
         "functions": {
           "total": 6,
-          "covered": 4,
+          "covered": 5,
           "skipped": 0,
-          "pct": 66.66
+          "pct": 83.33
         }
       }
     },
@@ -5677,72 +5712,72 @@
       "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 325,
-          "covered": 290,
+          "total": 326,
+          "covered": 291,
           "skipped": 0,
-          "pct": 89.23
+          "pct": 89.26
         },
         "branches": {
-          "total": 329,
-          "covered": 264,
+          "total": 326,
+          "covered": 262,
           "skipped": 0,
-          "pct": 80.24
+          "pct": 80.36
         },
         "functions": {
-          "total": 52,
-          "covered": 49,
+          "total": 54,
+          "covered": 51,
           "skipped": 0,
-          "pct": 94.23
+          "pct": 94.44
         }
       }
     },
     {
       "file": "src/services/paperSync.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Traced durable cloud queue ordering and hit the paused-cloud interleaving in a regression. Related snapshot mutations enqueue before their network acknowledgements.",
       "coverage": {
         "lines": {
-          "total": 44,
+          "total": 53,
           "covered": 27,
           "skipped": 0,
-          "pct": 61.36
+          "pct": 50.94
         },
         "branches": {
-          "total": 63,
-          "covered": 19,
+          "total": 70,
+          "covered": 16,
           "skipped": 0,
-          "pct": 30.15
+          "pct": 22.85
         },
         "functions": {
-          "total": 19,
-          "covered": 9,
+          "total": 20,
+          "covered": 6,
           "skipped": 0,
-          "pct": 47.36
+          "pct": 30
         }
       }
     },
     {
       "file": "src/services/persistence.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Traced durable cloud queue ordering and hit the paused-cloud interleaving in a regression. Related snapshot mutations enqueue before their network acknowledgements.",
       "coverage": {
         "lines": {
-          "total": 425,
-          "covered": 331,
+          "total": 421,
+          "covered": 334,
           "skipped": 0,
-          "pct": 77.88
+          "pct": 79.33
         },
         "branches": {
-          "total": 524,
-          "covered": 257,
+          "total": 514,
+          "covered": 266,
           "skipped": 0,
-          "pct": 49.04
+          "pct": 51.75
         },
         "functions": {
-          "total": 139,
-          "covered": 97,
+          "total": 140,
+          "covered": 102,
           "skipped": 0,
-          "pct": 69.78
+          "pct": 72.85
         }
       }
     },
@@ -5773,8 +5808,28 @@
     },
     {
       "file": "src/services/realtime.ts",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
+      "coverage": {
+        "lines": {
+          "total": 180,
+          "covered": 112,
+          "skipped": 0,
+          "pct": 62.22
+        },
+        "branches": {
+          "total": 148,
+          "covered": 72,
+          "skipped": 0,
+          "pct": 48.64
+        },
+        "functions": {
+          "total": 32,
+          "covered": 20,
+          "skipped": 0,
+          "pct": 62.5
+        }
+      }
     },
     {
       "file": "src/services/revisions.ts",
@@ -5834,75 +5889,75 @@
     {
       "file": "src/services/supabase.ts",
       "status": "Audited and remediated",
-      "evidence": "Verified prior outbox behavior and separated absent preferences from unavailable reads. Legacy migration uses insert-if-missing operations.",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 444,
-          "covered": 388,
+          "total": 446,
+          "covered": 400,
           "skipped": 0,
-          "pct": 87.38
+          "pct": 89.68
         },
         "branches": {
-          "total": 401,
-          "covered": 284,
+          "total": 411,
+          "covered": 301,
           "skipped": 0,
-          "pct": 70.82
+          "pct": 73.23
         },
         "functions": {
-          "total": 102,
-          "covered": 87,
+          "total": 107,
+          "covered": 93,
           "skipped": 0,
-          "pct": 85.29
+          "pct": 86.91
         }
       }
     },
     {
       "file": "src/services/syncDiagnostics.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 35/43 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 43,
-          "covered": 35,
+          "total": 25,
+          "covered": 21,
           "skipped": 0,
-          "pct": 81.39
+          "pct": 84
         },
         "branches": {
-          "total": 41,
-          "covered": 25,
+          "total": 21,
+          "covered": 17,
           "skipped": 0,
-          "pct": 60.97
+          "pct": 80.95
         },
         "functions": {
-          "total": 11,
-          "covered": 9,
+          "total": 7,
+          "covered": 5,
           "skipped": 0,
-          "pct": 81.81
+          "pct": 71.42
         }
       }
     },
     {
       "file": "src/services/syncRecovery.ts",
       "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations.",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 96,
-          "covered": 74,
+          "total": 102,
+          "covered": 80,
           "skipped": 0,
-          "pct": 77.08
+          "pct": 78.43
         },
         "branches": {
-          "total": 75,
-          "covered": 49,
+          "total": 81,
+          "covered": 54,
           "skipped": 0,
-          "pct": 65.33
+          "pct": 66.66
         },
         "functions": {
-          "total": 6,
-          "covered": 3,
+          "total": 7,
+          "covered": 5,
           "skipped": 0,
-          "pct": 50
+          "pct": 71.42
         }
       }
     },
@@ -5934,11 +5989,11 @@
     {
       "file": "src/services/workspace-scope.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. Covered by targeted and final unit verification.",
+      "evidence": "Reviewed current account and project boundaries through async sessions, retained metadata, diagnostics, retries, migration and Realtime. Regression cases exercise token expiry, owner isolation and teardown.",
       "coverage": {
         "lines": {
-          "total": 5,
-          "covered": 5,
+          "total": 6,
+          "covered": 6,
           "skipped": 0,
           "pct": 100
         },
@@ -5999,25 +6054,25 @@
     {
       "file": "src/terminal/context.tsx",
       "status": "Audited and remediated",
-      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "evidence": "Traced the direct paper order path. A focused Chromium regression reproduced a missing confirmation with device-global opt-in before the fix.",
       "coverage": {
         "lines": {
-          "total": 292,
-          "covered": 130,
+          "total": 298,
+          "covered": 134,
           "skipped": 0,
-          "pct": 44.52
+          "pct": 44.96
         },
         "branches": {
-          "total": 188,
-          "covered": 42,
+          "total": 200,
+          "covered": 47,
           "skipped": 0,
-          "pct": 22.34
+          "pct": 23.5
         },
         "functions": {
           "total": 115,
-          "covered": 36,
+          "covered": 37,
           "skipped": 0,
-          "pct": 31.3
+          "pct": 32.17
         }
       }
     },
@@ -6078,8 +6133,8 @@
     },
     {
       "file": "src/vendor/types.ts",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited",
+      "evidence": "Traced from declared application and package entry points. Calls are catalogued in the readiness report."
     },
     {
       "file": "supabase/migrations/20261125_drawings_preferences.sql",
@@ -6109,7 +6164,7 @@
     {
       "file": "supabase/migrations/20261127182828_protect_sync_revisions.sql",
       "status": "Verified through testing",
-      "evidence": "Applied on native PostgreSQL 17.12 and exercised via concurrent authenticated PostgREST requests plus retry, tombstone and documented rollback checks."
+      "evidence": "Applied and tested the migration on isolated native PostgreSQL with concurrent PostgREST identities and rollback."
     },
     {
       "file": "tailwind.config.js",

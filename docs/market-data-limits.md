@@ -10,11 +10,12 @@ TradingView require independently authorized use of their data.
 | Instruments | Source |
 | --- | --- |
 | EURUSD, GBPUSD, USDJPY + other FX pairs, XAUUSD/XAGUSD and other metals, BTCUSD/ETHUSD and other crypto | **Deriv** (primary, browser WebSocket) with **Biquote** as failover |
-| Crypto spot (BTCUSDT, ETHUSDT, …) | Bybit / Binance / Coinbase / Kraken / OKX (browser REST + streams) |
+| Crypto spot (BTCUSDT, ETHUSDT, …) | Bybit and Binance (browser REST and streams), Coinbase Exchange, Kraken and OKX (browser REST with exchange-timestamped recent trade polling) |
 
-Biquote is a Deriv **failover, never the primary**: Deriv is tried first
-for every FX/metals/crypto symbol, and the composite only reaches
-Biquote when Deriv throws or answers empty.
+With the default provider order, FX, metals and supported crypto try
+Deriv first. Biquote can serve an initial request when Deriv throws or
+answers empty. The explicit Biquote-only configuration opens EURUSD and
+seeds the four principal FX and metals pairs.
 
 ## Biquote provenance — read before trusting a price
 
@@ -54,6 +55,9 @@ Biquote when Deriv throws or answers empty.
   reachable by a REST probe reads **Cached** — it is answering, but no
   live stream is behind the price. The health runner never overwrites
   a stream-owned state (see `src/market/feeds/health.ts`).
+- During SignalR recovery, Biquote polls in batches while continuing
+  to retry the hub. The adapter keeps retained symbols subscribed and
+  releases dropped symbols.
 - Failover is **first-load-only**: once Deriv has served a symbol,
   the composite pins that venue so histories are never spliced across
   venues. If Deriv drops mid-session the chart keeps Deriv's last
@@ -85,12 +89,22 @@ Why each candidate failed (verified, not assumed):
   bridge. TradingView restricts automated access to its undocumented
   endpoints without written authorization. Stays excluded in cloud mode.
 
-On the updated candidate, Deriv's public transport was verified through
-the adapter in Chromium for discovery and historical candles and ticks
-on EURUSD, GBPUSD, USDJPY and XAUUSD. The three FX instruments streamed
-and recovered after a forced reconnect. XAUUSD reported market closed.
-Keep `VITE_DERIV_TRANSPORT=public` an explicit choice until open-session
-gold streaming and the deployed origin are both verified.
+The previous open-session Chromium test streamed the three FX
+instruments and recovered after a forced reconnect from loopback.
+A new production-origin probe verified discovery and historical candles
+and ticks for EURUSD, GBPUSD, USDJPY and XAUUSD. Both connections reported
+closed markets. Keep `VITE_DERIV_TRANSPORT=public` an explicit choice
+until live streaming from the deployed origin is verified during an
+open session, including gold.
+
+Coinbase Exchange, Kraken and OKX mark recent-trade REST polling as
+**Cached** and use the exchange's actual event time. Candles are used
+for chart history. Stale and out-of-order trades never enter the quote
+path. The Coinbase Exchange and Kraken endpoints responded from the
+production origin. OKX reachability is open after a timeout.
+[Coinbase Exchange ticker](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker) · [Kraken recent trades](https://docs.kraken.com/api-reference/market-data/get-recent-trades) · [OKX recent trades](https://www.okx.com/docs-v5/en/#rest-api-market-data-get-trades)
+
+Other reviewed sources
 - **Twelve Data** — free tier is "internal non-display usage" only,
   800 credits/day, websocket is paid. Cannot be displayed.
 - **Tiingo** — no CORS; needs a server.

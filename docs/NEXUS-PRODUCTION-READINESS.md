@@ -1,6 +1,88 @@
 # NEXUS Hybrid production readiness
 
-**Integration recommendation — Publish for test review. Hold production integration until the production-origin provider and hosted account checks pass.**
+**Integration decision — Publish to `test_main` for review. Hold the production merge until stale-write rejection is enforced in the hosted release path and the hosted Auth and two-account regression can run.**
+
+## Final engineering and integration pass
+
+The baseline for this pass is `20b74bdd833ff380ee9c316171145c708066b1e7`. The production source rollback point is `ff5a062357ac0aa2099a86b9e26815ed0e2922a6`, and the last ready production deployment was built from `f36c1275a4bed96fd87cd15ed2f645425eff1a96`. The remote production source is in the candidate ancestry. Vercel reports the latest deployment for that source as `BLOCKED` and links to account configuration. The baseline `test_main` deployment is `READY` as a preview. Git source, preview readiness and the production domain are separate observations. [Production workstation](https://nexus-trading-workstation.vercel.app/) · [Blocked production deployment](https://vercel.com/onlyprthhs-projects/nexus-trading-workstation/7Ls7ECoeYo5sRN9UUCV2V3kKd1Kb) · [Vercel account configuration](https://vercel.com/docs/deployments/troubleshoot-project-collaboration#account-configuration)
+
+```mermaid
+flowchart LR
+    Assets["Vercel entry and fingerprinted static assets"] --> Gate["Load owner access, restore verified session"]
+    Gate --> Owner["Mount the authorized account workspace"]
+    Owner --> Chart["Progressive chart history and frame-coalesced chart"]
+    Owner --> Trading["Paper execution and replay with account-scoped ownership"]
+    Chart <--> Market["Source-pinned history, fresh quotes, direct provider recovery"]
+    Chart --> Browser["Project and owner-scoped browser state"]
+    Trading --> Browser
+    Browser <--> Cloud["Supabase Auth, owner RLS and revisioned outbox"]
+    Cloud --> Events["Account-scoped Realtime invalidation"]
+```
+
+### Corrected defects
+
+| Area | Correction and evidence |
+| --- | --- |
+| Authenticated startup | The two lazy route reveals were serialized behind React's fallback reveal delay. The existing startup overlay now spans explicit loading and the workstation is still mounted after owner authorization. A browser check verifies that denied sessions do not request the workstation chunk. |
+| Chart data window | Opening the inspector could show no data until the first mouse movement. It now receives the current bar immediately, follows the crosshair, and unsubscribes when the panel is hidden. Identical values reuse the prior state. |
+| Paper order confirmation | A global device setting could enable immediate orders in another owner's session. The preference now requires that owner's explicit opt-in. The regression reproduced missing confirmation on the prior behavior and checks that cancellation leaves orders and positions unchanged. |
+| Replay fills and persistence | A target already crossed at the candle open takes precedence over a stop reached later in the bar. Ambiguous intrabar fills retain conservative stop-first ordering. Replay rejects nonfinite trade inputs, computes USD-base FX P&L in USD, and preserves existing cloud profiles during hydration. Failed paper orders retain their rejection state. |
+| Replay and tick-volume isolation | A browser-owner Web Lock prevents same-browser tabs from simultaneously trading the same replay workspace. The successor reloads the prior profile before starting. A two-tab Chromium test verified that only one settled trade carried over. Volume profiles exclude anchors beyond the replay cutoff and derive price bins from the surviving observed ticks. |
+| Sync and recovery | Retained expired sessions preserve owner storage scope and buffer writes through renewal. Owner diagnostics and recovery data are scoped, retry delays advance, initial migration can resume after interrupted startup, and Realtime keeps account-scoped subscriptions, refreshes the JWT and ignores obsolete socket callbacks. |
+| Durable paper snapshots | Snapshot rows enter the browser cache and outbox together before awaiting network acknowledgement. The sign-out path flushes paper, drawing and preference changes. A failed cloud restore no longer seeds a new hosted account over possible existing data. Conflict recovery retains the local copy until the chosen write is acknowledged. |
+| Biquote | REST polling resumes during SignalR recovery. Recovery attempts continue even if REST works. The adapter diffs symbol interests, retires obsolete work, retains same-timestamp spread updates, and starts Biquote-only mode on an instrument the feed supports. |
+| Exchange quote provenance | Coinbase and Kraken had emitted a candle close as a live event stamped with its opening time. Coinbase, Kraken and OKX now poll exchange-stamped trades, reject invalid or older updates, and report `Cached`. History endpoints continue to serve candles. |
+
+### Read-only production and isolated database verification
+
+The production catalog has the expected `uuid` owner, `bigint` revision and timestamp tombstone columns on all 15 synchronized tables, along with restrictive authenticated policies checking the signed owner claim and Realtime publication. It has zero active revision guards. The ledger still has four rows, with the two timestamp discrepancies and the unapplied guard described below. The Supabase connector reports only the default hosted branch, whose migration status is `MIGRATIONS_FAILED`. The security advisor reports one warning for disabled leaked-password protection. [Supabase password protection](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection) · [Supabase Realtime protocol](https://supabase.com/docs/guides/realtime/protocol)
+
+The six migrations were reapplied on isolated PostgreSQL 17.12 with PostgREST 16.6. Two concurrent, authenticated, divergent writes at the same revision returned HTTP 200 and 409. Ascending revisions retained the newer value, exact retry succeeded, a tombstone survived a stale write, and separate identities saw only permitted rows. The rollback removed all 15 guards and preserved the fixture data and restrictive policies. Production access was read-only. Browser Web Locks coordinate tabs within one browser profile. Concurrent writes from separate devices depend on the server guard. Before production integration, confirm hosted Auth behavior and demonstrate equivalent concurrent-write rejection using the release schema. The rollback SQL remains in the prior stabilization section.
+
+### Market verification
+
+Genuine Chromium probes initiated from the production origin reached the Deriv public endpoint. Discovery, ten recent one-minute candles and thirty historical ticks worked for EURUSD, GBPUSD, USDJPY and XAUUSD. Both sampled public sessions reported the market closed for all four instruments. The legacy endpoint timed out. The prior open-session loopback stream, reconnect and alias verification covered the three FX pairs. Public transport remains opt-in pending a deployed-origin open-session check including gold.
+
+From the production origin, Biquote REST returned fresh quotes for the three FX pairs, and SignalR negotiated, subscribed and confirmed differential unsubscription. USDJPY and BTCUSD delivered multiple stream updates. XAUUSD returned a stale closed-market snapshot and was excluded from live freshness. No rollout changes quote data rights. Alpaca Basic is limited to IEX real time and 30 streaming symbols, Twelve Data's business Basic tier excludes external display, and Databento data and venues have separate licensing and account terms. Equivalent authorized production equity, index and futures coverage remains open. [Alpaca market data](https://docs.alpaca.markets/us/v1.1/docs/about-market-data-api) · [Twelve Data business plans](https://twelvedata.com/pricing-business) · [Databento documentation](https://databento.com/docs/quickstart)
+
+Coinbase's product ticker and Kraken's recent-trades endpoint both responded HTTP 200 to production-origin Chromium. At observation, the trades were 480 ms and 640 ms old respectively. OKX timed out from that origin. Fixture tests cover its documented response shape and timestamp rules. These are point-in-time provider observations. [Coinbase Exchange ticker](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker) · [Kraken recent trades](https://docs.kraken.com/api-reference/market-data/get-recent-trades) · [OKX recent trades](https://www.okx.com/docs-v5/en/#rest-api-market-data-get-trades)
+
+The dependency review traced unreachable candidates from the application and package entry points. The old bottom panel, mobile trading panel, journal and calculator UI, TradingView widgets, and account-management request wrappers have no active import path. The drawing volume-profile cycle consists of two type-only imports. Drawing groups, pane moves, session selection, dividend adjustment and some export and paper-account controls explicitly open the unavailable dialog. These items remain documented for review and are outside the active startup path.
+
+### Matched local performance comparison
+
+Five fresh headless Edge contexts per build alternated order at 1440 × 900. Both builds used the same local Supabase Auth and Bybit routes, the same chart and the same browser. Cold startup was measured until the chart canvas existed outside the inert overlay, then it was measured again after reload. Switches timed selection and two animation frames. The environment's timing varies across runs, so use the paired baseline in this table when assessing this pass. Deployed network latency and full exchange history hydration remain unmeasured.
+
+| Metric, median unless noted | `20b74bd` baseline | Candidate |
+| --- | ---: | ---: |
+| Cold authenticated startup | 978 ms | 496 ms |
+| Warm authenticated startup | 863 ms | 370 ms |
+| First symbol switch | 156 ms | 151 ms |
+| Repeat symbol switch | 133 ms | 134 ms |
+| First interval switch | 156 ms | 169 ms |
+| Repeat interval switch | 116 ms | 117 ms |
+| Pointer-frame p95 on the hosted chart | 16.8 ms | 17.0 ms |
+| Cold-start tasks over 50 ms, total | 117 ms | 118 ms |
+| Initial HTML-linked payload, gzip | 153.6 KiB | 153.9 KiB |
+| Hosted assets transferred before startup marker | 453 KiB | 455 KiB |
+| History requests across the scenario | 7 | 7 |
+| Post-collection JavaScript heap | 14,473,624 bytes | 14,457,776 bytes |
+
+A separate cold Chromium CPU and resource trace showed a roughly 300 ms reveal gap after the owner module downloaded and a second comparable gap during the workstation reveal. The startup change removed these waits. Chart rendering and JavaScript execution remain visible in the trace, consistent with the similar long-task and frame measurements. The local subsecond startup and 150 ms repeat-symbol targets were both met. The first interval switch was slower and the frame p95 stayed close to the 60 Hz budget.
+
+An eight-minute cloud preview soak passed with no uncaught page errors. Nine samples switched between five- and fifteen-minute charts and moved the pointer before measuring. Collected heap rose from 8.37 MB to 13.57 MB as the views warmed. Uncollected heap peaked at 44.01 MB. The last two collected samples differed by 11.7 kB. Long-session memory behavior and the production-duration soak remain open.
+
+### Regression and audit evidence
+
+- Typecheck, strict lint, the regular and cloud builds, the first-load size and hashed-asset checks, the library build and package exports passed. The owner-enabled build passed all 19 Chromium browser scenarios. These exercise the chart inspector, drawing and profile interactions, settings, browser account switches, replay, two-tab alerts and replay, offline recovery, storage faults and paper confirmation. A separate Chromium probe opened six drawing-tool flyouts and activated all 85 entries. Individual drawing geometry and editing cases, cross-browser coverage, hosted OAuth and a live two-account staging backend remain open.
+- The instrumented deterministic suite passed 866 tests across 62 files with one opt-in live test skipped. It reports 46.21% line, 39.28% branch and 43.40% function coverage. The separate opt-in Binance run passed 13 cases and failed the live WebSocket case after 15 seconds without a market event. A direct HTTPS time request returned 200, while both the raw and combined WebSocket forms failed to open from this runner. The stream is unverified on this network. [Binance WebSocket protocol](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams)
+- The refreshed manifest inventories all 470 repository files. It records 28 audited, 59 audited and remediated, 79 verified through testing and 304 still awaiting direct file-level evidence. The graph records 364 static modules and 477 locked package entries, with no unresolved static imports or syntax diagnostics. npm found zero dependency advisories, and the tracked-source credential-marker check returned zero matches. Daybreak denied workspace eligibility, so the security assessment used manual code review, dependency checks and defensive regression tests.
+
+### Production integration and rollback
+
+The release candidate is intended for the isolated `test_main` branch. The complete comparison covers eight candidate commits and 121 changed paths relative to the current production source. The active production build marker remains `f36c1275`, and its entry asset returned `public, max-age=0, must-revalidate` with a Vercel cache hit. Validating the candidate's immutable asset policy requires a deployed candidate response. The production merge remains held because the live schema permits unguarded cross-device revision races and no isolated hosted branch is available for the two-account release test.
+
+Use `ff5a062357ac0aa2099a86b9e26815ed0e2922a6` as the pre-integration source reference and `f36c1275a4bed96fd87cd15ed2f645425eff1a96` as the last ready production build observed in this pass. If a separately approved future release needs rollback, revert its Git changes with a forward commit and confirm the deployment marker and core owner flow. If the revision guard was applied, use the forward rollback SQL below to remove its triggers and function, and verify owner RLS, current rows, tombstones and retry behavior afterward.
 
 ## Performance, infrastructure and isolation pass
 

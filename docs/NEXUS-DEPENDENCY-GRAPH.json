@@ -1,5 +1,5 @@
 {
-  "baseRevision": "fa7b650849c2aa3c6bd98d11097d64f452bc4252",
+  "baseRevision": "20b74bdd833ff380ee9c316171145c708066b1e7",
   "notes": [
     "Static imports, re-exports, literal dynamic imports and literal require calls. Type-only edges are included.",
     "Runtime adapters, computed imports, import.meta.glob, browser events, storage keys, SQL and CI are represented in the report where traced.",
@@ -351,6 +351,12 @@
       "src/services/schemas.ts",
       "src/services/toast.ts"
     ],
+    "src/__tests__/data-migration-hook.test.tsx": [
+      "package:@testing-library/react",
+      "package:react",
+      "package:vitest",
+      "src/hooks/useDataMigration.ts"
+    ],
     "src/__tests__/demo-candles.test.ts": [
       "package:vitest",
       "src/services/demo/candles.ts"
@@ -371,8 +377,10 @@
     ],
     "src/__tests__/engine.test.ts": [
       "package:vitest",
+      "src/market/symbols.ts",
       "src/services/demo/bus.ts",
-      "src/services/demo/engine.ts"
+      "src/services/demo/engine.ts",
+      "src/services/demo/instruments.ts"
     ],
     "src/__tests__/features.test.ts": [
       "package:vitest",
@@ -444,6 +452,7 @@
     "src/__tests__/market-symbols.test.ts": [
       "package:vitest",
       "src/market/config.ts",
+      "src/market/feeds/biquote.ts",
       "src/market/symbols.ts"
     ],
     "src/__tests__/measure.test.ts": [
@@ -528,6 +537,10 @@
       "src/pages/trading/useProfileTickBackfill.ts",
       "src/services/schemas.ts"
     ],
+    "src/__tests__/realtime-lifecycle.test.ts": [
+      "package:vitest",
+      "src/services/realtime.ts"
+    ],
     "src/__tests__/rectangle-handles.test.ts": [
       "package:vitest",
       "src/lib/chart-plugins/drawing-tools/hit-test.ts",
@@ -546,7 +559,9 @@
       "src/replay/paper.ts",
       "src/replay/profiles.ts",
       "src/replay/useReplay.ts",
-      "src/services/schemas.ts"
+      "src/services/persistence.ts",
+      "src/services/schemas.ts",
+      "src/services/supabase.ts"
     ],
     "src/__tests__/series-sync.test.ts": [
       "package:vitest",
@@ -897,7 +912,8 @@
     "src/hooks/useDataMigration.ts": [
       "package:react",
       "src/services/migration.ts",
-      "src/services/supabase.ts"
+      "src/services/supabase.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/hooks/useDragOffset.ts": [
       "package:react"
@@ -1313,7 +1329,7 @@
       "src/market/abort.ts",
       "src/market/feeds/bars.ts",
       "src/market/feeds/manifest.ts",
-      "src/market/feeds/status.ts",
+      "src/market/feeds/recentTradesPoll.ts",
       "src/market/symbols.ts",
       "src/market/types.ts",
       "src/services/schemas.ts"
@@ -1351,7 +1367,7 @@
       "src/market/abort.ts",
       "src/market/feeds/instrumentSearch.ts",
       "src/market/feeds/manifest.ts",
-      "src/market/feeds/status.ts",
+      "src/market/feeds/recentTradesPoll.ts",
       "src/market/symbols.ts",
       "src/market/types.ts",
       "src/services/schemas.ts"
@@ -1362,13 +1378,18 @@
       "src/market/abort.ts",
       "src/market/feeds/instrumentSearch.ts",
       "src/market/feeds/manifest.ts",
-      "src/market/feeds/status.ts",
+      "src/market/feeds/recentTradesPoll.ts",
       "src/market/symbols.ts",
       "src/market/types.ts",
       "src/services/schemas.ts"
     ],
     "src/market/feeds/recentSymbols.ts": [
       "src/lib/safe-storage.ts"
+    ],
+    "src/market/feeds/recentTradesPoll.ts": [
+      "src/market/abort.ts",
+      "src/market/feeds/status.ts",
+      "src/market/types.ts"
     ],
     "src/market/feeds/status.ts": [],
     "src/market/historyCache.ts": [
@@ -1458,7 +1479,8 @@
       "package:react",
       "src/owner/StartupScreen.tsx",
       "src/owner/profile-context.ts",
-      "src/services/supabase.ts"
+      "src/services/supabase.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/owner/OwnerProfile.tsx": [
       "package:lucide-react",
@@ -2021,15 +2043,19 @@
       "src/market/timeframes.ts",
       "src/replay/paper.ts"
     ],
-    "src/replay/paper.ts": [],
+    "src/replay/paper.ts": [
+      "src/lib/livePnl.ts"
+    ],
     "src/replay/profiles.ts": [
       "src/lib/uid.ts",
       "src/replay/paper.ts",
-      "src/services/persistence.ts"
+      "src/services/persistence.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/replay/useReplay.ts": [
       "package:react",
       "src/lib/safe-storage.ts",
+      "src/lib/web-locks.ts",
       "src/replay/engine.ts",
       "src/replay/paper.ts",
       "src/replay/profiles.ts",
@@ -2086,6 +2112,7 @@
       "src/services/schemas.ts"
     ],
     "src/services/demo/engine.ts": [
+      "src/lib/livePnl.ts",
       "src/lib/uid.ts",
       "src/services/demo/bus.ts",
       "src/services/demo/instruments.ts",
@@ -2164,7 +2191,6 @@
       "src/pages/trading/constants.ts"
     ],
     "src/services/syncDiagnostics.ts": [
-      "src/lib/safe-storage.ts",
       "src/services/migration.ts",
       "src/services/persistence.ts",
       "src/services/supabase.ts",
@@ -2374,7 +2400,6 @@
     "src/components/TradingViewWidgets.tsx",
     "src/components/trading-dialogs/TradeCalculator.tsx",
     "src/components/trading-dialogs/TradeJournalPanel.tsx",
-    "src/lib/livePnl.ts",
     "src/market/feeds/index.ts",
     "src/pages/trading/BottomPanel.tsx",
     "src/services/api/accounts.ts",

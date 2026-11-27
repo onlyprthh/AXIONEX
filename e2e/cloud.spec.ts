@@ -57,23 +57,26 @@ test("cloud chart remains responsive during the configured soak", async ({ page,
   page.on("pageerror", (error) => { errors.push(error.message); });
   await page.goto("/chart/?symbol=FX%3AEURUSD&interval=5");
   const chart = page.locator("canvas").first();
+  const intervals = page.locator('[aria-label="Starred intervals"]');
   const cdp = await context.newCDPSession(page);
   const deadline = Date.now() + duration;
-  const sampleEvery = Math.min(5 * 60_000, duration / 5);
-  let firstBytes = 0;
-  let peakBytes = 0;
-  let samples = 0;
+  const sampleEvery = Math.min(5 * 60_000, duration / 8);
+  const samples: { beforeGcBytes: number; afterGcBytes: number }[] = [];
   do {
     await expect(chart).toBeVisible();
+    const target = intervals.getByRole("button", { name: samples.length % 2 ? "5 minutes" : "15 minutes", exact: true });
+    await target.click();
+    const rect = (await chart.boundingBox())!;
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
     expect(errors).toEqual([]);
-    const { usedSize } = await cdp.send("Runtime.getHeapUsage");
-    if (samples === 0) firstBytes = usedSize;
-    peakBytes = Math.max(peakBytes, usedSize);
-    samples++;
+    const before = await cdp.send("Runtime.getHeapUsage");
+    await cdp.send("HeapProfiler.collectGarbage");
+    const after = await cdp.send("Runtime.getHeapUsage");
+    samples.push({ beforeGcBytes: before.usedSize, afterGcBytes: after.usedSize });
     const delay = Math.min(sampleEvery, deadline - Date.now());
     if (delay <= 0) break;
     await new Promise((resolve) => setTimeout(resolve, delay));
   } while (true);
 
-  console.log(JSON.stringify({ hours, samples, firstBytes, peakBytes }));
+  console.log(JSON.stringify({ hours, samples }));
 });

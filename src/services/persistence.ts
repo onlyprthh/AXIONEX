@@ -30,7 +30,7 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import {
   canSyncToSupabase,
   getSupabaseAccessToken,
-  getSupabaseUserId,
+  getStoredSupabaseUserId,
   outboxKeyFor,
   supabaseDrawings,
   supabasePrefs,
@@ -38,7 +38,7 @@ import {
   type SyncTable,
 } from "./supabase.ts";
 import { bumpRevision, drawingScope, prefsScope } from "./revisions.ts";
-import { workspaceKey } from "./workspace-scope.ts";
+import { workspaceKey, workspaceScope } from "./workspace-scope.ts";
 import { getLockManager } from "../lib/web-locks.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
@@ -73,7 +73,7 @@ if (typeof window !== "undefined") {
 
 /** The canonical owner id for all persistence: the Supabase Auth user id. */
 export function ownerId(): string | null {
-  return getSupabaseUserId();
+  return getStoredSupabaseUserId();
 }
 
 /** True only when the browser can sync (configured + signed in as the owner). */
@@ -433,13 +433,18 @@ export class SyncedCollection<T extends SyncRowBase> {
    * returning the local cache.
    */
   async load(): Promise<T[]> {
+    return await this.loadFromCloud() ?? this.getAll();
+  }
+
+  /** Distinguish a confirmed empty cloud collection from an unavailable one. */
+  async loadFromCloud(): Promise<T[] | null> {
     const user = ownerId();
-    if (!user) return this.getAll();
+    if (!user) return null;
     const remote = await supabaseRows.list<DbRow>(
       this.table,
       `user_id=eq.${encodeURIComponent(user)}&select=*&order=${this.orderBy}`,
     );
-    if (!remote || ownerId() !== user) return this.getAll();
+    if (!remote || ownerId() !== user) return null;
     // The request can outlive a local edit. Merge against the current
     // cache so the completed request cannot replace a newer snapshot.
     const state = this.importLegacy(this.readState());
@@ -479,8 +484,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       // uploads it with a higher revision.
     }
     const next: CacheState<T> = { rows: [...byKey.values()], tombstones: state.tombstones };
-    this.writeState(next);
-    return this.getAll();
+    return this.writeState(next) ? this.getAll() : null;
   }
 
   // ── Writes ──
@@ -1349,31 +1353,22 @@ export const paperHistoryCollection = new SyncedCollection<PaperHistoryRow>({
  * local cache is still updated, so nothing is lost).
  */
 export async function savePaperSnapshot(snap: PaperSnapshot): Promise<boolean> {
-  const accountOwner = ownerId();
-  const scope = accountOwner ? outboxKeyFor(accountOwner) : null;
-  const stillCurrent = () => {
-    const active = ownerId();
-    return (active ? outboxKeyFor(active) : null) === scope;
-  };
   const hadPositions = paperPositionsCollection.getAll();
-  let ok = true;
-  if (snap.account) {
-    ok = (await paperAccountsCollection.save(snap.account)) && ok;
-  }
+  const writes: Promise<boolean>[] = [];
+  // Every collection commits its cache and outbox operation before awaiting
+  // its cloud acknowledgement. Submit the entire snapshot in one turn so
+  // an older network acknowledgement cannot interleave two snapshots.
+  if (snap.account) writes.push(paperAccountsCollection.save(snap.account));
   const currentIds = new Set(snap.positions.map((p) => p.id));
   for (const old of hadPositions) {
-    if (!stillCurrent()) return false;
     if (!currentIds.has(old.id)) {
-      ok = (await paperPositionsCollection.remove(old.id)) && ok;
+      writes.push(paperPositionsCollection.remove(old.id));
     }
   }
-  if (!stillCurrent()) return false;
-  if (snap.positions.length) ok = (await paperPositionsCollection.saveMany(snap.positions)) && ok;
-  if (!stillCurrent()) return false;
-  if (snap.orders.length) ok = (await paperOrdersCollection.saveMany(snap.orders)) && ok;
-  if (!stillCurrent()) return false;
-  if (snap.history.length) ok = (await paperHistoryCollection.saveMany(snap.history)) && ok;
-  return ok;
+  if (snap.positions.length) writes.push(paperPositionsCollection.saveMany(snap.positions));
+  if (snap.orders.length) writes.push(paperOrdersCollection.saveMany(snap.orders));
+  if (snap.history.length) writes.push(paperHistoryCollection.saveMany(snap.history));
+  return (await Promise.all(writes)).every(Boolean);
 }
 
 /** Load a paper snapshot (remote merged into the local cache). */
@@ -1762,8 +1757,12 @@ export async function reloadCollection(table: SyncTable): Promise<void> {
 export async function resolveConflict(table: SyncTable, key: string, choice: "mine" | "cloud"): Promise<boolean> {
   const conflict = getConflicts().find((c) => c.table === table && c.key === key);
   if (!conflict) return false;
-  removeConflict(table, key);
-  if (choice === "cloud") return true;
+  if (choice === "cloud") {
+    removeConflict(table, key);
+    return true;
+  }
+  const scope = workspaceScope();
+  let saved: boolean;
   if (table === "drawings") {
     // Drawings are not a SyncedCollection (they are loaded per symbol by
     // their hook). The symbol is in the conflict meta.
@@ -1771,16 +1770,20 @@ export async function resolveConflict(table: SyncTable, key: string, choice: "mi
     const timeframe = typeof conflict.meta?.timeframe === "string" ? conflict.meta.timeframe : "";
     const drawing = conflict.local as DrawingLine;
     if (!symbol || !drawing || typeof drawing !== "object" || typeof (drawing as DrawingLine).id !== "string") return false;
-    return supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(drawingScope(symbol, drawing.id)));
-  }
-  if (table === "chart_preferences") {
+    saved = await supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(drawingScope(symbol, drawing.id)));
+  } else if (table === "chart_preferences") {
     // Prefs are not a SyncedCollection either (one row per user, symbol
     // ""). The local version is the full prefs object in the conflict.
     const prefs = conflict.local as Record<string, unknown>;
     if (!prefs || typeof prefs !== "object") return false;
-    return supabasePrefs.save("", prefs, bumpRevision(prefsScope("")));
+    saved = await supabasePrefs.save("", prefs, bumpRevision(prefsScope("")));
+  } else {
+    const col = COLLECTIONS_BY_TABLE[table];
+    if (!col) return false;
+    saved = await col.save(conflict.local as SyncRowBase);
   }
-  const col = COLLECTIONS_BY_TABLE[table];
-  if (!col) return false;
-  return col.save(conflict.local as SyncRowBase);
+  if (!saved || workspaceScope() !== scope) return false;
+  const current = getConflicts().find((c) => c.table === table && c.key === key);
+  if (JSON.stringify(current) === JSON.stringify(conflict)) removeConflict(table, key);
+  return true;
 }

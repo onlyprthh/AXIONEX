@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 type AccessState = "checking" | "authorized" | "required" | "denied" | "error";
 
@@ -70,6 +71,9 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       // is still running. getSession is the authoritative startup result.
       if (event === "INITIAL_SESSION" || !restored) return;
       applySession(session);
+      if (event === "TOKEN_REFRESHED" && session?.user.app_metadata?.nexus_owner === true && pendingSupabaseWrites() > 0) {
+        void retrySupabaseWrites();
+      }
     });
     void auth.getSession().then(({ data, error }) => {
       if (!active) return;
@@ -147,6 +151,8 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
 
   async function signOut(keepPending = false) {
     if (!auth) throw new Error("Owner authentication is unavailable.");
+    const scope = workspaceScope();
+    window.dispatchEvent(new Event(WORKSPACE_FLUSH_EVENT));
     if (!keepPending && pendingSupabaseWrites() > 0) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -154,6 +160,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       } finally {
         if (timeout) clearTimeout(timeout);
       }
+      if (workspaceScope() !== scope) throw new Error("The open session changed. Retry sign out from the current session.");
       if (pendingSupabaseWrites() > 0) throw new Error("Pending changes remain. Retry when connected, or sign out and keep the local recovery queue.");
     }
     const { error } = await auth.signOut({ scope: "local" });

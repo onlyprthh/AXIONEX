@@ -2253,19 +2253,19 @@ export function ChartPanel({
 
   // Report the bar under the crosshair (the last bar when it leaves) for the
   // Data window.
-  const onCrosshairBarRef = useRef(onCrosshairBar);
-  useEffect(() => {
-    onCrosshairBarRef.current = onCrosshairBar;
-  });
   const chartDataRef = useRef<{ data: CandlestickData<Time>[]; volume: HistogramData<Time>[] }>({ data: [], volume: [] });
   useEffect(() => {
     chartDataRef.current = { data: chartData, volume: volumeData };
-    const last = chartData.length - 1;
-    if (last >= 0) onCrosshairBarRef.current?.(barAt(chartData, volumeData, last));
-  }, [chartData, volumeData]);
+    if (!onCrosshairBar) return;
+    const last = chartData.at(-1);
+    const live = lastCandleRef.current;
+    onCrosshairBar(!last ? null : live && Number(live.time) > Number(last.time)
+      ? liveBarAt(live, last.close, legendVolRef.current)
+      : barAt(chartData, volumeData, chartData.length - 1));
+  }, [chartData, volumeData, onCrosshairBar]);
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart) return;
+    if (!chart || !onCrosshairBar) return;
     const onMove = (param: MouseEventParams<Time>) => {
       const { data, volume } = chartDataRef.current;
       if (data.length === 0) return;
@@ -2279,7 +2279,7 @@ export function ChartPanel({
       if (live && Number(live.time) > Number(lastHist.time)) {
         const t = param.time != null ? Number(param.time) : Number(live.time);
         if (t >= Number(live.time)) {
-          onCrosshairBarRef.current?.(liveBarAt(live, lastHist.close, legendVolRef.current));
+          onCrosshairBar(liveBarAt(live, lastHist.close, legendVolRef.current));
           return;
         }
       }
@@ -2289,11 +2289,11 @@ export function ChartPanel({
         const i = lowerBoundTime(data, t);
         if (i < data.length && Number(data[i]!.time) === t) idx = i;
       }
-      onCrosshairBarRef.current?.(barAt(data, volume, idx));
+      onCrosshairBar(barAt(data, volume, idx));
     };
     chart.subscribeCrosshairMove(onMove);
     return () => chart.unsubscribeCrosshairMove(onMove);
-  }, [chartEpoch]);
+  }, [chartEpoch, onCrosshairBar]);
 
   // Alt + R from anywhere on the page resets the view (see TradingPage).
   useEffect(() => {

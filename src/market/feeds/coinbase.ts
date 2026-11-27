@@ -9,14 +9,13 @@ import {
   windowCandles,
 } from "../symbols.ts";
 import {
-  type LiveTick,
   type MarketProvider,
   ProviderError,
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
-import { feedStatus } from "./status.ts";
+import { createRecentTradesPoll } from "./recentTradesPoll.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { resampleBars } from "./bars.ts";
 
@@ -25,15 +24,13 @@ import { resampleBars } from "./bars.ts";
  *
  * Ported from TradeX `hub/feeds/coinbase.py` (AGPL-3.0-only; see
  * `NOTICE.md`): USD pairs, no account, no key. Native candles M1/M5/M15/H1/
- * D1; M30 is built from M15 and H4 from H1. REST-only, so live ticks come
- * from TradeX's `poll_stream` pattern: the newest M1 candle, polled every
- * 2 s. Ids are `COINBASE:BTC-USD`.
+ * D1; M30 is built from M15 and H4 from H1. Recent trades use the
+ * public product ticker's last-trade price and event timestamp. Ids are `COINBASE:BTC-USD`.
  */
 
 const REST = "https://api.exchange.coinbase.com/products/";
 const NATIVE: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400 };
 const BUILT: Record<string, string> = { "30m": "15m", "4h": "1h" };
-const POLL_MS = 2_000;
 
 const COINS: Array<[string, string]> = [
   ["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"],
@@ -120,53 +117,10 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
     return nativeCandles(prod, tf, want, toS, signal);
   }
 
-  // ── poll stream (TradeX poll_stream, every 2 s) ──────────
-  let wanted = new Set<string>();
-  let emitTick: ((tick: LiveTick) => void) | null = null;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let fails = 0;
-  const lastEmitted = new Map<string, number>();
-
-  const stopPoll = () => {
-    if (pollTimer) clearInterval(pollTimer);
-    pollTimer = null;
-  };
-
-  const pollOnce = async () => {
-    if (wanted.size === 0) return;
-    const settled = await Promise.allSettled(
-      [...wanted].map(async (prod) => {
-        const rows = await nativeCandles(prod, "1m", 1);
-        return { prod, row: rows[rows.length - 1] };
-      }),
-    );
-    let ok = 0;
-    for (const s of settled) {
-      if (s.status !== "fulfilled" || !s.value.row) continue;
-      ok++;
-      const { prod, row } = s.value;
-      const last = lastEmitted.get(prod);
-      if (last === row.close && lastEmitted.get(`${prod}:t`) === row.time) continue;
-      lastEmitted.set(prod, row.close);
-      lastEmitted.set(`${prod}:t`, row.time);
-      feedStatus.tick("coinbase", "streaming");
-      emitTick?.({ symbol: `COINBASE:${prod}`, bid: row.close, ask: row.close, timestamp: row.time * 1000, priceBasis: "last" });
-    }
-    if (ok > 0) {
-      fails = 0;
-      feedStatus.report("coinbase", "online", "streaming");
-    } else {
-      fails++;
-      if (fails >= 3) feedStatus.report("coinbase", "reconnecting", "not answering — retrying");
-    }
-  };
-
-  const startPoll = () => {
-    if (pollTimer) return;
-    feedStatus.report("coinbase", "connecting", "connecting");
-    pollTimer = setInterval(() => void pollOnce(), POLL_MS);
-    void pollOnce();
-  };
+  const recentTrades = createRecentTradesPoll("coinbase", toCoinbaseProduct, async (product, signal) => {
+    const trade = await getJson<{ price?: string; time?: string }>(`${REST}${product}/ticker`, signal);
+    return { price: Number(trade.price), timestamp: Date.parse(trade.time ?? "") };
+  });
 
   return {
     id: "coinbase",
@@ -280,21 +234,6 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
       }
     },
 
-    setInterest(ids, emit) {
-      emitTick = emit;
-      wanted = new Set(ids.map(toCoinbaseProduct).filter((p): p is string => p !== null));
-      if (wanted.size === 0) {
-        stopPoll();
-        // Phase 6 issue 2: no symbols in interest is a subscription state,
-        // not a connectivity state — do not report Disconnected here.
-        return;
-      }
-      startPoll();
-    },
-
-    dispose() {
-      wanted = new Set();
-      stopPoll();
-    },
+    ...recentTrades,
   };
 }

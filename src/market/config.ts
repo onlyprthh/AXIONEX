@@ -61,6 +61,7 @@ export function getDefaultSymbol(providers: readonly string[] = getConfiguredPro
   if (providers.includes("coinbase")) return "COINBASE:BTC-USD";
   if (providers.includes("kraken")) return "KRAKEN:BTCUSD";
   if (providers.includes("okx")) return "OKX:BTC-USDT";
+  if (providers.includes("biquote")) return "FX:EURUSD";
   return "BINANCE:BTCUSDT";
 }
 
@@ -84,11 +85,11 @@ const BINANCE_ONLY_WATCHLIST: WatchlistSection[] = [
   },
 ];
 
-function watchlistFor(providers: readonly string[]): WatchlistSection[] {
+export function getDefaultWatchlist(providers: readonly string[]): WatchlistSection[] {
   if (isDemoMode(providers)) return [{ section: "CRYPTO", symbols: [...DEMO_SYMBOL_NAMES] }];
   if (!providers.includes("yahoo") && !providers.includes("tradingview")) {
     const sections: WatchlistSection[] = [];
-    if (providers.includes("deriv")) sections.push(
+    if (providers.includes("deriv") || providers.includes("biquote")) sections.push(
       { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
       { section: "METALS", symbols: ["FX:XAUUSD"] },
     );
@@ -102,4 +103,4 @@ function watchlistFor(providers: readonly string[]): WatchlistSection[] {
 }
 
 /** The watchlist a new user starts with, TradingView-style sections. */
-export const DEFAULT_WATCHLIST: WatchlistSection[] = watchlistFor(getConfiguredProviders());
+export const DEFAULT_WATCHLIST: WatchlistSection[] = getDefaultWatchlist(getConfiguredProviders());

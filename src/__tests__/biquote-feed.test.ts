@@ -53,6 +53,8 @@ function fakeFetch(routes: Array<[RegExp, (url: string) => Response]>, seen: str
 
 function fakeHub() {
   const handlers = new Map<string, (t: BiquoteTick) => void>();
+  let reconnecting: (() => void) | undefined;
+  let reconnected: (() => void) | undefined;
   const hub: BiquoteHub = {
     start: vi.fn(async () => undefined),
     stop: vi.fn(async () => undefined),
@@ -60,12 +62,15 @@ function fakeHub() {
     on: vi.fn((method: string, h: (t: BiquoteTick) => void) => {
       handlers.set(method, h);
     }),
-    onreconnected: vi.fn(() => undefined),
+    onreconnecting: vi.fn((handler: () => void) => { reconnecting = handler; }),
+    onreconnected: vi.fn((handler: () => void) => { reconnected = handler; }),
     onclose: vi.fn(() => undefined),
   };
   return {
     hub,
     fireTick: (t: BiquoteTick) => handlers.get("ReceiveTick")?.(t),
+    reconnecting: () => reconnecting?.(),
+    reconnected: () => reconnected?.(),
   };
 }
 
@@ -372,6 +377,86 @@ describe("live streaming", () => {
     expect(emitted[0]!.bid).toBe(1.1004);
     expect(feedStatus.get("biquote").state).toBe("cached");
     p.dispose?.();
+  });
+
+  it("polls during SignalR reconnect and replaces subscriptions with the current pairs", async () => {
+    const h = fakeHub();
+    const fetchImpl = fakeFetch([[/\/api\/latest/, () => jsonResponse([freshTick("USDJPY")])]]);
+    const p = createBiquoteProvider({ fetchImpl, hubFactory: async () => h.hub });
+    const received = vi.fn();
+    try {
+      p.setInterest(["FX:EURUSD", "DERIV:frxEURUSD", "FX:GBPUSD"], received);
+      await flush();
+      p.setInterest(["FX:EURUSD", "FX:USDJPY"], received);
+      await flush();
+      expect(vi.mocked(h.hub.invoke).mock.calls).toEqual([
+        ["Subscribe", ["EURUSD", "GBPUSD"]], ["Unsubscribe", ["GBPUSD"]], ["Subscribe", ["USDJPY"]],
+      ]);
+      h.reconnecting();
+      await flush();
+      expect(received).toHaveBeenCalledWith(expect.objectContaining({ symbol: "FX:USDJPY" }));
+      expect(feedStatus.get("biquote").state).toBe("cached");
+      h.reconnected();
+      await flush();
+      expect(h.hub.invoke).toHaveBeenLastCalledWith("Subscribe", ["EURUSD", "USDJPY"]);
+      h.fireTick(freshTick("EURUSD"));
+      expect(feedStatus.get("biquote").state).toBe("online");
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally { p.dispose?.(); }
+  });
+
+  it("retries a failed hub start even while REST polling succeeds", async () => {
+    vi.useFakeTimers();
+    const h = fakeHub();
+    const factory = vi.fn<() => Promise<BiquoteHub>>().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(h.hub);
+    const fetchImpl = fakeFetch([[/\/api\/latest/, () => jsonResponse([freshTick("EURUSD")])]]);
+    const p = createBiquoteProvider({ fetchImpl, hubFactory: factory });
+    try {
+      p.setInterest(["FX:EURUSD"], () => undefined);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(factory).toHaveBeenCalledTimes(1);
+      expect(feedStatus.get("biquote").state).toBe("cached");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(factory).toHaveBeenCalledTimes(2);
+      expect(h.hub.invoke).toHaveBeenCalledWith("Subscribe", ["EURUSD"]);
+    } finally { p.dispose?.(); vi.useRealTimers(); }
+  });
+
+  it("ignores a hub factory that resolves after all interest has been removed", async () => {
+    const old = fakeHub();
+    const current = fakeHub();
+    let finishOld!: (hub: BiquoteHub) => void;
+    const factory = vi.fn<() => Promise<BiquoteHub>>()
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValue(current.hub);
+    const p = createBiquoteProvider({ hubFactory: factory });
+    try {
+      p.setInterest(["FX:EURUSD"], () => undefined);
+      p.setInterest([], () => undefined);
+      p.setInterest(["FX:USDJPY"], () => undefined);
+      finishOld(old.hub);
+      await flush();
+      expect(old.hub.start).not.toHaveBeenCalled();
+      expect(current.hub.invoke).toHaveBeenCalledWith("Subscribe", ["USDJPY"]);
+    } finally { p.dispose?.(); }
+  });
+
+  it("keeps same-time spread changes and discards crossed or out-of-order prices", async () => {
+    const h = fakeHub();
+    const p = createBiquoteProvider({ hubFactory: async () => h.hub });
+    const received = vi.fn();
+    try {
+      p.setInterest(["FX:EURUSD"], received);
+      await flush();
+      const tick = freshTick("EURUSD", 1.0, 1.25);
+      h.fireTick(tick);
+      h.fireTick(tick);
+      h.fireTick({ ...tick, bid: 0.875, ask: 1.375 });
+      h.fireTick({ ...tick, bid: 1.25, ask: 1.0 });
+      h.fireTick({ ...tick, timestamp: new Date(Date.parse(tick.timestamp) - 1).toISOString(), bid: 1.125 });
+      expect(received).toHaveBeenCalledTimes(2);
+      expect(received).toHaveBeenLastCalledWith(expect.objectContaining({ bid: 0.875, ask: 1.375 }));
+    } finally { p.dispose?.(); }
   });
 
   it("selftest answers from a single quote fetch", async () => {

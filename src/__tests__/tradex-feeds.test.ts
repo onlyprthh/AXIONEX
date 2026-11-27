@@ -864,22 +864,51 @@ describe("deriv provider over a fake socket", () => {
 
 // ── Poll streams ──────────────────────────────────────────────
 
-describe("coinbase poll stream", () => {
-  it("emits the latest close as a tick every 2 s", async () => {
+describe("exchange trade polling", () => {
+  it.each([
+    { id: "coinbase", symbol: "COINBASE:BTCUSD", path: "/BTC-USD/ticker", create: createCoinbaseProvider,
+      reply: (time: number) => ({ price: "1.2", time: new Date(time).toISOString() }) },
+    { id: "kraken", symbol: "KRAKEN:BTCUSD", path: "/Trades?pair=XBTUSD&count=1", create: createKrakenProvider,
+      reply: (time: number) => ({ error: [], result: { XXBTZUSD: [["1.2", "0.1", time / 1000]], last: "1" } }) },
+    { id: "okx", symbol: "OKX:BTCUSDT", path: "/trades?instId=BTC-USDT&limit=1", create: createOkxProvider,
+      reply: (time: number) => ({ code: "0", data: [{ px: "1.2", ts: String(time) }] }) },
+  ])("$id uses the last trade event clock, aliases and an honest REST status", async ({ id, symbol, path, create, reply }) => {
     vi.useFakeTimers();
+    const time = Date.now() - 7;
+    const fetchImpl = mockFetch([[path, reply(time)]]);
+    const p = create({ fetchImpl });
     try {
-      const rows: Array<[number, number, number, number, number, number]> = [
-        [1760000000, 1.0, 1.3, 1.1, 1.2, 4],
-      ];
-      const p = createCoinbaseProvider({ fetchImpl: mockFetch([["/candles?granularity=60", rows]]) });
-      const ticks: Array<{ symbol: string; bid: number }> = [];
-      p.setInterest(["COINBASE:BTC-USD"], (t) => ticks.push(t));
+      const ticks = vi.fn();
+      p.setInterest([symbol], ticks);
       await vi.advanceTimersByTimeAsync(2100);
-      expect(ticks).toHaveLength(1);
-      expect(ticks[0]).toMatchObject({ symbol: "COINBASE:BTC-USD", bid: 1.2 });
-      expect(feedStatus.get("coinbase").state).toBe("online");
-      p.dispose?.();
+      expect(ticks).toHaveBeenCalledTimes(1);
+      expect(ticks).toHaveBeenCalledWith({ symbol, bid: 1.2, ask: 1.2, timestamp: time, priceBasis: "last" });
+      expect(feedStatus.get(id).state).toBe("cached");
     } finally {
+      p.dispose?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores old trades and a pending response from a cancelled subscription", async () => {
+    vi.useFakeTimers();
+    let settleOldRequest!: (value: Response) => void;
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(resolve => { settleOldRequest = resolve; }))
+      .mockImplementation(async () => Response.json({ price: "3", time: new Date(Date.now() - 61_000).toISOString() }));
+    const p = createCoinbaseProvider({ fetchImpl });
+    const ticks = vi.fn();
+    try {
+      p.setInterest(["COINBASE:BTCUSD"], ticks);
+      const firstSignal = fetchImpl.mock.calls[0]?.[1]?.signal;
+      p.setInterest([], ticks);
+      p.setInterest(["COINBASE:BTCUSD"], ticks);
+      settleOldRequest(Response.json({ price: "2", time: new Date().toISOString() }));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(firstSignal?.aborted).toBe(true);
+      expect(ticks).not.toHaveBeenCalled();
+      expect(feedStatus.get("coinbase").state).not.toBe("online");
+    } finally {
+      p.dispose?.();
       vi.useRealTimers();
     }
   });

@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as engine from "@/services/demo/engine";
 import { __resetBus } from "@/services/demo/bus";
+import { registerSymbol } from "@/services/demo/instruments";
+import { makeSymbol } from "@/market/symbols";
 
 const SYMBOL = "BTCUSD";
 
@@ -421,6 +423,19 @@ describe("account arithmetic", () => {
     expect(account.equity).toBeCloseTo(100_500, 2);
   });
 
+  it("values and settles a USDJPY position in USD at its liquidation price", () => {
+    const symbol = "FX:USDJPY";
+    registerSymbol({ ...makeSymbol({ id: symbol, type: "forex" }), contractSize: 100_000 });
+    engine.markBidAsk(symbol, 149.99, 150);
+    engine.placeOrder({ accountId: "demo", symbol, side: "BUY", type: "MARKET", quantity: 1 });
+    engine.markBidAsk(symbol, 152, 152.01);
+    const [position] = engine.getPositions();
+    expect(position?.unrealizedPnl).toBeCloseTo(200_000 / 152, 10);
+    engine.closePosition(position!.id);
+    expect(engine.getClosedPositions()[0]?.realizedPnl).toBe(1_315.79);
+    expect(engine.getAccount().balance).toBe(101_315.79);
+  });
+
   it("ignores a non-finite mark price", () => {
     openLong(1, 50_000);
     engine.mark(SYMBOL, Number.NaN);
@@ -465,6 +480,35 @@ describe("paper margin reservations", () => {
     engine.mark(SYMBOL, 49_000);
     expect(engine.getPositions()).toHaveLength(1);
     expect(engine.getAccount().freeMargin).toBeGreaterThanOrEqual(0);
+  });
+
+  it("persists a pending order rejected by a tick even when no orders fill", () => {
+    engine.mark(SYMBOL, 49_000);
+    const pending = engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "STOP", quantity: 300, stopPrice: 50_000 });
+    const onChange = vi.fn(() => engine.snapshotPaperState());
+    const unsubscribe = engine.subscribePaperChanges(onChange);
+    try {
+      engine.mark(SYMBOL, 51_000);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange.mock.results[0]?.value.orders).toEqual([expect.objectContaining({ id: pending.id, status: "REJECTED" })]);
+      expect(engine.getPositions()).toEqual([]);
+      engine.mark(SYMBOL, 52_000);
+      expect(onChange).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it.each(["MARKET", "LIMIT"] as const)("persists a rejected immediate %s order", (type) => {
+    engine.mark(SYMBOL, 50_000);
+    const onChange = vi.fn(() => engine.snapshotPaperState());
+    const unsubscribe = engine.subscribePaperChanges(onChange);
+    try {
+      expect(() => engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type, quantity: 300, price: 51_000 })).toThrow(/margin/i);
+      expect(onChange.mock.results[0]?.value.orders).toEqual([expect.objectContaining({ type, status: "REJECTED" })]);
+    } finally {
+      unsubscribe();
+    }
   });
 });
 

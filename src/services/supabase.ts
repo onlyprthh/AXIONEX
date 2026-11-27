@@ -93,19 +93,29 @@ export function canSyncToSupabase(): boolean {
   return isSupabaseConfigured() && getSupabaseUserId() !== null;
 }
 
-/** The Supabase Auth user id (the JWT `sub`), or null when not signed in. */
-export function getSupabaseUserId(): string | null {
+function readSessionClaims(): { sub?: unknown; exp?: unknown } | null {
   const token = getSupabaseAccessToken();
   if (!token) return null;
   try {
     const payload = token.split(".")[1];
     if (!payload) return null;
-    const parsed = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown; exp?: unknown };
-    if (typeof parsed.exp === "number" && parsed.exp * 1000 <= Date.now()) return null;
-    return typeof parsed.sub === "string" && parsed.sub ? parsed.sub : null;
+    return JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown; exp?: unknown };
   } catch {
     return null;
   }
+}
+
+/** Local cache and queue partition, including while an offline session awaits renewal. */
+export function getStoredSupabaseUserId(): string | null {
+  const claims = readSessionClaims();
+  return typeof claims?.sub === "string" && claims.sub ? claims.sub : null;
+}
+
+/** The Supabase Auth user id (the JWT `sub`), or null without a usable session. */
+export function getSupabaseUserId(): string | null {
+  const claims = readSessionClaims();
+  if (typeof claims?.exp === "number" && claims.exp * 1000 <= Date.now()) return null;
+  return typeof claims?.sub === "string" && claims.sub ? claims.sub : null;
 }
 
 /**
@@ -212,62 +222,40 @@ export interface SyncLedger {
 
 const SYNC_ACK_KEY = "nexus:sync:ack:v1";
 
-/** The ack-ledger storage key (read by the lazy diagnostics module). */
-export const SYNC_ACK_STORAGE_KEY = SYNC_ACK_KEY;
-
 /** One ack-ledger key per table — concurrent acks for different tables never touch the same key. */
-function ackKeyFor(table: string): string {
-  return SYNC_ACK_KEY + ":" + table;
+function ackKeyFor(userId: string, table: SyncTable): string {
+  return SYNC_ACK_KEY + ":" + encodeURIComponent(outboxKeyFor(userId)) + ":" + table;
 }
 
 function emptyTableAck(): TableAck {
   return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0, lastAckDurationMs: null };
 }
 
-function isValidTableAck(row: unknown): row is TableAck {
-  return !!row && typeof row === "object";
+function readTableAck(userId: string, table: SyncTable): TableAck | null {
+  const row = safeStorage.getJSON<unknown>(ackKeyFor(userId, table), null);
+  return row && typeof row === "object" ? row as TableAck : null;
 }
 
-function readLedger(): SyncLedger {
+export function getTableAck(table: SyncTable): TableAck {
+  const userId = getStoredSupabaseUserId();
+  return (userId && readTableAck(userId, table)) || emptyTableAck();
+}
+
+export function getSyncLedger(): SyncLedger {
+  const userId = getStoredSupabaseUserId();
   const tables: Record<string, TableAck> = {};
-  // Legacy single-key ledger: merge once, split into per-table keys, remove.
-  try {
-    const raw = safeStorage.getItem(SYNC_ACK_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && (parsed as SyncLedger).tables && typeof (parsed as SyncLedger).tables === "object") {
-        for (const [table, ack] of Object.entries((parsed as SyncLedger).tables)) {
-          if (isValidTableAck(ack)) tables[table] = ack;
-        }
-        for (const [table, ack] of Object.entries(tables)) {
-          safeStorage.setItem(ackKeyFor(table), JSON.stringify(ack));
-        }
-        safeStorage.removeItem(SYNC_ACK_KEY);
-      }
-    }
-  } catch {
-    // Corrupt legacy ledger: per-table keys below still load.
-  }
+  if (!userId) return { tables };
   for (const table of SYNC_TABLES) {
-    try {
-      const raw = safeStorage.getItem(ackKeyFor(table));
-      if (!raw) continue;
-      const parsed: unknown = JSON.parse(raw);
-      if (isValidTableAck(parsed)) tables[table] = parsed as TableAck;
-    } catch {
-      // A corrupt per-table record is ignored; the table reports "local".
-    }
+    const ack = readTableAck(userId, table);
+    if (ack) tables[table] = ack;
   }
   return { tables };
 }
 
-function updateLedger(table: SyncTable, patch: Partial<TableAck>): void {
-  const prev = readLedger().tables[table] ?? emptyTableAck();
-  try {
-    safeStorage.setItem(ackKeyFor(table), JSON.stringify({ ...prev, ...patch }));
-  } catch {
-    // The ledger is diagnostic; a full store must not break sync.
-  }
+function updateLedger(userId: string, table: SyncTable, patch: Partial<TableAck>): void {
+  const prev = readTableAck(userId, table) ?? emptyTableAck();
+  // The ledger is diagnostic; a full store must not break sync.
+  safeStorage.setJSON(ackKeyFor(userId, table), { ...prev, ...patch });
 }
 
 // ── Exponential backoff ───────────────────────────────────────────────────
@@ -327,12 +315,14 @@ export function resetRetryState(): void {
 function scheduleBackoffRetry(): void {
   clearRetryTimer();
   if (retryStuck) return;
-  const delay = backoffDelayMs(retryAttempts);
+  const owner = syncUserId();
+  if (!owner) return;
+  const delay = backoffDelayMs(retryAttempts - 1);
   nextRetryAtMs = Date.now() + delay;
   retryTimer = setTimeout(() => {
     retryTimer = null;
     nextRetryAtMs = 0;
-    void retrySupabaseWrites();
+    if (syncUserId() === owner) void scheduleWrite(owner);
   }, delay);
 }
 
@@ -769,11 +759,15 @@ export interface OutboxRepair {
 const OUTBOX_REPAIRS_PREFIX = "nexus:sync:repairs:v1:";
 const MAX_REPAIRS = 20;
 
-function recordOutboxRepair(table: SyncTable, path: string, reason: string): void {
+function repairPrefix(userId: string): string {
+  return OUTBOX_REPAIRS_PREFIX + encodeURIComponent(outboxKeyFor(userId)) + ":";
+}
+
+function recordOutboxRepair(userId: string, table: SyncTable, path: string, reason: string): void {
   // One key per repair — no read-modify-write on a shared list.
   try {
     const key =
-      OUTBOX_REPAIRS_PREFIX + Date.now() + ":" + (globalThis.crypto?.randomUUID?.() ?? Math.floor(Math.random() * 1e9));
+      repairPrefix(userId) + Date.now() + ":" + (globalThis.crypto?.randomUUID?.() ?? Math.floor(Math.random() * 1e9));
     safeStorage.setItem(
       key,
       JSON.stringify({ table, path, reason, at: nowIso() } satisfies OutboxRepair),
@@ -785,10 +779,13 @@ function recordOutboxRepair(table: SyncTable, path: string, reason: string): voi
 
 /** Queued-write repairs this browser has made (newest first, capped at 20). */
 export function listOutboxRepairs(): OutboxRepair[] {
+  const userId = getStoredSupabaseUserId();
+  if (!userId) return [];
+  const prefix = repairPrefix(userId);
   const out: OutboxRepair[] = [];
   try {
     for (const key of safeStorage.keys()) {
-      if (!key.startsWith(OUTBOX_REPAIRS_PREFIX)) continue;
+      if (!key.startsWith(prefix)) continue;
       try {
         const parsed: unknown = JSON.parse(safeStorage.getItem(key) ?? "");
         if (parsed && typeof parsed === "object" && typeof (parsed as OutboxRepair).at === "string") {
@@ -867,6 +864,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
         return false;
       }
       recordOutboxRepair(
+        userId,
         healed.table,
         op.path,
         `removed non-UUID id(s): ${healed.removedIds.map((id) => `"${id}"`).join(", ")}`,
@@ -881,7 +879,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
     if (syncUserId() !== userId) return false;
     if (!result.ok) {
       const status = result.status;
-      if (table) updateLedger(table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readLedger().tables[table]?.errors ?? 0) + 1) });
+      if (table) updateLedger(userId, table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, table)?.errors ?? 0) + 1) });
       if (status && PERMANENT_SYNC_STATUSES.has(status)) {
         const failures = (op.failures ?? 0) + 1;
         if (failures >= DEAD_LETTER_AFTER_FAILURES) {
@@ -919,9 +917,9 @@ async function drainOutbox(userId: string): Promise<boolean> {
     // draining this write still reports a real latency.
     const startedAt = op.enqueuedAt;
     if (table) {
-      const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readLedger().tables[table]?.acks ?? 0) + 1) };
+      const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readTableAck(userId, table)?.acks ?? 0) + 1) };
       if (startedAt > 0) ackPatch.lastAckDurationMs = Date.now() - startedAt;
-      updateLedger(table, ackPatch);
+      updateLedger(userId, table, ackPatch);
     }
   }
   return false;
@@ -942,15 +940,17 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
     seq: nextOutboxSeq(),
     tab: outboxTabId,
   };
-  if (syncUserId() !== userId) return false;
+  if (getStoredSupabaseUserId() !== userId) return false;
   if (countOutboxEntries(userId) >= MAX_WRITES) return false;
   // Append is one atomic setItem: no lock, no await before persisting.
   // (This also removes the original G4 hazard from the async path.)
   if (!persistOutboxEntry(userId, entry)) return false;
   // A new write is a reason to retry: reset a stuck backoff and drain now.
-  if (table) updateLedger(table, { lastLocalChangeAt: nowIso() });
+  if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
+  if (syncUserId() !== userId) return false;
   resetRetryState();
-  return scheduleWrite(userId);
+  const drained = await scheduleWrite(userId);
+  return drained && !readDeadLetters(userId).some((dead) => dead.id === id);
 }
 
 /**
@@ -986,14 +986,15 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
     tab: outboxTabId,
   };
   try {
-    if (syncUserId() !== userId) return false;
+    if (getStoredSupabaseUserId() !== userId) return false;
     if (countOutboxEntries(userId) >= MAX_WRITES) return false;
     // One atomic setItem under a per-entry key: two tabs flushing on
     // pagehide at the same instant write different keys and cannot
     // clobber each other. The write is durable before this returns —
     // the G4 fast-reload guarantee, unchanged.
     if (!persistOutboxEntry(userId, entry)) return false;
-    if (table) updateLedger(table, { lastLocalChangeAt: nowIso() });
+    if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
+    if (syncUserId() !== userId) return true;
     // Best-effort drain: fire-and-forget — the entry is already durable,
     // so it is safe for this to die with the page (the reloaded page's
     // retry loop drains it). This keeps SPA navigations prompt: without
@@ -1007,13 +1008,13 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
 }
 
 export function pendingSupabaseWrites(): number {
-  const owner = syncUserId();
+  const owner = getStoredSupabaseUserId();
   return owner ? (listOutboxEntries(owner)?.length ?? 0) : 0;
 }
 
 /** Pending writes for one table (the diagnostics surface breaks it down). */
 export function pendingWritesByTable(): Record<string, number> {
-  const owner = syncUserId();
+  const owner = getStoredSupabaseUserId();
   if (!owner) return {};
   const rows = listOutboxEntries(owner);
   if (!rows) return {};
@@ -1087,7 +1088,7 @@ export interface DrawingUpsert {
 }
 
 async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpsert[], onlyMissing = false): Promise<boolean> {
-  const userId = syncUserId();
+  const userId = getStoredSupabaseUserId();
   if (!userId) return false;
   if (!rows.length) return true;
   const updatedAt = new Date().toISOString();
@@ -1109,7 +1110,7 @@ async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpse
 
 /** G4: the unload-flush twin of `saveDrawings` — enqueues synchronously (see `enqueueWriteSync`). */
 function saveDrawingsSync(symbol: string, timeframe: string, rows: DrawingUpsert[]): boolean {
-  const userId = syncUserId();
+  const userId = getStoredSupabaseUserId();
   if (!userId) return false;
   if (!rows.length) return true;
   const updatedAt = new Date().toISOString();
@@ -1184,7 +1185,7 @@ export const supabaseDrawings = {
    * rows are filtered out on load, so the stub is never rendered.
    */
   async remove(symbol: string | null, drawingId: string, revision: number, drawing?: DrawingLine, timeframe = ""): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     const at = new Date().toISOString();
     const scope = symbol ? `&symbol=eq.${encodeURIComponent(symbol)}` : "";
@@ -1210,7 +1211,7 @@ export const supabaseDrawings = {
    * `rows` are the drawings to tombstone, each with its next revision.
    */
   async clear(symbol: string, rows: DrawingUpsert[], timeframe = ""): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     if (!rows.length) return true;
     const at = new Date().toISOString();
@@ -1261,7 +1262,7 @@ export const supabasePrefs = {
 
   /** Save chart preferences for a symbol (upsert by user+symbol), with its revision. */
   async save(symbol: string, prefs: Record<string, unknown>, revision = 1, onlyMissing = false): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     return queueWrite(userId,
       "/chart_preferences?on_conflict=user_id,symbol",
@@ -1286,7 +1287,7 @@ export const supabasePrefs = {
    * outbox; "saved" here means queued, not acked.
    */
   saveSync(symbol: string, prefs: Record<string, unknown>, revision = 1): boolean {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     return enqueueWriteSync(userId,
       "/chart_preferences?on_conflict=user_id,symbol",
@@ -1328,8 +1329,8 @@ export const supabaseRows = {
     const userId = syncUserId();
     if (!userId) return null;
     const result = await postgrest<T[]>(`/${table}?${query}`, { method: "GET" });
-    if (!result.ok || syncUserId() !== userId) return null;
-    return result.data ?? [];
+    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
+    return result.data;
   },
 
   /**
@@ -1339,7 +1340,7 @@ export const supabaseRows = {
    * is no signed-in owner.
    */
   async upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId || !rows.length) return false;
     return queueWrite(userId, `/${table}?on_conflict=${onConflict}`, {
       method: "POST",
@@ -1350,7 +1351,7 @@ export const supabaseRows = {
 
   /** Hard-delete rows matching a PostgREST filter (e.g. `user_id=eq.…&id=eq.…`). */
   async remove(table: SyncTable, filter: string): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     return queueWrite(userId, `/${table}?${filter}`, { method: "DELETE" });
   },

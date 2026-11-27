@@ -11,7 +11,7 @@ export interface LockManager {
   request<T>(
     name: string,
     options: { mode: "exclusive"; ifAvailable?: boolean },
-    callback: () => Promise<T> | T,
+    callback: (lock: object | null) => Promise<T> | T,
   ): Promise<T>;
   request<T>(name: string, callback: () => Promise<T> | T): Promise<T>;
 }

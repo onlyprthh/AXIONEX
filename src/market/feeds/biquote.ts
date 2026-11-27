@@ -64,7 +64,8 @@ import { DERIV_STATIC, instrumentKeyOfSymbol } from "./deriv.ts";
  * then SSE, then long polling) — forcing WebSockets would break on
  * networks whose proxy blocks the upgrade. When the hub cannot start,
  * a batched REST poll (`/api/latest`, every 5 s) takes over and the feed
- * reports "cached", never "online": online means live hub ticks only.
+ * reports "cached": online means live hub ticks only. Polling continues
+ * during reconnect, while an independent retry recovers a failed hub.
  * A closed market returns its last price with `marketState: "closed"`;
  * that is rendered as "market closed — last price", never as live.
  * `timestamp` (ISO 8601 UTC) is the only clock parsed — never the MT5
@@ -179,6 +180,7 @@ export interface BiquoteHub {
   stop(): Promise<void>;
   invoke(method: string, ...args: unknown[]): Promise<unknown>;
   on(method: string, handler: (tick: BiquoteTick) => void): void;
+  onreconnecting?(handler: (error?: Error) => void): void;
   onreconnected?(handler: () => void): void;
   onclose?(handler: (error?: Error) => void): void;
 }
@@ -246,7 +248,7 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
   function parseQuote(t: BiquoteTick): { bid: number; ask: number; mid: number; timestampMs: number } | null {
     const bid = Number(t.bid);
     const ask = Number(t.ask);
-    if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask <= 0) return null;
+    if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return null;
     const mid = Number(t.mid);
     const timestampMs = Date.parse(t.timestamp);
     if (!Number.isFinite(timestampMs) || timestampMs <= 0) return null;
@@ -263,7 +265,8 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
     if (t.marketState === "closed" || t.stale === true) return false;
     if (t.quoteAgeSeconds != null && t.quoteAgeSeconds > STALE_AFTER_S) return false;
     const ms = Date.parse(t.timestamp);
-    return Number.isFinite(ms) && Date.now() - ms <= STALE_AFTER_S * 1000;
+    const age = Date.now() - ms;
+    return age >= -5_000 && age <= STALE_AFTER_S * 1000;
   }
 
   async function fetchOhlc(
@@ -299,117 +302,172 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
   let wanted = new Map<string, string>(); // app id -> biquote pair
   let emitTick: ((tick: LiveTick) => void) | null = null;
   let hub: BiquoteHub | null = null;
-  let hubStarting: Promise<void> | null = null;
+  let hubStarting = false;
+  let hubGeneration = 0;
+  let retryHubTimer: ReturnType<typeof setTimeout> | null = null;
+  let hubSubscriptions: { pairs: Set<string>; syncing: boolean } | null = null;
   let hubLive = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let pollRequest: AbortController | null = null;
   let pollFails = 0;
-  const lastEmitted = new Map<string, { timestamp: number; mid: number }>();
+  const lastEmitted = new Map<string, LiveTick>();
 
   const status = (state: Parameters<typeof feedStatus.report>[1], msg: string) => feedStatus.report("biquote", state, msg);
 
   const stopPoll = () => {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = null;
+    pollRequest?.abort();
+    pollRequest = null;
   };
 
-  const resubscribe = async () => {
-    if (!hub || wanted.size === 0) return;
+  async function syncSubscriptions() {
+    const connection = hub;
+    const state = hubSubscriptions;
+    if (!connection || !state || state.syncing) return;
+    state.syncing = true;
     try {
-      // Server-side extras for dropped pairs are filtered locally in
-      // onTick, so re-subscribing the whole current set is enough.
-      await hub.invoke("Subscribe", [...new Set(wanted.values())]);
-    } catch {
-      // SignalR reconnects on its own; the next reconnect re-subscribes.
+      // Reconcile again after an invocation because the watchlist can change
+      // while it is in flight. Aliases share the same upstream subscription.
+      while (hubSubscriptions === state) {
+        const requested = new Set(wanted.values());
+        const removed = [...state.pairs].filter(pair => !requested.has(pair));
+        const added = [...requested].filter(pair => !state.pairs.has(pair));
+        if (removed.length) {
+          await connection.invoke("Unsubscribe", removed);
+          for (const pair of removed) state.pairs.delete(pair);
+        } else if (added.length) {
+          await connection.invoke("Subscribe", added);
+          for (const pair of added) state.pairs.add(pair);
+        } else {
+          hubLive = true;
+          stopPoll();
+          return;
+        }
+      }
+    } catch (err) {
+      if (hubSubscriptions === state) onHubDown((err as Error)?.message ?? "subscription failed");
+    } finally {
+      state.syncing = false;
     }
-  };
+  }
 
-  const onHubDown = (msg: string) => {
+  function stopHub() {
+    hubGeneration++;
+    if (retryHubTimer) clearTimeout(retryHubTimer);
+    retryHubTimer = null;
+    const connection = hub;
     hub = null;
+    hubSubscriptions = null;
+    hubStarting = false;
     hubLive = false;
+    if (connection) void connection.stop().catch(() => undefined);
+  }
+
+  function onHubDown(msg: string) {
+    stopHub();
     if (wanted.size === 0) return;
     status("reconnecting", msg);
     startPoll();
-  };
+    // A healthy REST fallback must never prevent recovery of the live stream.
+    retryHubTimer = setTimeout(() => {
+      retryHubTimer = null;
+      startHub();
+    }, 30_000);
+  }
 
-  const startHub = () => {
-    if (hubLive || hubStarting) return;
+  function startHub() {
+    if (hub || hubStarting || retryHubTimer || wanted.size === 0) return;
+    const generation = ++hubGeneration;
+    hubStarting = true;
     status("connecting", "connecting");
     const factory = options.hubFactory ?? defaultHubFactory;
-    hubStarting = (async () => {
+    void (async () => {
       const next = await factory();
-      next.on("ReceiveTick", onTick);
+      if (generation !== hubGeneration) return;
+      hub = next;
+      next.on("ReceiveTick", tick => {
+        if (generation === hubGeneration && hubSubscriptions && emitFresh(tick)) feedStatus.tick("biquote", "streaming");
+      });
+      next.onreconnecting?.(() => {
+        if (generation !== hubGeneration) return;
+        hubSubscriptions = null;
+        hubLive = false;
+        status("reconnecting", "reconnecting");
+        startPoll();
+      });
       // SignalR does not re-subscribe after a reconnect — do it here.
       next.onreconnected?.(() => {
-        hubLive = true;
-        stopPoll();
-        void resubscribe();
+        if (generation !== hubGeneration) return;
+        hubSubscriptions = { pairs: new Set(), syncing: false };
+        void syncSubscriptions();
       });
-      next.onclose?.(() => onHubDown("connection closed"));
+      next.onclose?.(() => {
+        if (generation === hubGeneration) onHubDown("connection closed");
+      });
       await next.start();
-      hub = next;
-      hubLive = true;
-      hubStarting = null;
-      stopPoll();
-      await resubscribe();
-    })();
-    void hubStarting.catch((err: unknown) => {
-      hubStarting = null;
-      hub = null;
-      hubLive = false;
-      onHubDown((err as Error)?.message ?? "hub unavailable");
+      if (generation !== hubGeneration) return;
+      hubStarting = false;
+      hubSubscriptions = { pairs: new Set(), syncing: false };
+      await syncSubscriptions();
+    })().catch((err: unknown) => {
+      if (generation === hubGeneration) onHubDown((err as Error)?.message ?? "hub unavailable");
     });
-  };
+  }
 
   const emitFresh = (tick: BiquoteTick): boolean => {
     if (typeof tick?.symbol !== "string") return false;
     const pair = tick.symbol.toUpperCase();
     const parsed = parseQuote(tick);
     if (!parsed || !isFreshTick(tick)) return false;
-    const prev = lastEmitted.get(pair);
-    if (prev && prev.timestamp === parsed.timestampMs && prev.mid === parsed.mid) return false;
-    lastEmitted.set(pair, { timestamp: parsed.timestampMs, mid: parsed.mid });
     let emitted = false;
     for (const [id, p] of wanted) {
       if (p !== pair) continue;
-      emitTick?.({ symbol: id, bid: parsed.bid, ask: parsed.ask, timestamp: parsed.timestampMs, priceBasis: "bid-ask" });
+      const prev = lastEmitted.get(id);
+      const { bid, ask, timestampMs } = parsed;
+      if (prev && (timestampMs < prev.timestamp || (timestampMs === prev.timestamp && bid === prev.bid && ask === prev.ask))) continue;
+      const event: LiveTick = { symbol: id, bid, ask, timestamp: timestampMs, priceBasis: "bid-ask" };
+      lastEmitted.set(id, event);
+      emitTick?.(event);
       emitted = true;
     }
     return emitted;
   };
 
-  const onTick = (tick: BiquoteTick) => {
-    // Online only on live hub ticks: this is the one place the feed
-    // claims "online". A stale or closed quote is dropped, never live.
-    if (emitFresh(tick)) feedStatus.tick("biquote", "streaming");
-  };
-
   const pollOnce = async () => {
-    if (wanted.size === 0 || hubLive) return;
+    if (wanted.size === 0 || hubLive || pollRequest) return;
     const pairs = [...new Set(wanted.values())];
     const q = pairs.map((p) => `symbols=${encodeURIComponent(p)}`).join("&");
+    const request = new AbortController();
+    pollRequest = request;
+    const deadline = setTimeout(() => request.abort(), 6_000);
     let ticks: BiquoteTick[];
     try {
       // /api/latest answers a map keyed by symbol ({ EURUSD: {...} }),
       // not an array — accept both shapes, never trust the docs' silence.
-      const d = await getJson<BiquoteTick[] | Record<string, BiquoteTick>>(`${REST}/latest?${q}`);
+      const d = await getJson<BiquoteTick[] | Record<string, BiquoteTick>>(`${REST}/latest?${q}`, request.signal);
       ticks = Array.isArray(d) ? d : Object.values(d ?? {});
       if (ticks.length === 0) throw new ProviderError("biquote", "unexpected latest response");
     } catch (err) {
+      if (pollRequest !== request) return;
       pollFails++;
       if (pollFails >= 3) status("reconnecting", (err as Error)?.message ?? "not answering — retrying");
-      // The hub does not retry a failed start on its own: give it
-      // another chance every ~30 s of polling while it stays down.
-      if (pollFails % 6 === 0) startHub();
       return;
+    } finally {
+      clearTimeout(deadline);
+      if (pollRequest === request) pollRequest = null;
     }
+    if (request.signal.aborted) return;
+    pollFails = 0;
+    const currentPairs = new Set(wanted.values());
     let ok = 0;
     let closed = false;
     for (const tick of ticks) {
-      if (tick?.marketState === "closed" || tick?.stale === true) closed = true;
+      if (typeof tick?.symbol !== "string" || !currentPairs.has(tick.symbol.toUpperCase())) continue;
+      if (tick.marketState === "closed" || tick.stale === true) closed = true;
       if (emitFresh(tick)) ok++;
     }
     if (ok > 0) {
-      pollFails = 0;
       // REST-poll-only is "cached", never "online": there is no live
       // stream behind these ticks, exactly like Yahoo / TradingView.
       status("cached", "serving via REST poll — no live stream");
@@ -450,7 +508,7 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
      * allowStale=false makes a closed/stale market answer 404 instead of
      * a last price, so a Friday-night quote can never read healthy.
      * The health runner reports Cached (not Online) for a passing
-     * REST probe — only live hub ticks claim Online (onTick).
+     * REST probe — only live hub ticks claim Online.
      */
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
@@ -578,19 +636,16 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
         if (pair) next.set(id, pair);
       }
       wanted = next;
+      for (const id of lastEmitted.keys()) if (!wanted.has(id)) lastEmitted.delete(id);
       if (wanted.size === 0) {
         stopPoll();
-        const h = hub;
-        hub = null;
-        hubLive = false;
-        hubStarting = null;
-        if (h) void h.stop().catch(() => undefined);
+        stopHub();
         // Phase 6 issue 2: no symbols in interest is a subscription
         // state, not a connectivity state — do not report Disconnected.
         return;
       }
-      if (hubLive) {
-        void resubscribe();
+      if (hub) {
+        void syncSubscriptions();
         return;
       }
       startHub();
@@ -598,12 +653,9 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
 
     dispose() {
       wanted.clear();
+      lastEmitted.clear();
       stopPoll();
-      const h = hub;
-      hub = null;
-      hubLive = false;
-      hubStarting = null;
-      if (h) void h.stop().catch(() => undefined);
+      stopHub();
     },
   };
 }

@@ -5,6 +5,7 @@ import {
   replayProfilesCollection,
   type ReplayProfileRow,
 } from "../services/persistence.ts";
+import { workspaceScope } from "../services/workspace-scope.ts";
 
 /**
  * Paper-trading profiles: named paper accounts that outlive a replay and a
@@ -63,30 +64,54 @@ export function checkBalance(balance: number): number {
  * after changing one (the replay hook does so after every move and order).
  */
 export class ProfileStore {
+  private readonly owner = ownerId();
+  private readonly scope = workspaceScope(this.owner);
   private profiles: StoredProfile[] = [];
   private accounts = new Map<string, PaperAccount>();
   activeId = "";
   private dirty = false;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private hydration: Promise<void> | null = null;
+  ready = false;
 
   constructor() {
     this.load();
-    if (this.profiles.length === 0) this.create(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
-    if (!this.profiles.some((p) => p.id === this.activeId)) this.activeId = this.profiles[0]!.id;
-    // A restore has no replay session, so positions still open in a stored
-    // profile are orphans — settle them here, at their last marked price.
-    this.settleOrphanedPositions();
-    // Merge the remote profiles (authoritative) once. Only rebuild when
-    // the user has not changed anything since construction, so a remote
-    // load never discards in-progress replay state.
-    void replayProfilesCollection.load().then(() => {
-      if (this.dirty) return;
+    this.ready = !this.owner || this.profiles.length > 0;
+    if (this.ready && !this.profiles.length) this.addProfile(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
+    if (!this.owner) this.settleOrphanedPositions();
+  }
+
+  hydrate(): Promise<void> {
+    if (!this.owner || this.dirty || !this.isCurrentScope()) return Promise.resolve();
+    if (this.hydration) return this.hydration;
+    // A new browser has no evidence that its owner's account is empty.
+    // Wait for a successful list before creating a named default profile.
+    this.hydration = replayProfilesCollection.loadFromCloud().then((rows) => {
+      if (!rows || this.dirty || !this.isCurrentScope()) return;
       this.load();
-      if (this.profiles.length === 0) this.create(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
-      if (!this.profiles.some((p) => p.id === this.activeId)) this.activeId = this.profiles[0]!.id;
-      // Rows merged from another device may carry orphans of their own.
-      this.settleOrphanedPositions();
+      this.ready = true;
+      if (!this.profiles.length) this.addProfile(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
+    }).finally(() => {
+      this.hydration = null;
     });
+    return this.hydration;
+  }
+
+  private isCurrentScope(): boolean {
+    return this.scope === workspaceScope();
+  }
+
+  get lockName(): string {
+    return `nexus:replay-session:${this.scope ?? "local"}`;
+  }
+
+  prepareStart(): boolean {
+    if (!this.ready || !this.isCurrentScope()) return false;
+    // Refresh after obtaining the session lock so this tab starts with all
+    // changes made by the previous holder, including its final settlement.
+    this.load();
+    if (!this.profiles.length) this.addProfile(DEFAULT_PROFILE_NAME, DEFAULT_BALANCE);
+    return true;
   }
 
   list(): ProfileSummary[] {
@@ -123,6 +148,7 @@ export class ProfileStore {
   }
 
   create(name: string, balance: number): string {
+    if (!this.ready) throw new ProfileError("Connect to load your replay profiles before making changes.");
     const tidy = cleanName(name);
     // The persistence identity is the name (key `name:<name>`, conflict on
     // user_id,name): two profiles with the same name collapse into one row
@@ -131,12 +157,17 @@ export class ProfileStore {
     if (this.profiles.some((p) => p.name === tidy)) {
       throw new ProfileError(`A profile called "${tidy}" already exists.`);
     }
+    const id = this.addProfile(tidy, checkBalance(balance));
+    this.save();
+    return id;
+  }
+
+  private addProfile(name: string, balance: number): string {
     const id = uid();
-    const account = new PaperAccount(checkBalance(balance));
-    this.profiles.push({ id, name: tidy, createdAt: Date.now(), account: account.toJSON() });
+    const account = new PaperAccount(balance);
+    this.profiles.push({ id, name, createdAt: Date.now(), account: account.toJSON() });
     this.accounts.set(id, account);
     this.activeId = id;
-    this.save();
     return id;
   }
 
@@ -155,6 +186,8 @@ export class ProfileStore {
     if (this.profiles.some((x) => x.id !== id && x.name === tidy)) {
       throw new ProfileError(`A profile called "${tidy}" already exists.`);
     }
+    if (p.name === tidy) return;
+    this.removeCachedProfile(p);
     p.name = tidy;
     this.save();
   }
@@ -166,6 +199,9 @@ export class ProfileStore {
   }
 
   remove(id: string): void {
+    const profile = this.profiles.find((p) => p.id === id);
+    if (!profile) return;
+    this.removeCachedProfile(profile);
     this.profiles = this.profiles.filter((p) => p.id !== id);
     this.accounts.delete(id);
     if (this.profiles.length === 0) {
@@ -174,6 +210,12 @@ export class ProfileStore {
     }
     if (this.activeId === id) this.activeId = this.profiles[0]!.id;
     this.save();
+  }
+
+  private removeCachedProfile(profile: StoredProfile): void {
+    if (!this.isCurrentScope()) return;
+    const key = `name:${profile.name}`;
+    if (replayProfilesCollection.get(key)?.id === profile.id) void replayProfilesCollection.remove(key);
   }
 
   /**
@@ -202,19 +244,19 @@ export class ProfileStore {
   }
 
   save(): void {
+    if (!this.ready || !this.isCurrentScope()) return;
     this.dirty = true;
     for (const p of this.profiles) {
       const live = this.accounts.get(p.id);
       if (live) p.account = live.toJSON();
     }
     // Persist through the central persistence layer (local cache now,
-    // Supabase on a debounce — a replay saves after every move). Rows
-    // whose name is no longer in the list (removed / renamed) are
-    // tombstoned so they do not come back on the next remote load.
+    // Supabase on a debounce — a replay saves after every move). Only
+    // an explicit rename or remove can tombstone a cached profile.
     const at = new Date().toISOString();
     const rows: ReplayProfileRow[] = this.profiles.map((p) => ({
       id: p.id,
-      user_id: ownerId() ?? "",
+      user_id: this.owner ?? "",
       name: p.name,
       initial_balance: p.account.initialBalance,
       state: p.account as unknown as Record<string, unknown>,
@@ -224,17 +266,12 @@ export class ProfileStore {
       created_at: new Date(p.createdAt).toISOString(),
       updated_at: at,
     }));
-    const names = new Set(this.profiles.map((p) => p.name));
-    for (const row of replayProfilesCollection.getAll()) {
-      if (!names.has(row.name)) {
-        void replayProfilesCollection.remove(`name:${row.name}`);
-      }
-    }
     replayProfilesCollection.saveLocal(rows);
+    if (!this.owner) return;
     if (this.syncTimer) clearTimeout(this.syncTimer);
     this.syncTimer = setTimeout(() => {
       this.syncTimer = null;
-      void replayProfilesCollection.flush();
+      if (this.isCurrentScope()) void replayProfilesCollection.flush();
     }, SYNC_DEBOUNCE_MS);
   }
 
@@ -251,6 +288,7 @@ export class ProfileStore {
         createdAt: Date.parse(r.created_at) || Date.now(),
         account: r.state as unknown as PaperAccountState,
       }));
-    this.activeId = rows.find((r) => r.is_active)?.id ?? "";
+    const activeId = rows.find((r) => r.is_active)?.id;
+    this.activeId = this.profiles.find((p) => p.id === activeId)?.id ?? this.profiles[0]?.id ?? "";
   }
 }

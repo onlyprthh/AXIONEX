@@ -1,9 +1,31 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { StartupScreen, StartupStage } from "./owner/StartupScreen.tsx";
 import { StartupPhaseContext } from "./owner/startup-context.ts";
 
-const OwnerAccess = lazy(() => import("./owner/OwnerAccess.tsx").then(m => ({ default: m.OwnerAccess })));
-const Workstation = lazy(() => import("./Workstation.tsx").then(m => ({ default: m.Workstation })));
+const loadOwnerAccess = () => import("./owner/OwnerAccess.tsx").then(m => m.OwnerAccess);
+const loadWorkstation = () => import("./Workstation.tsx").then(m => m.Workstation);
+
+// The app already has a startup overlay. Loading these two route modules
+// explicitly avoids waiting for a second Suspense fallback to reveal.
+function StartupModule<T>({ load, phase, children }: {
+  load: () => Promise<T>;
+  phase: string;
+  children: (component: T) => ReactNode;
+}) {
+  const [result, setResult] = useState<{ component: T } | { error: unknown } | null>(null);
+  useEffect(() => {
+    let active = true;
+    void load().then(component => {
+      if (active) setResult({ component });
+    }, error => {
+      if (active) setResult({ error });
+    });
+    return () => { active = false; };
+  }, [load]);
+  if (!result) return <StartupStage phase={phase} />;
+  if ("error" in result) throw result.error;
+  return children(result.component);
+}
 
 /** A single overlay stays mounted across auth, imports, adapter boot and chart history. */
 export function Root() {
@@ -25,11 +47,18 @@ export function Root() {
     }, startup.leaving ? 400 : 25_000);
     return () => window.clearTimeout(timer);
   }, [startup]);
-  const workspace = <Suspense fallback={<StartupStage phase="Preparing workspace…" />}><Workstation /></Suspense>;
+  const workspace = (
+    <StartupModule load={loadWorkstation} phase="Preparing workspace…">
+      {Workstation => <Workstation />}
+    </StartupModule>
+  );
   return (
     <StartupPhaseContext.Provider value={report}>
-      {import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1" ? workspace :
-        <Suspense fallback={<StartupStage phase="Checking workstation access…" />}><OwnerAccess>{workspace}</OwnerAccess></Suspense>}
+      {import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1" ? workspace : (
+        <StartupModule load={loadOwnerAccess} phase="Checking workstation access…">
+          {OwnerAccess => <OwnerAccess>{workspace}</OwnerAccess>}
+        </StartupModule>
+      )}
       {startup.visible && <StartupScreen phase={startup.phase} leaving={startup.leaving} stalled={startup.stalled} />}
     </StartupPhaseContext.Provider>
   );

@@ -172,7 +172,9 @@ export function profileRange(
   if (drawing.type === "avp") {
     const anchor = pts[0]?.time;
     if (anchor == null || lastBarTime == null || !Number.isFinite(anchor)) return null;
-    return { start: Math.min(anchor, lastBarTime), end: Math.max(anchor, lastBarTime) };
+    // A saved anchor after the replay's last bar is still the start. Reversing
+    // it includes observed data before the anchor and defeats the cutoff.
+    return { start: anchor, end: Math.max(anchor, lastBarTime) };
   }
   if (drawing.type === "frvp") {
     const a = pts[0]?.time;
@@ -479,18 +481,17 @@ export function tickVolumeProfile(input: TickProfileInput): {
 
   let hi = -Infinity;
   let lo = Infinity;
+  const observedThrough = Math.min(input.rangeEnd, input.cutoff ?? input.rangeEnd);
   for (const b of valid) {
-    if (input.cutoff != null && barEndSec(b.time, input.timeframe) - 1 > input.cutoff) continue;
+    if (b.time < input.rangeStart || barEndSec(b.time, input.timeframe) - 1 > observedThrough) continue;
     hi = Math.max(hi, b.high);
     lo = Math.min(lo, b.low);
   }
-  // A partially observed candle's aggregate extremes may come from after
-  // the replay cutoff. Only its in-range quote ticks can set the bins.
-  if (input.cutoff != null) {
-    for (const tick of inRange) {
-      hi = Math.max(hi, tick.price);
-      lo = Math.min(lo, tick.price);
-    }
+  // Count each quote at its own price even when the visible candle is stale
+  // or contains prices from outside the selected time window.
+  for (const tick of inRange) {
+    hi = Math.max(hi, tick.price);
+    lo = Math.min(lo, tick.price);
   }
   let rowCount = rows;
   if (hi === lo) {

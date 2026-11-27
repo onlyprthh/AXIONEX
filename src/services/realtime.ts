@@ -26,7 +26,7 @@
  * sign-in) so it adds nothing to the first-load payload.
  */
 
-import { backoffDelayMs, getSupabaseAccessToken, isSupabaseConfigured, syncUserId } from "./supabase.ts";
+import { backoffDelayMs, getStoredSupabaseUserId, getSupabaseAccessToken, isSupabaseConfigured, syncUserId } from "./supabase.ts";
 import { reloadCollection, SYNCED_TABLES, SYNC_REMOTE_EVENT } from "./persistence.ts";
 import type { SyncTable } from "./supabase.ts";
 
@@ -47,19 +47,28 @@ export interface RealtimeState {
 export const REALTIME_STATUS_EVENT = "nexus-realtime-status";
 
 const POLL_INTERVAL_MS = 45_000;
-const HEARTBEAT_MS = 30_000;
+const HEARTBEAT_MS = 20_000;
+const JOIN_TIMEOUT_MS = 10_000;
 const MAX_SOCKET_ATTEMPTS_BEFORE_POLL = 3;
 const SOCKET_RETRY_AFTER_POLL_MS = 300_000;
 
-let state: RealtimeState = { status: "disabled", lastEventAt: null, lastError: null, subscribedTables: [], attempts: 0 };
+const DISABLED_STATE: RealtimeState = { status: "disabled", lastEventAt: null, lastError: null, subscribedTables: [], attempts: 0 };
+let state = DISABLED_STATE;
 let socket: WebSocket | null = null;
 let refCounter = 0;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let joinTimer: ReturnType<typeof setTimeout> | null = null;
+let joinRef: string | null = null;
+let socketToken: string | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-let started = false;
-let stopped = false;
+let lifecycle: { owner: string; clients: number } | null = null;
 const reloadTimers = new Map<SyncTable, ReturnType<typeof setTimeout>>();
+
+function activeOwner(): string | null {
+  const owner = lifecycle?.owner;
+  return owner && getStoredSupabaseUserId() === owner ? owner : null;
+}
 
 function setState(patch: Partial<RealtimeState>): void {
   state = { ...state, ...patch };
@@ -69,7 +78,7 @@ function setState(patch: Partial<RealtimeState>): void {
 }
 
 export function getRealtimeState(): RealtimeState {
-  return { ...state };
+  return { ...(activeOwner() ? state : DISABLED_STATE) };
 }
 
 function supabaseHost(): string {
@@ -92,7 +101,7 @@ function scheduleReload(table: SyncTable): void {
     table,
     setTimeout(() => {
       reloadTimers.delete(table);
-      void reloadCollection(table).catch(() => undefined);
+      if (activeOwner()) void reloadCollection(table).catch(() => undefined);
     }, 500),
   );
 }
@@ -105,7 +114,8 @@ function handleMessage(raw: string): void {
     return;
   }
   if (!msg || typeof msg !== "object") return;
-  const { event, topic, payload } = msg as { event?: unknown; topic?: unknown; payload?: unknown };
+  const { event, topic, payload, ref } = msg as { event?: unknown; topic?: unknown; payload?: unknown; ref?: unknown };
+  if (topic !== "realtime:nexus-sync") return;
   if (event === "postgres_changes" && payload && typeof payload === "object") {
     const data = (payload as { data?: { table?: unknown; type?: unknown } }).data;
     const table = typeof data?.table === "string" ? data.table : null;
@@ -115,9 +125,17 @@ function handleMessage(raw: string): void {
     }
     return;
   }
-  if (event === "phx_reply" && topic === "realtime:nexus-sync" && payload && typeof payload === "object") {
+  if (event === "phx_error" || event === "phx_close") {
+    setState({ status: "connecting", subscribedTables: [], lastError: "Realtime channel closed" });
+    closeSocket();
+    scheduleReconnect();
+    return;
+  }
+  if (event === "phx_reply" && ref === joinRef && payload && typeof payload === "object") {
     const status = (payload as { status?: unknown }).status;
     if (status === "ok") {
+      if (joinTimer) clearTimeout(joinTimer);
+      joinTimer = null;
       setState({ status: "connected", lastError: null, subscribedTables: [...SYNCED_TABLES], attempts: 0 });
       stopPolling();
     } else if (status === "error") {
@@ -131,7 +149,18 @@ function handleMessage(raw: string): void {
 function startHeartbeat(): void {
   stopHeartbeat();
   heartbeatTimer = setInterval(() => {
-    if (socket && socket.readyState === WebSocket.OPEN) {
+    if (socket && socket.readyState === WebSocket.OPEN && activeOwner()) {
+      const token = syncUserId() ? getSupabaseAccessToken() : null;
+      if (joinRef && token && token !== socketToken) {
+        socket.send(JSON.stringify({
+          topic: "realtime:nexus-sync",
+          event: "access_token",
+          payload: { access_token: token },
+          ref: String(++refCounter),
+          join_ref: joinRef,
+        }));
+        socketToken = token;
+      }
       refCounter += 1;
       socket.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(refCounter) }));
     }
@@ -147,22 +176,31 @@ function stopHeartbeat(): void {
 
 function closeSocket(): void {
   stopHeartbeat();
-  if (socket) {
+  if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
+  joinRef = null;
+  socketToken = null;
+  const previous = socket;
+  socket = null;
+  if (previous) {
     try {
-      socket.close();
+      previous.close();
     } catch {
       // Already closed.
     }
-    socket = null;
   }
 }
 
 function joinChannel(): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return;
-  const userId = syncUserId();
+  const userId = activeOwner();
   const token = getSupabaseAccessToken();
-  if (!userId || !token) return;
-  refCounter += 1;
+  if (!userId || syncUserId() !== userId || !token) {
+    closeSocket();
+    scheduleReconnect();
+    return;
+  }
+  socketToken = token;
+  joinRef = String(++refCounter);
   socket.send(JSON.stringify({
     topic: "realtime:nexus-sync",
     event: "phx_join",
@@ -179,16 +217,21 @@ function joinChannel(): void {
       },
       access_token: token,
     },
-    ref: String(refCounter),
+    ref: joinRef,
+    join_ref: joinRef,
   }));
 }
 
 function connectSocket(): void {
   const host = supabaseHost();
   const key = anonKey();
-  const token = getSupabaseAccessToken();
-  if (!host || !key || !token) {
+  if (!host || !key || !activeOwner()) {
     setState({ status: "disabled", lastError: "Supabase is not configured or the owner is not signed in" });
+    return;
+  }
+  if (!syncUserId()) {
+    setState({ lastError: "Realtime is waiting for the session to renew" });
+    scheduleReconnect();
     return;
   }
   closeSocket();
@@ -202,27 +245,34 @@ function connectSocket(): void {
     return;
   }
   socket = ws;
+  joinTimer = setTimeout(() => {
+    if (socket !== ws || !activeOwner()) return;
+    setState({ lastError: "Realtime subscription timed out" });
+    closeSocket();
+    scheduleReconnect();
+  }, JOIN_TIMEOUT_MS);
   ws.addEventListener("open", () => {
+    if (socket !== ws || !activeOwner()) return;
     startHeartbeat();
     joinChannel();
   });
   ws.addEventListener("message", (ev) => {
-    if (typeof ev.data === "string") handleMessage(ev.data);
+    if (socket === ws && activeOwner() && typeof ev.data === "string") handleMessage(ev.data);
   });
   ws.addEventListener("error", () => {
-    setState({ lastError: "Realtime websocket error (the connection was refused or blocked)" });
+    if (socket === ws && activeOwner()) setState({ lastError: "Realtime websocket error (the connection was refused or blocked)" });
   });
   ws.addEventListener("close", () => {
-    if (socket === ws) socket = null;
-    stopHeartbeat();
-    if (stopped) return;
+    if (socket !== ws) return;
+    closeSocket();
+    if (!activeOwner()) return;
     setState({ status: state.status === "connected" ? "connecting" : state.status, subscribedTables: [] });
     scheduleReconnect();
   });
 }
 
 function scheduleReconnect(): void {
-  if (stopped) return;
+  if (!activeOwner()) return;
   if (reconnectTimer) clearTimeout(reconnectTimer);
   const attempts = state.attempts + 1;
   setState({ attempts });
@@ -233,7 +283,7 @@ function scheduleReconnect(): void {
     setState({ status: "polling", lastError: state.lastError ?? "Realtime unreachable — polling every 45 s instead" });
     startPolling();
     reconnectTimer = setTimeout(() => {
-      if (stopped) return;
+      if (!activeOwner()) return;
       setState({ attempts: 0 });
       connectSocket();
     }, SOCKET_RETRY_AFTER_POLL_MS);
@@ -241,7 +291,7 @@ function scheduleReconnect(): void {
   }
   const delay = backoffDelayMs(attempts - 1);
   reconnectTimer = setTimeout(() => {
-    if (stopped) return;
+    if (!activeOwner()) return;
     connectSocket();
   }, delay);
 }
@@ -249,7 +299,7 @@ function scheduleReconnect(): void {
 function startPolling(): void {
   if (pollTimer) return;
   const tick = () => {
-    if (stopped) return;
+    if (!activeOwner() || !syncUserId()) return;
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
     for (const table of SYNCED_TABLES) void reloadCollection(table).catch(() => undefined);
     // Drawings/prefs reload on the same tick via their hooks (they listen
@@ -275,19 +325,25 @@ function stopPolling(): void {
  * state is "disabled" and nothing connects.
  */
 export function startRealtime(): () => void {
-  if (started) return stopRealtime;
-  started = true;
-  stopped = false;
-  if (!isSupabaseConfigured() || !syncUserId()) {
-    setState({ status: "disabled", lastError: "Supabase is not configured or the owner is not signed in" });
-    return stopRealtime;
+  const owner = getStoredSupabaseUserId();
+  if (!isSupabaseConfigured() || !owner) return () => {};
+  if (lifecycle?.owner !== owner) {
+    stopRealtime();
+    lifecycle = { owner, clients: 0 };
+    connectSocket();
   }
-  connectSocket();
-  return stopRealtime;
+  const current = lifecycle;
+  current.clients++;
+  let released = false;
+  return () => {
+    if (released || lifecycle !== current) return;
+    released = true;
+    if (--current.clients === 0) stopRealtime();
+  };
 }
 
 export function stopRealtime(): void {
-  stopped = true;
+  lifecycle = null;
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -296,5 +352,5 @@ export function stopRealtime(): void {
   stopPolling();
   for (const timer of reloadTimers.values()) clearTimeout(timer);
   reloadTimers.clear();
-  setState({ status: "disabled", subscribedTables: [] });
+  setState(DISABLED_STATE);
 }

@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReplayEngine, lastIndexAtOrBefore } from "@/replay/engine";
 import { PaperAccount, type ReplayBar } from "@/replay/paper";
 import { ProfileStore } from "@/replay/profiles";
 import { mergeReplayCandles, replayBarsFingerprint } from "@/replay/useReplay";
 import type { Candle } from "@/services/schemas";
+import { replayProfilesCollection, type ReplayProfileRow } from "@/services/persistence";
+import * as supabase from "@/services/supabase";
 
 const candle = (time: number): Candle => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
 
@@ -53,6 +55,16 @@ describe("paper account", () => {
     expect(e.account.balance).toBe(10_003);
   });
 
+  it("books USDJPY profit into the replay balance in USD", () => {
+    const e = new ReplayEngine(
+      "FX:USDJPY", "1m", [bar(0, 150, 150, 150, 150), bar(60, 152, 152, 152, 152)], new PaperAccount(), 100_000,
+    );
+    e.begin(0);
+    e.place({ side: "BUY", volume: 1, tp: 151 });
+    expect(e.step().closed[0]).toMatchObject({ exitPrice: 152, pnl: 1_315.79 });
+    expect(e.account.balance).toBe(11_315.79);
+  });
+
   it("assumes the stop came first when one bar spans both levels", () => {
     const e = new ReplayEngine(
       "TEST:X",
@@ -76,6 +88,19 @@ describe("paper account", () => {
     e.begin(0);
     e.place({ side: "BUY", volume: 1, sl: 95 });
     expect(e.step().closed[0]).toMatchObject({ reason: "sl", exitPrice: 90, pnl: -10 });
+  });
+
+  it.each([
+    { side: "BUY", open: 107, sl: 95, tp: 105 },
+    { side: "SELL", open: 93, sl: 105, tp: 95 },
+  ] as const)("fills a $side target reached at the open before a later stop", ({ side, open, sl, tp }) => {
+    const e = new ReplayEngine(
+      "TEST:X", "1m", [bar(0, 100, 100, 100, 100), bar(60, open, 110, 90, 100)], new PaperAccount(),
+    );
+    e.begin(0);
+    e.place({ side, volume: 1, sl, tp });
+    expect(e.step().closed[0]).toMatchObject({ reason: "tp", exitPrice: open, pnl: 7 });
+    expect(e.step().closed).toEqual([]);
   });
 
   it("checks every bar it jumps over, so a jump gives the result of playing", () => {
@@ -107,6 +132,14 @@ describe("paper account", () => {
     expect(e.account.modify(1, 103, undefined).ok).toBe(false);
     expect(e.account.modify(1, null, undefined).ok).toBe(true);
     expect(e.account.positions.get(1)).toMatchObject({ sl: 0, tp: 110 });
+  });
+
+  it("rejects non-finite protection without clearing existing levels", () => {
+    const e = engineAt(0);
+    expect(e.place({ side: "BUY", volume: 1, tp: Infinity }).ok).toBe(false);
+    expect(e.place({ side: "BUY", volume: 1, sl: 95, tp: 105 }).ok).toBe(true);
+    expect(e.account.modify(1, NaN, undefined).ok).toBe(false);
+    expect(e.account.positions.get(1)).toMatchObject({ sl: 95, tp: 105 });
   });
 
   it("tracks drawdown, win rate and profit factor", () => {
@@ -274,6 +307,76 @@ describe("profiles", () => {
     expect(store.list()).toHaveLength(1);
     expect(() => store.create("", 100)).toThrow();
     expect(() => store.create("x", -5)).toThrow();
+  });
+});
+
+describe("authenticated replay profile hydration", () => {
+  const owner = "11111111-1111-4111-8111-111111111111";
+  const secondOwner = "22222222-2222-4222-8222-222222222222";
+  let activeOwner: string;
+  const profile = (fields: Partial<ReplayProfileRow> = {}) => ({
+    id: "33333333-3333-4333-8333-333333333333",
+    user_id: owner,
+    name: "Paper account",
+    initial_balance: 30_000,
+    state: { balance: 23_456, initialBalance: 30_000 },
+    is_active: true,
+    revision: 3,
+    deleted_at: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    ...fields,
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    activeOwner = owner;
+    vi.spyOn(supabase, "getStoredSupabaseUserId").mockImplementation(() => activeOwner);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("waits for the stored default and leaves profiles arriving from another session intact", async () => {
+    vi.spyOn(supabase.supabaseRows, "list").mockResolvedValue([profile()]);
+    const save = vi.spyOn(replayProfilesCollection, "saveLocal");
+    const store = new ProfileStore();
+    expect(store.ready).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    await store.hydrate();
+    expect(store.ready).toBe(true);
+    expect(store.active().balance).toBe(23_456);
+    expect(save).not.toHaveBeenCalled();
+
+    replayProfilesCollection.saveLocal([profile({ id: "44444444-4444-4444-8444-444444444444", name: "Second browser", is_active: false })]);
+    store.active().balance = 25_000;
+    store.save();
+    expect(replayProfilesCollection.getAll().map((row) => [row.name, row.state.balance])).toEqual([
+      ["Paper account", 25_000], ["Second browser", 23_456],
+    ]);
+  });
+
+  it("distinguishes an unavailable profile list and allows retry after a confirmed empty response", async () => {
+    vi.spyOn(supabase.supabaseRows, "list").mockResolvedValueOnce(null).mockResolvedValueOnce([]);
+    const store = new ProfileStore();
+    await store.hydrate();
+    expect(store.ready).toBe(false);
+    expect(() => store.create("Paper account", 10_000)).toThrow(/load your replay profiles/);
+    expect(replayProfilesCollection.getAll()).toEqual([]);
+    await store.hydrate();
+    expect(store.ready).toBe(true);
+    expect(store.active().balance).toBe(10_000);
+  });
+
+  it("ignores an in-flight profile response after the active account changes", async () => {
+    let release!: (rows: Record<string, unknown>[]) => void;
+    const response = new Promise<Record<string, unknown>[]>((resolve) => { release = resolve; });
+    vi.spyOn(supabase.supabaseRows, "list").mockReturnValue(response);
+    const original = new ProfileStore();
+    const hydrated = original.hydrate();
+    activeOwner = secondOwner;
+    release([profile()]);
+    await hydrated;
+    expect(original.ready).toBe(false);
+    expect(replayProfilesCollection.getAll()).toEqual([]);
   });
 });
 

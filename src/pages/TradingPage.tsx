@@ -129,6 +129,14 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     t.setDrawingTool("none");
   };
   const [crosshairBar, setCrosshairBar] = useState<CrosshairBar | null>(null);
+  const updateCrosshairBar = useCallback((bar: CrosshairBar | null) => {
+    setCrosshairBar(previous => {
+      if (previous && bar && previous.time === bar.time && previous.open === bar.open &&
+        previous.high === bar.high && previous.low === bar.low && previous.close === bar.close &&
+        previous.volume === bar.volume && previous.prevClose === bar.prevClose) return previous;
+      return bar;
+    });
+  }, []);
 
   // The bottom panel shows Replay Trading while a replay is on.
   const replayOn = replay.mode !== "off";
@@ -314,11 +322,20 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // A start can fail (no bars loaded yet — e.g. an instrument the feed has
   // no history for): say so instead of silently leaving the picker open.
   const startReplayAt = (s: number) => {
-    if (replay.startAt(s)) {
-      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+    if (!replay.profilesReady) {
+      replay.refreshProfiles();
+      toast.warning("Bar replay", "Connect to load your paper profiles, then try again.");
       return;
     }
-    toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
+    void replay.startAt(s).then((result) => {
+      if (result === "started") {
+        window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      } else if (result === "locked") {
+        toast.warning("Bar replay", "Finish the replay in the other tab first.");
+      } else {
+        toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
+      }
+    });
   };
   const candleSec = (i: number) => {
     // First / random start from the replay's own series, so they can land on
@@ -741,8 +758,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onChartApi={setChartApi}
                 snapshotLegendRef={snapshotLegendRef}
                 settingsRequest={settingsRequest}
-                // Only while the Data window can show it: this fires on every mouse move.
-                onCrosshairBar={sidePage === "objtree" ? setCrosshairBar : undefined}
+                onCrosshairBar={sidePage === "objtree" && !focusMode ? updateCrosshairBar : undefined}
                 onOpenObjectTree={() => setSidePage("objtree")}
                 tradingConnected={tradeOpen || replay.mode === "running"}
               />
