@@ -65,7 +65,7 @@ initPaperPersistence();
 // Vercel deployment URLs have independent browser storage. Always enter the
 // hosted terminal through the stable project hostname, before OAuth starts.
 // Do not forward OAuth codes or tokens between origins: PKCE is origin-bound.
-const canonicalHost = "nexus-trading-workstation-git-main-onlyprthhs-projects.vercel.app";
+const canonicalHost = "nexus-trading-workstation.vercel.app";
 const location = window.location;
 const deploymentHost = /^nexus-trading-workstation-[a-z0-9-]+-onlyprthhs-projects\.vercel\.app$/i.test(location.hostname);
 const callback = new URLSearchParams(location.search).has("code") || /(?:access_token|refresh_token)=/.test(location.hash);
