@@ -399,6 +399,18 @@ export interface DrawingLine {
   showStats?: boolean;
   /** Custom fibonacci levels (fractions); defaults applied when absent. */
   fibLevels?: number[];
+  fibLevelColors?: Record<string, string>;
+  fibShowConnector?: boolean;
+  fibShowLevels?: boolean;
+  fibShowPrices?: boolean;
+  fibLabelSide?: "left" | "right";
+  positionProfitColor?: string;
+  positionStopColor?: string;
+  rangeShowBorder?: boolean;
+  rangeShowVolume?: boolean;
+  rangeShowStats?: boolean;
+  rangeTextColor?: string;
+  rangeLabelColor?: string;
   // ── Position tool (long/short risk-reward) ──
   side?: "long" | "short";
   /** Stop-loss price (position tool). */
