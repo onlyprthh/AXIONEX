@@ -8,7 +8,7 @@ import type {
 } from "../../../pages/trading/constants";
 import { DrawingsPrimitive } from "./drawings-primitive";
 import { dist, type Pt, snapAngle } from "./geometry";
-import { hitTest } from "./hit-test";
+import { hitTest, drawingInteractionCursor, type DrawingInteractionCursor } from "./hit-test";
 import { makeResolveCtx, type ResolveCtx, resolveEntry, timeToX, xToTime } from "./resolve";
 import type { DataPoint, DrawingCallbacks, Hit, ResolvedEntry } from "./types";
 import { uid } from "../../uid.ts";
@@ -605,6 +605,7 @@ export class DrawingToolsManager {
     this.demo.setOrigin(pos);
     if (this.demo.isDrawing()) return;
     if (this.drag) {
+      this.hoverPosition = pos;
       if (pos) this.scheduleMove(pos, e.shiftKey);
       return;
     }
@@ -622,7 +623,11 @@ export class DrawingToolsManager {
       if (!this.hoverRaf) this.hoverRaf = requestAnimationFrame(() => {
         this.hoverRaf = 0;
         const point = this.hoverPosition;
-        if (point && !this.drag && !this.placing && (this.tool === "none" || this.tool === "eraser")) this.hoverHit(hitTest(this.resolveAll(), point));
+        if (point && !this.drag && !this.placing && (this.tool === "none" || this.tool === "eraser")) {
+          const entries = this.resolveAll();
+          const hit = hitTest(entries, point);
+          this.hoverHit(hit, entries.find(entry => entry.d.id === hit?.id));
+        }
       });
     }
   };
@@ -1386,7 +1391,7 @@ export class DrawingToolsManager {
       moved: false,
       isTouch,
     };
-    this.applyCursor("grabbing");
+    this.applyCursor(drawingInteractionCursor(hit, originEntry, true));
   }
 
   /** Other selected, unlocked drawings that ride along on a body drag. */
@@ -1638,7 +1643,11 @@ export class DrawingToolsManager {
     // (Flush first: flushPendingMove reads this.drag.)
     this.flushPendingMove();
     this.drag = null;
-    this.applyCursor(null);
+    if (!drag.isTouch && this.hoverPosition) {
+      const entries = this.resolveAll();
+      const hit = hitTest(entries, this.hoverPosition);
+      this.hoverHit(hit, entries.find(entry => entry.d.id === hit?.id));
+    } else this.applyCursor(null);
     if (!drag.moved) return;
     const ids = [drag.hit.id, ...drag.group.map((g) => g.origin.id)];
     for (const id of ids) {
@@ -1761,16 +1770,16 @@ export class DrawingToolsManager {
     this.cb.onSelectionChange?.([...ids]);
   }
 
-  private hoverHit(hit: Hit | null): void {
+  private hoverHit(hit: Hit | null, entry?: ResolvedEntry): void {
     const id = hit?.id ?? null;
     if (id !== this.hoveredId) {
       this.hoveredId = id;
       this.primitive.setHovered(id);
     }
-    this.applyCursor(hit && this.tool !== "eraser" ? "pointer" : null);
+    this.applyCursor(hit && this.tool !== "eraser" ? drawingInteractionCursor(hit, entry) : null);
   }
 
-  private applyCursor(interactionCursor: "pointer" | "grabbing" | null): void {
+  private applyCursor(interactionCursor: DrawingInteractionCursor | null): void {
     if (interactionCursor) {
       this.container.style.cursor = interactionCursor;
       return;
