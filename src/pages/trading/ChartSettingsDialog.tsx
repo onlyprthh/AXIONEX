@@ -25,7 +25,6 @@ import {
   CHART_NUMBER_LIMITS,
   DATE_FORMAT_OPTIONS,
   DEFAULT_CHART_PREFS,
-  TEMPLATE_PREF_KEYS,
   isValidPrecision,
   type ChartPreferences,
   updateChartPreferences,
@@ -283,15 +282,27 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
     const el = ref.current;
     const anchorEl = anchorRef.current;
     if (!el || !anchorEl) return;
-    const r = anchorEl.getBoundingClientRect();
-    const h = el.offsetHeight;
-    let top = preferAbove ? r.top - h - 6 : r.bottom + 6;
-    if (top + h > window.innerHeight - 8) top = r.top - h - 6;
-    if (top < 8) top = 8;
-    let left = r.left;
-    if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
-    if (left < 8) left = 8;
-    setPos({ top, left });
+    const position = () => {
+      const r = anchorEl.getBoundingClientRect();
+      const h = el.offsetHeight;
+      const actualWidth = Math.min(width, window.innerWidth - 16);
+      let top = preferAbove ? r.top - h - 6 : r.bottom + 6;
+      if (top + h > window.innerHeight - 8) top = r.top - h - 6;
+      top = Math.max(8, Math.min(window.innerHeight - h - 8, top));
+      const left = Math.max(8, Math.min(window.innerWidth - actualWidth - 8, r.left));
+      setPos(previous => previous.top === top && previous.left === left ? previous : { top, left });
+    };
+    position();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
+    observer?.observe(el);
+    observer?.observe(anchorEl);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
   }, [anchorRef, width, preferAbove]);
 
   useEffect(() => {
@@ -332,6 +343,9 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
           top: pos.top,
           left: pos.left,
           width,
+          maxWidth: "calc(100vw - 16px)",
+          maxHeight: "calc(100dvh - 16px)",
+          overflowY: "auto",
           visibility: pos.top < -1000 ? "hidden" : "visible",
           background: "var(--settings-surface)",
           backdropFilter: "none",
@@ -1397,6 +1411,12 @@ function SettingsSection({ section, prefs, set, setLocal, isDark }: SettingsFiel
 const TEMPLATES_KEY = "opencharts_chart_templates";
 const LEGACY_PRESET_KEY = "opencharts_chart_settings_preset";
 type SavedTemplates = Record<string, Partial<ChartPreferences>>;
+// Only chart settings visible in this dialog belong to its presets. Hidden
+// alert, event and trading preferences must not be reset by a visual template.
+const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","navigationButtons","paneButtons","topMargin","bottomMargin","rightMargin"] as const satisfies readonly (keyof ChartPreferences)[];
+function visibleTemplate(patch: Patch): Patch {
+  return Object.fromEntries(SETTINGS_TEMPLATE_KEYS.flatMap(key => typeof patch[key] === typeof DEFAULT_CHART_PREFS[key] ? [[key, patch[key]]] : [])) as Patch;
+}
 
 function readLegacyPreset(): Patch | null {
   try {
@@ -1404,7 +1424,7 @@ function readLegacyPreset(): Patch | null {
     if (!value || typeof value !== "object") return null;
     const fields = value as Record<string, unknown>;
     return Object.fromEntries(
-      TEMPLATE_PREF_KEYS.flatMap((key) => (typeof fields[key] === typeof DEFAULT_CHART_PREFS[key] ? [[key, fields[key]]] : [])),
+      SETTINGS_TEMPLATE_KEYS.flatMap((key) => (typeof fields[key] === typeof DEFAULT_CHART_PREFS[key] ? [[key, fields[key]]] : [])),
     );
   } catch {
     return null;
@@ -1450,13 +1470,13 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
   }, []);
 
   const applyDefaults = () => {
-    set(Object.fromEntries(TEMPLATE_PREF_KEYS.map((key) => [key, DEFAULT_CHART_PREFS[key]])) as Patch);
+    set(Object.fromEntries(SETTINGS_TEMPLATE_KEYS.map((key) => [key, DEFAULT_CHART_PREFS[key]])) as Patch);
     setOpen(false);
   };
   const saveTemplate = () => {
     const n = name.trim();
     if (!n) return;
-    const patch = Object.fromEntries(TEMPLATE_PREF_KEYS.map((key) => [key, settings[key]]));
+    const patch = Object.fromEntries(SETTINGS_TEMPLATE_KEYS.map((key) => [key, settings[key]]));
     const next = {
       ...templates,
       [n]: patch,
@@ -1490,7 +1510,7 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
         }}
         className={cn(
           "flex h-9 w-[150px] items-center justify-between rounded-full border px-3 text-[14px] text-[var(--settings-ink)]",
-          open ? "border-[#2962ff] shadow-[0_0_0_1px_#2962ff]" : "border-[var(--settings-edge)]",
+          open ? "border-[var(--settings-accent)]" : "border-[var(--settings-edge)]",
         )}
         style={{ background: "var(--settings-field)" }}
       >
@@ -1532,7 +1552,7 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
                 <button
                   type="button"
                   onClick={() => {
-                    set(templates[n] as Patch);
+                    set(visibleTemplate(templates[n] ?? {}));
                     setOpen(false);
                   }}
                   className="h-9 min-w-0 flex-1 truncate px-3 text-left text-[14px] text-[var(--settings-ink)]"
@@ -1583,6 +1603,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
     [],
   );
   const settings = { ...prefs, ...draft };
+  if (settings.pricePrecision.includes("/")) settings.pricePrecision = "";
   const setLocal = (patch: Patch) => {
     setDraft((current) => ({ ...current, ...patch }));
     setError("");
@@ -1641,8 +1662,8 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
         return;
       }
     }
-    if (!isValidPrecision(settings.pricePrecision)) {
-      setError("Precision must be Default, Integer, a whole number from 0 to 15, or a fraction.");
+    if (!isValidPrecision(settings.pricePrecision) || settings.pricePrecision.includes("/")) {
+      setError("Precision must be Default, Integer, or a whole number from 0 to 15.");
       setSection("symbol");
       return;
     }
