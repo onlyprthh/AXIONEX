@@ -423,43 +423,6 @@ function FavoriteToolRow({ id, label, icon: IconComponent, hint, selected, onPic
   );
 }
 
-// Compact toolbar-specific glyphs: independently drawn from the supplied
-// reference at a 28px grid. Flyout icons remain unchanged.
-function StarredToolGlyph({ tool, fallback: Fallback }: { tool: DrawingTool; fallback: Icon }) {
-  const dot = (x: number, y: number) => <circle cx={x} cy={y} r="2" fill="var(--nexus-surface, #191b1e)" />;
-  let glyph: ReactNode;
-  switch (tool) {
-    case "trendline":
-      glyph = <><path d="M4 24 24 4"/>{dot(4,24)}{dot(24,4)}</>; break;
-    case "horizontal":
-      glyph = <><path d="M3 14H25"/>{dot(14,14)}</>; break;
-    case "horzray":
-      glyph = <><path d="M4 14H25"/>{dot(4,14)}</>; break;
-    case "fibonacci":
-      glyph = <><path d="M3 3H25M3 10H25M3 18H25M3 25H25"/>{dot(25,10)}{dot(3,25)}</>; break;
-    case "long-position":
-    case "short-position":
-      glyph = <><path d="M3 5H25M3 14H25M3 23H25"/>{dot(3,5)}{dot(3,23)}<text x="14" y={tool === "long-position" ? "12" : "21"} textAnchor="middle" fill="currentColor" stroke="none" fontSize="9" fontFamily="Arial,sans-serif">{tool === "long-position" ? "L" : "S"}</text></>; break;
-    case "datepricerange":
-      glyph = <><path d="M3 3H25V25H3ZM14 22V6m-3 3 3-3 3 3M6 14h16m-3-3 3 3-3 3"/>{dot(3,25)}{dot(25,3)}</>; break;
-    case "daterange":
-      glyph = <><path d="M3 4V24M25 4V24M3 14H25m-18-3-3 3 3 3m14-6 3 3-3 3"/>{dot(3,24)}{dot(25,4)}</>; break;
-    case "pricerange":
-      glyph = <><path d="M4 3H24M4 25H24M14 3V25m-3-18 3-3 3 3m-6 14 3 3 3-3"/>{dot(4,25)}{dot(24,3)}</>; break;
-    case "frvp":
-      glyph = <><path d="M3 2V25M25 3V25M3 6h8v3H3m0 2h13v3H3m0 2h8v3H3m0 2h5v2H3"/>{dot(25,4)}{dot(3,25)}</>; break;
-    case "avp":
-      glyph = <><path d="M25 2V26M25 6H14v3h11m0 2H8v3h17m0 2H13v3h12m0 2H18v3h7M3 14H8"/>{dot(3,14)}</>; break;
-    case "rectangle":
-      glyph = <><path d="M4 4H24V24H4Z"/>{dot(4,4)}{dot(24,4)}{dot(4,24)}{dot(24,24)}</>; break;
-    case "polyline":
-    case "path":
-      glyph = <><path d="M4 24 10 10 24 4"/>{dot(4,24)}{dot(10,10)}{dot(24,4)}</>; break;
-    default: return <Fallback className="h-7 w-7" />;
-  }
-  return <svg aria-hidden="true" viewBox="0 0 28 28" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round">{glyph}</svg>;
-}
-
 export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, cursorMode, onCursorMode }: Pick<
   LeftToolbarProps, "favorites" | "drawingTool" | "onDrawingTool" | "cursorMode" | "onCursorMode"
 >) {
@@ -476,9 +439,9 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
         role="toolbar"
         aria-label="Starred drawing tools"
         style={drag.style}
-        className="nexus-starred-drawings pointer-events-auto flex max-w-full items-center gap-1 rounded-lg border p-1.5 text-foreground"
+        className="nexus-starred-drawings pointer-events-auto flex max-w-full items-center gap-1 rounded-lg border p-1 text-foreground"
       >
-        <span title="Drag starred drawing tools" onPointerDown={drag.onPointerDown} className="grid h-9 w-6 shrink-0 cursor-grab touch-none place-items-center rounded text-muted-foreground active:cursor-grabbing">
+        <span title="Drag starred drawing tools" onPointerDown={drag.onPointerDown} className="nexus-starred-grip grid h-9 w-6 shrink-0 cursor-grab touch-none place-items-center rounded text-muted-foreground active:cursor-grabbing">
           <GripVertical aria-hidden="true" className="h-4 w-4" />
         </span>
         <div className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
@@ -492,9 +455,9 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
                 title={label}
                 aria-pressed={active}
                 onClick={() => mode ? onCursorMode(mode) : onDrawingTool(tool === "measure" && active ? "none" : tool)}
-                className={cn("grid h-9 w-10 shrink-0 place-items-center rounded-md", active ? "bg-tv-active text-tv-active-foreground" : "hover:bg-secondary")}
+                className="nexus-starred-tool grid h-9 w-9 shrink-0 place-items-center rounded-md"
               >
-                <StarredToolGlyph tool={tool} fallback={ToolIcon} />
+                <ToolIcon className="h-[28px] w-[28px]" />
               </button>
             );
           })}
