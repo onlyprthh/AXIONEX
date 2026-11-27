@@ -385,8 +385,8 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
         // engine does not keep marking tickets that no longer exist.
         if (engineRef.current && id === s.activeId) engineRef.current.end();
         s.reset(id, balance);
-        if (engineRef.current?.bar && id === s.activeId) {
-          s.active().beginSession(engineRef.current.bar, engineRef.current.contractSize);
+        if (engineRef.current?.observedBar && id === s.activeId) {
+          s.active().beginSession(engineRef.current.observedBar, engineRef.current.contractSize);
         }
       }),
     [withProfiles],
@@ -402,7 +402,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     void version; // the engine is mutable; `version` says when it changed
     if (mode !== "running" || !engine) return null;
     const visible = engine.visibleBars();
-    const price = engine.bar?.close ?? 0;
+    const price = engine.observedBar?.close ?? 0;
     const account = engine.account;
     return {
       state: engine.state(),

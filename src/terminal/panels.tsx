@@ -49,6 +49,7 @@ export function Chart() {
       onModifyPosition={t.modifyPositionLevels}
       replayTradeEvents={t.replayTradeEvents}
       isReplaying={t.isReplaying}
+      replayMarkPrice={t.replay.snapshot?.price}
       historicalExtra={t.historicalExtra}
       setHistoricalExtra={t.setHistoricalExtra}
       activePlugins={t.activePlugins}

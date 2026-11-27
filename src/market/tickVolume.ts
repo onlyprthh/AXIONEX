@@ -89,6 +89,8 @@ export interface TickVolumeProvenance {
   gaps: TickGap[];
   requestsUsed: number;
   truncated: boolean;
+  /** Full pages may omit ticks sharing their oldest second. */
+  uncertainBoundarySeconds?: readonly number[];
   fetchedAt: number;
   /** True when the drawn range extends beyond the loaded bars (the
    *  effective range was narrowed to what is loaded). */
@@ -138,15 +140,12 @@ export function tickVolumeTitle(provenance: TickVolumeProvenance): string {
 }
 
 export function tickCoverageLine(provenance: TickVolumeProvenance): string {
-  // Floor, never round up: a partial range must never print 100%.
-  const pct =
-    provenance.rangeSeconds > 0
-      ? Math.min(100, Math.floor((100 * provenance.coveredSeconds) / provenance.rangeSeconds))
-      : 0;
-  return `· ${provenance.coveredBars}/${provenance.rangeBars} bars · ${pct}% of range covered`;
+  return `· ${provenance.coveredBars}/${provenance.rangeBars} bars with ticks · history completeness unverified`;
 }
 
 export function tickPartialLine(provenance: TickVolumeProvenance): string | null {
+  const boundaries = provenance.uncertainBoundarySeconds?.length ?? 0;
+  if (boundaries) return `Partial — ticks may be missing at ${boundaries} page boundaries`;
   if (!provenance.truncated && provenance.gaps.length === 0 && !provenance.drawnRangeTruncated) return null;
   const tail = provenance.drawnRangeTruncated ? " · drawn range extends beyond loaded bars" : "";
   return `Partial — ${provenance.tickCount} ticks, ${provenance.gaps.length} gaps${tail}`;
@@ -259,6 +258,7 @@ export interface BackfillResult {
   requestsUsed: number;
   /** True when the tick/page budget ran out before `start` was reached. */
   truncated: boolean;
+  uncertainBoundarySeconds?: readonly number[];
 }
 
 /**
@@ -282,6 +282,7 @@ export async function backfillTicks(
   let pageEnd = args.end;
   let requestsUsed = 0;
   let truncated = false;
+  const uncertainBoundarySeconds: number[] = [];
   for (let page = 0; page < TICK_MAX_PAGES; page++) {
     if (pageEnd < args.start) break;
     args.signal?.throwIfAborted();
@@ -296,6 +297,9 @@ export async function backfillTicks(
     const oldest = Math.min(...ticks.map((t) => t.time));
     all.push(...ticks);
     if (ticks.length < TICK_PAGE_COUNT) break; // window exhausted: complete
+    // Seconds are the finest cursor provided by this feed. Continuing at
+    // oldest - 1 cannot recover further ticks at the boundary second.
+    uncertainBoundarySeconds.push(oldest);
     if (oldest <= args.start) break; // start reached: complete, even at exactly 50,000 ticks
     if (all.length >= TICK_MAX_TICKS) {
       truncated = true;
@@ -309,7 +313,10 @@ export async function backfillTicks(
   // Never dedupe by second: several ticks can share one second and each
   // one counts.
   all.sort((a, b) => a.time - b.time);
-  return { ticks: all.slice(0, TICK_MAX_TICKS), requestsUsed, truncated };
+  return {
+    ticks: all.slice(0, TICK_MAX_TICKS), requestsUsed, truncated,
+    ...(uncertainBoundarySeconds.length ? { uncertainBoundarySeconds } : {}),
+  };
 }
 
 export interface TickProfileInput {
@@ -332,6 +339,7 @@ export interface TickProfileInput {
   cutoff?: number;
   requestsUsed: number;
   truncated: boolean;
+  uncertainBoundarySeconds?: readonly number[];
   fetchedAt: number;
 }
 
@@ -460,6 +468,7 @@ export function tickVolumeProfile(input: TickProfileInput): {
     gaps,
     requestsUsed: input.requestsUsed,
     truncated: input.truncated,
+    uncertainBoundarySeconds: input.uncertainBoundarySeconds,
     fetchedAt: input.fetchedAt,
     drawnRangeTruncated:
       input.drawnRange != null &&
@@ -471,8 +480,17 @@ export function tickVolumeProfile(input: TickProfileInput): {
   let hi = -Infinity;
   let lo = Infinity;
   for (const b of valid) {
+    if (input.cutoff != null && barEndSec(b.time, input.timeframe) - 1 > input.cutoff) continue;
     hi = Math.max(hi, b.high);
     lo = Math.min(lo, b.low);
+  }
+  // A partially observed candle's aggregate extremes may come from after
+  // the replay cutoff. Only its in-range quote ticks can set the bins.
+  if (input.cutoff != null) {
+    for (const tick of inRange) {
+      hi = Math.max(hi, tick.price);
+      lo = Math.min(lo, tick.price);
+    }
   }
   let rowCount = rows;
   if (hi === lo) {

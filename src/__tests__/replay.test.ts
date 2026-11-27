@@ -176,10 +176,7 @@ describe("replay engine", () => {
     expect(lastIndexAtOrBefore(fiveMin, 299)).toBe(0);
   });
 
-  it("settles at the rebased bar after a timeframe rebase (issue #18 D5)", () => {
-    // 1m engine at bar t=300 (close 105), BUY 1, rebase onto 5m bars: the
-    // cursor bar is now the 5m bar at t=0 (close 104), so exiting must close
-    // at 104 @ t=0 — not at the old timeframe's 105 @ t=300.
+  it("settles at the latest known mark when the visible rebased bar is older", () => {
     const e = engineAt(5);
     e.place({ side: "BUY", volume: 1 });
     const next = e.rebase(
@@ -190,7 +187,19 @@ describe("replay engine", () => {
     expect(next.bar?.close).toBe(104);
     const closed = next.end();
     expect(closed).toHaveLength(1);
-    expect(closed[0]).toMatchObject({ reason: "session", exitPrice: 104, exitTime: 0, pnl: -1 });
+    expect(closed[0]).toMatchObject({ reason: "session", entryTime: 300, exitPrice: 105, exitTime: 300, pnl: 0 });
+  });
+
+  it("marks the overlapping candle at its close and checks orders from the first fully new candle", () => {
+    const e = engineAt(1);
+    expect(e.place({ side: "BUY", volume: 1, sl: 98, tp: 108 }).ok).toBe(true);
+    const next = e.rebase(
+      [bar(0, 100, 110, 90, 104), bar(300, 104, 109, 103, 106)],
+      "5m",
+    );
+    expect(next.step().closed).toEqual([]);
+    expect([...next.account.positions.values()][0]).toMatchObject({ markPrice: 104, markTime: 300 });
+    expect(next.step().closed[0]).toMatchObject({ reason: "tp", exitTime: 300, exitPrice: 108 });
   });
 
   it("does not reveal the first higher timeframe candle before its close", () => {

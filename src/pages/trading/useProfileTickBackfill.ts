@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { getAdapter, hasAdapter } from "../../adapter/registry.ts";
 import type { LiveMarketData } from "../../market/composite.ts";
 import { isAbortError } from "../../market/abort.ts";
@@ -77,7 +77,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
   const snapshotsRef = useRef(new Map<string, TickProfileSnapshot>());
   const prevViewRef = useRef("");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const manager = managerRef.current;
     // A provider/instrument/timeframe switch invalidates every snapshot:
     // ticks must never be reused across providers, instruments or timeframes.
@@ -88,7 +88,18 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       profileTickCache.clear();
     }
     prevViewRef.current = view;
+    if (replayEnd != null) {
+      for (const [id, snapshot] of snapshotsRef.current) {
+        if (snapshot.provenance && snapshot.provenance.rangeEnd > replayEnd) {
+          snapshotsRef.current.delete(id);
+          manager?.setTickProfile(id, null);
+        }
+      }
+    }
+  }, [activeProvider, selectedSymbol, timeframe, replayEnd, managerRef]);
 
+  useEffect(() => {
+    const manager = managerRef.current;
     const setSnap = (id: string, snap: TickProfileSnapshot | null): void => {
       if (snap === null) snapshotsRef.current.delete(id);
       else snapshotsRef.current.set(id, snap);
@@ -158,11 +169,6 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         setSnap(d.id, null);
         continue;
       }
-      if (replayEnd != null && clampedEnd < rangeBars.end) {
-        // The previous snapshot (if any) was built past the new cursor: drop it
-        // now instead of keeping it visible as "updating…" during the refetch.
-        setSnap(d.id, null);
-      }
       const decision = decideProfileBackfill({
         activeProvider,
         canFetchTicks: fetchTicksFn !== undefined,
@@ -183,7 +189,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         id: d.id,
         derivSymbol,
         start: clamped.start,
-        end: clamped.end,
+        end: Math.min(clamped.end, clampedEnd),
         drawnRange: range,
         rangeBars: clamped.rangeBars,
         rows: d.profileRows,
@@ -215,6 +221,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
                 ),
               controller.signal,
             );
+            if (controller.signal.aborted) return;
             const { profile, provenance } = tickVolumeProfile({
               ticks: backfill.ticks,
               bars: job.rangeBars,
@@ -232,6 +239,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               cutoff: replayEnd ?? undefined,
               requestsUsed: backfill.requestsUsed,
               truncated: backfill.truncated,
+              uncertainBoundarySeconds: backfill.uncertainBoundarySeconds,
               fetchedAt: Date.now(),
             });
             setSnap(job.id, { status: "ready", profile, provenance });

@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
 import { createDemoAdapter } from "@/adapter/demo";
 import { runAdapterConformance } from "@/adapter/conformance";
 import { __clearAdapter, getAdapter, hasAdapter, setAdapter } from "@/adapter/registry";
 import * as engine from "@/services/demo/engine";
+import { useTradingStore } from "@/services/store";
+import { TerminalProvider } from "@/terminal/context";
+import { OrderTicket } from "@/terminal/panels";
 
 // The reference implementation must satisfy the contract it defines.
 runAdapterConformance("demo", () => createDemoAdapter(), {
@@ -60,9 +65,7 @@ describe("market-data-only adapters", () => {
 });
 
 describe("terminal composition", () => {
-  it("refuses to render a panel outside TerminalProvider, with a usable message", async () => {
-    const { render } = await import("@testing-library/react");
-    const { OrderTicket } = await import("@/terminal/panels");
+  it("refuses to render a panel outside TerminalProvider, with a usable message", () => {
     setAdapter(createDemoAdapter());
 
     // React logs the error it re-throws; keep the test output readable.
@@ -72,12 +75,6 @@ describe("terminal composition", () => {
   });
 
   it("shares one symbol across independently mounted panels", async () => {
-    const { render, screen, waitFor } = await import("@testing-library/react");
-    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-    const { TerminalProvider } = await import("@/terminal/context");
-    const { OrderTicket } = await import("@/terminal/panels");
-    const { useTradingStore } = await import("@/services/store");
-
     setAdapter(createDemoAdapter());
     useTradingStore.setState({ selectedSymbol: "ETHUSD", activeAccountId: "demo" });
 

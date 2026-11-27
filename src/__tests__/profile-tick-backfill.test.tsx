@@ -163,6 +163,14 @@ describe("useProfileTickBackfill (issue #20)", () => {
     expect(snap?.provenance?.rangeEnd).toBe(cursorEnd);
   });
 
+  it("does not extend an intrabar cutoff back to the aggregate candle close", async () => {
+    const cutoff = T0 + TF + 20;
+    const { snaps } = render({ drawings: [frvp("p1", T0, T0 + 3 * TF)], replayEnd: cutoff });
+    await settle();
+    expect(fetchTicks.mock.calls[0]![0].end).toBe(cutoff);
+    expect(snaps.get("p1")?.provenance?.rangeEnd).toBe(cutoff);
+  });
+
   it("profiles fully inside the cursor are unaffected by the clamp", async () => {
     const cursorEnd = T0 + 5 * TF + TF - 1; // close of the last bar
     const { snaps } = render({

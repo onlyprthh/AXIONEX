@@ -99,7 +99,7 @@ describe("SyncedCollection local cache (offline-first)", () => {
     await journalCollection.remove("j2");
     expect(journalCollection.getAll()).toHaveLength(0);
     // The tombstone is still in the cache state (it syncs as a delete).
-    const raw = JSON.parse(localStorage.getItem("nexus:journal:v1") ?? "{}") as {
+    const raw = JSON.parse(localStorage.getItem("nexus:journal:v1:scope:local") ?? "{}") as {
       tombstones?: Record<string, string>;
     };
     expect(raw.tombstones?.["j2"]).toBeTruthy();
@@ -154,6 +154,30 @@ describe("SyncedCollection local cache (offline-first)", () => {
     };
     const roundTripped = journalRowToEntry(journalEntryToRow(entry));
     expect(roundTripped).toEqual(entry);
+  });
+});
+
+describe("collection account storage", () => {
+  it("retains tagged legacy rows and keeps anonymous and other account data outside the active cache", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "fixture-key");
+    const source = [
+      { ...journalEntryToRow({ id: "owner-a-entry", accountId: "local", tags: [], notes: "Owner A", createdAt: "2026-11-27T00:00:00Z" }), user_id: "owner-a" },
+      { ...journalEntryToRow({ id: "owner-b-entry", accountId: "local", tags: [], notes: "Owner B", createdAt: "2026-11-27T00:00:00Z" }), user_id: "owner-b" },
+      journalEntryToRow({ id: "local-entry", accountId: "local", tags: [], notes: "Local", createdAt: "2026-11-27T00:00:00Z" }),
+    ];
+    const legacy = JSON.stringify({ rows: source, tombstones: {} });
+    localStorage.setItem("nexus:journal:v1", legacy);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Local"]);
+    signIn("owner-a", true);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Owner A"]);
+    journalCollection.saveLocal([{ ...source[0]!, notes: "Owner A updated" }]);
+    signIn("owner-b", true);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Owner B"]);
+    expect(await journalCollection.save(source[0]!)).toBe(false);
+    signIn("owner-a", true);
+    expect(journalCollection.getAll().map((row) => row.notes)).toEqual(["Owner A updated"]);
+    expect(localStorage.getItem("nexus:journal:v1")).toBe(legacy);
   });
 });
 

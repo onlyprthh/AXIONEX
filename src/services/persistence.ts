@@ -31,6 +31,7 @@ import {
   canSyncToSupabase,
   getSupabaseAccessToken,
   getSupabaseUserId,
+  outboxKeyFor,
   supabaseDrawings,
   supabasePrefs,
   supabaseRows,
@@ -52,10 +53,16 @@ import type { DrawingLine } from "../pages/trading/constants.ts";
 // saving the same blob in the same instant — is unchanged; the refresh
 // closes the stale-UI window that made it likely.)
 const CACHE_KEY_TO_TABLE = new Map<string, SyncTable>();
+const COLLECTION_SCOPE = ":scope:";
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (!event.key) return;
-    const table = CACHE_KEY_TO_TABLE.get(event.key);
+    const key = event.key;
+    const scopeIndex = key.indexOf(COLLECTION_SCOPE);
+    const activeOwner = ownerId();
+    const activeScope = activeOwner ? outboxKeyFor(activeOwner) : "local";
+    if (scopeIndex >= 0 && key.slice(scopeIndex + COLLECTION_SCOPE.length) !== activeScope) return;
+    const table = CACHE_KEY_TO_TABLE.get(scopeIndex < 0 ? key : key.slice(0, scopeIndex));
     if (!table) return;
     window.dispatchEvent(new CustomEvent(SYNC_REMOTE_EVENT, { detail: { table, storage: true } }));
   });
@@ -299,18 +306,34 @@ export class SyncedCollection<T extends SyncRowBase> {
 
   // ── Local cache ──
 
+  private scopedCacheKey(owner: string | null): string {
+    return this.cacheKey + COLLECTION_SCOPE + (owner ? outboxKeyFor(owner) : "local");
+  }
+
   private readState(): CacheState<T> {
     try {
-      const raw = safeStorage.getItem(this.cacheKey);
+      const owner = ownerId();
+      const scoped = safeStorage.getItem(this.scopedCacheKey(owner));
+      const raw = scoped ?? safeStorage.getItem(this.cacheKey);
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (isRecord(parsed) && Array.isArray(parsed.rows)) {
-          const rows = parsed.rows.filter((r): r is T => isRecord(r) && typeof r.id === "string");
+          // The unscoped cache predates per-account storage. Recover only
+          // rows with a known owner in authenticated sessions. Keep its
+          // original bytes available for legacy recovery.
+          const rows = parsed.rows.filter((r): r is T =>
+            isRecord(r) && typeof r.id === "string" &&
+            (owner ? r.user_id === owner : r.user_id == null || r.user_id === ""),
+          );
           const tombstones: Record<string, string> = {};
           if (isRecord(parsed.tombstones)) {
             for (const [k, v] of Object.entries(parsed.tombstones)) {
               if (typeof v === "string") tombstones[k] = v;
             }
+          }
+          if (scoped === null) {
+            const keys = new Set(rows.map(this.keyOf));
+            for (const key of Object.keys(tombstones)) if (!keys.has(key)) delete tombstones[key];
           }
           return { rows, tombstones };
         }
@@ -321,18 +344,16 @@ export class SyncedCollection<T extends SyncRowBase> {
     return { rows: [], tombstones: {} };
   }
 
-  private writeState(state: CacheState<T>): void {
-    try {
-      safeStorage.setItem(this.cacheKey, JSON.stringify(state));
-    } catch {
-      // A full or blocked store must not break the interaction that wrote.
-    }
+  private writeState(state: CacheState<T>): boolean {
+    return safeStorage.setJSON(this.scopedCacheKey(ownerId()), state);
   }
 
   /** Import legacy browser-local data once (old key, old app shape). */
   private importLegacy(state: CacheState<T>): CacheState<T> {
-    if (this.legacyImported || !this.legacyKey || !this.legacyToRows) return state;
-    this.legacyImported = true;
+    // Ownerless legacy keys are available in local mode. Automatically
+    // assigning them to whichever authenticated account opens this origin
+    // would copy one person's workspace into another account.
+    if (ownerId() || this.legacyImported || !this.legacyKey || !this.legacyToRows) return state;
     if (state.rows.length > 0) return state;
     try {
       const raw = safeStorage.getItem(this.legacyKey);
@@ -341,11 +362,36 @@ export class SyncedCollection<T extends SyncRowBase> {
       const rows = this.legacyToRows(legacy).filter((r) => r.id);
       if (!rows.length) return state;
       const next = { rows, tombstones: state.tombstones };
-      this.writeState(next);
+      this.legacyImported = this.writeState(next);
       return next;
     } catch {
       return state;
     }
+  }
+
+  /** Adopt unassigned Phase 2 data through the existing owner migration only. */
+  async adoptLegacyForOwner(owner: string): Promise<void> {
+    const claimKey = this.cacheKey + ":legacy-owner";
+    const adopt = () => {
+      if (!this.legacyKey || !this.legacyToRows || ownerId() !== owner || !isOwnerSession()) return;
+      const state = this.readState();
+      if (state.rows.length > 0) return;
+      const claim = outboxKeyFor(owner);
+      const previousClaim = safeStorage.getItem(claimKey);
+      if (previousClaim !== null && previousClaim !== claim) return;
+      const raw = safeStorage.getItem(this.legacyKey);
+      if (!raw) return;
+      const rows = this.legacyToRows(JSON.parse(raw))
+        .filter((row) => row.id && (!row.user_id || row.user_id === owner))
+        .map((row) => ({ ...row, user_id: owner }));
+      if (!rows.length) return;
+      if (previousClaim === null && !safeStorage.setItem(claimKey, claim)) throw new Error("Legacy owner claim could not be stored");
+      if (safeStorage.getItem(claimKey) !== claim) return;
+      if (!this.writeState({ rows, tombstones: state.tombstones })) throw new Error("Legacy collection could not be stored");
+    };
+    const locks = getLockManager();
+    if (locks) await locks.request(claimKey, adopt);
+    else adopt();
   }
 
   /** Cached rows, excluding tombstones. Synchronous — safe for render paths. */
@@ -379,14 +425,16 @@ export class SyncedCollection<T extends SyncRowBase> {
    * returning the local cache.
    */
   async load(): Promise<T[]> {
-    const state = this.importLegacy(this.readState());
     const user = ownerId();
     if (!user) return this.getAll();
     const remote = await supabaseRows.list<DbRow>(
       this.table,
       `user_id=eq.${encodeURIComponent(user)}&select=*&order=${this.orderBy}`,
     );
-    if (!remote) return this.getAll();
+    if (!remote || ownerId() !== user) return this.getAll();
+    // The request can outlive a local edit. Merge against the current
+    // cache so the completed request cannot replace a newer snapshot.
+    const state = this.importLegacy(this.readState());
     const byKey = new Map<string, T>();
     for (const row of state.rows) byKey.set(this.keyOf(row), row);
     for (const dbRow of remote) {
@@ -443,6 +491,7 @@ export class SyncedCollection<T extends SyncRowBase> {
    */
   async save(row: T): Promise<boolean> {
     const user = ownerId();
+    if (row.user_id && row.user_id !== user) return false;
     const state = this.importLegacy(this.readState());
     const key = this.keyOf(row);
     const existing = state.rows.find((r) => this.keyOf(r) === key);
@@ -466,7 +515,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     this.writeState({ rows, tombstones });
     if (!user) return false;
     const ok = await this.queueUpsert([saved]);
-    if (ok) this.markSynced(key, saved.revision);
+    if (ok && ownerId() === user) this.markSynced(key, saved.revision);
     return ok;
   }
 
@@ -488,6 +537,7 @@ export class SyncedCollection<T extends SyncRowBase> {
   /** Save several rows in one outbox write (one batch upsert). */
   async saveMany(items: T[]): Promise<boolean> {
     const user = ownerId();
+    if (items.some((row) => row.user_id && row.user_id !== user)) return false;
     const state = this.importLegacy(this.readState());
     const saved: T[] = [];
     const rows = [...state.rows];
@@ -512,7 +562,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     this.writeState({ rows, tombstones });
     if (!user || !saved.length) return false;
     const ok = await this.queueUpsert(saved);
-    if (ok) for (const row of saved) this.markSynced(this.keyOf(row), row.revision);
+    if (ok && ownerId() === user) for (const row of saved) this.markSynced(this.keyOf(row), row.revision);
     return ok;
   }
 
@@ -523,6 +573,8 @@ export class SyncedCollection<T extends SyncRowBase> {
    * to Supabase on a debounce via `flush()`.
    */
   saveLocal(items: T[]): void {
+    const user = ownerId();
+    if (items.some((row) => row.user_id && row.user_id !== user)) return;
     const state = this.importLegacy(this.readState());
     const rows = [...state.rows];
     const tombstones = { ...state.tombstones };
@@ -532,7 +584,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       const next: T = {
         ...item,
         id: idx >= 0 ? rows[idx]!.id : item.id,
-        user_id: idx >= 0 ? rows[idx]!.user_id : item.user_id,
+        user_id: user ?? "",
         revision: (idx >= 0 ? rows[idx]!.revision : 0) + 1,
         deleted_at: null,
         updated_at: nowIso(),
@@ -575,7 +627,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     this.writeState({ rows, tombstones });
     if (!user) return false;
     const ok = await this.queueUpsert([tombstoned]);
-    if (ok) this.markSynced(key, tombstoned.revision);
+    if (ok && ownerId() === user) this.markSynced(key, tombstoned.revision);
     return ok;
   }
 }

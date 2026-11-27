@@ -142,7 +142,7 @@ describe("tick volume labelling", () => {
     );
     expect(tickVolumeTitle(provenance)).toBe("Tick volume · 1 ticks");
     expect(tickVolumeTitle(provenance)).not.toContain("Volume ·");
-    expect(tickCoverageLine(provenance)).toBe("· 1/6 bars · 16% of range covered"); // floor(3600/21600), never rounded up
+    expect(tickCoverageLine(provenance)).toBe("· 1/6 bars with ticks · history completeness unverified");
     expect(tickPartialLine(provenance)).toBe("Partial — 1 ticks, 1 gaps");
     expect(TICK_VOLUME_TOOLTIP).toBe("Tick count from Deriv quote ticks — not traded volume.");
     // A fully covered, untruncated range has no partial line.
@@ -153,7 +153,7 @@ describe("tick volume labelling", () => {
       ),
     );
     expect(tickPartialLine(full.provenance)).toBeNull();
-    expect(tickCoverageLine(full.provenance)).toBe("· 6/6 bars · 100% of range covered");
+    expect(tickCoverageLine(full.provenance)).toBe("· 6/6 bars with ticks · history completeness unverified");
     // Traded profiles keep the traded ("profile") kind and no tick wording.
     const traded = calculateVolumeProfile([{ low: 1, high: 2, open: 1, close: 2, volume: 5 }]);
     expect(traded.kind).toBe("profile");
@@ -235,6 +235,7 @@ describe("backfillTicks paging", () => {
     expect(out.ticks).toHaveLength(TICK_PAGE_COUNT + 1);
     expect(out.truncated).toBe(false);
     expect(out.requestsUsed).toBe(2);
+    expect(out.uncertainBoundarySeconds).toEqual([seen[1]!.end + 1]);
     // Ascending, and the page-2 tick (oldest) comes first.
     expect(out.ticks[0]!.time).toBeLessThan(out.ticks[1]!.time);
   });
@@ -553,13 +554,13 @@ describe("monthly calendar boundaries (issue #20)", () => {
     );
     expect(provenance.rangeSeconds).toBe(60);
     expect(provenance.coveredSeconds).toBe(60);
-    expect(tickCoverageLine(provenance)).toBe("· 1/1 bars · 100% of range covered");
+    expect(tickCoverageLine(provenance)).toBe("· 1/1 bars with ticks · history completeness unverified");
   });
 
-  it("a range missing one bar rounds down, never up to 100%", () => {
+  it("reports the observed bar count when one bar has no ticks", () => {
     const ticks = [0, 1, 2, 3, 4].map((i) => ({ time: T0 + i * TF + 10, price: 1.1 }));
     const { provenance } = tickVolumeProfile(profileInput(ticks));
-    expect(tickCoverageLine(provenance)).toContain("83%");
+    expect(tickCoverageLine(provenance)).toContain("5/6 bars with ticks");
     expect(tickPartialLine(provenance)).not.toBeNull();
   });
 

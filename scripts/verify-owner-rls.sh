@@ -73,7 +73,7 @@ SET request.jwt.claims TO '{"sub":"11111111-1111-4111-8111-111111111111","app_me
 DO $$
 BEGIN
   IF (SELECT count(*) FROM public.drawings) <> 1 OR (SELECT count(*) FROM public.chart_preferences) <> 1 THEN RAISE EXCEPTION 'owner row isolation failed'; END IF;
-  UPDATE public.drawings SET drawing = '{"type":"avp"}' WHERE drawing_id = 'one';
+  UPDATE public.drawings SET drawing = '{"type":"avp"}', revision = 2 WHERE drawing_id = 'one';
   IF NOT FOUND THEN RAISE EXCEPTION 'owner cannot update its drawing'; END IF;
   UPDATE public.drawings SET drawing = '{}' WHERE drawing_id = 'two';
   IF FOUND THEN RAISE EXCEPTION 'owner can update another account'; END IF;
@@ -87,6 +87,45 @@ BEGIN
 END
 $$;
 RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM pg_trigger WHERE tgname = 'nexus_guard_sync_revision' AND NOT tgisinternal) <> 15 THEN
+    RAISE EXCEPTION 'revision guard is missing from one or more workspace tables';
+  END IF;
+END
+$$;
+SET ROLE authenticated;
+DO $$
+BEGIN
+  UPDATE public.drawings SET deleted_at = now(), revision = 3 WHERE drawing_id = 'one';
+  IF NOT FOUND THEN RAISE EXCEPTION 'tombstone write was not accepted'; END IF;
+
+  -- An idempotent retry with changed delivery metadata keeps the tombstone.
+  UPDATE public.drawings SET updated_at = now() WHERE drawing_id = 'one';
+  IF NOT FOUND THEN RAISE EXCEPTION 'idempotent write was not accepted'; END IF;
+
+  BEGIN
+    INSERT INTO public.drawings(user_id, symbol, drawing_id, drawing, revision)
+    VALUES (auth.uid(), 'TEST', 'one', '{"type":"legacy"}', 2)
+    ON CONFLICT (user_id, symbol, drawing_id) DO UPDATE
+      SET drawing = excluded.drawing, revision = excluded.revision, deleted_at = excluded.deleted_at;
+    RAISE EXCEPTION 'stale upsert replaced the tombstone';
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.drawings SET deleted_at = NULL WHERE drawing_id = 'one';
+    RAISE EXCEPTION 'divergent equal revision was accepted';
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL;
+  END;
+
+  IF NOT EXISTS (SELECT 1 FROM public.drawings WHERE drawing_id = 'one' AND revision = 3 AND deleted_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'latest drawing state was not retained';
+  END IF;
+END
+$$;
+RESET ROLE;
 SELECT 'PASS: 15 RLS tables, 15 restrictive owner policies, anonymous/claim/tenant isolation' AS evidence;
+SELECT 'PASS: 15 revision guards, advancing revisions, stale/equal conflicts, and idempotent retries' AS evidence;
 SQL
 } | docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres

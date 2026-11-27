@@ -640,8 +640,12 @@ async function runDataMigrationInner(): Promise<MigrationSummary> {
   ] as const;
   for (const { name, collection } of collections) {
     try {
-      const before = collection.getAll().length; // triggers the one-time legacy import
+      if (getSupabaseUserId() !== ownerId) throw new Error("Account changed during migration");
+      await collection.adoptLegacyForOwner(ownerId);
+      if (getSupabaseUserId() !== ownerId) throw new Error("Account changed during migration");
+      const before = collection.getAll().length;
       const merged = await collection.load();
+      if (getSupabaseUserId() !== ownerId) throw new Error("Account changed during migration");
       const uploaded = merged.length > 0 ? await collection.flush() : false;
       summary.collections.push({
         name,

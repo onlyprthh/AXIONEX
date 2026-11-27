@@ -368,6 +368,7 @@ export interface ChartPanelProps {
    * staleness watchdog must not treat the old last-bar as a data gap.
    */
   isReplaying?: boolean;
+  replayMarkPrice?: number;
   /**
    * Bar replay is choosing its start: a blue line follows the cursor and the
    * bars right of it fade; a click hands the bar's time to `onReplayPick`.
@@ -1627,6 +1628,7 @@ export function ChartPanel({
   onClearDrawings,
   onClearIndicators,
   isReplaying = false,
+  replayMarkPrice,
   replayPicking = false,
   onReplayPick,
   historicalExtra: historicalExtraProp,
@@ -2055,12 +2057,15 @@ export function ChartPanel({
   // Merge scroll-loaded historical extension (older) with the live data (newer).
   // useChartData deduplicates by timestamp, so overlap is safe.
   const allCandles = useMemo(() => {
+    // Replay already merges and slices its own scrollback. Adding the
+    // unsliced live-chart extension here can reveal future historical bars.
+    if (isReplaying) return candles;
     // Bars loaded for a different symbol/timeframe are discarded during render,
     // so a view switch can never mix stale out-of-range candles into the chart.
     const extra =
       historicalExtra.view === `${selectedSymbol}:${timeframe}` ? historicalExtra.bars : [];
     return extra.length === 0 ? candles : [...extra, ...candles];
-  }, [historicalExtra, candles, selectedSymbol, timeframe]);
+  }, [historicalExtra, candles, isReplaying, selectedSymbol, timeframe]);
   const { chartData, volumeData, lastVolume } = useChartData(
     allCandles,
     colors,
@@ -2080,7 +2085,8 @@ export function ChartPanel({
   // (panels.tsx passes replayCandles as `candles`), so this is the cursor
   // bar's calendar close — never a later bar. Null when not replaying.
   const replayCursorEnd = useMemo(() => {
-    if (!isReplaying || allCandles.length === 0) return null;
+    if (!isReplaying) return null;
+    if (allCandles.length === 0) return 0;
     const last = allCandles[allCandles.length - 1]!;
     const lastTime = typeof last.time === "number" && last.time > 1e11 ? Math.floor(last.time / 1000) : last.time;
     return barEndSec(lastTime, timeframe) - 1;
@@ -3772,7 +3778,7 @@ export function ChartPanel({
         selectedSymbol={selectedSymbol}
         description={symbolInfo?.displayName}
         isReplaying={isReplaying}
-        replayPrice={isReplaying ? chartData[chartData.length - 1]?.close : undefined}
+        replayPrice={isReplaying ? replayMarkPrice ?? chartData[chartData.length - 1]?.close : undefined}
         tradingConnected={tradingConnected}
         onMarketOrder={onMarketOrder}
         timeframe={timeframe}

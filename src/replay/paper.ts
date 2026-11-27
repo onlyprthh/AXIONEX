@@ -302,6 +302,15 @@ export class PaperAccount {
     this.record(bar);
   }
 
+  /** Advance to a known close when the intervening price path is unavailable. */
+  markClose(bar: ReplayBar): void {
+    for (const position of this.positions.values()) {
+      position.markPrice = bar.close;
+      position.markTime = bar.time;
+    }
+    this.record(bar);
+  }
+
   // ── reporting ─────────────────────────────────────────────
 
   equity(price: number): number {

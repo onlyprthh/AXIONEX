@@ -306,7 +306,7 @@ describe("per-entry outbox (Issue #19)", () => {
     expect(pendingSupabaseWrites()).toBe(0);
   });
 
-  it("legacy single-array outbox migrates exactly once and is never double-counted", () => {
+  it("legacy single-array outbox migrates exactly once and is never double-counted", async () => {
     signIn();
     const legacy = [
       { id: "e1", path: "/drawings?on_conflict=user_id,symbol,drawing_id", method: "POST", body: "[]" },
@@ -314,8 +314,13 @@ describe("per-entry outbox (Issue #19)", () => {
     ];
     localStorage.setItem(outboxKeyFor("user-123"), JSON.stringify(legacy));
     expect(pendingSupabaseWrites()).toBe(2);
+    expect(localStorage.getItem(outboxKeyFor("user-123"))).toBe(JSON.stringify(legacy));
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    await Promise.all([retrySupabaseWrites(), retrySupabaseWrites()]);
     expect(localStorage.getItem(outboxKeyFor("user-123"))).toBeNull();
-    expect(pendingSupabaseWrites()).toBe(2); // second listing: no duplication
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(pendingSupabaseWrites()).toBe(0);
   });
 
   it("concurrent dead-lettering of two entries loses neither", async () => {

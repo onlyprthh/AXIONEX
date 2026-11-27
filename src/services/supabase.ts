@@ -420,10 +420,7 @@ function outboxEntryKey(userId: string, entry: PendingWrite): string {
   return outboxEntryPrefix(userId) + entry.seq + ":" + entry.id;
 }
 
-/** The path pattern the outbox may write to (shared with the recovery module). */
-export const SYNC_PATH_PATTERN = SYNC_PATH_RE;
-
-function isValidOutboxEntry(row: unknown): row is PendingWrite {
+export function isValidOutboxEntry(row: unknown): row is PendingWrite {
   return (
     !!row &&
     typeof (row as PendingWrite).id === "string" &&
@@ -439,72 +436,64 @@ function isValidOutboxEntry(row: unknown): row is PendingWrite {
 
 /**
  * All live outbox entries for a user, in drain order (seq, tab, id).
- * Migrates a legacy single-array outbox once, idempotently: the same
- * entry id always maps to the same per-entry key, so two tabs migrating
- * at once write identical bytes. Returns null only when the legacy
- * queue (or a per-entry value) is corrupt/oversized (left for
- * quarantine — never silently dropped).
+ * Observe legacy and current entries without modifying storage. The
+ * drain performs migration under the delivery lock. Copies from an
+ * interrupted migration appear only once in this view.
  */
 function listOutboxEntries(userId: string): PendingWrite[] | null {
-  migrateLegacyOutbox(userId);
   const prefix = outboxEntryPrefix(userId);
-  const entries: PendingWrite[] = [];
+  const legacy = readLegacyOutbox(safeStorage.getItem(outboxKey(userId)));
+  if (!legacy) return null;
+  const entries = new Map(legacy.map((entry) => [outboxEntryKey(userId, entry), entry]));
   for (const key of safeStorage.keys()) {
     if (!key.startsWith(prefix)) continue;
     try {
-      const parsed: unknown = JSON.parse(safeStorage.getItem(key) ?? "");
-      if (!isValidOutboxEntry(parsed)) return null;
-      entries.push(parsed);
+      const raw = safeStorage.getItem(key);
+      if (raw === null) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (!isValidOutboxEntry(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string") return null;
+      if (outboxEntryKey(userId, parsed) !== key) return null;
+      entries.set(key, parsed);
     } catch {
       return null;
     }
   }
-  entries.sort(
+  return [...entries.values()].sort(
     (a, b) =>
       (a.seq - b.seq) || (a.tab < b.tab ? -1 : a.tab > b.tab ? 1 : 0) || (a.id < b.id ? -1 : 1),
   );
-  return entries;
 }
 
-function migrateLegacyOutbox(userId: string): void {
-  const key = outboxKey(userId);
-  let raw: string | null;
-  try {
-    raw = safeStorage.getItem(key);
-  } catch {
-    return;
-  }
-  if (!raw) return;
+function readLegacyOutbox(raw: string | null): PendingWrite[] | null {
+  if (raw === null) return [];
   let rows: unknown;
   try {
     rows = JSON.parse(raw);
   } catch {
-    return;
-  } // corrupt: quarantine path owns it
-  if (!Array.isArray(rows) || rows.length > MAX_WRITES) return; // oversized: quarantine path owns it
-  for (const row of rows) {
-    if (!isValidOutboxEntry(row)) return; // invalid: leave the whole legacy queue for quarantine
-    const entry: PendingWrite = {
-      ...row,
-      enqueuedAt:
-        typeof (row as PendingWrite).enqueuedAt === "number"
-          ? (row as PendingWrite).enqueuedAt!
-          : Date.now(),
-      seq:
-        typeof (row as PendingWrite).seq === "number" ? (row as PendingWrite).seq! : nextOutboxSeq(),
-      tab: typeof (row as PendingWrite).tab === "string" ? (row as PendingWrite).tab! : outboxTabId,
-    };
-    try {
-      safeStorage.setItem(outboxEntryKey(userId, entry), JSON.stringify(entry));
-    } catch {
-      return;
-    }
+    return null;
   }
-  try {
-    safeStorage.removeItem(key);
-  } catch {
-    /* entries are already per-key; the legacy key is inert */
+  if (!Array.isArray(rows) || rows.length > MAX_WRITES || !rows.every(isValidOutboxEntry)) return null;
+  return rows.map((row, index) => ({
+    ...row,
+    enqueuedAt: Number.isFinite(row.enqueuedAt) ? row.enqueuedAt : 0,
+    // Pre-sequence entries retain their array order and precede new writes.
+    seq: Number.isFinite(row.seq) ? row.seq : index - rows.length,
+    tab: typeof row.tab === "string" ? row.tab : "legacy",
+  }));
+}
+
+// Only the drain migrates, while holding the same lock as queue delivery.
+function migrateLegacyOutbox(userId: string): boolean {
+  const key = outboxKey(userId);
+  const raw = safeStorage.getItem(key);
+  if (raw === null) return true;
+  const entries = readLegacyOutbox(raw);
+  if (!entries) return false;
+  for (const entry of entries) {
+    const entryKey = outboxEntryKey(userId, entry);
+    if (safeStorage.getItem(entryKey) === null && !persistOutboxEntry(userId, entry)) return false;
   }
+  return safeStorage.getItem(key) === raw && safeStorage.removeItem(key);
 }
 
 /**
@@ -515,9 +504,8 @@ function migrateLegacyOutbox(userId: string): void {
  */
 function persistOutboxEntry(userId: string, entry: PendingWrite): boolean {
   try {
-    if (JSON.stringify(entry).length > 256_000) return false; // single-entry cap (see above)
-    safeStorage.setItem(outboxEntryKey(userId, entry), JSON.stringify(entry));
-    return true;
+    const encoded = JSON.stringify(entry);
+    return encoded.length <= 256_000 && safeStorage.setItem(outboxEntryKey(userId, entry), encoded);
   } catch {
     return false;
   }
@@ -547,12 +535,7 @@ function countOutboxEntries(userId: string): number {
 }
 
 function removeOutboxEntry(userId: string, entry: PendingWrite): boolean {
-  try {
-    safeStorage.removeItem(outboxEntryKey(userId, entry));
-    return true;
-  } catch {
-    return false;
-  }
+  return safeStorage.removeItem(outboxEntryKey(userId, entry));
 }
 
 async function withOutboxLock(name: string, work: () => boolean | Promise<boolean>): Promise<boolean> {
@@ -644,10 +627,10 @@ function dispatchDeadLetterEvent(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_DEAD_LETTER_EVENT));
 }
 
-function deadLetterEntry(userId: string, op: PendingWrite, status: number, attempts: number): void {
+function deadLetterEntry(userId: string, op: PendingWrite, status: number, attempts: number): boolean {
   // One key per dead letter — no read-modify-write, no lost removals.
   try {
-    safeStorage.setItem(
+    return safeStorage.setItem(
       deadLetterPrefix(userId) + op.id,
       JSON.stringify({
         id: op.id,
@@ -663,23 +646,32 @@ function deadLetterEntry(userId: string, op: PendingWrite, status: number, attem
       } satisfies DeadLetterEntry),
     );
   } catch {
-    // The dead-letter store is diagnostic; a full store must not break sync.
+    return false;
   }
-  dispatchDeadLetterEvent();
 }
 
 /** Re-queue a dead-lettered write at the tail of the live outbox (fresh attempt count) and drain. */
 export async function retryDeadLetter(id: string): Promise<boolean> {
   const userId = syncUserId();
   if (!userId) return false;
+  const queued = await withOutboxLock(outboxKey(userId) + ":drain", () => requeueDeadLetter(userId, id)).catch(() => false);
+  if (!queued || syncUserId() !== userId) return false;
+  resetRetryState();
+  return scheduleWrite(userId);
+}
+
+function requeueDeadLetter(userId: string, id: string): boolean {
+  if (syncUserId() !== userId) return false;
   const entries = readDeadLetters(userId);
   const entry = entries.find((e) => e.id === id);
   if (!entry || !SYNC_PATH_RE.test(entry.path) || (entry.method !== "POST" && entry.method !== "DELETE")) return false;
-  if (syncUserId() !== userId) return false;
+  const live = listOutboxEntries(userId);
+  if (!live) return false;
   // Write the live per-entry key FIRST, then remove the dead-letter key:
   // a crash between the two re-queues the entry (a duplicate POST is
   // idempotent), it can never lose it.
-  const op: PendingWrite = {
+  const existing = live.find((row) => row.id === id);
+  const op: PendingWrite = existing ? { ...existing, failures: 0 } : {
     id: entry.id,
     path: entry.path,
     method: entry.method,
@@ -691,10 +683,12 @@ export async function retryDeadLetter(id: string): Promise<boolean> {
     tab: outboxTabId,
   };
   if (!persistOutboxEntry(userId, op)) return false;
-  safeStorage.removeItem(deadLetterPrefix(userId) + id);
+  if (!safeStorage.removeItem(deadLetterPrefix(userId) + id)) {
+    if (!existing) removeOutboxEntry(userId, op);
+    return false;
+  }
   dispatchDeadLetterEvent();
-  resetRetryState();
-  return scheduleWrite(userId);
+  return true;
 }
 
 /** Discard a dead-lettered write. Explicit user action — the entry is removed from the store. */
@@ -702,7 +696,7 @@ export function discardDeadLetter(id: string): boolean {
   const userId = syncUserId();
   if (!userId) return false;
   if (!readDeadLetters(userId).some((e) => e.id === id)) return false;
-  safeStorage.removeItem(deadLetterPrefix(userId) + id);
+  if (!safeStorage.removeItem(deadLetterPrefix(userId) + id)) return false;
   dispatchDeadLetterEvent();
   return true;
 }
@@ -834,6 +828,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
   // cloud still holds the old state.
   let deadLettered = false;
   while (syncUserId() === userId) {
+    if (!migrateLegacyOutbox(userId)) {
+      notifyDrainResult(false, "legacy outbox could not be migrated — inspect recovery in the sync panel");
+      return false;
+    }
     const rows = listOutboxEntries(userId);
     if (rows === null) {
       // Corrupt/oversized outbox: do not spin forever. Report it (the
@@ -880,6 +878,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
       method: op.method, body: op.body,
       headers: op.prefer ? { Prefer: op.prefer } : undefined,
     });
+    if (syncUserId() !== userId) return false;
     if (!result.ok) {
       const status = result.status;
       if (table) updateLedger(table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readLedger().tables[table]?.errors ?? 0) + 1) });
@@ -888,12 +887,11 @@ async function drainOutbox(userId: string): Promise<boolean> {
         if (failures >= DEAD_LETTER_AFTER_FAILURES) {
           // Permanently rejected: move it aside (kept in the
           // dead-letter store) and let the queue move on.
-          const removed = removeOutboxEntry(userId, op);
-          if (!removed) {
+          if (!deadLetterEntry(userId, op, status, failures) || !removeOutboxEntry(userId, op)) {
             notifyDrainResult(false, "outbox could not be updated");
             return false;
           }
-          deadLetterEntry(userId, op, status, failures);
+          dispatchDeadLetterEvent();
           deadLettered = true;
           // Progress: the queue moved. Reset the consecutive-failure
           // counter so several poisoned entries cannot trip "stuck"
@@ -903,7 +901,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
           continue;
         }
         // Remember the failure count on the entry and back off.
-        persistOutboxEntry(userId, { ...op, failures });
+        if (!persistOutboxEntry(userId, { ...op, failures })) {
+          notifyDrainResult(false, "outbox could not be updated");
+          return false;
+        }
       }
       notifyDrainResult(false, status ? `HTTP ${status}` : "offline");
       return false;
@@ -919,7 +920,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
     const startedAt = op.enqueuedAt;
     if (table) {
       const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readLedger().tables[table]?.acks ?? 0) + 1) };
-      ackPatch.lastAckDurationMs = Date.now() - startedAt;
+      if (startedAt > 0) ackPatch.lastAckDurationMs = Date.now() - startedAt;
       updateLedger(table, ackPatch);
     }
   }

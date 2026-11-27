@@ -14,7 +14,7 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import {
   MAX_OUTBOX_BYTES,
   MAX_OUTBOX_WRITES,
-  SYNC_PATH_PATTERN,
+  isValidOutboxEntry,
   outboxKeyFor,
   resetRetryState,
   syncUserId,
@@ -34,11 +34,6 @@ export interface OutboxHealth {
   preview: string[];
 }
 
-/**
- * Inspect the live outbox without draining it. A corrupt (unparseable or
- * wrong-shaped) or oversized queue is reported, never silently treated as
- * empty.
- */
 /**
  * Inspect the live outbox without draining it. A corrupt (unparseable or
  * wrong-shaped) or oversized queue is reported, never silently treated as
@@ -66,13 +61,8 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
         } catch {
           return { status: "corrupt", count, bytes, reason: "stored entry is not valid JSON", preview };
         }
-        if (
-          !parsed ||
-          typeof (parsed as { id?: unknown }).id !== "string" ||
-          typeof (parsed as { path?: unknown }).path !== "string" ||
-          !SYNC_PATH_PATTERN.test((parsed as { path: string }).path) ||
-          ((parsed as { method?: unknown }).method !== "POST" && (parsed as { method?: unknown }).method !== "DELETE")
-        ) {
+        if (!isValidOutboxEntry(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string" ||
+          key !== `${prefix}${parsed.seq}:${parsed.id}`) {
           return { status: "corrupt", count, bytes, reason: "stored entry has an invalid shape", preview };
         }
         count += 1;
@@ -92,6 +82,9 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
       }
       if (!Array.isArray(parsed)) {
         return { status: "corrupt", count, bytes, reason: "legacy stored queue is not a list", preview };
+      }
+      if (!parsed.every(isValidOutboxEntry)) {
+        return { status: "corrupt", count, bytes, reason: "legacy stored queue has an invalid entry", preview };
       }
       count += parsed.length;
       for (const row of parsed.slice(0, 5 - preview.length)) {
@@ -138,7 +131,9 @@ export function quarantineOutbox(): QuarantineResult {
   }
   const prefix = outboxKeyFor(owner) + ":entry:";
   const legacyKey = outboxKeyFor(owner);
-  const quarantineKey = `${QUARANTINE_PREFIX}${encodeURIComponent(legacyKey)}:${Date.now()}`;
+  const backupId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+  const quarantineKey = `${QUARANTINE_PREFIX}${encodeURIComponent(legacyKey)}:${Date.now()}:${backupId}`;
+  const backedUp = new Map<string, string>();
   try {
     // Preserve every per-entry key under its own quarantine key, plus the
     // legacy single-array key when present — nothing is silently dropped.
@@ -150,9 +145,15 @@ export function quarantineOutbox(): QuarantineResult {
         // bytes live at the quarantine key itself. Per-entry keys are
         // preserved one per suffixed key.
         const target = key === legacyKey ? quarantineKey : `${quarantineKey}:${encodeURIComponent(key)}`;
-        safeStorage.setItem(target, raw);
+        if (!safeStorage.setItem(target, raw)) throw new Error("quarantine could not be stored");
+        backedUp.set(key, raw);
       }
-      safeStorage.removeItem(key);
+    }
+    for (const [key, raw] of backedUp) {
+      const current = safeStorage.getItem(key);
+      if (current !== null && (current !== raw || !safeStorage.removeItem(key))) {
+        return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey, reason: "live queue changed or could not be cleared; backup kept" };
+      }
     }
   } catch {
     return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey: null, reason: "quarantine could not be stored" };
@@ -185,7 +186,7 @@ export function listQuarantines(): QuarantineInfo[] {
       } catch {
         // Unparseable — still listed, count unknown.
       }
-      const stamp = key.slice(key.lastIndexOf(":") + 1);
+      const stamp = key.slice(QUARANTINE_PREFIX.length).split(":")[1] ?? "";
       const createdAt = /^\d+$/.test(stamp) ? new Date(Number(stamp)).toISOString() : "";
       out.push({ key, count, bytes: raw.length, createdAt });
     }

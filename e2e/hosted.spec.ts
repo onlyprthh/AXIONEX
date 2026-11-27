@@ -227,6 +227,33 @@ test("keeps a failed drawing write in the owner outbox and acknowledges a retry"
   expect(fixture.writes.some(write => write.path.endsWith("/drawings") && JSON.stringify(write.body).includes("11111111-1111-4111-8111-111111111111"))).toBe(true);
 });
 
+test("reports a rejected browser outbox write without acknowledging cloud sync", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (this === localStorage && key.startsWith("nexus-sync-v1:") && key.includes(":entry:")) {
+        document.documentElement.dataset.fixtureQuotaRejected = "true";
+        throw new DOMException("Fixture storage quota exceeded", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    };
+    window.addEventListener("supabase-sync-status", (event) => {
+      const { state, detail } = (event as CustomEvent<{ state: string; detail: string }>).detail;
+      if (detail.includes("Supabase sync failed") || state === "supabase") {
+        document.documentElement.dataset.fixtureSyncState = state;
+      }
+    });
+  });
+  const plot = (await page.locator(".nexus-chart-surface canvas").first().boundingBox())!;
+  await page.keyboard.press("Alt+h");
+  await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
+  await expect(page.locator("html")).toHaveAttribute("data-fixture-quota-rejected", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-fixture-sync-state", "offline");
+  expect(fixture.writes.filter((write) => write.path.endsWith("/drawings"))).toHaveLength(0);
+});
+
 test("exposes blocked alarm audio and waits for manual dismissal", async ({ page, context, baseURL }) => {
   const fixture = await mockHosted(context, baseURL!);
   await context.addInitScript(() => Object.defineProperty(window, "AudioContext", { value: undefined }));
@@ -371,7 +398,10 @@ test("two tabs, one crossing: exactly one alarm sounds and trigger_count is 1", 
 
   // Exactly one trigger recorded: the alert row is disabled with trigger_count 1.
   const fired = await page.evaluate(() => {
-    const raw = localStorage.getItem("nexus:alerts:v1");
+    const key = Object.keys(localStorage).find((name) =>
+      name.startsWith("nexus:alerts:v1:scope:") && name.endsWith(":11111111-1111-4111-8111-111111111111"),
+    );
+    const raw = key ? localStorage.getItem(key) : null;
     if (!raw) return null;
     const rows = (JSON.parse(raw) as { rows?: Array<{ enabled: boolean; trigger_count: number }> }).rows ?? [];
     return rows.filter((r) => !r.enabled && r.trigger_count === 1).length;

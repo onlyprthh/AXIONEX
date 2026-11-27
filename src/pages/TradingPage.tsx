@@ -722,6 +722,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDraftExitDrag={(field,value) => changeDraft({...draftExits,[field]:String(value)})}
                 replayTradeEvents={t.replayTradeEvents}
                 isReplaying={t.isReplaying}
+                replayMarkPrice={t.replay.snapshot?.price}
                 historicalExtra={t.historicalExtra}
                 setHistoricalExtra={t.setHistoricalExtra}
                 activePlugins={t.activePlugins}

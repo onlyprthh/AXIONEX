@@ -285,6 +285,64 @@ describe("tombstone propagation", () => {
 });
 
 describe("outbox recovery", () => {
+  it("keeps the live bytes when localStorage rejects the quarantine backup", () => {
+    signIn();
+    localStorage.setItem(outboxKey(), "invalid queue");
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    expect(quarantineOutbox().quarantined).toBe(false);
+    expect(localStorage.getItem(outboxKey())).toBe("invalid queue");
+  });
+
+  it("does not acknowledge an operation whose queue write failed", async () => {
+    signIn();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("resumes a partially copied legacy queue in original order", async () => {
+    signIn();
+    const raw = JSON.stringify(["first", "second"].map((id) => ({
+      id, path: "/journal_entries?on_conflict=id", method: "POST", body: id,
+    })));
+    localStorage.setItem(outboxKey(), raw);
+    const setItem = localStorage.setItem;
+    const storageFault = vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.endsWith(":second")) throw new DOMException("Storage full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    });
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<unknown>>()
+      .mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await retrySupabaseWrites()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(outboxKey())).toBe(raw);
+    expect(pendingSupabaseWrites()).toBe(2);
+    storageFault.mockRestore();
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(fetchMock.mock.calls.map(([, init]) => init.body)).toEqual(["first", "second"]);
+    expect(localStorage.getItem(outboxKey())).toBeNull();
+  });
+
+  it("reports a failed outbox retirement after the cloud responds", async () => {
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+    const removeItem = localStorage.removeItem;
+    vi.spyOn(localStorage, "removeItem").mockImplementation(function (this: Storage, key) {
+      if (key.startsWith(outboxKey() + ":entry:")) throw new DOMException("Storage blocked", "SecurityError");
+      removeItem.call(this, key);
+    });
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getTableAck("watchlist_favorites").acks).toBe(0);
+  });
+
   it("detects a corrupt outbox and quarantines it (keeping a backup)", () => {
     signIn();
     localStorage.setItem(outboxKey(), "this is not json");
@@ -321,6 +379,17 @@ describe("outbox recovery", () => {
     const result = quarantineOutbox();
     expect(result.quarantined).toBe(false);
     expect(result.reason).toBe("outbox is empty");
+  });
+
+  it("allows recovery of a legacy queue whose JSON list contains an invalid operation", () => {
+    signIn();
+    const raw = JSON.stringify([{ id: "invalid", path: "/journal_entries?on_conflict=id", method: "PATCH" }]);
+    localStorage.setItem(outboxKey(), raw);
+    expect(getOutboxHealth().status).toBe("corrupt");
+    const result = quarantineOutbox();
+    expect(result.quarantined).toBe(true);
+    expect(localStorage.getItem(outboxKey())).toBeNull();
+    expect(localStorage.getItem(result.quarantineKey!)).toBe(raw);
   });
 });
 
@@ -459,6 +528,22 @@ describe("dead letters", () => {
       { id: "op-poison", path: "/journal_entries?on_conflict=id", method: "POST", body: JSON.stringify([{ id: "44444444-4444-4444-8444-444444444444", user_id: "user-123", revision: 1, deleted_at: null, updated_at: "2026-11-27T00:00:00.000Z", account_id: "a", notes: "poison" }]), prefer: "resolution=merge-duplicates,return=minimal" },
     ]));
   }
+
+  it("keeps a rejected operation pending when the recovery store is full", async () => {
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => [] }));
+    seedPoisonedJournalEntry();
+    const setItem = localStorage.setItem;
+    vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith(deadLetterKeyFor("user-123"))) {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    });
+    for (let i = 0; i < 5; i++) expect(await retrySupabaseWrites()).toBe(false);
+    expect(listDeadLetters()).toHaveLength(0);
+    expect(pendingSupabaseWrites()).toBe(1);
+  });
 
   it("dead-letters a permanently-400ing entry after 5 attempts and lets the queue advance", async () => {
     signIn();
