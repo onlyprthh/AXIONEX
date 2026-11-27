@@ -8,7 +8,7 @@ import { Terminal } from "./terminal/Terminal.tsx";
 import { TerminalProvider } from "./terminal/context.tsx";
 import { useTerminal } from "./terminal/use-terminal.ts";
 import { TradingPage } from "./pages/TradingPage.tsx";
-import { StartupScreen } from "./owner/StartupScreen.tsx";
+import { StartupStage } from "./owner/StartupScreen.tsx";
 
 /**
  * The hosted app's root.
@@ -53,15 +53,15 @@ function HostedChartStartup() {
 
   return <>
     <div style={{ width: "100%", height: "100%" }} inert={!hidden} aria-busy={!hidden}><TradingPage hosted /></div>
-    {!hidden && <StartupScreen phase={hasHistory ? "Opening workspace…" : "Preparing market data…"} leaving={leaving} />}
+    <StartupStage phase={leaving || hidden ? null : hasHistory ? "Opening workspace…" : "Preparing market data…"} />
   </>;
 }
 
 export function Workstation() {
   const [adapter] = useState<OpenChartsAdapter>(createAdapter);
   return (
-    <OpenChartsProvider adapter={adapter} className={import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? "nexus-hosted" : undefined} fallback={<StartupScreen phase="Connecting to market data…" />}>
-      {import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? <TerminalProvider><HostedChartStartup /></TerminalProvider> : <Terminal />}
+    <OpenChartsProvider adapter={adapter} className={import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? "nexus-hosted" : undefined} fallback={<StartupStage phase="Connecting to market data…" />}>
+      {import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? <TerminalProvider><HostedChartStartup /></TerminalProvider>  : <><StartupStage phase={null} /><Terminal /></>}
     </OpenChartsProvider>
   );
 }
