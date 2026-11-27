@@ -2,12 +2,15 @@ import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import { displayTicker } from "../market/symbols.ts";
 import type { IChartApi, Time } from "lightweight-charts";
-import { ChevronDown, ChevronUp, Maximize2, Menu, Rewind } from "lucide-react";
+import { ChevronDown, ChevronUp, Command, Maximize2, Menu, Rewind } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
+import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout, WORKSPACE_LAYOUT_KEY, type WorkspaceMode } from "../lib/workspace-layout.ts";
+import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
+import { WorkspaceCommands, type WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
 import { useMarketInterest, useQuoteStats, useActiveProvider } from "../market/index.ts";
 import { chartTitle } from "../routing.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
@@ -80,8 +83,20 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const theme = useTheme();
 
   const [chartApi, setChartApi] = useState<IChartApi | null>(null);
-  const [focusMode, setFocusMode] = useState(false);
-  const [overview, setOverview] = useState(() => safeStorage.getItem("nexus_fx_overview") === "1");
+  const [initialLayout] = useState(() => normalizeWorkspaceLayout(safeStorage.getJSON<unknown>(WORKSPACE_LAYOUT_KEY, {
+    mode: safeStorage.getItem("nexus_fx_overview") === "1" ? "overview" : "analysis",
+    sideWidth: Number(safeStorage.getItem(SIDE_W_KEY)) || 260,
+    bottomHeight: Number(safeStorage.getItem(BOTTOM_H_KEY)) || 260,
+  }), window.innerWidth, window.innerHeight));
+  const [focusMode, setFocusMode] = useState(initialLayout.mode === "focus");
+  const [overview, setOverview] = useState(initialLayout.mode === "overview");
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const workspaceMode: WorkspaceMode = focusMode ? "focus" : overview ? "overview" : "analysis";
+  const changeWorkspaceMode = (mode: WorkspaceMode) => {
+    setFocusMode(mode === "focus");
+    setOverview(mode === "overview");
+    safeStorage.setItem("nexus_fx_overview", mode === "overview" ? "1" : "0");
+  };
   const [search, setSearch] = useState<{ open: boolean; query: string; mode: "change" | "add"; source?: string }>({
     open: false,
     query: "",
@@ -102,7 +117,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const [draft, setDraft] = useState<{symbol:string;exits:DraftExits} | null>(null);
   const draftExits = draft?.symbol === t.selectedSymbol ? draft.exits : EMPTY_DRAFT_EXITS;
   const changeDraft = (exits:DraftExits) => setDraft({symbol:t.selectedSymbol,exits});
-  const [bottomHeight, setBottomHeight] = useState(() => Number(safeStorage.getItem(BOTTOM_H_KEY)) || 260);
+  const [bottomHeight, setBottomHeight] = useState(initialLayout.bottomHeight);
   const watchlist = useWatchlist();
   const pinnedIntervals = usePinnedIntervals();
   const drawingFavorites = useFavorites("opencharts_favorite_drawing_tools");
@@ -352,6 +367,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         else keyStateRef.current.t.undoDrawing();
         return;
       }
+      if (hosted && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+        e.preventDefault();
+        setCommandsOpen(true);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === "/") {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -402,45 +423,57 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
+  }, [hosted]);
+
+  // Resizable panels use one cancellable pointer session. Keep the old keys
+  // for compatibility with existing saved workspaces and embedded consumers.
+  const [sideWidth, setSideWidth] = useState(initialLayout.sideWidth);
+  const resizeCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanup.current?.(), []);
+  useEffect(() => {
+    const clamp = () => {
+      setSideWidth(w => clampSideWidth(w, window.innerWidth));
+      setBottomHeight(h => clampBottomHeight(h, window.innerHeight));
+    };
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
   }, []);
-
-  // ── Resizable widget page (TradingView: drag the gutter; min 202px)
-  const [sideWidth, setSideWidth] = useState(() => Math.max(SIDE_MIN, Number(safeStorage.getItem(SIDE_W_KEY)) || 260));
-  const startSideResize = (e: React.PointerEvent) => {
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      safeStorage.setJSON(WORKSPACE_LAYOUT_KEY, { mode: workspaceMode, sideWidth, bottomHeight });
+      safeStorage.setItem(SIDE_W_KEY, String(sideWidth));
+      safeStorage.setItem(BOTTOM_H_KEY, String(bottomHeight));
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [workspaceMode, sideWidth, bottomHeight]);
+  const beginResize = (e: React.PointerEvent, axis: "x" | "y") => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    const startX = e.clientX;
-    const startW = sideWidth;
-    const max = Math.max(SIDE_MIN, window.innerWidth - 600);
-    const move = (ev: PointerEvent) => setSideWidth(Math.max(SIDE_MIN, Math.min(max, startW + startX - ev.clientX)));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setSideWidth((w) => {
-        safeStorage.setItem(SIDE_W_KEY, String(Math.round(w)));
-        return w;
-      });
+    resizeCleanup.current?.();
+    const pointer = e.pointerId, initial = axis === "x" ? e.clientX : e.clientY;
+    const size = axis === "x" ? sideWidth : bottomHeight;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointer) return;
+      const delta = initial - (axis === "x" ? ev.clientX : ev.clientY);
+      if (axis === "x") setSideWidth(clampSideWidth(size + delta, window.innerWidth));
+      else setBottomHeight(clampBottomHeight(size + delta, window.innerHeight));
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  // ── Resizable bottom panel
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startH = bottomHeight;
-    const move = (ev: PointerEvent) => setBottomHeight(Math.max(120, Math.min(window.innerHeight * 0.7, startH + startY - ev.clientY)));
-    const up = () => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setBottomHeight((h) => {
-        safeStorage.setItem(BOTTOM_H_KEY, String(Math.round(h)));
-        return h;
-      });
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("blur", cleanup);
+      resizeCleanup.current = null;
     };
+    const finish = (ev: PointerEvent) => { if (ev.pointerId === pointer) cleanup(); };
+    resizeCleanup.current = cleanup;
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("blur", cleanup);
   };
+  const startSideResize = (e: React.PointerEvent) => beginResize(e, "x");
+  const startResize = (e: React.PointerEvent) => beginResize(e, "y");
 
   const positionsShown = t.chartPrefs.overlayPositionsOnChart;
   const replayPicking = replay.mode === "picking";
@@ -479,6 +512,28 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     }
   }, [sidePage, t, watchlist, crosshairBar, stats]);
 
+  const workspaceCommands: WorkspaceCommand[] = [
+    { id: "analysis", title: "Analysis workspace", group: "Layout", keywords: "single chart markets normal", run: () => { changeWorkspaceMode("analysis"); setSidePage("watchlist"); } },
+    { id: "focus", title: "Chart focus", group: "Layout", keywords: "fullscreen clean", run: () => changeWorkspaceMode("focus") },
+    { id: "overview", title: "Four-market overview", group: "Layout", keywords: "forex EURUSD GBPUSD USDJPY XAUUSD", disabled: replayOn, run: () => changeWorkspaceMode("overview") },
+    { id: "symbol", title: "Change instrument", group: "Market", run: () => setSearch({ open: true, query: "", mode: "change" }) },
+    { id: "watchlist", title: "Open watchlist", group: "Market", run: () => { setFocusMode(false); setSidePage("watchlist"); } },
+    { id: "add", title: "Add watchlist symbols", group: "Market", run: () => setSearch({ open: true, query: "", mode: "add" }) },
+    { id: "objects", title: "Object inspector", group: "Analysis", run: () => { setFocusMode(false); setSidePage("objtree"); } },
+    { id: "indicators", title: "Indicators", group: "Analysis", run: () => setIndicatorsOpen(true) },
+    { id: "settings", title: "Chart settings", group: "Configuration", run: () => setSettingsRequest(n => n + 1) },
+    { id: "reset", title: "Reset chart view", group: "Analysis", hint: "Alt R", run: () => navigateChart("reset") },
+    { id: "undo", title: "Undo drawing", group: "Analysis", hint: "Ctrl Z", run: t.undoDrawing },
+    { id: "redo", title: "Redo drawing", group: "Analysis", hint: "Ctrl Shift Z", run: t.redoDrawing },
+    { id: "alert", title: "Create price alert", group: "Market", run: addAlert },
+    { id: "replay", title: replayOn ? "Exit replay" : "Start replay", group: "Analysis", run: toggleReplay },
+    { id: "paper", title: "Open paper trading", group: "Simulation", disabled: replayOn, run: () => { setFocusMode(false); setTradeOpen(true); setPaperCollapsed(false); } },
+    { id: "sync", title: "Cloud synchronization status", group: "Infrastructure", run: () => window.dispatchEvent(new Event("nexus-open-sync")) },
+    { id: "theme", title: "Switch appearance", group: "Configuration", run: toggleTheme },
+    { id: "keys", title: "Keyboard shortcuts", group: "Configuration", hint: "Ctrl /", run: () => setShortcutsOpen(true) },
+    { id: "layout-reset", title: "Reset panel dimensions", group: "Layout", run: () => { setSideWidth(clampSideWidth(260, window.innerWidth)); setBottomHeight(clampBottomHeight(260, window.innerHeight)); } },
+  ];
+
   const mainMenu = (
     <MainMenu
       dark={theme === "dark"}
@@ -502,9 +557,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
             <button type="button" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}>Paper trading</button>
             <button type="button" aria-pressed={alertPanelOpen} onClick={addAlert}>Alerts</button>
-            <button type="button" aria-pressed={focusMode} onClick={() => setFocusMode(v => !v)} title="Hide side panels for chart focus">{focusMode ? "Exit focus" : "Focus"}</button>
+            <button type="button" aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")} title="Hide side panels for chart focus">{focusMode ? "Exit focus" : "Focus"}</button>
           </nav>
+          <button type="button" className="nexus-command-launch" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={13}/><span>Commands</span><kbd>Ctrl K</kbd></button>
           <div className="nexus-command-end">
+            <WorkspaceHealth provider={activeProvider} timestamp={t.tick?.timestamp} delayed={stats?.delayed} replay={replayOn} />
             <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
             <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
             <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
@@ -540,9 +597,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           overviewOn={overviewOn}
           onToggleOverview={() => {
             if (replayOn) return;
-            const next = !overview;
-            setOverview(next);
-            safeStorage.setItem("nexus_fx_overview", next ? "1" : "0");
+            changeWorkspaceMode(overview ? "analysis" : "overview");
           }}
           onSnapshot={snapshot}
           onDownloadChartData={downloadChartData}
@@ -679,7 +734,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onPointerDown={startResize}
                 // TradingView's bottom-widgetbar handle: the 4px gutter, ns-resize.
                 className="nexus-resize-y absolute -top-[4px] left-0 right-0 z-10 h-[4px] cursor-ns-resize"
-                aria-label="Resize panel"
+                role="separator" aria-orientation="horizontal" aria-label="Resize bottom panel" aria-valuenow={bottomHeight} tabIndex={0}
+                onDoubleClick={() => setBottomHeight(clampBottomHeight(260, window.innerHeight))}
+                onKeyDown={e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); setBottomHeight(h => clampBottomHeight(h + (e.key === "ArrowUp" ? 16 : -16), window.innerHeight)); } }}
               />
               <Suspense fallback={null}>{replayOn ? (
                 <ReplayTradingPanel replay={replay} digits={t.pipDigits} onCollapse={() => setReplayPanelOpen(false)} />
@@ -728,7 +785,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               <div
                 onPointerDown={startSideResize}
                 className="nexus-resize-x absolute -left-[4px] top-0 z-10 h-full w-[5px] cursor-ew-resize"
-                aria-label="Resize panel"
+                role="separator" aria-orientation="vertical" aria-label="Resize watchlist panel" aria-valuenow={sideWidth} tabIndex={0}
+                onDoubleClick={() => setSideWidth(clampSideWidth(260, window.innerWidth))}
+                onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setSideWidth(w => clampSideWidth(w + (e.key === "ArrowLeft" ? 16 : -16), window.innerWidth)); } }}
               />
               <div className="nexus-inspector-panel overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
                 {sidePageBody}
@@ -766,6 +825,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         onClose={() => setIndicatorsOpen(false)}
       />}
       </Suspense>
+      {commandsOpen && <WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} />}
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <NotAvailableDialog />
     </div>
@@ -869,6 +929,7 @@ function MainMenu({
 const SHORTCUTS: [string, string][] = [
   ["Symbol search", "Type a letter"],
   ["Change interval", "Type a number"],
+  ["Workspace commands", "Ctrl + K"],
   ["Keyboard shortcuts", "Ctrl + /"],
   ["Reset chart view", "Alt + R"],
   ["Trend line", "Alt + T"],
