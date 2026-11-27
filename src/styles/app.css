@@ -26,13 +26,13 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 /* A single layered emblem and one continuous light sweep, no rings or enclosing box. */
 .nexus-startup{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;overflow:hidden;transition:opacity .38s ease}
 .nexus-startup-exit{opacity:0;pointer-events:none}
-.nexus-startup-content{width:min(320px,85vw);display:flex;flex-direction:column;align-items:center;gap:15px;text-align:center;animation:nexus-arrive .5s ease-out both}
+.nexus-startup-content{width:min(320px,85vw);display:flex;flex-direction:column;align-items:center;gap:15px;text-align:center}
 .nexus-startup-content .nexus-brand{flex-direction:column;gap:18px;margin-bottom:10px;font-size:18px}
-.nexus-startup-content .nexus-brand svg{width:76px;height:76px;filter:drop-shadow(0 0 14px #ffffff28);animation:nexus-mark 2.8s ease-in-out infinite}
+.nexus-startup-content .nexus-brand svg{width:76px;height:76px;filter:drop-shadow(0 0 14px #ffffff28)}
 .nexus-startup-content .nexus-brand small{margin-top:7px}
 .nexus-startup-phase{font-size:13px;color:#b8babf;margin:0;min-height:20px}
 .nexus-progress{width:172px;height:2px;overflow:hidden;border-radius:2px;background:#303236;margin-top:8px}
-.nexus-progress span{display:block;height:100%;width:42%;background:linear-gradient(90deg,transparent,#e0e2e5,transparent);animation:nexus-scan 1.5s ease-in-out infinite}
+.nexus-progress span{display:block;height:100%;width:42%;background:linear-gradient(90deg,transparent,#e0e2e5,transparent);animation:nexus-scan 2s linear infinite}
 .nexus-startup .nexus-footer{position:absolute;bottom:30px;left:32px;right:32px}
 @keyframes nexus-arrive{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 @keyframes nexus-mark{50%{opacity:.65;transform:translateY(-3px)}}
