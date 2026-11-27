@@ -36,6 +36,7 @@ import {
   type ChartPreferences,
   updateChartPreferences,
 } from "../../hooks/useChartPreferences.ts";
+import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import { cn } from "../../lib/utils.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
@@ -338,7 +339,7 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
   // fixed positioning and the grid/flex classes inside all apply, while the
   // popup itself stays a direct body child (viewport-relative `fixed`).
   return createPortal(
-    <div className="opencharts nexus-settings-portal">
+    <div className="opencharts nexus-settings-portal" data-theme={document.documentElement.classList.contains("light") ? "light" : "dark"}>
       <div
         ref={ref}
         data-tv-popup
@@ -1424,6 +1425,7 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, activePlugins,
                 <Swatch label="Watermark color" color={prefs.colorWatermark} fallback={theme.text} variant="fill" onPick={(color) => set({ colorWatermark: color })} />
               </span>
             </div>
+            <Numeric {...fields} label="Watermark size" pref="watermarkFontSize" unit="px" />
           </Group>
           <Group title="Scales">
             <div className={rowClass}>
@@ -1824,6 +1826,7 @@ export function ChartSettingsDialog(props: ChartSettingsDialogProps) {
 }
 
 function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose, initialSection }: ChartSettingsDialogProps) {
+  const drag = useDragOffset();
   const [section, setSection] = useState<Section>(initialSection ?? "symbol");
   const [draft, setDraft] = useState<Patch>({});
   const [pluginChanges, setPluginChanges] = useState<string[]>([]);
@@ -1896,6 +1899,7 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
       if (value === "" || !Number.isInteger(Number(value)) || Number(value) < min || Number(value) > max) {
         const label = {
           scaleFontSize: "Scale text size",
+          watermarkFontSize: "Watermark size",
           topMargin: "Top",
           bottomMargin: "Bottom",
           rightMargin: "Right",
@@ -1934,9 +1938,10 @@ function SettingsEditor({ prefs, isDark, activePlugins, onTogglePlugin, onClose,
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
+          style={{ ...drag.style, background: "var(--settings-surface)", color: "var(--settings-ink)", borderColor: "var(--settings-edge)" }}
           className="tv-plate tv-settings-v4 nexus-chart-settings flex h-[min(640px,calc(100dvh-32px))] w-[min(850px,calc(100vw-32px))] flex-col overflow-hidden"
         >
-          <header className="nexus-settings-header flex h-[64px] shrink-0 items-center justify-between px-5">
+          <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[64px] shrink-0 items-center justify-between px-5">
             <div><h2 className="text-[18px] font-semibold">Settings</h2><p className="text-[11px] text-[var(--settings-muted)]">Chart appearance and workspace preferences</p></div>
             <button
               type="button"
