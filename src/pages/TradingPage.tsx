@@ -21,6 +21,8 @@ import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWat
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { OwnerProfile } from "../owner/OwnerProfile.tsx";
 import { NexusBrand } from "../owner/StartupScreen.tsx";
+import { useSyncStatus } from "../hooks/useSyncStatus.ts";
+import { usePriceAlerts } from "../hooks/usePriceAlerts.ts";
 import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
@@ -69,6 +71,8 @@ function isTypingTarget(t: EventTarget | null): boolean {
 export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const t = useTerminal();
   const { replay } = t;
+  usePriceAlerts();
+  const cloudSync = useSyncStatus();
   const theme = useTheme();
 
   const [chartApi, setChartApi] = useState<IChartApi | null>(null);
@@ -248,9 +252,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     else void document.documentElement.requestFullscreen?.();
   };
 
-  // The top toolbar's Alert button opens TradingView's floating "Create
-  // alert" panel. The panel is UI only: it creates no alert, saves nothing,
-  // and draws no alert line on the chart.
+  // Price-alert manager: persisted definitions and real in-session quote triggers.
   const addAlert = () => {
     setAlertPanelOpen(true);
   };
@@ -373,7 +375,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   }, []);
 
   // ── Resizable widget page (TradingView: drag the gutter; min 202px)
-  const [sideWidth, setSideWidth] = useState(() => Math.max(SIDE_MIN, Number(safeStorage.getItem(SIDE_W_KEY)) || 302));
+  const [sideWidth, setSideWidth] = useState(() => Math.max(SIDE_MIN, Number(safeStorage.getItem(SIDE_W_KEY)) || 260));
   const startSideResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -472,6 +474,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           </nav>
           <div className="nexus-command-end">
             <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
+            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
             <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
           </div>
         </header>
@@ -699,7 +702,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       </div>
 
       <Suspense fallback={null}>
-      {alertPanelOpen && <CreateAlertPanel open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} />}
+      {alertPanelOpen && <CreateAlertPanel open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={titlePrice} digits={t.pipDigits} />}
       {search.open && <SymbolSearchDialog
         open={search.open}
         initialQuery={search.query}

@@ -1675,6 +1675,13 @@ export function ChartPanel({
   const syncStatus = useSyncStatus();
   const [showMigration, setShowMigration] = useState(false);
   const [showSync, setShowSync] = useState(false);
+  useEffect(() => {
+    const diagnostics = () => setShowSync(true);
+    const migration = () => setShowMigration(true);
+    window.addEventListener("nexus-open-sync", diagnostics);
+    window.addEventListener("nexus-open-migration", migration);
+    return () => { window.removeEventListener("nexus-open-sync", diagnostics); window.removeEventListener("nexus-open-migration", migration); };
+  }, []);
   const [volumeHidden, setVolumeHidden] = useState(false);
   const [volumeHeight, setVolumeHeight] = useState(25);
   const chartPrefs = useChartPreferences();
@@ -1800,7 +1807,7 @@ export function ChartPanel({
   // still sit close to the Ask label when the spread rounds to the same
   // displayed price — that is the screenshot's default, kept as-is.
   const symbolLabelMode = chartPrefs.symbolPriceLabelMode;
-  const symbolLabelColor = chartPrefs.colorSymbolLabel || colors.text;
+  const symbolLabelColor = chartPrefs.colorSymbolLabel || (isDark ? "#35443f" : "#202328");
   useEffect(() => {
     candleSeriesRef.current?.applyOptions({
       lastValueVisible: false,
@@ -2428,7 +2435,7 @@ export function ChartPanel({
       lastValueVisible: false,
       priceLineVisible: false,
       priceLineWidth: 1,
-      priceLineColor: chartPrefs.colorSymbolLabel || colors.text,
+      priceLineColor: chartPrefs.colorSymbolLabel || (isDark ? "#35443f" : "#202328"),
       priceLineStyle: LineStyle.Dotted,
     });
     const boldTicks = new BoldPriceTicks(CHART_FONT, colors.text, colors.background, Math.round(1 / minMove));
@@ -2438,7 +2445,7 @@ export function ChartPanel({
       fontFamily: CHART_FONT,
       upColor: colors.up,
       downColor: colors.down,
-      labelColor: chartPrefs.colorSymbolLabel || colors.text,
+      labelColor: chartPrefs.colorSymbolLabel || (isDark ? "#35443f" : "#202328"),
       background: colors.background,
     });
     candleSeries.attachPrimitive(countdownLabel);
@@ -2460,9 +2467,9 @@ export function ChartPanel({
     volumeSeriesRef.current = volumeSeries;
     // Volume gets the same current / last-visible labels as TradingView's.
     // emptyText: a feed with no volume shows N/A on the axis, never 0.
-    const volumeLabel = new CountdownLabel({ fontFamily: CHART_FONT, background: colors.background, dataSeries: volumeSeries, emptyText: "N/A", onlyEmpty: true });
-    candleSeries.attachPrimitive(volumeLabel);
-    volumeLabelRef.current = volumeLabel;
+    // Volume remains available in the legend/data window when enabled.
+    // Missing volume must never draw a badge over the price scale.
+    volumeLabelRef.current = null;
 
     // Whitespace-only series of future bar times: lightweight-charts labels
     // only times that have points, and TradingView's time scale keeps going
@@ -3708,7 +3715,7 @@ export function ChartPanel({
         onClick={() => setShowMigration((v) => !v)}
         aria-label="Autosave and data migration status"
         aria-expanded={showMigration}
-        className="absolute top-1.5 right-2 z-10 text-[10px] text-muted-foreground hover:text-foreground"
+        className="nexus-chart-sync-overlay absolute top-1.5 right-2 z-10 text-[10px] text-muted-foreground hover:text-foreground"
         title={syncStatus.detail || "Autosave status — click for data migration"}
       >
         {syncStatus.state === "saving"
@@ -3730,7 +3737,7 @@ export function ChartPanel({
         onClick={() => setShowSync((v) => !v)}
         aria-label="Sync diagnostics"
         aria-expanded={showSync}
-        className="absolute top-1.5 right-[104px] z-10 text-[10px] text-muted-foreground hover:text-foreground"
+        className="nexus-chart-sync-overlay absolute top-1.5 right-[104px] z-10 text-[10px] text-muted-foreground hover:text-foreground"
         title="Sync diagnostics — per-table sync state, outbox, conflicts"
       >
         Sync

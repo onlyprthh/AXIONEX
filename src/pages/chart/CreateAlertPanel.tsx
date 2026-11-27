@@ -1,83 +1,49 @@
-import { ArrowUpRight, ChevronRight, MoveDiagonal, Send, Square, TrendingDown } from "lucide-react";
-import { useState } from "react";
-import { createPortal } from "react-dom";
-import { useDismiss } from "./shared.ts";
-import { cn } from "../../lib/utils.ts";
-
-/**
- * TradingView's floating "Create alert" panel, opened from the top toolbar's
- * Alert button. Panel UI only: it creates no alert, saves nothing, and draws
- * no alert line — the rows and the textbox are inert by design.
- */
-export function CreateAlertPanel({ open, onClose, symbol }: { open: boolean; onClose: () => void; symbol: string }) {
-  const ref = useDismiss<HTMLDivElement>(open, onClose);
-  const [query, setQuery] = useState("");
-  if (!open) return null;
-  const rows = [
-    { label: "Alert on Trendline", icon: MoveDiagonal },
-    { label: "Alert on Rectangle", icon: Square },
-    { label: "Alert on Short position", icon: TrendingDown },
-  ];
-  return createPortal(
-    // The app scopes every Tailwind utility under `.opencharts` (Tailwind
-    // `important: ".opencharts"`), so a portal straight to document.body would
-    // lose all utilities — same wrapper as the Settings dialog's popups.
-    <div className="opencharts">
-      <div
-        ref={ref}
-        role="dialog"
-        aria-label="Create alert"
-        className="fixed left-1/2 top-[52px] z-[70] w-[360px] -translate-x-1/2 rounded-[8px] bg-popover text-[14px] text-foreground shadow-[0_4px_16px_rgba(0,0,0,0.4)]"
-      >
-      <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-        <span className="font-semibold">AI alerts</span>
-        <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-          BETA
-        </span>
-      </div>
-      <button
-        type="button"
-        className="flex w-full items-center justify-between px-4 py-2 text-left hover:bg-secondary"
-      >
-        <span>Create manually</span>
-        <ChevronRight className="h-4 w-4 text-muted-foreground" />
-      </button>
-      <div className="my-1 h-px bg-border" />
-      {rows.map((r) => (
-        <button
-          key={r.label}
-          type="button"
-          className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-secondary"
-        >
-          <r.icon className="h-[18px] w-[18px] text-muted-foreground" strokeWidth={1.25} />
-          {r.label}
-        </button>
-      ))}
-      <div className="my-1 h-px bg-border" />
-      <div className="flex items-center gap-2 px-3 py-3">
-        <ArrowUpRight className="h-[18px] w-[18px] shrink-0 text-muted-foreground" strokeWidth={1.25} />
-        <input
-          aria-label="Alert me when"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Alert me when ${symbol.split(":").pop() ?? symbol}…`}
-          className={cn(
-            "h-9 min-w-0 flex-1 rounded border border-border bg-background px-3 text-[14px] outline-none",
-            "placeholder:text-muted-foreground focus:border-foreground",
-          )}
-        />
-        <button
-          type="button"
-          title="Send"
-          aria-label="Send alert"
-          disabled
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded hover:bg-secondary disabled:cursor-default disabled:opacity-40"
-        >
-          <Send className="h-[18px] w-[18px]" strokeWidth={1.25} />
-        </button>
-      </div>
-      </div>
-    </div>,
-    document.body,
-  );
+import { useEffect,useState } from "react";
+import { Modal } from "./ui.tsx";
+import { alertsCollection,SYNC_REMOTE_EVENT,type AlertRow } from "../../services/persistence.ts";
+import { uid } from "../../lib/uid.ts";
+import { PRICE_ALERT_TYPES,PRICE_ALERT_NAMES,isPriceAlert,type PriceAlertType } from "../../lib/price-alerts.ts";
+import { enableAlertAudio,playPriceAlert } from "../../lib/alert-sound.ts";
+import { ALERTS_CHANGED } from "../../hooks/usePriceAlerts.ts";
+export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolean;onClose:()=>void;symbol:string;price?:number;digits:number}) {
+  const [kind,setKind]=useState<PriceAlertType>("cross");
+  const [level,setLevel]=useState(()=>price!=null?price.toFixed(digits):"");
+  const [rows,setRows]=useState<AlertRow[]>(()=>alertsCollection.getAll().filter(isPriceAlert));
+  const [message,setMessage]=useState("");
+  const [busy,setBusy]=useState(false);
+  const refresh=()=>setRows(alertsCollection.getAll().filter(isPriceAlert));
+  useEffect(()=>{
+    const read=()=>setRows(alertsCollection.getAll().filter(isPriceAlert));
+    window.addEventListener(ALERTS_CHANGED,read);window.addEventListener(SYNC_REMOTE_EVENT,read);
+    return()=>{window.removeEventListener(ALERTS_CHANGED,read);window.removeEventListener(SYNC_REMOTE_EVENT,read);};
+  },[]);
+  async function create(){
+    const n=Number(level);if(!Number.isFinite(n)||n<=0||busy)return;
+    setBusy(true);setMessage("");
+    const audio=await enableAlertAudio();
+    const at=new Date().toISOString();
+    try {
+      const pending=alertsCollection.save({id:uid(),user_id:"",symbol,drawing_id:null,condition:{kind,price:n},message:null,enabled:true,trigger_count:0,last_triggered_at:null,created_at:at,updated_at:at,revision:1,deleted_at:null});
+      refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));
+      const ok=await pending;setMessage((ok?"Saved to cloud.":"Saved locally; cloud acknowledgement pending.")+(audio?" Sound enabled.":" Enable sound to hear the alert."));
+    }catch{setMessage("Cloud save failed. Check sync status.");}finally{setBusy(false);}
+  }
+  async function remove(row:AlertRow){const p=alertsCollection.remove(row.id);refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));await p.catch(()=>false);}
+  async function rearm(row:AlertRow){await enableAlertAudio();const p=alertsCollection.save({...row,enabled:true});refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));await p.catch(()=>false);}
+  return <Modal open={open} title="Price alerts" onClose={onClose} width={440}>
+    <div className="nexus-alert-form overflow-y-auto px-5 pb-5 text-sm">
+      <p className="mb-3 text-muted-foreground">{symbol.split(":").pop()} · Live price notification, not an order</p>
+      <form className="space-y-3" onSubmit={e=>{e.preventDefault();void create();}}>
+        <label className="block">Condition<select className="mt-1 block h-10 w-full rounded-md border border-border bg-background px-2" value={kind} onChange={e=>setKind(e.target.value as PriceAlertType)}>{PRICE_ALERT_TYPES.map(k=><option key={k} value={k}>{PRICE_ALERT_NAMES[k]}</option>)}</select></label>
+        <label className="block">Target price<input className="mt-1 block h-10 w-full rounded-md border border-border bg-background px-3" inputMode="decimal" type="number" min="0" step="any" required value={level} onChange={e=>setLevel(e.target.value)} /></label>
+        <button type="button" className="h-9 rounded-md border border-border px-3 hover:bg-secondary" onClick={()=>{void enableAlertAudio().then(ok=>setMessage(ok&&playPriceAlert()?"Sound enabled.":"Browser blocked audio."));}}>Test alert sound</button>
+        <button type="submit" disabled={busy||!(Number(level)>0)} className="block h-10 w-full rounded-md bg-tv-active text-tv-active-foreground disabled:opacity-50">{busy?"Saving…":"Create alert"}</button>
+      </form>
+      <p className="my-3 text-xs text-muted-foreground">One-shot alerts fire on new live quote crossings while this workstation is open. Order-style alerts require a two-sided quote. Browser and system volume control actual loudness.</p>
+      {message&&<p role="status" className="my-2 text-xs">{message}</p>}
+      <div className="border-t border-border pt-3 font-semibold">Saved alerts ({rows.length})</div>
+      {rows.length===0&&<p className="py-3 text-xs text-muted-foreground">No price alerts yet.</p>}
+      {rows.map(row=><div key={row.id} className="flex items-center gap-2 border-b border-border py-3"><div className="min-w-0 flex-1"><div className="truncate">{row.symbol.split(":").pop()} · {PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} {String(row.condition.price)}</div><div className="text-xs text-muted-foreground">{row.enabled?"Armed":"Triggered"}</div></div>{!row.enabled&&<button type="button" onClick={()=>{void rearm(row);}} className="rounded px-2 py-1 hover:bg-secondary">Rearm</button>}<button type="button" onClick={()=>{void remove(row);}} className="rounded px-2 py-1 hover:bg-secondary">Remove</button></div>)}
+    </div>
+  </Modal>;
 }

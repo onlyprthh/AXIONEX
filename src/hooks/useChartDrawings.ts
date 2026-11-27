@@ -22,7 +22,7 @@ type HistoryOp =
 const HISTORY_LIMIT = 100;
 
 /** Debounce for Supabase drawing writes: drags fire many updates per second. */
-const SUPABASE_DEBOUNCE_MS = 800;
+const SUPABASE_DEBOUNCE_MS = 350;
 
 // Render order: lower zIndex first (drawn underneath). Stable for ties, so
 // drawings without an explicit zIndex keep creation order.

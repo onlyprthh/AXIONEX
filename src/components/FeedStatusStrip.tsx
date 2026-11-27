@@ -4,6 +4,7 @@ import { Activity } from "lucide-react";
 const MarketMonitor = lazy(() => import("./MarketMonitor.tsx").then((m) => ({ default: m.MarketMonitor })));
 import { useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
+import { getConfiguredProviders } from "../market/config.ts";
 import { cn } from "../lib/utils.ts";
 import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts";
 import { feedStatus, FEED_STATE_LABEL, type FeedState, type FeedStatus } from "../market/feeds/status.ts";
@@ -70,7 +71,8 @@ export function FeedStatusStrip({
   // TradingView). The fallbacks are shown, not hidden: when the chart is
   // fed by one of them, its light reads Cached instead of every feed
   // reading Disconnected while the chart has data (Phase 4 issue 1).
-  const sources = [...FEED_MANIFESTS, ...FALLBACK_MANIFESTS];
+  const configured = new Set(getConfiguredProviders());
+  const sources = [...FEED_MANIFESTS, ...FALLBACK_MANIFESTS].filter(m => configured.has(m.id));
   return (
     <div
       data-testid="feed-status-strip"

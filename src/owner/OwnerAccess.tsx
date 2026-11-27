@@ -48,7 +48,8 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       const metadata = user.user_metadata;
       const name = typeof metadata?.full_name === "string" ? metadata.full_name : typeof metadata?.name === "string" ? metadata.name : user.email || "Owner";
       const avatar = typeof metadata?.avatar_url === "string" && metadata.avatar_url.startsWith("https://") ? metadata.avatar_url : null;
-      setProfile({ name, email: user.email ?? "", avatar });
+      const avatarStyle = metadata?.workstation_avatar === "silver" || metadata?.workstation_avatar === "google" ? metadata.workstation_avatar : "graphite";
+      setProfile({ name, email: user.email ?? "", avatar, avatarStyle });
       setAccess(user.app_metadata.nexus_owner === true ? "authorized" : "denied");
     });
     return () => subscription.unsubscribe();
@@ -97,8 +98,14 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     setAccess("required");
   }
 
+  async function saveAvatar(style: "graphite" | "silver" | "google") {
+    if (!auth || access !== "authorized") throw new Error("Owner session required.");
+    const { error } = await auth.updateUser({ data: { workstation_avatar: style } });
+    if (error) throw new Error("Avatar could not be saved.");
+    setProfile(p => p ? { ...p, avatarStyle: style } : p);
+  }
   if (access === "authorized" && profile) {
-    return <OwnerProfileProvider value={{ ...profile, signOut }}>{children}</OwnerProfileProvider>;
+    return <OwnerProfileProvider value={{ ...profile, signOut, saveAvatar }}>{children}</OwnerProfileProvider>;
   }
   if (auth && access === "checking") return <StartupScreen phase="Checking your session…" />;
 

@@ -297,7 +297,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   chartTemplateAutosave: false,
   showWicks: true,
   showCandleBorders: true,
-  showVolume: true,
+  showVolume: false,
   showGrid: true,
   showVerticalGrid: true,
   showHorizontalGrid: true,

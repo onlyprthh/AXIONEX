@@ -30,7 +30,7 @@ import { recordConflict } from "../services/persistence.ts";
  * starts the Realtime client (lazy-loaded, so it adds nothing to the
  * first-load payload) once the owner is signed in.
  */
-const PREFS_DEBOUNCE_MS = 800;
+const PREFS_DEBOUNCE_MS = 350;
 
 export function useSupabasePrefsSync(): void {
   const applyingRemoteRef = useRef(false);

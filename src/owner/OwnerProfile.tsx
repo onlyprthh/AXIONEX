@@ -12,6 +12,7 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
   const [error, setError] = useState("");
   const [allowPending, setAllowPending] = useState(false);
   const [failedAvatar, setFailedAvatar] = useState("");
+  const [avatarMessage, setAvatarMessage] = useState("");
   if (!owner) return null;
 
   async function signOut(keepPending = false) {
@@ -34,9 +35,9 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
       <button type="button" aria-label="Account profile" aria-haspopup="menu" aria-expanded={open} title="Account profile" onClick={() => setOpen(!open)}
         className="nexus-profile-trigger mx-1 flex h-8 shrink-0 items-center gap-1 rounded px-1.5 text-foreground hover:bg-secondary">
         <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full border border-border bg-secondary text-xs font-semibold">
-          {owner.avatar && failedAvatar !== owner.avatar
+          {owner.avatarStyle === "google" && owner.avatar && failedAvatar !== owner.avatar
             ? <img src={owner.avatar} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailedAvatar(owner.avatar ?? "")} />
-            : owner.name.slice(0, 1).toUpperCase() || <UserRound size={15} />}
+            : owner.avatarStyle === "google" ? owner.name.slice(0, 1).toUpperCase() || <UserRound size={15} /> : <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true"><rect width="32" height="32" fill={owner.avatarStyle === "silver" ? "#d5d7da" : "#24272a"} /><path d="M5 16 16 7l11 9-11 9Z M5 21l11 8 11-8" fill="none" stroke={owner.avatarStyle === "silver" ? "#34383d" : "#d5d7da"} strokeWidth="1.5" strokeLinejoin="round"/></svg>}
         </span>
         <span className="nexus-profile-name">{owner.name.split(" ")[0]}</span>
         <ChevronDown size={12} aria-hidden="true" />
@@ -53,6 +54,7 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
         <div className="mt-1 break-words text-muted-foreground">{sync.detail}</div>
       </div>
       <MenuDivider />
+      {owner.saveAvatar && <div className="px-3 py-2 text-xs"><div className="mb-2 font-medium">Profile image</div><div className="flex gap-1">{(["graphite","silver","google"] as const).map(style => <button type="button" key={style} disabled={busy} aria-pressed={owner.avatarStyle === style} className="rounded border border-border px-2 py-1 hover:bg-secondary" onClick={() => { setBusy(true);setAvatarMessage("");void owner.saveAvatar?.(style).then(()=>setAvatarMessage("Saved to Supabase")).catch(()=>setAvatarMessage("Avatar save failed")).finally(()=>setBusy(false)); }}>{style}</button>)}</div>{avatarMessage&&<div role="status" className="mt-2 text-muted-foreground">{avatarMessage}</div>}</div>}
       <MenuItem icon={<Settings size={16} />} onClick={() => { setOpen(false); onSettings(); }}>Chart settings</MenuItem>
       <MenuItem disabled={busy} icon={<LogOut size={16} />} onClick={() => { void signOut(); }}>{busy ? "Signing out…" : "Sign out"}</MenuItem>
       {error && <div role="alert" className="px-3 py-2 text-xs text-foreground">{error}</div>}
