@@ -161,3 +161,37 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-starred-tool svg{display:block;flex:none}
 .nexus-starred-grip{border-right:1px solid var(--nexus-edge,hsl(var(--border)));border-radius:0;padding-right:3px;opacity:.8}
 .nexus-starred-grip:hover{opacity:1}
+
+/* Unified settings surfaces, including standalone body portals and chart-local
+   drawing dialogs. Override legacy TradingView-like plate backgrounds. */
+.opencharts.nexus-settings-portal,
+.opencharts .nexus-drawing-settings{
+  --settings-surface:#191b1e;--settings-nav:#141618;--settings-field:#222528;
+  --settings-edge:#303336;--settings-ink:#e0e5e8;--settings-muted:#a0a9ad;
+  --settings-accent:#79a89b;--settings-active:#283733;--settings-action:#a1c6ba;
+}
+.opencharts.nexus-settings-portal[data-theme="light"],
+.light .opencharts .nexus-drawing-settings{
+  --settings-surface:#f6f6f7;--settings-nav:#ededf0;--settings-field:#fff;
+  --settings-edge:#d9dade;--settings-ink:#202124;--settings-muted:#60676b;
+  --settings-accent:#326d5b;--settings-active:#e1eee9;--settings-action:#326d5b;
+}
+.opencharts.nexus-settings-portal :is(.nexus-chart-settings,.nexus-shared-dialog,[data-tv-popup]),
+.opencharts .nexus-drawing-settings{
+  background:var(--settings-surface)!important;color:var(--settings-ink)!important;
+  border:1px solid var(--settings-edge)!important;
+  border-radius:12px;box-shadow:0 18px 48px #0006;backdrop-filter:none!important;
+}
+.opencharts .nexus-dialog-grip{cursor:grab;touch-action:none;user-select:none}
+.opencharts .nexus-dialog-grip:active{cursor:grabbing}
+.opencharts .nexus-dialog-grip button{cursor:pointer}
+.opencharts .nexus-drawing-settings input:not([type="checkbox"]):not([type="color"]):not([type="range"]),
+.opencharts .nexus-drawing-settings select,.opencharts .nexus-drawing-settings textarea,
+.opencharts.nexus-settings-portal .nexus-shared-dialog input:not([type="checkbox"]):not([type="color"]):not([type="range"]){
+  background:var(--settings-field);border-color:var(--settings-edge);color:var(--settings-ink);
+}
+.opencharts .nexus-drawing-settings input[type="checkbox"]{accent-color:var(--settings-accent)}
+.opencharts .nexus-drawing-settings [role="tab"][aria-selected="true"]{color:var(--settings-ink);border-color:var(--settings-accent)}
+.opencharts .nexus-drawing-apply{background:var(--settings-action);color:#101a17}
+.light .opencharts .nexus-drawing-apply{color:white}
+.opencharts .nexus-drawing-apply:hover{filter:brightness(1.1)}
