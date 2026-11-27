@@ -2365,45 +2365,7 @@ export function ChartPanel({
   useEffect(() => {
     countdownQuoteTime.current = !tick?.source || tick.source === activeProvider ? tick?.timestamp : undefined;
   }, [selectedSymbol, activeProvider, tick?.source, tick?.timestamp]);
-  useEffect(() => {
-    const label = countdownRef.current;
-    if (!label) return;
-    const intervalSec = timeframeSeconds(timeframe);
-    if (!showBarCountdown || !intervalSec) {
-      label.setState(null);
-      return;
-    }
-    let scheduleMinute = -1;
-    let schedule: string | null = null;
-    const tick = () => {
-      if (countdownRef.current !== label) return;
-      const now = Date.now();
-      const minute = Math.floor(now / 60_000);
-      if (minute !== scheduleMinute) {
-        scheduleMinute = minute;
-        schedule = scheduledClosure(countdownSessions, countdownCategory, minute * 60_000);
-      }
-      const notice = marketDiagnostics.getMarketClosed(selectedSymbol, activeProvider, now);
-      const timestamp = countdownQuoteTime.current;
-      const closure = resolveMarketClosure(notice, schedule, quoteAgeMs(timestamp, now));
-      const last = lastCandleRef.current;
-      const left = last && lastLoadKeyRef.current === `${selectedSymbol}:${timeframe}`
-        ? activeCandleRemainingSeconds({
-            barStart: fromChartTime(last.time as number), timeframe, timestamp,
-            now, closure, online: navigator.onLine,
-          })
-        : null;
-      if (left === null) {
-        if (label.state !== null) label.setState(null);
-        return;
-      }
-      const text = countdownText(left);
-      if (label.state?.text !== text) label.setState({ text });
-    };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [timeframe, showBarCountdown, chartEpoch, selectedSymbol, activeProvider, countdownSessions, countdownCategory]);
+
 
   // After the Change interval dialog confirms, hand keyboard focus back to
   // the chart so typing another interval (or any shortcut) works at once.
@@ -3568,6 +3530,46 @@ export function ChartPanel({
     if (!series || !tick) return;
     applyTick(tick, makeRtCtx(series));
   }, [tick, makeRtCtx]);
+
+  useEffect(() => {
+    const label = countdownRef.current;
+    if (!label) return;
+    const intervalSec = timeframeSeconds(timeframe);
+    if (!showBarCountdown || !intervalSec) {
+      label.setState(null);
+      return;
+    }
+    let scheduleMinute = -1;
+    let schedule: string | null = null;
+    const tick = () => {
+      if (countdownRef.current !== label) return;
+      const now = Date.now();
+      const minute = Math.floor(now / 60_000);
+      if (minute !== scheduleMinute) {
+        scheduleMinute = minute;
+        schedule = scheduledClosure(countdownSessions, countdownCategory, minute * 60_000);
+      }
+      const notice = marketDiagnostics.getMarketClosed(selectedSymbol, activeProvider, now);
+      const timestamp = countdownQuoteTime.current;
+      const closure = resolveMarketClosure(notice, schedule, quoteAgeMs(timestamp, now));
+      const last = lastCandleRef.current;
+      const left = last && lastLoadKeyRef.current === `${selectedSymbol}:${timeframe}`
+        ? activeCandleRemainingSeconds({
+            barStart: fromChartTime(last.time as number), timeframe, timestamp,
+            now, closure, online: navigator.onLine,
+          })
+        : null;
+      if (left === null) {
+        if (label.state !== null) label.setState(null);
+        return;
+      }
+      const text = countdownText(left);
+      if (label.state?.text !== text) label.setState({ text });
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [timeframe, showBarCountdown, chartEpoch, selectedSymbol, activeProvider, countdownSessions, countdownCategory]);
 
   // ── Line-cross price alerts (client-side, in-session) ──────────
   // Fire a toast + beep when the live mid price crosses an alert-enabled
