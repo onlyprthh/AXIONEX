@@ -223,11 +223,10 @@ export interface DerivOptions {
 export function createDerivProvider(options: DerivOptions = {}): MarketProvider {
   const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
   const appId = options.appId ?? derivAppId();
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const configuredTransport = env?.VITE_DERIV_TRANSPORT;
+  const configuredTransport = import.meta.env.VITE_DERIV_TRANSPORT;
   const transport = options.transport ?? (configuredTransport === "public" || configuredTransport === "legacy"
     ? configuredTransport
-    : env?.MODE === "cloud" ? "public" : "legacy");
+    : import.meta.env.MODE === "cloud" ? "public" : "legacy");
   const wsUrl = transport === "public" ? PUBLIC_WS_URL : `${WS_URL}?app_id=${encodeURIComponent(appId)}`;
 
   let socket: WebSocket | null = null;
