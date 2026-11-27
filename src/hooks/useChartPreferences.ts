@@ -860,12 +860,36 @@ export function notifyChartPreferencesUpdated(): void {
   dispatchChartPrefsUpdated();
 }
 
+// A temporary, account-scoped preview is independent of persistent settings.
+let chartPreview: { owner: symbol; userId: string | undefined; patch: Partial<ChartPreferences> } | null = null;
+
+export function previewChartPreferences(owner: symbol, patch: Partial<ChartPreferences>): void {
+  const userId = useAuthStore.getState().user?.id;
+  const previous = chartPreview?.owner === owner && chartPreview.userId === userId ? chartPreview.patch : {};
+  chartPreview = { owner, userId, patch: { ...previous, ...patch } };
+  dispatchChartPrefsUpdated();
+}
+
+export function clearChartPreferencesPreview(owner: symbol): void {
+  if (chartPreview?.owner !== owner) return;
+  chartPreview = null;
+  dispatchChartPrefsUpdated();
+}
+
+function getEffectiveChartPreferences(): ChartPreferences {
+  const persisted = getChartPreferencesFromStorage();
+  return chartPreview && chartPreview.userId === useAuthStore.getState().user?.id
+    ? { ...persisted, ...chartPreview.patch }
+    : persisted;
+}
+
 export function useChartPreferences(): ChartPreferences {
   const userId = useAuthStore((s) => s.user?.id);
-  const [prefs, setPrefs] = useState<ChartPreferences>(() => getChartPreferencesFromStorage());
+  const [prefs, setPrefs] = useState<ChartPreferences>(() => getEffectiveChartPreferences());
 
   useEffect(() => {
-    const refresh = () => setPrefs(getChartPreferencesFromStorage());
+    const refresh = () => setPrefs(getEffectiveChartPreferences());
+    refresh();
     window.addEventListener("storage", refresh);
     window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
     return () => {
