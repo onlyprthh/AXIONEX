@@ -77,6 +77,14 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
         return;
       }
       applySession(data.session);
+      if (data.session) {
+        // Only scrub the callback after PKCE exchange and session restore.
+        const clean = new URL(window.location.href);
+        if (clean.searchParams.has("code")) {
+          clean.searchParams.delete("code");
+          window.history.replaceState(window.history.state, "", clean);
+        }
+      }
     }).catch(() => {
       if (!active) return;
       restored = true;
@@ -104,6 +112,15 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     setSigningIn(true);
     setMessage("");
     try {
+      try {
+        const probe = "nexus:session-storage-check";
+        window.localStorage.setItem(probe, "1");
+        if (window.localStorage.getItem(probe) !== "1") throw new Error("storage unavailable");
+        window.localStorage.removeItem(probe);
+      } catch {
+        setMessage("Your browser blocks persistent site data. Allow site storage for this domain before signing in.");
+        return;
+      }
       const link = new URL(window.location.href);
       // Retain the chart deep link while replacing any stale callbacks.
       link.searchParams.delete("code");
