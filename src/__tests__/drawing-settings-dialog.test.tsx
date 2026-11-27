@@ -80,3 +80,35 @@ describe("drawing settings dialog", () => {
     });
   });
 });
+
+describe("tool-specific drawing settings", () => {
+  it("updates Fibonacci level visibility and connector independently", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...trendline, type: "fibonacci" });
+    await user.click(screen.getByRole("checkbox", { name: "Show level 0.236" }));
+    await user.click(screen.getByRole("checkbox", { name: "Trend line" }));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    const saved = onUpdate.mock.calls[0]![0] as DrawingLine;
+    expect(saved.fibLevels).not.toContain(0.236);
+    expect(saved.fibShowConnector).toBe(false);
+  });
+
+  it("provides position-specific account and risk settings", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...trendline, type: "position", side: "long", stopPrice: 99, targetPrice: 102 });
+    expect(screen.getByRole("tab", { name: "Inputs" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Account size" }), { target: { value: "5000" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Risk %" }), { target: { value: "1" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ accountSize: 5000, riskPct: 1 });
+  });
+
+  it("updates real range points and their mirrored coordinates", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...trendline, type: "datepricerange", points: [{ time: 1000, price: 100 }, { time: 2000, price: 101 }] });
+    await user.click(screen.getByRole("tab", { name: "Coordinates" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Price 2" }), { target: { value: "105" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ price2: 105, points: [{ time: 1000, price: 100 }, { time: 2000, price: 105 }] });
+  });
+});
