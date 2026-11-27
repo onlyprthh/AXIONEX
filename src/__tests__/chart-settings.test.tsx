@@ -21,11 +21,11 @@ describe("chart settings and indicator library", () => {
     expect(colors.text).toBe("#d4d6da");
     expect(colors.candles).toEqual({
       upColor: "#123456",
-      borderUpColor: "#46b39b",
-      wickUpColor: "#64bda8",
-      downColor: "#d97179",
-      borderDownColor: "#d97179",
-      wickDownColor: "#dc8a90",
+      borderUpColor: "#57b7a5",
+      wickUpColor: "#79c6b5",
+      downColor: "#ce7a82",
+      borderDownColor: "#ce7a82",
+      wickDownColor: "#de9297",
     });
     expect(CHART_COLORS.light.candles.upColor).toBe("#3179f526");
     expect(mergeChartColors(CHART_COLORS.dark, { ...DEFAULT_CHART_PREFS, colorBackground: "#9d9fb6", colorScaleText: "#000000" }).background).toBe("#9d9fb6");

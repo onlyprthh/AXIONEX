@@ -1,3 +1,4 @@
+import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import { displayTicker } from "../market/symbols.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { ChevronDown, ChevronUp, Maximize2, Menu, Rewind } from "lucide-react";
@@ -96,6 +97,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     safeStorage.setItem(SIDE_PAGE_KEY, p ?? "none");
   };
   const [tradeOpen, setTradeOpen] = useState(false);
+  const [draft, setDraft] = useState<{symbol:string;exits:DraftExits} | null>(null);
+  const draftExits = draft?.symbol === t.selectedSymbol ? draft.exits : EMPTY_DRAFT_EXITS;
+  const changeDraft = (exits:DraftExits) => setDraft({symbol:t.selectedSymbol,exits});
   const [bottomHeight, setBottomHeight] = useState(() => Number(safeStorage.getItem(BOTTOM_H_KEY)) || 260);
   const watchlist = useWatchlist();
   const pinnedIntervals = usePinnedIntervals();
@@ -321,7 +325,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       quantity: 1,
     };
     if (t.oneClick) {
-      void t.submitOrderDirect(input).then(t.onOrderSuccess).catch(() => undefined);
+      void t.submitOrderDirect(input).then(result=>{t.onOrderSuccess(result);changeDraft(EMPTY_DRAFT_EXITS);}).catch(() => undefined);
     } else {
       t.requestOrderConfirmation({ ...input, _submit: () => t.submitOrderDirect(input) });
     }
@@ -583,6 +587,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 pipDigits={t.pipDigits}
                 symbolInfo={t.symbolInfo}
                 onModifyPosition={t.modifyPositionLevels}
+                draftExits={tradeOpen && !replayOn && !focusMode ? draftExits : undefined}
+                onDraftExitDrag={(field,value) => changeDraft({...draftExits,[field]:String(value)})}
                 replayTradeEvents={t.replayTradeEvents}
                 isReplaying={t.isReplaying}
                 activePlugins={t.activePlugins}
@@ -671,6 +677,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         {tradeOpen && !replayOn && (
           <div className="nexus-order-surface hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
             <Suspense fallback={null}><OrderTicketPanel
+              key={t.selectedSymbol}
+              draftExits={draftExits}
+              onDraftExits={changeDraft}
               symbol={t.selectedSymbol}
               tick={t.tick}
               tickSize={t.symbolInfo?.tickSize || 0.01}

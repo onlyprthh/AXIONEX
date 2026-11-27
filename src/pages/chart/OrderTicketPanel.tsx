@@ -1,3 +1,5 @@
+import { displayTicker } from "../../market/symbols.ts";
+import type { DraftExits } from "../trading/draft-exits.ts";
 import type { Quote } from "../../adapter/types.ts";
 import { ArrowLeftRight, ChevronDown, ChevronUp, Ellipsis, LayoutGrid, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -21,6 +23,8 @@ export function OrderTicketPanel({
   accountId,
   onPlace,
   onClose,
+  draftExits,
+  onDraftExits,
 }: {
   symbol: string;
   tick?: Pick<Quote, "bid" | "ask" | "priceBasis">;
@@ -28,21 +32,25 @@ export function OrderTicketPanel({
   accountId: string | null;
   onPlace: (input: PlaceOrderInput) => void;
   onClose: () => void;
+  draftExits: DraftExits;
+  onDraftExits: (next: DraftExits) => void;
 }) {
   const [view, setView] = useState<"order" | "dom">("order");
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [type, setType] = useState<OrderType>("LIMIT");
   const [price, setPrice] = useState("");
   const [qty, setQty] = useState("1");
-  const [tpOn, setTpOn] = useState(false);
-  const [slOn, setSlOn] = useState(false);
-  const [tp, setTp] = useState("");
-  const [sl, setSl] = useState("");
+  const tpOn = draftExits.takeProfit !== null;
+  const slOn = draftExits.stopLoss !== null;
+  const tp = draftExits.takeProfit ?? "";
+  const sl = draftExits.stopLoss ?? "";
+  const setTp = (value: string) => onDraftExits({ ...draftExits, takeProfit: value });
+  const setSl = (value: string) => onDraftExits({ ...draftExits, stopLoss: value });
   const [exitsOpen, setExitsOpen] = useState(true);
   const [extraOpen, setExtraOpen] = useState(true);
   const [tif, setTif] = useState("Week");
 
-  const ticker = symbol.slice(symbol.indexOf(":") + 1);
+  const ticker = displayTicker(symbol);
   const digits = Math.max(0, Math.round(-Math.log10(tickSize || 0.01)));
   const fmt = (v: number) => v.toFixed(digits);
   const bid = tick?.bid;
@@ -57,7 +65,7 @@ export function OrderTicketPanel({
   const exitDefault = (dir: 1 | -1) => (entry != null ? fmt(entry * (1 + dir * 0.0025)) : "");
 
   const submit = () => {
-    if (!accountId || !(quantity > 0)) return;
+    if (!accountId || !(quantity > 0) || entry == null || !Number.isFinite(entry) || entry <= 0 || (tpOn && (!Number.isFinite(Number(tp)) || Number(tp) <= 0)) || (slOn && (!Number.isFinite(Number(sl)) || Number(sl) <= 0))) return;
     onPlace({
       accountId,
       symbol,
@@ -75,7 +83,7 @@ export function OrderTicketPanel({
   return (
     <div className="flex h-full w-[318px] flex-col bg-card text-[14px]">
       <div className="flex h-[50px] shrink-0 items-center gap-2 pl-4 pr-2">
-        <span className="flex h-[22px] w-[24px] items-center justify-center rounded-[4px] bg-tv-active text-[10px] font-bold text-tv-active-foreground">TV</span>
+        <span className="flex h-[22px] w-[24px] items-center justify-center rounded-[4px] bg-tv-active text-[10px] font-bold text-tv-active-foreground">PT</span>
         <span className="font-semibold">{ticker}</span>
         <span className="text-[11px] text-muted-foreground">
           {tick?.priceBasis === "bid-ask" ? "Paper · Bid/ask"
@@ -153,12 +161,12 @@ export function OrderTicketPanel({
             </div>
 
             <Section title="Exits" open={exitsOpen} onToggle={() => setExitsOpen((v) => !v)}>
+              <p className="mt-2 text-xs text-muted-foreground">Enable TP or SL, then drag its dashed draft line on the chart. No order is placed until you submit.</p>
               <ExitRow
                 label="Take profit price"
                 on={tpOn}
                 onToggle={(v) => {
-                  setTpOn(v);
-                  if (v && tp === "") setTp(exitDefault(buy ? 1 : -1));
+                  onDraftExits({ ...draftExits, takeProfit: v ? tp || exitDefault(buy ? 1 : -1) : null });
                 }}
                 value={tp !== "" ? tp : exitDefault(buy ? 1 : -1)}
                 onChange={setTp}
@@ -168,8 +176,7 @@ export function OrderTicketPanel({
                 label="Stop loss price"
                 on={slOn}
                 onToggle={(v) => {
-                  setSlOn(v);
-                  if (v && sl === "") setSl(exitDefault(buy ? -1 : 1));
+                  onDraftExits({ ...draftExits, stopLoss: v ? sl || exitDefault(buy ? -1 : 1) : null });
                 }}
                 value={sl !== "" ? sl : exitDefault(buy ? -1 : 1)}
                 onChange={setSl}
@@ -198,7 +205,7 @@ export function OrderTicketPanel({
             <button
               type="button"
               onClick={submit}
-              disabled={!accountId || !(quantity > 0) || entry == null}
+              disabled={!accountId || !(quantity > 0) || entry == null || !Number.isFinite(entry) || entry <= 0 || (tpOn && (!Number.isFinite(Number(tp)) || Number(tp) <= 0)) || (slOn && (!Number.isFinite(Number(sl)) || Number(sl) <= 0))}
               className={cn(
                 "flex h-[56px] w-full flex-col items-center justify-center rounded-[8px] text-white disabled:opacity-50",
                 buy ? "bg-[#2962ff] hover:bg-[#1e53e5]" : "bg-[#f23645] hover:bg-[#d9303e]",

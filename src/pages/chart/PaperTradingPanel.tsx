@@ -1,3 +1,4 @@
+import { displayTicker } from "../../market/symbols.ts";
 import { ChevronDown, ChevronRight, Download, EyeOff, Eye, Maximize2, Minus, Pencil, X } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { cn } from "../../lib/utils.ts";
@@ -29,7 +30,7 @@ const STARTING_BALANCE = 100_000;
 const num = (v: number, d = 2) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 const signed = (v: number, d = 2) => `${v < 0 ? "−" : ""}${num(Math.abs(v), d)}`;
 const tone = (v: number) => (v > 0 ? "text-[#089981]" : v < 0 ? "text-[#f23645]" : "");
-const ticker = (s: string) => s.slice(s.indexOf(":") + 1);
+const ticker = displayTicker;
 const stamp = (iso: string | null) => (iso ? new Date(iso).toISOString().replace("T", " ").slice(0, 19) : "—");
 
 export function PaperTradingPanel({

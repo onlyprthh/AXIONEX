@@ -1,3 +1,5 @@
+import { displayTicker } from "../../market/symbols.ts";
+import { type DraftExits, DRAFT_POSITION_ID } from "./draft-exits.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   type AreaData,
@@ -315,6 +317,8 @@ export interface ChartPanelProps {
   stayInDrawingMode?: boolean;
   positions: Position[];
   orders: Order[];
+  draftExits?: DraftExits;
+  onDraftExitDrag?: (field: "takeProfit" | "stopLoss", value: number) => void;
   tick?: { bid: number; ask: number; timestamp: number };
   liveCandle?: {
     open: number;
@@ -1244,7 +1248,7 @@ function snapshotLegendLines(
 ): LegendLine[] {
   const colon = selectedSymbol.indexOf(":");
   const exchange = colon > 0 ? selectedSymbol.slice(0, colon) : null;
-  const ticker = colon > 0 ? selectedSymbol.slice(colon + 1) : selectedSymbol;
+  const ticker = displayTicker(selectedSymbol);
   const titleText = prefs.titleMode === "Ticker" ? ticker : prefs.titleMode === "Description" ? (description ?? ticker) : (description || ticker);
   const text = prefs.showSymbolTitle
     ? [titleText, TF_LABEL[timeframe] ?? timeframe, exchange].filter(Boolean).join(" · ")
@@ -1371,7 +1375,7 @@ export function ChartLegendHeader({
   const sessions = useSymbolSessions(selectedSymbol);
   const colon = selectedSymbol.indexOf(":");
   const exchange = colon > 0 ? selectedSymbol.slice(0, colon) : null;
-  const ticker = colon > 0 ? selectedSymbol.slice(colon + 1) : selectedSymbol;
+  const ticker = displayTicker(selectedSymbol);
   const title = prefs.titleMode === "Ticker" ? ticker : prefs.titleMode === "Description" ? (description ?? ticker) : (description || ticker);
   const up = legend ? legend.c >= legend.o : true;
   const tone = up ? "text-[#089981]" : "text-[#f23645]";
@@ -1575,6 +1579,8 @@ export function ChartPanel({
   stayInDrawingMode = false,
   positions,
   orders,
+  draftExits,
+  onDraftExitDrag,
   tick,
   liveCandle,
   pipDigits,
@@ -1648,6 +1654,7 @@ export function ChartPanel({
 
   // ── SL/TP drag-to-edit state ──
   const slTpLinesRef = useRef<SlTpMap>(new Map());
+  const draftLinesRef = useRef<SlTpMap>(new Map());
 
   // Increments every time the chart instance is (re)created. Hooks that bind
   // DOM/series listeners (SL/TP drag, challenge levels) depend on this so they
@@ -2075,8 +2082,14 @@ export function ChartPanel({
     chartRef,
     candleSeriesRef,
     slTpLinesRef,
+    draftLinesRef,
     drawingTool,
-    onModifyPosition,
+    (id, mods) => {
+      if (id === DRAFT_POSITION_ID) {
+        if (typeof mods.takeProfit === "number") onDraftExitDrag?.("takeProfit", mods.takeProfit);
+        if (typeof mods.stopLoss === "number") onDraftExitDrag?.("stopLoss", mods.stopLoss);
+      } else onModifyPosition?.(id, mods);
+    },
     pipDigits,
     symbolInfo,
     chartEpoch,
@@ -2942,8 +2955,7 @@ export function ChartPanel({
 
   // Update watermark text when symbol changes (visibility comes from settings)
   useEffect(() => {
-    const colon = selectedSymbol.indexOf(":");
-    const ticker = colon > 0 ? selectedSymbol.slice(colon + 1) : selectedSymbol;
+    const ticker = displayTicker(selectedSymbol);
     const mode = chartPrefs.watermarkMode;
     chartRef.current?.applyOptions({
       watermark: {
@@ -3585,6 +3597,22 @@ export function ChartPanel({
     chartEpoch,
   ]);
 
+  // Draft exits affect the ticket, not any submitted order or position.
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series || !draftExits || isReplaying) return;
+    const map = draftLinesRef.current;
+    const add = (field: SlTpField, raw: string | null) => {
+      if (raw == null || raw.trim() === "") return;
+      const price = Number(raw);
+      if (!Number.isFinite(price) || price <= 0) return;
+      const line = series.createPriceLine({price, color:field === "takeProfit" ? colors.tpLine : colors.slLine, lineWidth:2,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:field === "takeProfit" ? "Draft TP" : "Draft SL"});
+      map.set(field,{line,price,positionId:DRAFT_POSITION_ID,field,side:"LONG",entryPrice:price,quantity:0});
+    };
+    add("takeProfit", draftExits.takeProfit); add("stopLoss", draftExits.stopLoss);
+    return () => { for (const entry of map.values()) {try {series.removePriceLine(entry.line);} catch { /* series removed */ }} map.clear(); };
+  },[draftExits,colors.tpLine,colors.slLine,chartEpoch,isReplaying]);
+
   // ── Position/order overlays ────────────────────────────────
   useEffect(() => {
     const series = candleSeriesRef.current;
@@ -3613,7 +3641,7 @@ export function ChartPanel({
     positions,
     orders,
     selectedSymbol,
-    chartData,
+    chartEpoch,
     symbolInfo,
     colors,
     chartPrefs.overlayPositionsOnChart,

@@ -1,3 +1,4 @@
+import { DRAFT_POSITION_ID } from "./draft-exits.ts";
 import { useState, useEffect, useRef, type RefObject } from "react";
 import type { IChartApi, ISeriesApi, IPriceLine } from "lightweight-charts";
 import type { DrawingTool } from "./constants.ts";
@@ -33,6 +34,7 @@ export function useSlTpDrag(
   chartRef: RefObject<IChartApi | null>,
   candleSeriesRef: RefObject<ISeriesApi<"Candlestick"> | null>,
   slTpLinesRef: RefObject<Map<string, SlTpLineEntry>>,
+  draftLinesRef: RefObject<Map<string, SlTpLineEntry>>,
   drawingTool: DrawingTool,
   onModifyPosition:
     | ((posId: string, mods: { takeProfit?: number | null; stopLoss?: number | null }) => void)
@@ -87,7 +89,7 @@ export function useSlTpDrag(
       const mouseY = clientY - rect.top;
       let closest: { key: string; entry: SlTpLineEntry; dist: number } | null = null;
 
-      for (const [key, entry] of slTpLinesRef.current) {
+      for (const [key, entry] of [...draftLinesRef.current, ...slTpLinesRef.current]) {
         const lineY = series.priceToCoordinate(entry.price);
         if (lineY === null || lineY === undefined) continue;
         const dist = Math.abs(mouseY - (lineY as number));
@@ -144,11 +146,11 @@ export function useSlTpDrag(
           const label = drag.field === "takeProfit" ? "TP" : "SL";
           const sign = pnlUsd >= 0 ? "+" : "";
           drag.priceLine.applyOptions({
-            title: `${label}  ${sign}$${pnlUsd.toFixed(2)}`,
+            title: drag.positionId === DRAFT_POSITION_ID ? `Draft ${label}` : `${label}  ${sign}${pnlUsd.toFixed(2)}`,
           });
 
           const rect = container.getBoundingClientRect();
-          setDragPrice({
+          if (drag.positionId !== DRAFT_POSITION_ID) setDragPrice({
             price: rounded,
             y: e.clientY - rect.top,
             field: drag.field === "takeProfit" ? "TP" : "SL",
@@ -184,7 +186,7 @@ export function useSlTpDrag(
       });
       container.style.cursor = "default";
 
-      if (newPrice === null) return;
+      if (newPrice === null || newPrice <= 0) { try { drag.priceLine.applyOptions({price:drag.startPrice}); } catch { /* removed */ } return; }
       const rounded = parseFloat(newPrice.toFixed(pipDigitsRef.current));
 
       if (Math.abs(rounded - drag.startPrice) < Math.pow(10, -pipDigitsRef.current)) return;
