@@ -29,7 +29,7 @@ export function isAlertAlreadyPast(row: AlertRow): boolean {
 
 export function usePriceAlerts() {
   const [rows, setRows] = useState(readPriceAlerts);
-  useMarketInterest(rows.filter(row => row.enabled).map(row => row.symbol));
+  useMarketInterest(rows.filter(row => row.enabled).map(row => row.symbol), "alerts");
   useEffect(() => {
     let cancelled = false;
     const refresh = () => { if (!cancelled) setRows(readPriceAlerts()); };

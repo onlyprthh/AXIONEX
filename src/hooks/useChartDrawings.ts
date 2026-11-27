@@ -5,12 +5,12 @@ import {
   canSyncToSupabase,
   dispatchSyncStatus,
   isSupabaseConfigured,
-  getSupabaseUserId,
   supabaseDrawings,
 } from "../services/supabase";
 import { bumpRevision, drawingScope, getWritten, observeRevision, recordWritten } from "../services/revisions";
 import { recordConflict } from "../services/persistence";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
+import { workspaceScope } from "../services/workspace-scope.ts";
 
 // One reversible mutation for the undo/redo stacks.
 type HistoryOp =
@@ -31,6 +31,14 @@ function sortByZ(list: DrawingLine[]): DrawingLine[] {
 }
 
 const NO_DRAWINGS: DrawingLine[] = [];
+
+function reportLocalWrite(write: Promise<boolean>): void {
+  const scope = workspaceScope();
+  const report = () => {
+    if (workspaceScope() === scope) dispatchSyncStatus("offline", "Drawing change could not be saved to browser storage");
+  };
+  void write.then((saved) => { if (!saved) report(); }, report);
+}
 
 /**
  * Merge cloud drawing rows (with revision + deleted_at) with a local set.
@@ -140,7 +148,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
-    if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
+    const scope = workspaceScope();
+    if (!canSyncToSupabase() || pendingOwnerRef.current !== scope) return;
     // Each write carries a revision (optimistic concurrency). The revision
     // is bumped immediately so two concurrent flushes never stamp the
     // same one; the written content is recorded so the load merge can
@@ -148,10 +157,11 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
     dispatchSyncStatus("saving", `Saving ${pending.length} drawing${pending.length === 1 ? "" : "s"}…`);
     void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
+      if (workspaceScope() !== scope) return;
       if (saved) {
         for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
       }
-      dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+      dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Supabase sync failed for drawings");
     });
   }, [symbol, timeframe]);
 
@@ -172,19 +182,19 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
-    if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
+    if (!canSyncToSupabase() || pendingOwnerRef.current !== workspaceScope()) return;
     const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
     const saved = supabaseDrawings.upsertManySync(symbol, timeframe, rows);
     if (saved) {
       for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
     }
-    dispatchSyncStatus("offline", saved ? "Saved locally — syncs on next load" : "Saved locally — Supabase sync failed");
+    dispatchSyncStatus("offline", saved ? "Queued for Supabase" : "Supabase sync failed for drawings");
   }, [symbol, timeframe]);
 
   const queueSupabaseUpsert = useCallback(
     (d: DrawingLine) => {
       if (!canSyncToSupabase()) return;
-      const owner = getSupabaseUserId();
+      const owner = workspaceScope();
       if (pendingOwnerRef.current !== owner) pendingSupabaseRef.current.clear();
       pendingOwnerRef.current = owner;
       pendingSupabaseRef.current.set(d.id, d);
@@ -202,7 +212,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
-    if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === getSupabaseUserId()) {
+    if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === workspaceScope()) {
       const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
       if (supabaseDrawings.upsertManySync(symbol, timeframe, rows)) {
         for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
@@ -234,10 +244,10 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   useEffect(() => {
     let cancelled = false;
     const version = mutationRef.current;
-    const owner = getSupabaseUserId();
+    const scope = workspaceScope();
     void (async () => {
       const local = await api.chartDrawings.list(symbol).catch(() => [] as DrawingLine[]);
-      if (cancelled || version !== mutationRef.current) return;
+      if (cancelled || version !== mutationRef.current || workspaceScope() !== scope) return;
       const sortedLocal = sortByZ(local ?? []);
       drawingsRef.current = sortedLocal;
       undoStackRef.current = [];
@@ -245,7 +255,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       setLoaded({ symbol, list: sortedLocal });
 
       const remote = await supabaseDrawings.list(symbol);
-      if (cancelled || version !== mutationRef.current || owner !== getSupabaseUserId()) return;
+      if (cancelled || version !== mutationRef.current || workspaceScope() !== scope) return;
       if (remote === null) {
         dispatchSyncStatus(
           isSupabaseConfigured() ? "offline" : "local",
@@ -276,12 +286,15 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // drawings table is not in the Realtime subscription (it is loaded per
   // symbol), so the poll tick dispatches the same event for it.
   useEffect(() => {
+    let active = true;
     const onRemote = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
       if (detail?.table !== "drawings" && !detail?.poll) return;
       if (!canSyncToSupabase()) return;
+      const scope = workspaceScope();
+      const version = mutationRef.current;
       void supabaseDrawings.list(symbol).then((remote) => {
-        if (!remote) return;
+        if (!active || !remote || workspaceScope() !== scope || mutationRef.current !== version) return;
         const { merged, conflicts } = mergeRemoteDrawings(drawingsRef.current, remote, symbol, timeframe);
         if (JSON.stringify(merged) === JSON.stringify(drawingsRef.current)) return;
         drawingsRef.current = merged;
@@ -292,7 +305,10 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       });
     };
     window.addEventListener("nexus-sync-remote", onRemote);
-    return () => window.removeEventListener("nexus-sync-remote", onRemote);
+    return () => {
+      active = false;
+      window.removeEventListener("nexus-sync-remote", onRemote);
+    };
   }, [symbol, timeframe]);
 
   // ── Primitive applies (state + ref mirror + server, no history) ──
@@ -301,7 +317,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     mutationRef.current++;
     drawingsRef.current = sortByZ([...drawingsRef.current, d]);
     setDrawings(drawingsRef.current);
-    api.chartDrawings.save(symbol, timeframe, d).catch(() => {});
+    reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
     queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
@@ -310,7 +326,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     mutationRef.current++;
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === d.id ? d : x)));
     setDrawings(drawingsRef.current);
-    api.chartDrawings.save(symbol, timeframe, d).catch(() => {});
+    reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
     queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
@@ -321,15 +337,17 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const removed = drawingsRef.current.find((x) => x.id === id);
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
-    api.chartDrawings.remove(id, symbol).catch(() => {});
+    reportLocalWrite(api.chartDrawings.remove(id, symbol).then(({ deleted }) => deleted));
     if (canSyncToSupabase()) {
+      const scope = workspaceScope();
       dispatchSyncStatus("saving", "Saving…");
       // A tombstone, not a hard delete: the row is upserted with
       // deleted_at set and the revision bumped, so the deletion
       // propagates to other devices and a stale queued save cannot
       // resurrect the drawing.
       void supabaseDrawings.remove(symbol, id, bumpRevision(drawingScope(symbol, id)), removed, timeframe).then((ok) => {
-        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+        if (workspaceScope() !== scope) return;
+        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Supabase sync failed for drawings");
       });
     }
   }, [setDrawings, symbol, timeframe]);
@@ -377,14 +395,16 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     }
     drawingsRef.current = [];
     setDrawings([]);
-    api.chartDrawings.clear(symbol).catch(() => {});
+    reportLocalWrite(api.chartDrawings.clear(symbol).then(({ cleared }) => cleared));
     if (canSyncToSupabase()) {
+      const scope = workspaceScope();
       // Tombstone every drawing (one batch), each with a bumped revision,
       // so the deletion propagates instead of resurrecting on another
       // device. The drawings are captured before the clear above.
       const rows = cleared.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
       void supabaseDrawings.clear(symbol, rows, timeframe).then((ok) => {
-        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
+        if (workspaceScope() !== scope) return;
+        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Supabase sync failed for drawings");
       });
     }
   }, [pushHistory, setDrawings, symbol, timeframe]);

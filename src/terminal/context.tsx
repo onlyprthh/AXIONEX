@@ -16,10 +16,10 @@ import { api } from "../services/api.ts";
 import { loadIndicatorSettings, saveIndicatorSettings } from "../services/persistence.ts";
 import { bumpRevision, observeRevision, prefsScope } from "../services/revisions.ts";
 import { canSyncToSupabase, supabasePrefs } from "../services/supabase.ts";
+import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
 import {
   useCancelOrder,
-  useCandles,
-  useCandlesMetadata,
+  useChartHistory,
   useCloseAllPositions,
   useClosePosition,
   useCreateJournalEntry,
@@ -40,6 +40,8 @@ import {
   type Timeframe,
 } from "../pages/trading/constants.ts";
 import { getPipDigits } from "../pages/trading/utils.ts";
+import { getAdapter } from "../adapter/registry.ts";
+import type { LiveMarketData } from "../market/composite.ts";
 import type { ClosedTrade } from "../replay/paper.ts";
 import { mergeReplayCandles, useReplay, type HistoricalExtra } from "../replay/useReplay.ts";
 import { readChartUrl, writeLastSymbol } from "../routing.ts";
@@ -101,7 +103,7 @@ function replayMarkers(snap: NonNullable<ReturnType<typeof useReplay>["snapshot"
 
 /** Stored timeframe for a symbol, or the 15m default. */
 function readStoredTimeframe(symbol: string): Timeframe {
-  const saved = safeStorage.getItem(`tf_${symbol}`);
+  const saved = safeStorage.getItem(workspaceKey(`tf_${symbol}`));
   return isTimeframe(saved) ? saved : "15m";
 }
 
@@ -157,31 +159,25 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   );
   const timeframe: Timeframe =
     timeframeBySymbol[selectedSymbol] ?? readStoredTimeframe(selectedSymbol);
-  // Per-symbol timeframe sync (Phase 4): the `tf_<symbol>` key stays the
-  // offline cache; when signed in, the timeframe also syncs through the
-  // per-symbol `chart_preferences` row (prefs.timeframe), so it follows
-  // the owner across devices. The global prefs row (symbol "") is
-  // untouched. A symbol the cloud has never seen uploads the local
-  // timeframe on first sight; otherwise the cloud wins (remote wins).
+  // Per-symbol timeframe stays in the workspace's offline cache and
+  // follows the owner across devices through its chart_preferences row.
   const symbolTimeframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!canSyncToSupabase()) return;
+    const scope = workspaceScope();
+    const key = workspaceKey(`tf_${selectedSymbol}`, scope);
+    const before = safeStorage.getItem(key);
     let cancelled = false;
-    void supabasePrefs.load(selectedSymbol).then((row) => {
-      if (cancelled) return;
-      if (!row || row.deleted_at) {
-        // No cloud row yet: upload the local timeframe so it syncs.
-        const local = readStoredTimeframe(selectedSymbol);
-        void supabasePrefs.save(selectedSymbol, { timeframe: local }, bumpRevision(prefsScope(selectedSymbol)));
-        return;
-      }
+    void supabasePrefs.lookup(selectedSymbol).then((row) => {
+      if (cancelled || workspaceScope() !== scope || safeStorage.getItem(key) !== before || !row) return;
       observeRevision(prefsScope(selectedSymbol), row.revision);
+      if (row.deleted_at) return;
       const tf = typeof row.prefs?.timeframe === "string" ? row.prefs.timeframe : null;
       if (!tf || !isTimeframe(tf)) return;
       const local = readStoredTimeframe(selectedSymbol);
       if (tf === local) return;
       setTimeframeBySymbol((prev) => ({ ...prev, [selectedSymbol]: tf }));
-      safeStorage.setItem(`tf_${selectedSymbol}`, tf);
+      safeStorage.setItem(key, tf);
     });
     return () => {
       cancelled = true;
@@ -190,12 +186,15 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   const setTimeframe = useCallback(
     (tf: Timeframe) => {
       setTimeframeBySymbol((prev) => ({ ...prev, [selectedSymbol]: tf }));
-      safeStorage.setItem(`tf_${selectedSymbol}`, tf);
+      const scope = workspaceScope();
+      safeStorage.setItem(workspaceKey(`tf_${selectedSymbol}`, scope), tf);
       if (canSyncToSupabase()) {
         if (symbolTimeframeTimerRef.current) clearTimeout(symbolTimeframeTimerRef.current);
         const symbol = selectedSymbol;
         symbolTimeframeTimerRef.current = setTimeout(() => {
-          void supabasePrefs.save(symbol, { timeframe: tf }, bumpRevision(prefsScope(symbol)));
+          if (workspaceScope() === scope) {
+            void supabasePrefs.save(symbol, { timeframe: tf }, bumpRevision(prefsScope(symbol)));
+          }
         }, 800);
       }
     },
@@ -442,25 +441,14 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     () => (typeof window !== "undefined" && window.innerWidth < 768 ? 500 : 400),
     [],
   );
-  const [deepenedFor, setDeepenedFor] = useState<string | null>(null);
-  const candleLimit =
-    deepenedFor === chartKey ? deepLimitFor(timeframe) : firstPaintCandleLimit;
+  const history = useChartHistory(selectedSymbol, timeframe, firstPaintCandleLimit, deepLimitFor(timeframe));
   useEffect(() => {
-    const timer = window.setTimeout(() => setDeepenedFor(chartKey), 400);
-    return () => window.clearTimeout(timer);
-  }, [chartKey]);
-
-  const candlesQuery = useCandles(selectedSymbol, timeframe, candleLimit);
-  const candles = useMemo(() => candlesQuery.data ?? [], [candlesQuery.data]);
-  // While a new timeframe loads, the query shows the previous one's bars as a
-  // placeholder; the replay must never rebase onto those.
-  const confirmedCandles =
-    candlesQuery.isPlaceholderData || candles.length === 0 ? null : candles;
-  // Whether the loaded window came back shorter than asked for (a custom
-  // interval built from finer bars hitting the provider's per-request cap).
-  // Same query as useCandles above, so this costs no second request.
-  const candlesMetaQuery = useCandlesMetadata(selectedSymbol, timeframe, candleLimit);
-  const historyShortfall = candlesMetaQuery.data?.historyShortfall ?? null;
+    const md = getAdapter().marketData as Partial<LiveMarketData>;
+    md.setPrimaryHistoryView?.(selectedSymbol, timeframe);
+  }, [selectedSymbol, timeframe]);
+  const candles = useMemo(() => history?.candles ?? [], [history?.candles]);
+  const confirmedCandles = candles.length === 0 ? null : candles;
+  const historyShortfall = history?.metadata.historyShortfall ?? null;
 
   // ── Bar replay (browser-only, CheapTrader-style paper account)
   // Scroll-loaded history lives here, not in the chart panel, so the replay
@@ -498,6 +486,15 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     onClosed: notifyReplayCloses,
   });
   const isReplaying = replay.mode === "running";
+  const prefetchSymbol = useCallback((symbol: string) => {
+    if (isReplaying || symbol === selectedSymbol || document.hidden || navigator.onLine === false) return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (connection?.saveData || connection?.effectiveType?.endsWith("2g")) return;
+    const md = getAdapter().marketData as Partial<LiveMarketData>;
+    void md.prefetchChartHistory?.({
+      symbol, timeframe: timeframeBySymbol[symbol] ?? readStoredTimeframe(symbol), limit: firstPaintCandleLimit,
+    });
+  }, [isReplaying, selectedSymbol, timeframeBySymbol, firstPaintCandleLimit]);
   const replayCandles = replay.snapshot?.candles ?? null;
   const replayTradeEvents = useMemo(
     () => (replay.snapshot ? replayMarkers(replay.snapshot) : undefined),
@@ -664,6 +661,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   const value: TerminalContextValue = {
     selectedSymbol,
     setSelectedSymbol,
+    prefetchSymbol,
     symbols,
     symbolInfo,
     pipDigits,

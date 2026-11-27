@@ -16,7 +16,7 @@ import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abor
 import { feedStatus, type FeedState } from "./feeds/status.ts";
 import { DERIV_HISTORY_BAR_LIMIT } from "./feeds/deriv.ts";
 import { startFeedHealth } from "./feeds/health.ts";
-import { HistoryCache } from "./historyCache.ts";
+import { HistoryCache, type HistoryPage } from "./historyCache.ts";
 import { diagnostics } from "./diagnostics.ts";
 import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 import { KNOWN_PROVIDERS } from "./config.ts";
@@ -45,7 +45,7 @@ import {
 export async function candlesFromMeta(
   p: MarketProvider,
   req: CandleRequest,
-): Promise<{ candles: Candle[]; shortfall: HistoryShortfall | null }> {
+): Promise<HistoryPage> {
   const base = baseTimeframe(req.timeframe, p.timeframes);
   if (!base) return { candles: [], shortfall: null };
   if (base === req.timeframe) return { candles: await p.getCandles(req), shortfall: null };
@@ -94,6 +94,7 @@ export async function candlesFrom(p: MarketProvider, req: CandleRequest): Promis
 
 const COOLDOWN_MS = 60_000;
 const SEARCH_TIMEOUT_MS = 8_000;
+const FRESH_QUOTE_MS = 30_000;
 /** One provider attempt in a failover chain may not stall the chain. */
 const FIRST_USABLE_TIMEOUT_MS = 15_000;
 
@@ -125,6 +126,8 @@ export interface LiveMarketData extends MarketDataSource {
   getQuoteStats(symbol: string): Promise<QuoteStats | null>;
   getActiveProvider(symbol: string): string | null;
   hasFreshQuote(symbol: string): boolean;
+  prefetchChartHistory(req: CandleRequest): Promise<void>;
+  setPrimaryHistoryView(symbol: string, timeframe: string): void;
   /**
    * The shortfall of the last history load for `symbol` / `tf` / `limit`,
    * when the feed returned fewer bars than asked for — a custom interval
@@ -182,7 +185,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   /** Which provider last served each symbol. */
   const active = new Map<string, string>();
   const cooling = new Map<string, number>();
-  let interest: string[] = [];
+  let interest = new Set<string>();
+  const appliedInterest = new Map<MarketProvider, ReadonlySet<string>>();
   const lastQuote = new Map<string, LiveTick>();
   const quoteSources = new Map<string, string>();
   const statsCache = new Map<string, { at: number; value: QuoteStats }>();
@@ -201,7 +205,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
   const emit = (tick: LiveTick, source: string) => {
     const reject = (reason: string) => diagnostics.tick(source, tick.symbol, tick.timestamp, false, reason);
-    if (!streamEnabled || !interest.includes(tick.symbol) || providerFor(tick.symbol)?.id !== source) { reject("inactive source or subscription"); return; }
+    if (!streamEnabled || !interest.has(tick.symbol) || providerFor(tick.symbol)?.id !== source) { reject("inactive source or subscription"); return; }
     if (![tick.bid, tick.ask, tick.timestamp].every(Number.isFinite) || tick.bid <= 0 || tick.ask < tick.bid || tick.timestamp < 0 || (options.hybrid && (tick.timestamp <= 0 || tick.timestamp > Date.now() + 5000))) { reject("invalid or future quote"); return; }
     // A tick older than 60 s is not live, whatever the provider's own
     // freshness line says (Biquote allows 300 s). Same 60 s line as the
@@ -214,7 +218,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     quoteSources.set(tick.symbol, source);
     lastQuote.set(tick.symbol, { ...tick, source });
     lastTickAt = Date.now();
-    refreshConnState();
+    if (options.hybrid && tick.timestamp > lastTickAt - FRESH_QUOTE_MS) setConnectionState("connected");
+    else refreshConnState();
     const event: MarketEvent = { type: "tick", ...tick, source };
     for (const h of [...handlers]) {
       try {
@@ -238,6 +243,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
   /** Last timeframe asked for per symbol, so a gap-fill knows which bars to recover. */
   const lastTf = new Map<string, string>();
+  let primaryHistoryView: { symbol: string; timeframe: string } | undefined;
+  let prefetchAfter = 0;
   /** Last tick from any provider (Yahoo / TradingView don't report status). */
   let lastTickAt = 0;
   /** Gap-fill throttle: one recovery per symbol per window. */
@@ -260,7 +267,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     const tick = lastQuote.get(id);
     const now = Date.now();
     return streamEnabled && !!tick && tick.timestamp > 0 &&
-      tick.timestamp > now - 30_000 && tick.timestamp <= now + 5000 &&
+      tick.timestamp > now - FRESH_QUOTE_MS && tick.timestamp <= now + 5000 &&
       quoteSources.get(id) === providerFor(id)?.id;
   };
 
@@ -268,8 +275,9 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     if (!streamEnabled) return "disconnected";
     const snap = feedStatus.snapshot();
     if (options.hybrid) {
-      if (interest.some(hasFreshQuote)) return "connected";
-      const states = interest.map((id) => snap[providerFor(id)?.id ?? ""]?.state);
+      const ids = [...interest];
+      if (ids.some(hasFreshQuote)) return "connected";
+      const states = ids.map((id) => snap[providerFor(id)?.id ?? ""]?.state);
       if (states.includes("reconnecting")) return "reconnecting";
       if (states.includes("connecting")) return "connecting";
       return "disconnected";
@@ -281,8 +289,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     return "disconnected";
   };
 
-  const refreshConnState = () => {
-    const next = computeConnState();
+  const setConnectionState = (next: ConnectionState) => {
     if (next === connState) return;
     connState = next;
     for (const fn of [...connListeners]) {
@@ -293,6 +300,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       }
     }
   };
+  const refreshConnState = () => setConnectionState(computeConnState());
 
   // ── Gap-fill on reconnect (TradeX's historical candle recovery) ──
   // When a feed comes back after a drop, the bars formed while it was away
@@ -311,7 +319,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     if (!provider) return;
     for (const symbol of interest) {
       if (options.hybrid ? providerFor(symbol)?.id !== id : active.get(symbol) !== id && !provider.canHandle(symbol)) continue;
-      const tf = lastTf.get(symbol);
+      const tf = primaryHistoryView?.symbol === symbol ? primaryHistoryView.timeframe : lastTf.get(symbol);
       if (!tf) continue;
       const last = lastGapFill.get(symbol) ?? 0;
       if (Date.now() - last < GAP_FILL_THROTTLE_MS) continue;
@@ -320,7 +328,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         try {
           const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 }, { background: true });
           const newest = bars[bars.length - 1];
-          if (!newest || (options.hybrid && (!streamEnabled || !interest.includes(symbol) || providerFor(symbol)?.id !== id || lastTf.get(symbol) !== tf))) return;
+          const currentTf = primaryHistoryView?.symbol === symbol ? primaryHistoryView.timeframe : lastTf.get(symbol);
+          if (!newest || (options.hybrid && (!streamEnabled || !interest.has(symbol) || providerFor(symbol)?.id !== id || currentTf !== tf))) return;
           emitEvent({
             type: "candle",
             symbol,
@@ -386,7 +395,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     if (provider === "yahoo" || provider === "tradingview") {
       feedStatus.report(provider, "cached", `serving ${id} via poll`);
     }
-    if (interest.includes(id)) applyInterest();
+    if (interest.has(id)) applyInterest();
   };
 
   const noteFailure = (provider: string, err: unknown) => {
@@ -474,7 +483,16 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       if (p) groups.get(p)!.push(id);
     }
     if (!streamEnabled) return;
-    for (const [p, ids] of groups) p.setInterest(ids, (tick) => emit(tick, p.id));
+    for (const [p, ids] of groups) {
+      const previous = appliedInterest.get(p);
+      if (ids.length === (previous?.size ?? 0) && ids.every((id) => previous?.has(id))) continue;
+      try {
+        p.setInterest(ids, (tick) => emit(tick, p.id));
+        appliedInterest.set(p, new Set(ids));
+      } catch (error) {
+        console.error("[market] subscription update failed", p.id, error);
+      }
+    }
   }
 
   async function resolveSymbol(id: string): Promise<Symbol | null> {
@@ -561,29 +579,15 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       // selects another provider-qualified symbol. Never splice venue histories.
       const pinned = options.hybrid ? active.get(req.symbol) : undefined;
       const candidates = pinned ? route(req.symbol).filter((p) => p.id === pinned) : route(req.symbol);
-      // The aggregation shortfall rides alongside the rows: candlesFromMeta
-      // reports it, and the loader unwraps the rows for the cache. A cached
-      // hit never calls the loader, so a stale result from another provider
-      // must never be recorded — only the winning provider's own result is
-      // kept, keyed by the exact request. A complete window clears a
-      // previously recorded shortfall for the same key. (A ref holder: the
-      // loader assigns it from a closure, which TS cannot narrow.)
-      const fetchedRef: { current: { provider: string; shortfall: HistoryShortfall | null } | null } = { current: null };
       const hit = await raceWithSignal(
         firstUsable(
           req.symbol,
           (p, attemptSignal) =>
             history
-              ? history.read(p.id, { ...req, signal: attemptSignal ?? signal }, async (upstreamSignal) => {
-                  const m = await candlesFromMeta(p, { ...req, signal: upstreamSignal });
-                  fetchedRef.current = { provider: p.id, shortfall: m.shortfall };
-                  return m.candles;
-                })
-              : candlesFromMeta(p, { ...req, signal }).then((m) => {
-                  fetchedRef.current = { provider: p.id, shortfall: m.shortfall };
-                  return m.candles;
-                }),
-          (rows) => rows.length > 0 || scrollBack,
+              ? history.read(p.id, { ...req, signal: attemptSignal ?? signal }, (upstreamSignal) =>
+                  candlesFromMeta(p, { ...req, signal: upstreamSignal }))
+              : candlesFromMeta(p, { ...req, signal }),
+          (page) => page.candles.length > 0 || scrollBack,
           "history",
           candidates,
           signal,
@@ -591,22 +595,22 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         signal,
       );
       if (!hit) return [];
-      const fetched = fetchedRef.current;
-      if (!windowed && fetched && fetched.provider === hit.provider) {
+      const chosen = active.get(req.symbol);
+      if (options.hybrid && chosen && chosen !== hit.provider) {
+        throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
+      }
+      const { candles, shortfall } = hit.value;
+      if (!windowed) {
         const key = shortfallKey(req.symbol, req.timeframe, req.limit);
-        if (fetched.shortfall) {
-          shortfalls.set(key, fetched.shortfall);
+        if (shortfall) {
+          shortfalls.set(key, shortfall);
           while (shortfalls.size > 256) shortfalls.delete(shortfalls.keys().next().value!);
         } else {
           shortfalls.delete(key);
         }
       }
-      const chosen = active.get(req.symbol);
-      if (options.hybrid && chosen && chosen !== hit.provider) {
-        throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
-      }
-      if (hit.value.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
-      return hit.value;
+      if (candles.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
+      return candles;
     } finally {
       if (primary) {
         if (candleLoad === entry) candleLoad = null;
@@ -620,6 +624,31 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     getSymbols: () => Promise.resolve([...resolved.values()]),
 
     getCandles: (req: CandleRequest) => compositeGetCandles(req),
+
+    async prefetchChartHistory(req) {
+      const now = Date.now();
+      if (!history || !streamEnabled || now < prefetchAfter || req.signal?.aborted) return;
+      const provider = providerFor(req.symbol);
+      // Warm only native intervals on the preferred venue. Custom
+      // aggregation and failover are reserved for deliberate chart loads.
+      if (!provider || (cooling.get(provider.id) ?? 0) > now ||
+          !provider.timeframes?.includes(req.timeframe) || req.limit == null || req.limit < 1 || req.limit > 500) return;
+      prefetchAfter = now + 10_000;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3_000);
+      try {
+        await history.read(provider.id, { ...req, signal: combineSignals(req.signal, controller.signal) }, (signal) =>
+          candlesFromMeta(provider, { ...req, signal }));
+      } catch (error) {
+        if (!isAbortError(error)) noteFailure(provider.id, error);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    setPrimaryHistoryView(symbol, timeframe) {
+      primaryHistoryView = { symbol, timeframe };
+    },
 
     async getQuote(symbol: string): Promise<Quote | null> {
       void resolveSymbol(symbol).catch(() => undefined);
@@ -787,10 +816,10 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
     setSymbolInterest(symbols: string[]) {
       if (streamEnabled && symbols.length) unsubscribeFeed ??= feedStatus.subscribe(onFeedState);
-      const next = [...new Set(symbols.filter(Boolean))];
-      if (next.join(",") === interest.join(",")) return;
+      const next = new Set(symbols.filter(Boolean));
+      if (next.size === interest.size && [...next].every((id) => interest.has(id))) return;
       interest = next;
-      for (const id of lastQuote.keys()) if (!next.includes(id)) { lastQuote.delete(id); quoteSources.delete(id); }
+      for (const id of lastQuote.keys()) if (!next.has(id)) { lastQuote.delete(id); quoteSources.delete(id); }
       applyInterest();
       refreshConnState();
     },
@@ -806,6 +835,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       quoteSources.clear();
       history?.clear();
       statsCache.clear();
+      appliedInterest.clear();
       for (const p of providers) { p.setInterest([], () => undefined); p.dispose?.(); }
       refreshConnState();
     },

@@ -1,5 +1,5 @@
 {
-  "baseRevision": "8928bbc9ce4db162ac6432d5875d99ac09d846a5",
+  "baseRevision": "fa7b650849c2aa3c6bd98d11097d64f452bc4252",
   "notes": [
     "Static imports, re-exports, literal dynamic imports and literal require calls. Type-only edges are included.",
     "Runtime adapters, computed imports, import.meta.glob, browser events, storage keys, SQL and CI are represented in the report where traced.",
@@ -225,6 +225,7 @@
       "src/owner/StartupScreen.tsx",
       "src/owner/startup-context.ts",
       "src/pages/TradingPage.tsx",
+      "src/services/paperSync.ts",
       "src/terminal/Terminal.tsx",
       "src/terminal/context.tsx",
       "src/terminal/use-terminal.ts"
@@ -305,6 +306,15 @@
       "src/pages/chart/ChangeIntervalBox.tsx",
       "src/pages/trading/ChartPanel.tsx",
       "src/pages/trading/constants.ts"
+    ],
+    "src/__tests__/chart-history.test.tsx": [
+      "package:@tanstack/react-query",
+      "package:@testing-library/react",
+      "package:react",
+      "package:vitest",
+      "src/services/api.ts",
+      "src/services/api/market-data.ts",
+      "src/services/queries.ts"
     ],
     "src/__tests__/chart-navigation.test.tsx": [
       "package:@testing-library/react",
@@ -451,8 +461,10 @@
       "package:vitest",
       "src/adapter/demo.ts",
       "src/adapter/registry.ts",
+      "src/hooks/useTraderPreferences.ts",
       "src/pages/trading/constants.ts",
-      "src/services/migration.ts"
+      "src/services/migration.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/__tests__/order-book.test.ts": [
       "package:vitest",
@@ -645,6 +657,18 @@
       "src/lib/workspace-health.ts",
       "src/lib/workspace-layout.ts",
       "src/lib/workspace-transfer.ts"
+    ],
+    "src/__tests__/workspace-scope.test.ts": [
+      "package:vitest",
+      "src/adapter/demo.ts",
+      "src/adapter/registry.ts",
+      "src/hooks/useTraderPreferences.ts",
+      "src/pages/trading/constants.ts",
+      "src/services/api.ts",
+      "src/services/demo/engine.ts",
+      "src/services/paperSync.ts",
+      "src/services/persistence.ts",
+      "src/services/revisions.ts"
     ],
     "src/adapter/conformance.ts": [
       "package:vitest",
@@ -858,7 +882,8 @@
       "src/services/api.ts",
       "src/services/persistence.ts",
       "src/services/revisions.ts",
-      "src/services/supabase.ts"
+      "src/services/supabase.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/hooks/useChartPreferences.ts": [
       "package:react",
@@ -904,7 +929,8 @@
       "src/services/persistence.ts",
       "src/services/realtime.ts",
       "src/services/revisions.ts",
-      "src/services/supabase.ts"
+      "src/services/supabase.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/hooks/useSyncStatus.ts": [
       "package:react",
@@ -923,7 +949,8 @@
       "src/lib/safe-storage.ts",
       "src/services/api.ts",
       "src/services/store.tsx",
-      "src/services/toast.ts"
+      "src/services/toast.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/index.ts": [
       "src/adapter/index.ts",
@@ -1230,7 +1257,6 @@
       "src/lib/chunk-recovery.ts",
       "src/lib/safe-storage.ts",
       "src/routing.ts",
-      "src/services/paperSync.ts",
       "src/styles/app.css",
       "src/styles/global.css"
     ],
@@ -2018,13 +2044,14 @@
       "src/adapter/registry.ts",
       "src/adapter/types.ts",
       "src/lib/uid.ts",
+      "src/lib/web-locks.ts",
       "src/pages/trading/constants.ts",
       "src/services/api/auth.ts",
       "src/services/api/journal.ts",
       "src/services/api/market-data.ts",
       "src/services/persistence.ts",
       "src/services/schemas.ts",
-      "src/services/supabase.ts"
+      "src/services/workspace-scope.ts"
     ],
     "src/services/api/accounts.ts": [
       "src/services/api/request.ts",
@@ -2075,6 +2102,7 @@
     ],
     "src/services/migration.ts": [
       "src/hooks/useChartPreferences.ts",
+      "src/hooks/useTraderPreferences.ts",
       "src/lib/drawing-equals.ts",
       "src/lib/safe-storage.ts",
       "src/lib/web-locks.ts",
@@ -2082,12 +2110,14 @@
       "src/services/api.ts",
       "src/services/persistence.ts",
       "src/services/revisions.ts",
-      "src/services/supabase.ts"
+      "src/services/supabase.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/services/paperSync.ts": [
       "src/services/demo/engine.ts",
       "src/services/persistence.ts",
-      "src/services/schemas.ts"
+      "src/services/schemas.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/services/persistence.ts": [
       "src/lib/safe-storage.ts",
@@ -2095,7 +2125,8 @@
       "src/lib/web-locks.ts",
       "src/pages/trading/constants.ts",
       "src/services/revisions.ts",
-      "src/services/supabase.ts"
+      "src/services/supabase.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/services/queries.ts": [
       "package:@tanstack/react-query",
@@ -2111,7 +2142,8 @@
       "src/services/supabase.ts"
     ],
     "src/services/revisions.ts": [
-      "src/lib/safe-storage.ts"
+      "src/lib/safe-storage.ts",
+      "src/services/workspace-scope.ts"
     ],
     "src/services/schemas.ts": [
       "package:zod"
@@ -2143,6 +2175,9 @@
       "src/services/supabase.ts"
     ],
     "src/services/toast.ts": [],
+    "src/services/workspace-scope.ts": [
+      "src/services/supabase.ts"
+    ],
     "src/services/ws.ts": [
       "src/adapter/registry.ts",
       "src/adapter/types.ts",
@@ -2155,6 +2190,7 @@
     "src/terminal/context.tsx": [
       "package:@tanstack/react-query",
       "package:react",
+      "src/adapter/registry.ts",
       "src/components/ConnectionIndicator.tsx",
       "src/components/trading-dialogs/OrderConfirmDialog.tsx",
       "src/components/trading-dialogs/OrderModifyDialog.tsx",
@@ -2164,6 +2200,7 @@
       "src/hooks/useTradeSound.ts",
       "src/lib/indicators.ts",
       "src/lib/safe-storage.ts",
+      "src/market/composite.ts",
       "src/pages/trading/constants.ts",
       "src/pages/trading/utils.ts",
       "src/replay/paper.ts",
@@ -2178,6 +2215,7 @@
       "src/services/store.tsx",
       "src/services/supabase.ts",
       "src/services/toast.ts",
+      "src/services/workspace-scope.ts",
       "src/terminal/use-terminal.ts"
     ],
     "src/terminal/index.ts": [

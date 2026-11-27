@@ -90,7 +90,7 @@ describe("symbol ids", () => {
 });
 
 describe("providers config", () => {
-  it("defaults to deriv, biquote, bybit, binance, coinbase, kraken, okx, yahoo, tradingview", () => {
+  it("defaults to direct providers and leaves legacy bridges opt-in", () => {
     expect(parseProviders(undefined)).toEqual([
       "deriv",
       "biquote",
@@ -99,8 +99,6 @@ describe("providers config", () => {
       "coinbase",
       "kraken",
       "okx",
-      "yahoo",
-      "tradingview",
     ]);
     expect(parseProviders("  ")).toEqual([
       "deriv",
@@ -110,8 +108,6 @@ describe("providers config", () => {
       "coinbase",
       "kraken",
       "okx",
-      "yahoo",
-      "tradingview",
     ]);
   });
 

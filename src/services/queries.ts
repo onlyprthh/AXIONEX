@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { api } from "./api";
 import type { JournalEntriesResponse } from "./api/journal";
@@ -131,8 +131,8 @@ export function useEconomicCalendar(currencies: string[]) {
   });
 }
 
-export function useCandles(symbol: string, timeframe: string, limit?: number) {
-  return useQuery<MarketDataCandlesPayload, Error, Candle[]>({
+function candleOptions(symbol: string, timeframe: string, limit?: number) {
+  return queryOptions({
     queryKey: [...queryKeys.market.candles(symbol, timeframe), limit ?? "auto"],
     // React Query aborts this signal when the query is cancelled — a symbol
     // or timeframe switch, an unmount, a refetch of the same key — so the
@@ -140,10 +140,15 @@ export function useCandles(symbol: string, timeframe: string, limit?: number) {
     // stale bars (Phase 6 issue 3). The composite combines it with its own
     // latest-load-wins controller.
     queryFn: ({ signal }) => api.getCandlesWithMeta(symbol, timeframe, limit, undefined, signal),
-    // Extract just the candles array for consumers — raw payload (with isPartial)
-    // is still accessible via query.state.data inside refetchInterval below.
-    select: (data) => data.candles,
     staleTime: 30_000,
+    refetchInterval: (query) => (query.state.data?.metadata?.isPartial ? 3_000 : 5 * 60_000),
+  });
+}
+
+export function useCandles(symbol: string, timeframe: string, limit?: number) {
+  return useQuery({
+    ...candleOptions(symbol, timeframe, limit),
+    select: (data) => data.candles as Candle[],
     // Keep previously-fetched candles visible while a new depth query (different
     // limit in the key) is in-flight. Without this, switching from firstPaint
     // → deep limit causes a momentary empty array, which lets a live WS candle
@@ -155,24 +160,32 @@ export function useCandles(symbol: string, timeframe: string, limit?: number) {
       const k = prevQuery?.queryKey;
       return k && k[1] === symbol && k[2] === timeframe ? prev : undefined;
     },
-    // When the server signals the response is partial (backfill queued), poll
-    // at 3 s until data fills in. Otherwise use the 5-min safety-net cadence.
-    refetchInterval: (query) => (query.state.data?.metadata?.isPartial ? 3_000 : 5 * 60_000),
   });
 }
 
 /**
- * The metadata of the same candle load `useCandles` reads — same query key
- * and fetch, so no second request. The chart reads `historyShortfall` from
- * here to say when a window came back shorter than asked for.
+ * Give the first window a chance to arrive on a slow connection before
+ * deepening. Re-entering a cached view uses its deep window immediately.
  */
-export function useCandlesMetadata(symbol: string, timeframe: string, limit?: number) {
-  return useQuery({
-    queryKey: [...queryKeys.market.candles(symbol, timeframe), limit ?? "auto"],
-    queryFn: ({ signal }) => api.getCandlesWithMeta(symbol, timeframe, limit, undefined, signal),
-    select: (data) => data.metadata,
-    staleTime: 30_000,
+export function useChartHistory(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): MarketDataCandlesPayload | undefined {
+  const client = useQueryClient();
+  const [deepenedFor, setDeepenedFor] = useState<string | null>(null);
+  const key = JSON.stringify([symbol, timeframe]);
+  const deepOptions = candleOptions(symbol, timeframe, deepLimit);
+  const cachedDeep = client.getQueryData(deepOptions.queryKey);
+  const deep = useQuery({
+    ...deepOptions,
+    enabled: deepenedFor === key || !!cachedDeep?.candles.length,
   });
+  const hasDeep = !!deep.data?.candles.length;
+  const first = useQuery({ ...candleOptions(symbol, timeframe, firstLimit), enabled: !hasDeep });
+  const hasFirst = !!first.data?.candles.length;
+  useEffect(() => {
+    if (!hasFirst || hasDeep || deepenedFor === key || firstLimit === deepLimit) return;
+    const timer = window.setTimeout(() => setDeepenedFor(key), 400);
+    return () => window.clearTimeout(timer);
+  }, [hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
+  return hasDeep ? deep.data : first.data;
 }
 
 export function useAccountMetrics(accountId: string | null) {

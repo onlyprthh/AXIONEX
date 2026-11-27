@@ -38,6 +38,7 @@ import {
   type SyncTable,
 } from "./supabase.ts";
 import { bumpRevision, drawingScope, prefsScope } from "./revisions.ts";
+import { workspaceKey } from "./workspace-scope.ts";
 import { getLockManager } from "../lib/web-locks.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
@@ -174,7 +175,7 @@ const SYNC_CONFLICTS_KEY = "nexus:sync:conflicts:v1";
 
 export function getConflicts(): SyncConflict[] {
   try {
-    const raw = safeStorage.getItem(SYNC_CONFLICTS_KEY);
+    const raw = safeStorage.getItem(workspaceKey(SYNC_CONFLICTS_KEY));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -190,7 +191,7 @@ export function getConflicts(): SyncConflict[] {
 
 function writeConflicts(conflicts: SyncConflict[]): void {
   try {
-    safeStorage.setItem(SYNC_CONFLICTS_KEY, JSON.stringify(conflicts));
+    safeStorage.setItem(workspaceKey(SYNC_CONFLICTS_KEY), JSON.stringify(conflicts));
   } catch {
     // A full store must not break sync.
   }
@@ -369,8 +370,14 @@ export class SyncedCollection<T extends SyncRowBase> {
     }
   }
 
+  canBackUpLegacyKey(key: string, owner: string): boolean {
+    if (this.legacyKey !== key) return false;
+    const claim = safeStorage.getItem(this.cacheKey + ":legacy-owner");
+    return claim === null || claim === outboxKeyFor(owner);
+  }
+
   /** Adopt unassigned Phase 2 data through the existing owner migration only. */
-  async adoptLegacyForOwner(owner: string): Promise<void> {
+  async adoptLegacyForOwner(owner: string, backup: Readonly<Record<string, string>>): Promise<void> {
     const claimKey = this.cacheKey + ":legacy-owner";
     const adopt = () => {
       if (!this.legacyKey || !this.legacyToRows || ownerId() !== owner || !isOwnerSession()) return;
@@ -381,6 +388,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       if (previousClaim !== null && previousClaim !== claim) return;
       const raw = safeStorage.getItem(this.legacyKey);
       if (!raw) return;
+      if (raw !== backup[this.legacyKey]) throw new Error("Legacy collection changed after its backup");
       const rows = this.legacyToRows(JSON.parse(raw))
         .filter((row) => row.id && (!row.user_id || row.user_id === owner))
         .map((row) => ({ ...row, user_id: owner }));
@@ -1341,22 +1349,29 @@ export const paperHistoryCollection = new SyncedCollection<PaperHistoryRow>({
  * local cache is still updated, so nothing is lost).
  */
 export async function savePaperSnapshot(snap: PaperSnapshot): Promise<boolean> {
-  const hadAccount = paperAccountsCollection.getAll();
+  const accountOwner = ownerId();
+  const scope = accountOwner ? outboxKeyFor(accountOwner) : null;
+  const stillCurrent = () => {
+    const active = ownerId();
+    return (active ? outboxKeyFor(active) : null) === scope;
+  };
   const hadPositions = paperPositionsCollection.getAll();
   let ok = true;
   if (snap.account) {
     ok = (await paperAccountsCollection.save(snap.account)) && ok;
-  } else if (hadAccount.length) {
-    // No account in the snapshot — nothing to persist.
   }
   const currentIds = new Set(snap.positions.map((p) => p.id));
   for (const old of hadPositions) {
+    if (!stillCurrent()) return false;
     if (!currentIds.has(old.id)) {
       ok = (await paperPositionsCollection.remove(old.id)) && ok;
     }
   }
+  if (!stillCurrent()) return false;
   if (snap.positions.length) ok = (await paperPositionsCollection.saveMany(snap.positions)) && ok;
+  if (!stillCurrent()) return false;
   if (snap.orders.length) ok = (await paperOrdersCollection.saveMany(snap.orders)) && ok;
+  if (!stillCurrent()) return false;
   if (snap.history.length) ok = (await paperHistoryCollection.saveMany(snap.history)) && ok;
   return ok;
 }

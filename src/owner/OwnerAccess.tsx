@@ -40,6 +40,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState("");
   const avatarAttempted = useRef(false);
   const [profile, setProfile] = useState<Omit<OwnerProfileValue, "signOut"> | null>(null);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!auth) return;
@@ -49,11 +50,13 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       if (!active) return;
       if (!session) {
         avatarAttempted.current = false;
+        setOwnerId(null);
         setProfile(null);
         setAccess("required");
         return;
       }
       const user = session.user;
+      setOwnerId(user.id);
       const metadata = user.user_metadata;
       const name = typeof metadata?.full_name === "string" ? metadata.full_name : typeof metadata?.name === "string" ? metadata.name : user.email || "Owner";
       const avatar = typeof metadata?.avatar_url === "string" && metadata.avatar_url.startsWith("https://") ? metadata.avatar_url : null;
@@ -171,8 +174,8 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     }
     setProfile(p => p ? { ...p, avatarStyle: style, avatarStored: true } : p);
   }
-  if (access === "authorized" && profile) {
-    return <OwnerProfileProvider value={{ ...profile, signOut, saveAvatar }}>{children}</OwnerProfileProvider>;
+  if (access === "authorized" && profile && ownerId) {
+    return <OwnerProfileProvider key={ownerId} value={{ ...profile, signOut, saveAvatar }}>{children}</OwnerProfileProvider>;
   }
   if (auth && access === "checking") return <StartupStage phase="Checking your session…" />;
 

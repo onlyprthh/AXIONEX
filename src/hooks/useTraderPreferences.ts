@@ -3,6 +3,7 @@ import { api } from "../services/api.ts";
 import { useAuthStore } from "../services/store.tsx";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { toast } from "../services/toast.ts";
+import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
 
 export type TraderPrefs = Record<string, string>;
 
@@ -10,6 +11,8 @@ const LEGACY_TRADER_PREFS_KEY = "trader_prefs";
 const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
 
 export function getTraderPrefsStorageKey(userId?: string | null): string {
+  const scope = workspaceScope();
+  if (scope) return workspaceKey(LEGACY_TRADER_PREFS_KEY, scope);
   return userId ? `${LEGACY_TRADER_PREFS_KEY}:${userId}` : LEGACY_TRADER_PREFS_KEY;
 }
 
@@ -24,9 +27,7 @@ function parsePrefs(raw: string | null): TraderPrefs {
 }
 
 export function readTraderPrefs(userId?: string | null): TraderPrefs {
-  const scoped = parsePrefs(safeStorage.getItem(getTraderPrefsStorageKey(userId)));
-  if (Object.keys(scoped).length > 0) return scoped;
-  return parsePrefs(safeStorage.getItem(LEGACY_TRADER_PREFS_KEY));
+  return parsePrefs(safeStorage.getItem(getTraderPrefsStorageKey(userId)));
 }
 
 export function writeTraderPrefs(prefs: TraderPrefs, userId?: string | null): boolean {
@@ -46,17 +47,18 @@ function dispatchChartPrefsUpdated(): void {
 
 export function useTraderPreferences() {
   const userId = useAuthStore((s) => s.user?.id);
+  const storageKey = getTraderPrefsStorageKey(userId);
   // Tagged by user so a change of account needs no reset effect: preferences
   // belonging to the previous user stop matching and the local set is read
   // fresh instead.
-  const [stored, setStored] = useState<{ userId: string | undefined; prefs: TraderPrefs }>(() => ({
-    userId,
+  const [stored, setStored] = useState<{ storageKey: string; prefs: TraderPrefs }>(() => ({
+    storageKey,
     prefs: readTraderPrefs(userId),
   }));
-  const prefs = stored.userId === userId ? stored.prefs : readTraderPrefs(userId);
+  const prefs = stored.storageKey === storageKey ? stored.prefs : readTraderPrefs(userId);
   const setPrefs = useCallback(
-    (next: TraderPrefs) => setStored({ userId, prefs: next }),
-    [userId],
+    (next: TraderPrefs) => setStored({ storageKey, prefs: next }),
+    [storageKey],
   );
   const [loaded, setLoaded] = useState(false);
 
@@ -68,10 +70,10 @@ export function useTraderPreferences() {
     api
       .getPreferences()
       .then((serverPrefs: TraderPrefs | null) => {
-        if (!active || useAuthStore.getState().user?.id !== userId) return;
+        if (!active || getTraderPrefsStorageKey(useAuthStore.getState().user?.id) !== storageKey) return;
         if (serverPrefs && typeof serverPrefs === "object") {
           const merged = { ...serverPrefs, ...local };
-          setStored({ userId, prefs: merged });
+          setStored({ storageKey, prefs: merged });
           writeTraderPrefs(merged, userId);
           applyAccentColorFromPrefs(merged);
         }
@@ -79,10 +81,11 @@ export function useTraderPreferences() {
       })
       .catch(() => { if (active) setLoaded(true); });
     return () => { active = false; };
-  }, [userId]);
+  }, [storageKey, userId]);
 
   const savePreferences = useMemo(
     () => (next: TraderPrefs) => {
+      if (getTraderPrefsStorageKey(useAuthStore.getState().user?.id) !== storageKey) return;
       if (!writeTraderPrefs(next, userId)) {
         toast.warning("Settings could not be saved", "Browser storage rejected the change.");
         return;
@@ -92,7 +95,7 @@ export function useTraderPreferences() {
       dispatchChartPrefsUpdated();
       api.savePreferences(next).catch(() => {});
     },
-    [userId, setPrefs],
+    [storageKey, userId, setPrefs],
   );
 
   const savePreference = useMemo(

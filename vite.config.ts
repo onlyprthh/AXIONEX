@@ -9,7 +9,7 @@ function enabledProviders(raw: string | undefined): string[] {
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return list.length > 0 ? list : ["deriv", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"];
+  return list.length > 0 ? list : ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
 }
 
 export default defineConfig(({ mode }) => {
@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       { name: "workstation-build-id", transformIndexHtml: () => [{ tag: "meta", attrs: { name: "workstation-build", content: buildId }, injectTo: "head" }] },
-      // Yahoo Finance and TradingView-API under /api/market (dev and preview).
+      // The legacy bridge is available for explicitly configured local providers.
       ...(mode === "cloud" ? [] : [marketBridge({
         providers: enabledProviders(env.VITE_DATA_PROVIDERS),
         tvSession: env.TV_SESSIONID || undefined,

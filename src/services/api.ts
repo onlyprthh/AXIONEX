@@ -7,7 +7,8 @@ import type {
   SymbolSearchResponse,
 } from "../adapter/types.ts";
 import { uid } from "../lib/uid.ts";
-import { getSupabaseUserId } from "./supabase.ts";
+import { workspaceDrawingKey, workspaceScope } from "./workspace-scope.ts";
+import { getLockManager } from "../lib/web-locks.ts";
 import {
   getJournalEntries,
   journalCollection,
@@ -92,17 +93,18 @@ async function writeJSON(key: string, value: unknown): Promise<boolean> {
   }
 }
 
-const DRAW_KEY = (symbol: string) => {
-  const owner = getSupabaseUserId();
-  return owner ? "oc_drawings_user_" + encodeURIComponent(owner) + "_" + symbol : "oc_drawings_" + symbol;
-};
 const drawingWrites = new Map<string, Promise<unknown>>();
 function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[] | null): Promise<boolean> {
   const prior = drawingWrites.get(key) ?? Promise.resolve();
-  const next = prior.catch(() => undefined).then(async () => {
-    const list = await readJSON<DrawingLine[]>(key, []);
-    const updated = update(Array.isArray(list) ? list : []);
+  const apply = async () => {
+    const list = await readJSON<DrawingLine[] | null>(key, null);
+    if (list !== null && !Array.isArray(list)) return false;
+    const updated = update(list ?? []);
     return updated !== null && writeJSON(key, updated);
+  };
+  const next = prior.catch(() => undefined).then(() => {
+    const locks = getLockManager();
+    return locks ? locks.request(key, apply) : apply();
   });
   drawingWrites.set(key, next);
   const release = () => { if (drawingWrites.get(key) === next) drawingWrites.delete(key); };
@@ -111,17 +113,19 @@ function mutateDrawingList(key: string, update: (list: DrawingLine[]) => Drawing
 }
 const chartDrawings = {
   list: async (symbol: string): Promise<DrawingLine[]> => {
-    const key = DRAW_KEY(symbol);
+    const key = workspaceDrawingKey(symbol);
     await drawingWrites.get(key);
     const list = await readJSON<DrawingLine[]>(key, []);
     return Array.isArray(list) ? list : [];
   },
   save: async (symbol: string, _timeframe: string, drawing: DrawingLine) => {
-    const saved = await mutateDrawingList(DRAW_KEY(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
+    const saved = await mutateDrawingList(workspaceDrawingKey(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
     return { saved };
   },
   remove: async (drawingId: string, symbol?: string) => {
-    const keys = symbol ? [DRAW_KEY(symbol)] : (await api.getSymbols()).map((s) => DRAW_KEY(s.name));
+    const scope = workspaceScope();
+    const symbols = symbol ? [symbol] : (await api.getSymbols()).map((s) => s.name);
+    const keys = symbols.map((name) => workspaceDrawingKey(name, scope));
     const results = await Promise.all(keys.map((key) => mutateDrawingList(key, (rows) => rows.filter((d) => d.id !== drawingId))));
     return { deleted: results.every(Boolean) };
   },
@@ -134,14 +138,14 @@ const chartDrawings = {
    * it cannot interleave with a drawing edit.
    */
   replaceAll: async (symbol: string, drawings: DrawingLine[], expected: DrawingLine[]) => {
-    const owner = getSupabaseUserId();
-    const saved = await mutateDrawingList(DRAW_KEY(symbol), (current) =>
-      getSupabaseUserId() === owner && JSON.stringify(current) === JSON.stringify(expected) ? [...drawings] : null,
+    const scope = workspaceScope();
+    const saved = await mutateDrawingList(workspaceDrawingKey(symbol, scope), (current) =>
+      workspaceScope() === scope && JSON.stringify(current) === JSON.stringify(expected) ? [...drawings] : null,
     );
     return { saved };
   },
   clear: async (symbol: string) => {
-    const cleared = await mutateDrawingList(DRAW_KEY(symbol), () => []);
+    const cleared = await mutateDrawingList(workspaceDrawingKey(symbol), () => []);
     return { cleared };
   },
 };

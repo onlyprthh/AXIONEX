@@ -95,7 +95,7 @@ export function restorePaperState(snap: PaperEngineSnapshot): void {
   settle();
 }
 
-const account: Account = {
+const createPaperAccount = (): Account => ({
   id: uid(),
   userId: "demo-user",
   templateId: "demo",
@@ -111,7 +111,13 @@ const account: Account = {
   updatedAt: new Date().toISOString(),
   isHftMode: false,
   template: { name: "Demo Account", startingBalance: STARTING_BALANCE, instrumentType: "CRYPTO" },
-};
+});
+const account: Account = createPaperAccount();
+
+/** Start a fresh simulation on an account change without dropping shared market prices. */
+export function resetPaperAccount(): void {
+  restorePaperState({ account: createPaperAccount(), positions: [], orders: [], closed: [] });
+}
 
 const positions: Position[] = [];
 const orders: Order[] = [];

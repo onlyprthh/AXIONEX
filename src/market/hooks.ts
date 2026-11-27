@@ -182,30 +182,40 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
 
 // Interest from every mounted component, unioned, so a watchlist and a chart
 // don't overwrite each other's subscriptions.
-const interestByOwner = new Map<string, string[]>();
+const interestByOwner = new Map<string, { symbols: string[]; priority: number }>();
 let lastInterest = "";
+let lastMarketData: ReturnType<typeof getAdapter>["marketData"] | undefined;
+let interestScheduled = false;
 
 function pushInterest(): void {
-  if (!hasAdapter()) return;
-  const union = [...new Set([...interestByOwner.values()].flat())].sort();
-  const key = union.join(",");
-  if (key === lastInterest) return;
-  lastInterest = key;
-  getAdapter().marketData.setSymbolInterest?.(union);
+  if (interestScheduled) return;
+  interestScheduled = true;
+  queueMicrotask(() => {
+    interestScheduled = false;
+    if (!hasAdapter()) return;
+    const md = getAdapter().marketData;
+    const owners = [...interestByOwner.values()].sort((a, b) => a.priority - b.priority);
+    const union = [...new Set(owners.flatMap((owner) => owner.symbols))];
+    const key = JSON.stringify(union);
+    if (md === lastMarketData && key === lastInterest) return;
+    lastMarketData = md;
+    lastInterest = key;
+    md.setSymbolInterest?.(union);
+  });
 }
 
 /** Stream live prices for these symbols while the calling component is mounted. */
-export function useMarketInterest(symbols: string[]): void {
+export function useMarketInterest(symbols: string[], priority: "chart" | "alerts" | "background" = "background"): void {
   const owner = useId();
-  const key = [...new Set(symbols.filter(Boolean))].sort().join(",");
+  const key = JSON.stringify([...new Set(symbols.filter(Boolean))]);
   useEffect(() => {
-    interestByOwner.set(owner, key ? key.split(",") : []);
+    interestByOwner.set(owner, { symbols: JSON.parse(key) as string[], priority: priority === "chart" ? 0 : priority === "alerts" ? 1 : 2 });
     pushInterest();
     return () => {
       interestByOwner.delete(owner);
       pushInterest();
     };
-  }, [owner, key]);
+  }, [owner, key, priority]);
 }
 
 /** Which provider is serving `symbol` right now (null until its history loads). */

@@ -11,7 +11,7 @@ import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
 export const KNOWN_PROVIDERS = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview", "demo"] as const;
 export type ProviderId = (typeof KNOWN_PROVIDERS)[number];
 
-export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview"];
+export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
 
 export function parseProviders(raw: string | undefined | null): ProviderId[] {
   if (!raw || !raw.trim()) return [...DEFAULT_PROVIDERS];

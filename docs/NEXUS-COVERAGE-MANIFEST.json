@@ -1,37 +1,37 @@
 {
-  "baseRevision": "8928bbc9ce4db162ac6432d5875d99ac09d846a5",
+  "baseRevision": "fa7b650849c2aa3c6bd98d11097d64f452bc4252",
   "scope": "Every tracked baseline path and every delivered audit document. Dependency packages are enumerated in the graph.",
   "notes": "A passing suite cannot establish per-file verification. Blocked includes outstanding independent audit work, with the blocker shown per path.",
   "totals": {
-    "Audited": 10,
-    "Audited and remediated": 32,
-    "Blocked": 360,
-    "Verified through testing": 62
+    "Audited": 7,
+    "Audited and remediated": 61,
+    "Blocked": 339,
+    "Verified through testing": 60
   },
   "coverageTotal": {
     "lines": {
-      "total": 18074,
-      "covered": 8102,
+      "total": 18296,
+      "covered": 8298,
       "skipped": 0,
-      "pct": 44.82
+      "pct": 45.35
     },
     "statements": {
-      "total": 21590,
-      "covered": 9248,
+      "total": 21877,
+      "covered": 9471,
       "skipped": 0,
-      "pct": 42.83
+      "pct": 43.29
     },
     "functions": {
-      "total": 4481,
-      "covered": 1894,
+      "total": 4524,
+      "covered": 1931,
       "skipped": 0,
-      "pct": 42.26
+      "pct": 42.68
     },
     "branches": {
-      "total": 14794,
-      "covered": 5590,
+      "total": 15092,
+      "covered": 5779,
       "skipped": 0,
-      "pct": 37.78
+      "pct": 38.29
     },
     "branchesTrue": {
       "total": 0,
@@ -43,8 +43,8 @@
   "files": [
     {
       "file": ".env.example",
-      "status": "Blocked",
-      "evidence": "Configuration, source or support document inventoried. Full content review and direct behavior or provenance evidence remain outstanding."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": ".github/ISSUE_TEMPLATE/bug_report.yml",
@@ -159,7 +159,7 @@
     {
       "file": "docs/market-data-limits.md",
       "status": "Audited",
-      "evidence": "Source provenance and fallback constraints reviewed. Live provider authorization and completeness outstanding."
+      "evidence": "Reviewed provider coverage, explicit legacy opt-in, and limits of the public Deriv tests."
     },
     {
       "file": "docs/screenshot.png",
@@ -318,8 +318,8 @@
     },
     {
       "file": "scripts/check-bundle-size.mjs",
-      "status": "Verified through testing",
-      "evidence": "Cloud first-load raw and gzip budgets checked on baseline and candidate."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "scripts/check-package.mjs",
@@ -423,8 +423,8 @@
     },
     {
       "file": "scripts/verify-owner-rls.sh",
-      "status": "Audited and remediated",
-      "evidence": "Added revision conflict and retry assertions. SQL exercised in disposable PGlite. Docker wrapper and PostgreSQL 17 CI run outstanding."
+      "status": "Verified through testing",
+      "evidence": "The SQL assertions were run on native disposable PostgreSQL 17.12 against all six migrations. Concurrent HTTP and rollback checked separately."
     },
     {
       "file": "scripts/verify-phase4-v18.mjs",
@@ -523,8 +523,8 @@
     },
     {
       "file": "src/Workstation.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/__tests__/adapter.test.tsx",
@@ -587,6 +587,11 @@
       "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
     },
     {
+      "file": "src/__tests__/chart-history.test.tsx",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. Covered by targeted and final unit verification."
+    },
+    {
       "file": "src/__tests__/chart-navigation.test.tsx",
       "status": "Blocked",
       "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
@@ -643,8 +648,8 @@
     },
     {
       "file": "src/__tests__/history-cache.test.ts",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/__tests__/indicator-compute.test.ts",
@@ -698,13 +703,13 @@
     },
     {
       "file": "src/__tests__/market-composite.test.ts",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/__tests__/market-symbols.test.ts",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/__tests__/measure.test.ts",
@@ -714,7 +719,7 @@
     {
       "file": "src/__tests__/migration.test.ts",
       "status": "Audited and remediated",
-      "evidence": "Added backup failure, unavailable cloud read, account-switch and second-owner migration regressions."
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/__tests__/order-book.test.ts",
@@ -723,8 +728,8 @@
     },
     {
       "file": "src/__tests__/owner-access.test.tsx",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/__tests__/persistence.test.ts",
@@ -823,8 +828,8 @@
     },
     {
       "file": "src/__tests__/tradex-feeds.test.ts",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/__tests__/utils.test.ts",
@@ -850,6 +855,11 @@
       "file": "src/__tests__/workspace-hybrid.test.ts",
       "status": "Blocked",
       "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+    },
+    {
+      "file": "src/__tests__/workspace-scope.test.ts",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. Covered by targeted and final unit verification."
     },
     {
       "file": "src/adapter/conformance.ts",
@@ -913,19 +923,19 @@
     },
     {
       "file": "src/adapter/provider.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/adapter/registry.ts",
       "status": "Blocked",
-      "evidence": "Instrumented tests executed 15/19 lines. Review missed paths and validate the public behavior covered by this module.",
+      "evidence": "Instrumented tests executed 17/19 lines. Review missed paths and validate the public behavior covered by this module.",
       "coverage": {
         "lines": {
           "total": 19,
-          "covered": 15,
+          "covered": 17,
           "skipped": 0,
-          "pct": 78.94
+          "pct": 89.47
         },
         "branches": {
           "total": 4,
@@ -1123,45 +1133,45 @@
     },
     {
       "file": "src/hooks/useChartDrawings.ts",
-      "status": "Audited",
-      "evidence": "Traced owner checks, revisions, debounce, normal and unload enqueue, and cloud merge. Complete local-storage failure and account migration verification outstanding.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 213,
-          "covered": 73,
+          "total": 228,
+          "covered": 76,
           "skipped": 0,
-          "pct": 34.27
+          "pct": 33.33
         },
         "branches": {
-          "total": 154,
-          "covered": 15,
+          "total": 169,
+          "covered": 16,
           "skipped": 0,
-          "pct": 9.74
+          "pct": 9.46
         },
         "functions": {
-          "total": 56,
+          "total": 59,
           "covered": 14,
           "skipped": 0,
-          "pct": 25
+          "pct": 23.72
         }
       }
     },
     {
       "file": "src/hooks/useChartPreferences.ts",
       "status": "Audited and remediated",
-      "evidence": "Reviewed persistence and save notification. Failed chart settings writes preserve previous values and report failure.",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 93,
-          "covered": 88,
+          "total": 92,
+          "covered": 87,
           "skipped": 0,
-          "pct": 94.62
+          "pct": 94.56
         },
         "branches": {
-          "total": 83,
-          "covered": 69,
+          "total": 84,
+          "covered": 70,
           "skipped": 0,
-          "pct": 83.13
+          "pct": 83.33
         },
         "functions": {
           "total": 18,
@@ -1233,8 +1243,8 @@
     },
     {
       "file": "src/hooks/usePriceAlerts.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 83/91 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
           "total": 91,
@@ -1258,17 +1268,17 @@
     },
     {
       "file": "src/hooks/useSupabasePrefsSync.ts",
-      "status": "Audited",
-      "evidence": "Traced bootstrap conflict detection and debounced and unload write flows. Full cross-account transition and quota handling outstanding.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 80,
+          "total": 81,
           "covered": 1,
           "skipped": 0,
-          "pct": 1.25
+          "pct": 1.23
         },
         "branches": {
-          "total": 51,
+          "total": 53,
           "covered": 0,
           "skipped": 0,
           "pct": 0
@@ -1339,19 +1349,19 @@
     {
       "file": "src/hooks/useTraderPreferences.ts",
       "status": "Audited and remediated",
-      "evidence": "Rejected local writes do not trigger the preference sync event. Async results are checked against the active account.",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 51,
+          "total": 53,
           "covered": 11,
           "skipped": 0,
-          "pct": 21.56
+          "pct": 20.75
         },
         "branches": {
-          "total": 28,
+          "total": 30,
           "covered": 8,
           "skipped": 0,
-          "pct": 28.57
+          "pct": 26.66
         },
         "functions": {
           "total": 19,
@@ -3023,8 +3033,8 @@
     },
     {
       "file": "src/main.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/market/abort.ts",
@@ -3053,45 +3063,45 @@
     },
     {
       "file": "src/market/composite.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 356/374 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 374,
-          "covered": 356,
+          "total": 396,
+          "covered": 374,
           "skipped": 0,
-          "pct": 95.18
+          "pct": 94.44
         },
         "branches": {
-          "total": 354,
-          "covered": 284,
+          "total": 385,
+          "covered": 311,
           "skipped": 0,
-          "pct": 80.22
+          "pct": 80.77
         },
         "functions": {
-          "total": 96,
-          "covered": 81,
+          "total": 102,
+          "covered": 85,
           "skipped": 0,
-          "pct": 84.37
+          "pct": 83.33
         }
       }
     },
     {
       "file": "src/market/config.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 30/42 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
           "total": 42,
-          "covered": 30,
+          "covered": 33,
           "skipped": 0,
-          "pct": 71.42
+          "pct": 78.57
         },
         "branches": {
           "total": 59,
-          "covered": 25,
+          "covered": 28,
           "skipped": 0,
-          "pct": 42.37
+          "pct": 47.45
         },
         "functions": {
           "total": 8,
@@ -3233,26 +3243,26 @@
     },
     {
       "file": "src/market/feeds/deriv.ts",
-      "status": "Verified through testing",
-      "evidence": "Provider fixture coverage verifies request routing and the modern symbol response. Public raw history endpoint returned finite quotes and OHLC for four target instruments. Hosted origin and legacy transport remain open.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 352,
-          "covered": 304,
+          "total": 391,
+          "covered": 345,
           "skipped": 0,
-          "pct": 86.36
+          "pct": 88.23
         },
         "branches": {
-          "total": 288,
-          "covered": 193,
+          "total": 324,
+          "covered": 224,
           "skipped": 0,
-          "pct": 67.01
+          "pct": 69.13
         },
         "functions": {
-          "total": 67,
+          "total": 64,
           "covered": 55,
           "skipped": 0,
-          "pct": 82.08
+          "pct": 85.93
         }
       }
     },
@@ -3438,51 +3448,51 @@
     },
     {
       "file": "src/market/historyCache.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 59/61 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 61,
-          "covered": 59,
+          "total": 62,
+          "covered": 60,
           "skipped": 0,
-          "pct": 96.72
+          "pct": 96.77
         },
         "branches": {
-          "total": 55,
-          "covered": 47,
+          "total": 57,
+          "covered": 49,
           "skipped": 0,
-          "pct": 85.45
+          "pct": 85.96
         },
         "functions": {
-          "total": 14,
-          "covered": 13,
+          "total": 13,
+          "covered": 12,
           "skipped": 0,
-          "pct": 92.85
+          "pct": 92.3
         }
       }
     },
     {
       "file": "src/market/hooks.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 21/95 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 95,
-          "covered": 21,
+          "total": 103,
+          "covered": 28,
           "skipped": 0,
-          "pct": 22.1
+          "pct": 27.18
         },
         "branches": {
-          "total": 85,
-          "covered": 8,
+          "total": 92,
+          "covered": 12,
           "skipped": 0,
-          "pct": 9.41
+          "pct": 13.04
         },
         "functions": {
-          "total": 31,
-          "covered": 6,
+          "total": 34,
+          "covered": 7,
           "skipped": 0,
-          "pct": 19.35
+          "pct": 20.58
         }
       }
     },
@@ -3589,19 +3599,19 @@
     {
       "file": "src/market/providers/http.ts",
       "status": "Blocked",
-      "evidence": "Instrumented tests executed 15/16 lines. Review missed paths and validate the public behavior covered by this module.",
+      "evidence": "Instrumented tests executed 14/16 lines. Review missed paths and validate the public behavior covered by this module.",
       "coverage": {
         "lines": {
           "total": 16,
-          "covered": 15,
+          "covered": 14,
           "skipped": 0,
-          "pct": 93.75
+          "pct": 87.5
         },
         "branches": {
           "total": 14,
-          "covered": 9,
+          "covered": 8,
           "skipped": 0,
-          "pct": 64.28
+          "pct": 57.14
         },
         "functions": {
           "total": 2,
@@ -3818,20 +3828,20 @@
     },
     {
       "file": "src/owner/OwnerAccess.tsx",
-      "status": "Verified through testing",
-      "evidence": "Browser fixture verifies session renewal, persistent login and denial of a non-owner claim. Production OAuth outstanding.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 106,
-          "covered": 76,
+          "total": 109,
+          "covered": 79,
           "skipped": 0,
-          "pct": 71.69
+          "pct": 72.47
         },
         "branches": {
-          "total": 108,
-          "covered": 59,
+          "total": 109,
+          "covered": 60,
           "skipped": 0,
-          "pct": 54.62
+          "pct": 55.04
         },
         "functions": {
           "total": 22,
@@ -3944,7 +3954,7 @@
     {
       "file": "src/pages/TradingPage.tsx",
       "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations."
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/pages/chart/ChangeIntervalBox.tsx",
@@ -4158,8 +4168,8 @@
     },
     {
       "file": "src/pages/chart/RightSidebar.tsx",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "src/pages/chart/SymbolComparison.tsx",
@@ -5079,25 +5089,25 @@
     {
       "file": "src/services/api.ts",
       "status": "Audited and remediated",
-      "evidence": "Drawing operations now return real adapter write results. Migration replacement uses the existing queue and checks the expected current drawing list.",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 128,
-          "covered": 74,
+          "total": 131,
+          "covered": 77,
           "skipped": 0,
-          "pct": 57.81
+          "pct": 58.77
         },
         "branches": {
-          "total": 108,
-          "covered": 56,
+          "total": 112,
+          "covered": 59,
           "skipped": 0,
-          "pct": 51.85
+          "pct": 52.67
         },
         "functions": {
-          "total": 64,
-          "covered": 27,
+          "total": 65,
+          "covered": 29,
           "skipped": 0,
-          "pct": 42.18
+          "pct": 44.61
         }
       }
     },
@@ -5588,14 +5598,14 @@
     },
     {
       "file": "src/services/demo/engine.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 283/311 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 311,
-          "covered": 283,
+          "total": 313,
+          "covered": 295,
           "skipped": 0,
-          "pct": 90.99
+          "pct": 94.24
         },
         "branches": {
           "total": 263,
@@ -5604,10 +5614,10 @@
           "pct": 78.32
         },
         "functions": {
-          "total": 63,
-          "covered": 53,
+          "total": 65,
+          "covered": 59,
           "skipped": 0,
-          "pct": 84.12
+          "pct": 90.76
         }
       }
     },
@@ -5664,80 +5674,100 @@
     {
       "file": "src/services/migration.ts",
       "status": "Audited and remediated",
-      "evidence": "Backup-first gate, account and legacy ownership checks, cloud read gating and verified drawing and preference readbacks now have regression coverage.",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 275,
-          "covered": 243,
+          "total": 325,
+          "covered": 290,
           "skipped": 0,
-          "pct": 88.36
+          "pct": 89.23
         },
         "branches": {
-          "total": 238,
-          "covered": 198,
+          "total": 329,
+          "covered": 264,
           "skipped": 0,
-          "pct": 83.19
+          "pct": 80.24
         },
         "functions": {
-          "total": 45,
-          "covered": 43,
+          "total": 52,
+          "covered": 49,
           "skipped": 0,
-          "pct": 95.55
+          "pct": 94.23
         }
       }
     },
     {
       "file": "src/services/paperSync.ts",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
+      "coverage": {
+        "lines": {
+          "total": 44,
+          "covered": 27,
+          "skipped": 0,
+          "pct": 61.36
+        },
+        "branches": {
+          "total": 63,
+          "covered": 19,
+          "skipped": 0,
+          "pct": 30.15
+        },
+        "functions": {
+          "total": 19,
+          "covered": 9,
+          "skipped": 0,
+          "pct": 47.36
+        }
+      }
     },
     {
       "file": "src/services/persistence.ts",
       "status": "Audited and remediated",
-      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations.",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 414,
-          "covered": 320,
+          "total": 425,
+          "covered": 331,
           "skipped": 0,
-          "pct": 77.29
+          "pct": 77.88
         },
         "branches": {
-          "total": 508,
-          "covered": 244,
+          "total": 524,
+          "covered": 257,
           "skipped": 0,
-          "pct": 48.03
+          "pct": 49.04
         },
         "functions": {
-          "total": 137,
-          "covered": 95,
+          "total": 139,
+          "covered": 97,
           "skipped": 0,
-          "pct": 69.34
+          "pct": 69.78
         }
       }
     },
     {
       "file": "src/services/queries.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 36/86 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 86,
-          "covered": 36,
+          "total": 98,
+          "covered": 47,
           "skipped": 0,
-          "pct": 41.86
+          "pct": 47.95
         },
         "branches": {
-          "total": 20,
-          "covered": 6,
+          "total": 28,
+          "covered": 13,
           "skipped": 0,
-          "pct": 30
+          "pct": 46.42
         },
         "functions": {
-          "total": 59,
-          "covered": 24,
+          "total": 61,
+          "covered": 26,
           "skipped": 0,
-          "pct": 40.67
+          "pct": 42.62
         }
       }
     },
@@ -5748,26 +5778,26 @@
     },
     {
       "file": "src/services/revisions.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 35/47 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
           "total": 47,
-          "covered": 35,
+          "covered": 37,
           "skipped": 0,
-          "pct": 74.46
+          "pct": 78.72
         },
         "branches": {
           "total": 46,
-          "covered": 27,
+          "covered": 31,
           "skipped": 0,
-          "pct": 58.69
+          "pct": 67.39
         },
         "functions": {
           "total": 11,
-          "covered": 7,
+          "covered": 9,
           "skipped": 0,
-          "pct": 63.63
+          "pct": 81.81
         }
       }
     },
@@ -5808,15 +5838,15 @@
       "coverage": {
         "lines": {
           "total": 444,
-          "covered": 387,
+          "covered": 388,
           "skipped": 0,
-          "pct": 87.16
+          "pct": 87.38
         },
         "branches": {
           "total": 401,
-          "covered": 282,
+          "covered": 284,
           "skipped": 0,
-          "pct": 70.32
+          "pct": 70.82
         },
         "functions": {
           "total": 102,
@@ -5902,27 +5932,52 @@
       }
     },
     {
+      "file": "src/services/workspace-scope.ts",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. Covered by targeted and final unit verification.",
+      "coverage": {
+        "lines": {
+          "total": 5,
+          "covered": 5,
+          "skipped": 0,
+          "pct": 100
+        },
+        "branches": {
+          "total": 7,
+          "covered": 7,
+          "skipped": 0,
+          "pct": 100
+        },
+        "functions": {
+          "total": 3,
+          "covered": 3,
+          "skipped": 0,
+          "pct": 100
+        }
+      }
+    },
+    {
       "file": "src/services/ws.ts",
       "status": "Blocked",
-      "evidence": "Instrumented tests executed 13/65 lines. Review missed paths and validate the public behavior covered by this module.",
+      "evidence": "Instrumented tests executed 14/65 lines. Review missed paths and validate the public behavior covered by this module.",
       "coverage": {
         "lines": {
           "total": 65,
-          "covered": 13,
+          "covered": 14,
           "skipped": 0,
-          "pct": 20
+          "pct": 21.53
         },
         "branches": {
           "total": 36,
-          "covered": 0,
+          "covered": 1,
           "skipped": 0,
-          "pct": 0
+          "pct": 2.77
         },
         "functions": {
           "total": 20,
-          "covered": 4,
+          "covered": 5,
           "skipped": 0,
-          "pct": 20
+          "pct": 25
         }
       }
     },
@@ -5943,26 +5998,26 @@
     },
     {
       "file": "src/terminal/context.tsx",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 130/287 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
-          "total": 287,
+          "total": 292,
           "covered": 130,
           "skipped": 0,
-          "pct": 45.29
+          "pct": 44.52
         },
         "branches": {
-          "total": 176,
-          "covered": 44,
+          "total": 188,
+          "covered": 42,
           "skipped": 0,
-          "pct": 25
+          "pct": 22.34
         },
         "functions": {
-          "total": 116,
+          "total": 115,
           "covered": 36,
           "skipped": 0,
-          "pct": 31.03
+          "pct": 31.3
         }
       }
     },
@@ -5998,8 +6053,8 @@
     },
     {
       "file": "src/terminal/use-terminal.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 5/5 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits.",
       "coverage": {
         "lines": {
           "total": 5,
@@ -6053,8 +6108,8 @@
     },
     {
       "file": "supabase/migrations/20261127182828_protect_sync_revisions.sql",
-      "status": "Audited and remediated",
-      "evidence": "Disposable SQL checks test stale and equal-revision conflicts, idempotent replay and installation on 15 tables. Hosted rollout pending."
+      "status": "Verified through testing",
+      "evidence": "Applied on native PostgreSQL 17.12 and exercised via concurrent authenticated PostgREST requests plus retry, tombstone and documented rollback checks."
     },
     {
       "file": "tailwind.config.js",
@@ -6078,8 +6133,8 @@
     },
     {
       "file": "vercel.json",
-      "status": "Audited",
-      "evidence": "Read branch-independent cloud build, rewrite, CSP and cache headers. Production deployment was outside this audit's write scope."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "vite-env.d.ts",
@@ -6088,8 +6143,8 @@
     },
     {
       "file": "vite.config.ts",
-      "status": "Verified through testing",
-      "evidence": "Both cloud builds and preview ran. The cloud smoke confirms no market bridge requests for the tested chart path."
+      "status": "Audited and remediated",
+      "evidence": "Reviewed as part of the stabilization diff. See the readiness report for unit, browser, security and infrastructure verification limits."
     },
     {
       "file": "vite.lib.config.ts",

@@ -1,8 +1,9 @@
 # Market-data limits on the hosted build
 
-What the cloud (Vercel) build can and cannot show, and why. The local
-dev/preview build is different: it has the Vite market bridge, so the
-Yahoo and TradingView fallbacks work there.
+What the cloud (Vercel) build can show and where verification is still open.
+Local dev and preview retain a Vite bridge for explicitly configured legacy
+providers. The default configuration uses direct providers. Yahoo and
+TradingView require independently authorized use of their data.
 
 ## What is live on the hosted build
 
@@ -69,8 +70,8 @@ Biquote when Deriv throws or answers empty.
 ## What has no authorized free browser path on the hosted build
 
 **US stocks, indices and futures have no authorized free browser path
-on the hosted build.** They only work in local dev/preview via the Vite
-bridge (Yahoo / TradingView fallbacks). On the hosted build the
+on the hosted build.** The local Yahoo and TradingView bridge adapters
+remain opt-in for independently authorized users. On the hosted build the
 watchlist shows no INDICES / STOCKS / FUTURES sections, and that gap is
 deliberate — not a bug to paper over.
 
@@ -81,7 +82,15 @@ Why each candidate failed (verified, not assumed):
   does not exist on Vercel. Stays excluded in cloud mode.
 - **TradingView** — the unofficial client needs a websocket `Origin`
   header a browser cannot set; only reachable through the local Vite
-  bridge. Stays excluded in cloud mode.
+  bridge. TradingView restricts automated access to its undocumented
+  endpoints without written authorization. Stays excluded in cloud mode.
+
+On the updated candidate, Deriv's public transport was verified through
+the adapter in Chromium for discovery and historical candles and ticks
+on EURUSD, GBPUSD, USDJPY and XAUUSD. The three FX instruments streamed
+and recovered after a forced reconnect. XAUUSD reported market closed.
+Keep `VITE_DERIV_TRANSPORT=public` an explicit choice until open-session
+gold streaming and the deployed origin are both verified.
 - **Twelve Data** — free tier is "internal non-display usage" only,
   800 credits/day, websocket is paid. Cannot be displayed.
 - **Tiingo** — no CORS; needs a server.

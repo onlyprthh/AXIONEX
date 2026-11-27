@@ -141,7 +141,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const bottomOpen = (tradeOpen && !replayOn && !paperCollapsed) || (replayOn && replayPanelOpen);
 
   // ── Live prices for the charted symbol; TradingView-style tab title
-  useMarketInterest([t.selectedSymbol]);
+  useMarketInterest([t.selectedSymbol], "chart");
   const stats = useQuoteStats([t.selectedSymbol])[t.selectedSymbol];
   const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;
   const currentStats = !activeProvider || stats?.provider === activeProvider ? stats : undefined;
@@ -522,6 +522,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             selected={t.selectedSymbol}
             symbolInfo={t.symbolInfo}
             onSelect={t.setSelectedSymbol}
+            onPrefetch={t.prefetchSymbol}
             onAdd={() => setSearch({ open: true, query: "", mode: "add" })}
             watchlist={watchlist}
           />

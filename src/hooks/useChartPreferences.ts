@@ -5,6 +5,7 @@ import { useAuthStore } from "../services/store.tsx";
 import { dispatchSyncStatus } from "../services/supabase.ts";
 import { toast } from "../services/toast.ts";
 import {
+  getTraderPrefsStorageKey,
   readTraderPrefs as readScopedTraderPrefs,
   writeTraderPrefs as writeScopedTraderPrefs,
 } from "./useTraderPreferences.ts";
@@ -792,8 +793,7 @@ function toStringArray(input: string | undefined, fallback: string[]): string[] 
   }
 }
 
-export function getChartPreferencesFromStorage(): ChartPreferences {
-  const prefs = readTraderPrefs();
+export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): ChartPreferences {
   const result = { ...DEFAULT_CHART_PREFS };
   for (const key of BOOL_PREF_KEYS) {
     result[key] = toBool(prefs[key], DEFAULT_CHART_PREFS[key]);
@@ -867,12 +867,12 @@ export function notifyChartPreferencesUpdated(): void {
 }
 
 // A temporary, account-scoped preview is independent of persistent settings.
-let chartPreview: { owner: symbol; userId: string | undefined; patch: Partial<ChartPreferences> } | null = null;
+let chartPreview: { owner: symbol; storageKey: string; patch: Partial<ChartPreferences> } | null = null;
 
 export function previewChartPreferences(owner: symbol, patch: Partial<ChartPreferences>): void {
-  const userId = useAuthStore.getState().user?.id;
-  const previous = chartPreview?.owner === owner && chartPreview.userId === userId ? chartPreview.patch : {};
-  chartPreview = { owner, userId, patch: { ...previous, ...patch } };
+  const storageKey = getTraderPrefsStorageKey(useAuthStore.getState().user?.id);
+  const previous = chartPreview?.owner === owner && chartPreview.storageKey === storageKey ? chartPreview.patch : {};
+  chartPreview = { owner, storageKey, patch: { ...previous, ...patch } };
   dispatchChartPrefsUpdated();
 }
 
@@ -884,7 +884,7 @@ export function clearChartPreferencesPreview(owner: symbol): void {
 
 function getEffectiveChartPreferences(): ChartPreferences {
   const persisted = getChartPreferencesFromStorage();
-  return chartPreview && chartPreview.userId === useAuthStore.getState().user?.id
+  return chartPreview && chartPreview.storageKey === getTraderPrefsStorageKey(useAuthStore.getState().user?.id)
     ? { ...persisted, ...chartPreview.patch }
     : persisted;
 }

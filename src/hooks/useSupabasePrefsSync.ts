@@ -7,12 +7,12 @@ import {
 import {
   canSyncToSupabase,
   dispatchSyncStatus,
-  getSupabaseUserId,
   startSyncRetryLoop,
   supabasePrefs,
 } from "../services/supabase.ts";
 import { bumpRevision, getWritten, observeRevision, prefsScope, recordWritten } from "../services/revisions.ts";
 import { recordConflict } from "../services/persistence.ts";
+import { workspaceScope } from "../services/workspace-scope.ts";
 
 /**
  * Chart-preference autosave to Supabase (table `chart_preferences`).
@@ -35,7 +35,7 @@ const PREFS_DEBOUNCE_MS = 350;
 export function useSupabasePrefsSync(): void {
   const applyingRemoteRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingPrefsRef = useRef<{ owner: string | null; prefs: Record<string, unknown> } | null>(null);
+  const pendingPrefsRef = useRef<{ scope: string | null; prefs: Record<string, unknown> } | null>(null);
 
   // Retry durable queued mutations while this browser is open. The loop
   // lives in supabase.ts: exponential backoff with jitter, capped, and a
@@ -66,11 +66,11 @@ export function useSupabasePrefsSync(): void {
   // Restore remote prefs once, on mount.
   useEffect(() => {
     let cancelled = false;
-    const owner = getSupabaseUserId();
+    const scope = workspaceScope();
     const before = JSON.stringify(getChartPreferencesFromStorage());
     void (async () => {
       const remote = await supabasePrefs.load("");
-      if (cancelled || !remote || owner !== getSupabaseUserId() || before !== JSON.stringify(getChartPreferencesFromStorage())) return;
+      if (cancelled || !remote || scope !== workspaceScope() || before !== JSON.stringify(getChartPreferencesFromStorage())) return;
       // A tombstoned cloud row means the prefs were deleted on another
       // device: keep the local copy (it re-uploads on the next change).
       if (remote.deleted_at) return;
@@ -124,7 +124,7 @@ export function useSupabasePrefsSync(): void {
       timerRef.current = null;
       const pending = pendingPrefsRef.current;
       pendingPrefsRef.current = null;
-      if (!pending || pending.owner !== getSupabaseUserId()) return;
+      if (!pending || pending.scope !== workspaceScope()) return;
       const revision = bumpRevision(prefsScope(""));
       const ok = supabasePrefs.saveSync("", pending.prefs, revision);
       if (ok) recordWritten(prefsScope(""), revision, pending.prefs);
@@ -134,16 +134,17 @@ export function useSupabasePrefsSync(): void {
       if (applyingRemoteRef.current) return;
       if (!canSyncToSupabase()) return;
       if (timerRef.current) clearTimeout(timerRef.current);
-      const owner = getSupabaseUserId();
+      const scope = workspaceScope();
       const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
-      pendingPrefsRef.current = { owner, prefs };
+      pendingPrefsRef.current = { scope, prefs };
       dispatchSyncStatus("saving", "Saving…");
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         pendingPrefsRef.current = null;
-        if (owner !== getSupabaseUserId()) return;
+        if (scope !== workspaceScope()) return;
         const revision = bumpRevision(prefsScope(""));
         void supabasePrefs.save("", prefs, revision).then((ok) => {
+          if (scope !== workspaceScope()) return;
           if (ok) recordWritten(prefsScope(""), revision, prefs);
           dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
         });

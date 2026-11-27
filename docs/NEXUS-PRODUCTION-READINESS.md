@@ -1,6 +1,87 @@
 # NEXUS Hybrid production readiness
 
-**RELEASE BLOCKED — Full file-level review, production-equivalent account isolation, and deployed Deriv and PostgREST checks are outstanding.**
+**Integration recommendation — Publish for test review. Hold production integration until the production-origin provider and hosted account checks pass.**
+
+## Performance, infrastructure and isolation pass
+
+This pass builds on `fa7b650849c2aa3c6bd98d11097d64f452bc4252` and GitHub issues #17–#20. Earlier findings and evidence below are retained as history. Production was observed serving `f36c1275`; the candidate does not claim to be deployed there.
+
+```mermaid
+flowchart LR
+    Edge["Vercel HTML and hashed static assets"] --> Boot["Owner gate and workstation startup"]
+    Boot --> Chart["Canvas rendering, indicator workers, frame-aligned display"]
+    Boot --> Paper["Paper trading, replay and alert evaluation"]
+    Chart --> Cache["L1 bounded history, query cache and shared in-flight loads"]
+    Cache --> Venue["Source-aware broker and exchange orchestration"]
+    Venue --> Direct["Direct Deriv, Biquote and crypto APIs"]
+    Paper --> Browser["Account-scoped browser storage and durable outbox"]
+    Chart --> Browser
+    Browser --> Cloud["Supabase Auth, PostgREST, RLS and revision guards"]
+```
+
+The workstation no longer holds the chart for two fixed startup timers. It mounts under the preparation overlay and becomes interactive on the first frame after history is available, with the existing failure deadline as fallback. The overlay can finish fading without blocking input. Symbol and paper-account bootstrap can proceed together. Paper-state initialization loads with the workstation after owner access instead of pulling the chart and paper dependencies into the entry bundle. The production asset response was a CDN hit but required browser revalidation. The candidate gives fingerprinted assets immutable browser caching and verifies their names at build time. HTML stays revalidated through the existing routes.
+
+The market layer keeps a provider, symbol, interval and range-aware in-memory LRU and cached window metadata. Concurrent requests share an upstream operation with independent caller cancellation. Visual ticks remain frame-coalesced, while alerts and financial processing keep their event path. Deriv interest changes retain current subscriptions and remove only dropped symbols. Source routing uses cooldowns and protects foreground history from speculative work. Bounded browser market-history persistence, an edge relay and a new worker pool were deferred. There is no measured benefit yet that justifies persisting third-party price history across sessions or adding server infrastructure.
+
+Preferences, drawing storage, revisions, last-written details, migration backups and paper-state lifecycle use project and user scope. Account changes remount the protected workspace and invalidate old asynchronous restores, pending callbacks and paper saves. Legacy data remains available for recovery and is adopted through its project/account claim and backup. Drawing-cache failures and cloud sync failures are reported independently. Collection caches and cloud outboxes retain the existing scope model.
+
+TradingView's datafeed API documents the importance of routing subscription events to the correct dataset. Meta's cache-consistency write-up identifies races between cache fills and invalidation. ByteDance's Monolith describes using recent interest to guide serving decisions. Google's YouTube case study describes adapting delivery to conditions. Here the corresponding mechanisms are dataset-scoped subscriptions, coherent cache keys, bounded UI-intent prefetch and separation of incoming events from display cadence. [TradingView subscriptions](https://www.tradingview.com/charting-library-docs/latest/connecting_data/datafeed-api/datafeed-subscriptions/) · [Meta cache consistency](https://engineering.fb.com/2022/06/08/core-infra/cache-made-consistent/) · [ByteDance Monolith](https://github.com/bytedance/monolith) · [Google YouTube case study](https://developers.google.com/media/pdf/Youtube-HTML5-VP9-Case-Study.pdf)
+
+### Provider capability and verification
+
+| Provider | Coverage and history | Live, freshness and browser delivery | Limits, licensing and evidence |
+| --- | --- | --- | --- |
+| Deriv public | FX, metals, selected crypto and indices. Candles and historical quote ticks. Candle history carries no traded volume. | Direct public WebSocket. Three principal FX pairs streamed and reconnected in Chromium. XAUUSD history worked and its stream returned market closed. | Requests over 60 days share a tighter 30/minute bucket. All four symbols were discovered and returned finite bounded OHLC and tick samples. Alias subscriptions shared one upstream feed, and dropping a symbol left retained subscriptions intact. [History](https://developers.deriv.com/docs/data/ticks-history/) · [Limits](https://developers.deriv.com/docs/limits/) |
+| Deriv legacy | Same NEXUS instrument mapping. Public transport configuration is selectable. | The legacy handshake failed from this environment. The newer endpoint remains opt-in until the gold open-session and deployed-origin checks are complete. | Deriv terms and application conditions apply. A successful loopback-origin connection does not verify the deployed client. [Deriv comparison](https://developers.deriv.com/comparison/data/) |
+| Biquote | Indicative MT5 FX, metals and selected crypto. Rolling candles with provider-specific history caps. | Browser REST and SignalR. One batched quote request returned open, non-stale EURUSD, GBPUSD, USDJPY and XAUUSD. Live SignalR cadence was not measured in this pass. | Docs specify 15,000 REST requests per minute per IP. Terms allow product display and cache within upstream rights, with redistribution restrictions. NEXUS pins existing series to their source. [API](https://biquote.io/docs/) · [Terms](https://biquote.io/terms.html) |
+| Bybit | Spot, linear and inverse crypto, plus supported contracts. REST candle history. | Public browser REST and WebSocket where reachable. Fixtures verify quotes, socket interruption and recovery. Geographic or IP restrictions can prevent access. | Published default IP cap is 600 REST requests per five seconds and 500 new WebSocket connections per five minutes. [Limits](https://bybit-exchange.github.io/docs/v5/rate-limit) |
+| Binance | Venue-specific crypto spot history. | Browser REST and WebSocket where legally offered. Current run exercised deterministic adapter tests. | Weighted REST budgets and WebSocket channel/message limits apply. No geo-restriction bypass. [API](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams) |
+| Coinbase Exchange | Spot USD pairs and candle history. | Browser REST and WebSocket for supported markets. Current run exercised fixture and adapter paths. | Public REST limits are per IP, with separate subscription limits. [API](https://docs.cdp.coinbase.com/exchange/) |
+| Kraken | Spot USD pairs. The current OHLC endpoint exposes the newest 720 entries. | Browser REST and WebSocket. Adapter routes were exercised with fixtures. | Public OHLC and trades limits are scoped by IP and pair. [OHLC](https://docs.kraken.com/api/docs/rest-api/get-ohlc-data/) · [Limits](https://support.kraken.com/articles/206548367-what-are-the-api-rate-limits-) |
+| OKX | Spot USDT pairs, plus supported derivatives in the provider API. | Browser REST and WebSocket where offered. Current pass did not establish deployed network availability. | Endpoint-specific history limits and per-connection WebSocket limits apply. [API](https://www.okx.com/docs-v5/en/) |
+| Yahoo Finance | Existing unofficial local historical and polling adapter. | Static cloud builds have no bridge. Freshness varies by venue. | Disabled by default. No authorized supported browser or server endpoint was verified. [Yahoo Finance](https://finance.yahoo.com/) |
+| TradingView | Existing unofficial local chart adapter. | Static cloud builds have no bridge. | Disabled by default. TradingView restricts automated access to undocumented endpoints unless explicitly authorized. No such authorization was verified. [TradingView terms](https://www.tradingview.com/policies/) |
+| Alpaca, evaluated only | US stocks and ETFs. Basic plan includes single-venue IEX real-time data and limited historical access. | Supported account-authenticated APIs. A server integration would be needed to keep credentials private. | Basic docs specify 30 streaming symbols and 200 historical calls/min. IEX does not replicate a consolidated or Yahoo/TradingView feed. [Market data plans](https://docs.alpaca.markets/us/v1.1/docs/about-market-data-api) |
+| Licensed equities, indices and futures, evaluated only | Feed subscriptions from licensed vendors such as Databento provide venue-specific products and historical access. | No zero-cost licensed equivalent was verified for the missing production asset classes. | Exchange rights, credentials, charges and historical coverage require a separate decision. [Databento pricing](https://databento.com/pricing) |
+
+Vercel's newer WebSocket support is a public beta for Node.js on Fluid compute. A connection is tied to one Function instance, connections can be duration-capped, and separate instances still need shared state for global multiplexing. Published function pricing meters active CPU, provisioned memory and requests by plan and region. Neither the authenticated team entitlement nor an actual relay's regional path latency was established. Existing browser-direct feeds avoid a second hop, a separate usage commitment and any impression that a relay grants data rights. [Vercel WebSocket beta](https://vercel.com/changelog/websocket-support-is-now-in-public-beta) · [Duration](https://vercel.com/changelog/vercel-functions-can-now-run-up-to-30-minutes) · [Pricing](https://vercel.com/docs/functions/usage-and-pricing)
+
+### Isolated migration and production history diagnosis
+
+All six repository migrations ran on native PostgreSQL 17.12 with PostgREST 16.6 bound to loopback in a disposable environment. Two concurrent authenticated clients writing a divergent equal revision produced HTTP 200 and 409, and concurrent ascending revisions retained the higher revision. Exact retries succeeded. An existing tombstone survived a stale write, and an alternate authenticated account and anonymous client could not read that fixture row. The rollback below removed all 15 candidate triggers while retaining the 15 restrictive policies and fixture data. This exercised genuine PostgreSQL concurrency and PostgREST response semantics with test identities. Hosted Supabase Auth and network configuration were outside the local fixture.
+
+The production migration ledger lists four entries. Two security migration timestamps differ from their repository filenames, and the phase-4 migration and candidate guard are absent from the ledger. A separate read-only catalog query found the revision and tombstone columns and Realtime publication entries on all 15 tables, with zero revision guards installed. Treat this as migration-history drift. Before any separately approved production rollout, snapshot the database, compare checked-in SQL and actual policies, columns and publications, and reconcile equivalent migration records only after review. Apply and verify the guard in isolated hosted staging first. The production ledger and schema were left untouched.
+
+The observed production client revision includes revision-aware writes. Clients issuing changed writes without advancing the revision are intentionally rejected by the guard. Verify all actively used clients and offline retry paths against the hosted staging guard before rollout. The migration preserves the old browser preference keys and draws from the former `local-user` key when that legacy device scope is claimed. If a cloud preference row already exists, the backed-up local values remain available for explicit recovery.
+
+### Controlled performance comparison
+
+The comparison used production-mode builds of the published baseline and the candidate with headless Microsoft Edge at 1440 × 900. Five fresh browser contexts per build alternated order. The public probe opened a direct chart link with external traffic blocked and measured navigation to the visible canvas and chart tool. The hosted-workspace probe used deterministic Auth, data and WebSocket fixtures. It measured first interactive chart and, in the same context, reloaded for warm startup. The symbol and interval probes timed the active UI state plus two animation frames. These times measure interface responsiveness while network hydration may continue. Pointer input ran for 90 animation frames. Heap readings followed forced collection.
+
+| Metric, median unless noted | Published baseline | Candidate | Target and outcome |
+| --- | ---: | ---: | --- |
+| Public chart startup | 582 ms | 584 ms | Under 600 ms in this run |
+| Hosted cold chart startup | 2,111 ms | 1,089 ms | Above 600 ms |
+| Hosted warm chart startup | 1,948 ms | 903 ms | Above 600 ms |
+| Pointer-frame p95, public / hosted | 17.0 / 16.8 ms | 17.0 / 16.8 ms | Near the 16.7 ms frame budget |
+| First interval switch | 128 ms | 178 ms | First switch slowed in the fixture |
+| Repeat interval switch | 150 ms | 133 ms | Under 200 ms |
+| First symbol switch | 218 ms | 188 ms | First switch improved |
+| Repeat symbol switch | 152 ms | 162 ms | Above the 150 ms target |
+| Initial HTML-linked JavaScript and CSS, gzip | 279.3 KiB | 153.6 KiB | Under 260 KiB |
+| Hosted assets transferred through startup | 449 KiB | 452 KiB | The workstation still fetches its deferred assets at startup |
+| Hosted cold-start long tasks | 282 ms | 190 ms | Total duration of tasks over 50 ms |
+| Hosted history requests across the scenario | 8 | 7 | Deriv alias sharing and differential subscriptions verified separately |
+| Hosted post-collection JavaScript heap | 14,509,588 bytes | 14,487,148 bytes | Similar over the measured scenario |
+
+The remaining hosted startup includes owner-gated route and chart initialization plus deferred asset loading. The fixture shows a reduction in long-task time but does not break down all remaining startup or switch latency. It excludes real provider networks and Vercel routing, so deployed network and edge latency remain open. A six-minute cloud preview soak with six samples completed without uncaught page errors. It began at 8,010,844 bytes of uncollected heap and peaked at 41,751,320 bytes. Those samples and the short post-collection comparison leave long-session memory stability open.
+
+### Verification and outstanding release gates
+
+- Typecheck, strict lint, the cloud and library builds, the hashed-asset and bundle-size gate, and package exports passed. The instrumented suite passed 837 tests with one opt-in live test skipped. Coverage reached 45.35% of lines, 38.29% of branches and 42.68% of functions. It exercised replay cutoffs, volume profile calculations, historical pagination and uncertainty, paper trading, storage fault injection, and outbox and tab coordination with fixtures.
+- All 16 hosted-workspace Playwright fixture scenarios passed, along with the cloud deep-link and soak tests. The isolated database verified migration and rollback with real PostgreSQL and concurrent PostgREST requests under test identities. The last legacy preference fallback change also passed 33 focused tests and fresh cloud and library builds.
+- The dependency audit returned zero advisories and a targeted tracked-source credential-marker scan returned zero matches. Daybreak eligibility was unavailable. The refreshed manifest has 467 paths with 7 audited, 61 audited and remediated, 60 verified through testing, and 339 awaiting direct file-level evidence. The dependency graph resolves the static source imports it scanned. Full file review, account and browser verification using hosted staging, and a longer memory soak remain open.
+- Production integration still needs a two-account hosted Supabase verification, guard compatibility with active clients, reconciliation of the production migration history under separate authorization, deployed-origin live provider and cache-header verification, and open-session gold. Gaps also remain in licensed equity, index and futures coverage. Continue to show unavailable or partial market coverage explicitly and keep the unverified provider modes optional.
 
 ## 28 November 2026 stabilization pass
 

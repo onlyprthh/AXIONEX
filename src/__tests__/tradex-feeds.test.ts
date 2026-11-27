@@ -711,18 +711,78 @@ describe("deriv provider over a fake socket", () => {
       const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
       ws.open();
       await flush();
-      expect(ws.sent.map((s) => JSON.parse(s)).filter((s) => s.ticks === "frxEURUSD")).toHaveLength(1);
-      ws.receive({ msg_type: "tick", tick: { symbol: "frxEURUSD", quote: 1.1, epoch: 1760000000 } });
-      expect(seen).toEqual(["FX:EURUSD", "DERIV:frxEURUSD"]);
+      const requests = ws.sent.map((s) => JSON.parse(s));
+      expect(requests.filter((s) => s.ticks === "frxEURUSD")).toHaveLength(1);
+      for (const request of requests) {
+        ws.receive({
+          req_id: request.req_id,
+          msg_type: "tick",
+          subscription: { id: request.ticks },
+          tick: { symbol: request.ticks, quote: 1.1, epoch: 1760000000 },
+        });
+      }
+      expect(seen).toEqual(["FX:EURUSD", "DERIV:frxEURUSD", "FX:GBPUSD"]);
       ws.sent.length = 0;
       provider.setInterest(["FX:EURUSD", "DERIV:frxEURUSD"], emit);
-      expect(ws.sent.map((s) => JSON.parse(s))).toEqual([
-        { forget_all: ["ticks"] }, expect.objectContaining({ ticks: "frxEURUSD", subscribe: 1 }),
-      ]);
-      ws.receive({ msg_type: "tick", tick: { symbol: "frxGBPUSD", quote: 1.3, epoch: 1760000000 } });
-      expect(seen).toHaveLength(2);
+      expect(ws.sent.map((s) => JSON.parse(s))).toEqual([{ forget: "frxGBPUSD" }]);
+      ws.receive({ msg_type: "tick", subscription: { id: "frxGBPUSD" }, tick: { symbol: "frxGBPUSD", quote: 1.3, epoch: 1760000001 } });
+      ws.receive({ msg_type: "tick", subscription: { id: "frxEURUSD" }, tick: { symbol: "frxEURUSD", quote: 1.12, epoch: 1760000001 } });
+      expect(seen).toEqual(["FX:EURUSD", "DERIV:frxEURUSD", "FX:GBPUSD", "FX:EURUSD", "DERIV:frxEURUSD"]);
     } finally {
       provider.dispose?.();
+    }
+  });
+
+  it("forgets a stream acknowledged after the symbol was removed", () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
+    const emit = vi.fn();
+    try {
+      p.setInterest(["FX:EURUSD", "FX:GBPUSD"], emit);
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      const { req_id } = lastSent(ws);
+      p.setInterest(["FX:EURUSD"], emit);
+      ws.receive({
+        req_id, msg_type: "tick", subscription: { id: "old-gbp" },
+        tick: { symbol: "frxGBPUSD", quote: 1.29, epoch: 1760000000 },
+      });
+      expect(lastSent(ws)).toEqual({ forget: "old-gbp" });
+      expect(emit).not.toHaveBeenCalled();
+      p.setInterest(["FX:EURUSD", "FX:GBPUSD"], emit);
+      expect(lastSent(ws)).toMatchObject({ ticks: "frxGBPUSD", subscribe: 1 });
+      ws.receive({ msg_type: "tick", subscription: { id: "old-gbp" }, tick: { symbol: "frxGBPUSD", quote: 1.29, epoch: 1760000000 } });
+      expect(emit).not.toHaveBeenCalled();
+    } finally {
+      p.dispose?.();
+    }
+  });
+
+  it("reconnects a silent socket and resubscribes only the desired underlying symbols", async () => {
+    vi.useFakeTimers();
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+    const emit = vi.fn();
+    try {
+      p.setInterest(["FX:EURUSD", "DERIV:frxEURUSD"], emit);
+      const first = FakeWS.instances[0]!;
+      first.open();
+      first.receive({
+        req_id: lastSent(first).req_id, msg_type: "tick", subscription: { id: "initial" },
+        tick: { symbol: "frxEURUSD", quote: 1.1, epoch: 1760000000 },
+      });
+      await vi.advanceTimersByTimeAsync(83_000);
+      expect(first.readyState).toBe(3);
+      const second = FakeWS.instances[1]!;
+      expect(second.url).toBe(first.url);
+      second.open();
+      expect(second.sent.map((s) => JSON.parse(s))).toEqual([expect.objectContaining({ ticks: "frxEURUSD", subscribe: 1 })]);
+      second.receive({
+        req_id: lastSent(second).req_id, msg_type: "tick", subscription: { id: "restored" },
+        tick: { symbol: "frxEURUSD", quote: 1.11, epoch: 1760000001 },
+      });
+      expect(emit.mock.calls.map(([tick]) => tick.symbol)).toEqual(["FX:EURUSD", "DERIV:frxEURUSD", "FX:EURUSD", "DERIV:frxEURUSD"]);
+    } finally {
+      p.dispose?.();
+      vi.useRealTimers();
     }
   });
 

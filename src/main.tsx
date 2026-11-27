@@ -5,7 +5,6 @@ import { attemptChunkRecovery } from "./lib/chunk-recovery.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { Root } from "./Root.tsx";
 import { ensureChartPath } from "./routing.ts";
-import { initPaperPersistence } from "./services/paperSync.ts";
 import { setTheme } from "./hooks/useTheme.ts";
 import "./styles/global.css";
 import "./styles/app.css";
@@ -33,11 +32,6 @@ if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && safeStorage.getItem("nexu
   setTheme("dark");
   safeStorage.setItem("nexus_appearance_v2", "1");
 }
-
-// Paper trading used to be memory-only (a refresh started a fresh session).
-// Restore the saved paper state before the first render so the account,
-// positions, orders and history survive a reload.
-initPaperPersistence();
 
 // Vercel deployment URLs have independent browser storage. Always enter the
 // hosted terminal through the stable project hostname, before OAuth starts.

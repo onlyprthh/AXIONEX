@@ -164,6 +164,59 @@ describe("composite market data", () => {
     // The last streamed price primes getQuote without a request.
     expect(await md.getQuote!("NASDAQ:AAPL")).toMatchObject({ bid: 1, ask: 2 });
   });
+
+  it("leaves an unchanged venue subscribed when another venue changes", () => {
+    const forex = vi.fn();
+    const crypto = vi.fn();
+    const md = createCompositeMarketData([
+      fakeProvider("deriv", { handles: (id) => id.startsWith("FX:"), setInterest: forex }),
+      fakeProvider("bybit", { handles: (id) => id.startsWith("BYBIT:"), setInterest: crypto }),
+    ], { hybrid: true });
+    md.setSymbolInterest!(["FX:EURUSD", "BYBIT:BTCUSDT"]);
+    md.setSymbolInterest!(["FX:EURUSD", "BYBIT:ETHUSDT"]);
+    expect(forex.mock.calls.map(([ids]) => ids)).toEqual([["FX:EURUSD"]]);
+    expect(crypto.mock.calls.map(([ids]) => ids)).toEqual([["BYBIT:BTCUSDT"], ["BYBIT:ETHUSDT"]]);
+    md.setSymbolInterest!([]);
+    expect(forex.mock.calls.at(-1)?.[0]).toEqual([]);
+    expect(crypto.mock.calls.at(-1)?.[0]).toEqual([]);
+    md.disconnect?.();
+  });
+
+  it("publishes the shortfall when the caller that opened a shared history request cancels", async () => {
+    const controller = new AbortController();
+    let complete!: (rows: Candle[]) => void;
+    const candles = vi.fn(() => new Promise<Candle[]>((resolve) => { complete = resolve; }));
+    const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["1m"], getCandles: candles })], { hybrid: true });
+    const request = req({ symbol: "FX:EURUSD", timeframe: "3m", limit: 2 });
+    const first = md.getCandles({ ...request, signal: controller.signal });
+    const second = md.getCandles(request);
+    await Promise.resolve();
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    complete([candle(180), candle(240), candle(300)]);
+    expect(await second).toHaveLength(1);
+    expect(md.getHistoryShortfall(request.symbol, request.timeframe, request.limit)).toMatchObject({
+      provider: "deriv", requested: 2, loaded: 1,
+    });
+    expect(await md.getCandles(request)).toHaveLength(1);
+    expect(candles).toHaveBeenCalledTimes(1);
+    md.disconnect?.();
+  });
+
+  it("warms one native viewport only and never pins a venue until selection", async () => {
+    const candles = vi.fn(async () => [candle(60)]);
+    const interest = vi.fn();
+    const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["15m"], getCandles: candles, setInterest: interest })], { hybrid: true });
+    const request = req({ symbol: "FX:EURUSD", timeframe: "15m", limit: 400 });
+    await md.prefetchChartHistory(request);
+    await md.prefetchChartHistory({ ...request, symbol: "FX:GBPUSD" });
+    expect(md.getActiveProvider(request.symbol)).toBeNull();
+    expect(interest).not.toHaveBeenCalled();
+    expect(await md.getCandles(request)).toEqual([candle(60)]);
+    expect(md.getActiveProvider(request.symbol)).toBe("deriv");
+    expect(candles).toHaveBeenCalledTimes(1);
+    md.disconnect?.();
+  });
 });
 
 describe("binance provider", () => {
