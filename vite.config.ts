@@ -16,12 +16,14 @@ export default defineConfig(({ mode }) => {
   // `""` prefix: also read the server-only TV_SESSIONID / TV_SESSIONID_SIGN,
   // which never reach the browser bundle (only VITE_* do).
   const env = { ...loadEnv(mode, process.cwd(), ""), ...process.env };
+  const buildId = env.VERCEL_GIT_COMMIT_SHA?.slice(0, 8) || `local-${Date.now().toString(36)}`;
   return {
     // GitHub Pages serves a project site from /<repo>/, so the demo workflow sets
     // BASE_PATH. Local builds and self-hosting stay at the domain root.
     base: process.env.BASE_PATH ?? "/",
     plugins: [
       react(),
+      { name: "workstation-build-id", transformIndexHtml: () => [{ tag: "meta", attrs: { name: "workstation-build", content: buildId }, injectTo: "head" }] },
       // Yahoo Finance and TradingView-API under /api/market (dev and preview).
       ...(mode === "cloud" ? [] : [marketBridge({
         providers: enabledProviders(env.VITE_DATA_PROVIDERS),
