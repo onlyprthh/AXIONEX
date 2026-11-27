@@ -225,22 +225,23 @@ function extendSegment(seg: Segment, d: DrawingLine, paneWidth: number): Segment
 // Retracement convention: level 0 sits at the second anchor (p2), level 1 at
 // the first (p1), matching TradingView's fib retracement direction.
 function fibLevelsFor(d: DrawingLine): readonly number[] {
-  if (d.fibLevels && d.fibLevels.length > 0) return d.fibLevels;
+  if (d.fibLevels) return [...new Set(d.fibLevels.filter(Number.isFinite))].sort((a, b) => a - b);
   return d.type === "fibextension" ? FIB_EXT_LEVELS : FIB_LEVELS;
 }
 
 function resolveFibLevels(d: DrawingLine, series: AnySeries): ResolvedFibLevel[] {
   if (d.price2 == null) return [];
   const formatter = series.priceFormatter();
-  return fibLevelsFor(d).map((level, i) => {
-    const price = d.price2! + (d.price - d.price2!) * level;
+  return fibLevelsFor(d).map((level) => {
+    const ratio = d.reverse ? 1 - level : level;
+    const price = d.price2! + (d.price - d.price2!) * ratio;
     return {
       level,
       price,
       y: series.priceToCoordinate(price),
-      color: FIB_COLORS[i] ?? "#2962ff",
+      color: d.fibLevelColors?.[String(level)] ?? FIB_COLORS[FIB_LEVELS.findIndex((v) => v === level)] ?? "#2962ff",
       // TradingView: "0.618(80,123.45)".
-      label: `${level}(${formatter.format(price)})`,
+      label: [d.fibShowLevels !== false ? String(level) : "", d.fibShowPrices !== false ? `(${formatter.format(price)})` : ""].join(""),
     };
   });
 }
