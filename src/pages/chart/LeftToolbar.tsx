@@ -457,7 +457,11 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
     const bounds = el?.parentElement?.parentElement;
     if (!el || !bounds) return next;
     const rect = el.getBoundingClientRect(), area = bounds.getBoundingClientRect();
-    const baseX = rect.left - offsetRef.current.x, baseY = rect.top - offsetRef.current.y;
+    // Read the transform actually painted by the browser: a pending React
+    // render may not yet reflect offsetRef during a fast pointer move.
+    const transform = getComputedStyle(el).transform;
+    const matrix = transform === "none" ? null : new DOMMatrixReadOnly(transform);
+    const baseX = rect.left - (matrix?.m41 ?? 0), baseY = rect.top - (matrix?.m42 ?? 0);
     const left = Math.max(0, area.left) + 4, top = Math.max(0, area.top) + 4;
     const right = Math.min(window.innerWidth, area.right) - 4, bottom = Math.min(window.innerHeight, area.bottom) - 4;
     return {
@@ -568,9 +572,9 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
                 title={`${label} · Double-click and drag to reorder`}
                 aria-pressed={active}
                 onClick={e => {
+                  if (e.detail === 0) { clearPending(); suppressClick.current = false; pick(); return; }
                   if (suppressClick.current) { suppressClick.current = false; return; }
                   clearPending();
-                  if (e.detail === 0) { pick(); return; }
                   // Defer the first mouse click only long enough to distinguish
                   // it from a second press-and-drag. Keyboard activation stays instant.
                   pending.current = setTimeout(() => { pending.current = null; pick(); }, DOUBLE_PRESS_MS);
