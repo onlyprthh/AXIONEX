@@ -1,6 +1,6 @@
 import { displayTicker } from "../../market/symbols.ts";
 import { Check, Search, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils.ts";
 import {
@@ -120,7 +120,11 @@ function SearchBody({
   const { groups, total, loading, errors } = useInstrumentSearch(query, cat?.type, source);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const ref = useDismiss<HTMLDivElement>(true, onClose);
+  const ref = useDismiss<HTMLDivElement>(!multiAdd, onClose);
+  const [selectRequest, requestSelection] = useState(0);
+  useLayoutEffect(() => {
+    if (selectRequest > 0) { inputRef.current?.focus(); inputRef.current?.select(); }
+  }, [selectRequest]);
   const typedId = /^[A-Z0-9_.]+:[A-Z0-9_.!&-]+$/i.test(query.trim()) ? query.trim().toUpperCase() : null;
 
   // Recent shows only on an empty search, All tab — like TradeX.
@@ -145,8 +149,8 @@ function SearchBody({
     setRecent(loadRecentSymbols());
     if (!multiAdd || !addedSymbols.includes(id)) onPick(id);
     if (multiAdd) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      setQuery(query.trim() ? query : displayTicker(id));
+      requestSelection(n => n + 1);
     } else onClose();
   };
 
@@ -190,11 +194,13 @@ function SearchBody({
         <div
           ref={ref}
           role="dialog"
-          aria-label={title ?? "Symbol Search"}
+          aria-label={multiAdd ? "Add symbols" : title ?? "Symbol Search"}
+          aria-modal="true"
+          onKeyDown={(e) => { if (multiAdd && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}
           className="tv-plate flex h-[min(680px,calc(100vh-90px))] w-full max-w-[840px] flex-col overflow-hidden rounded-[20px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
         >
           <div className="flex h-[52px] shrink-0 items-center justify-between px-5 pb-0 pt-1">
-            <span className="text-[17px] font-semibold">{title ?? "Symbol Search"}</span>
+            <span className="text-[17px] font-semibold">{multiAdd ? "Add symbols" : title ?? "Symbol Search"}</span>
             <button
               type="button"
               aria-label="Close"
@@ -229,6 +235,7 @@ function SearchBody({
                   else if (typedId) pick(typedId, typedId);
                 } else if (e.key === "Escape") {
                   e.preventDefault();
+                  e.stopPropagation();
                   onClose();
                 }
               }}
@@ -317,7 +324,7 @@ function SearchBody({
                     key={r.key}
                     id={r.id}
                     ticker={displayTicker(r.id)}
-                    description={r.id}
+                    description={SOURCE_NAMES[providerIdOfSymbolId(r.id)] ?? "Market instrument"}
                     type=""
                     query={query}
                     active={i === cursor}

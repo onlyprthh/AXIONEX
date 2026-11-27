@@ -89,3 +89,6 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 
 .nexus-infrastructure-button{padding:4px 6px;border:1px solid var(--nexus-edge);font-size:10px}.nexus-command-feeds{max-width:430px}.nexus-workspace-nav .nexus-alert-entry{color:hsl(var(--foreground));border-color:var(--nexus-edge)}
 @media(max-width:1180px){.nexus-infrastructure-button span{display:none}.nexus-command-view{display:none}}
+
+/* Watchlist header and body share a single horizontally scrollable grid. */
+.nexus-shell [data-testid="watchlist-header"]{letter-spacing:0}

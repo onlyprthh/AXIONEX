@@ -95,7 +95,6 @@ const COLUMN_DEFS = [
   { key: "change", label: "Chg", width: 58 },
   { key: "changePct", label: "Chg%", width: 60 },
   { key: "volume", label: "Vol", width: 62 },
-  { key: "extendedHours", label: "Ext. hrs", width: 68 },
 ] as const;
 type ColumnKey = (typeof COLUMN_DEFS)[number]["key"];
 
@@ -129,6 +128,9 @@ export function WatchlistPage({
   const stats = useQuoteStats(all);
   const groups = useMemo(() => groupSymbols(watchlist.sections, display.groupBy), [watchlist.sections, display.groupBy]);
   const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
+  // Identical tracks for header and rows; reserve the final track for actions.
+  const gridTemplateColumns = ["minmax(112px,1fr)", ...enabledColumns.map(c=>`${c.width}px`), "32px"].join(" ");
+  const minTableWidth = 112 + enabledColumns.reduce((n,c)=>n+c.width,0) + 32;
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
 
   return (
@@ -146,8 +148,9 @@ export function WatchlistPage({
         <div className="flex items-center">
           <button
             type="button"
-            title="Add symbol"
-            onClick={onAdd}
+            title="Add symbols"
+            aria-label="Add symbols to watchlist"
+            onClick={(e) => { e.stopPropagation(); onAdd(); }}
             className="flex h-[34px] w-[34px] items-center justify-center rounded hover:bg-secondary"
           >
             <Plus className="h-[22px] w-[22px]" strokeWidth={1.25} />
@@ -181,16 +184,13 @@ export function WatchlistPage({
         </div>
       </div>
 
-      <div data-testid="watchlist-header" className="flex h-[30px] shrink-0 items-center border-y border-border pl-4 text-[14px] text-muted-foreground">
-        <span className="flex-1">Symbol</span>
-        {enabledColumns.map((c) => (
-          <span key={c.key} className="h-full border-l border-border pr-2 text-right leading-[28px]" style={{ width: c.width }}>
-            {c.label}
-          </span>
-        ))}
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div style={{minWidth:minTableWidth}}>
+          <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground" style={{gridTemplateColumns}}>
+            <span className="min-w-0 pl-3">Symbol</span>
+            {enabledColumns.map(c=><span key={c.key} className="h-full border-l border-border pr-2 text-right leading-[28px]">{c.label}</span>)}
+            <span className="h-full border-l border-border" aria-label="Row actions" />
+          </div>
         {totalSymbols === 0 && (
           <div className="px-4 py-6 text-[13px] text-muted-foreground">
             This watchlist is empty — use + to add symbols.
@@ -217,12 +217,14 @@ export function WatchlistPage({
                   active={s === selected}
                   display={display}
                   enabledColumns={enabledColumns}
+                  gridTemplateColumns={gridTemplateColumns}
                   onSelect={() => onSelect(s)}
                   onRemove={() => watchlist.remove(s)}
                 />
               ))}
           </div>
         ))}
+        </div>
       </div>
 
       <div className="h-[4px] shrink-0 bg-background" />
@@ -283,7 +285,6 @@ function WatchlistColumnsMenu({
       {columnRow("change", "Change")}
       {columnRow("changePct", "Change %")}
       {columnRow("volume", "Volume")}
-      {columnRow("extendedHours", "Extended Hours")}
       <MenuDivider />
       <MenuTitle>Symbol display</MenuTitle>
       <label className="flex h-8 cursor-pointer items-center gap-3 px-3 text-[14px] hover:bg-secondary">
@@ -593,6 +594,7 @@ function WatchRow({
   active,
   display,
   enabledColumns,
+  gridTemplateColumns,
   onSelect,
   onRemove,
 }: {
@@ -601,6 +603,7 @@ function WatchRow({
   active: boolean;
   display: WatchlistDisplayPrefs;
   enabledColumns: readonly { key: ColumnKey; label: string; width: number }[];
+  gridTemplateColumns: string;
   onSelect: () => void;
   onRemove: () => void;
 }) {
@@ -618,10 +621,7 @@ function WatchRow({
         return stat ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : "—";
       case "volume":
         // Deriv/Yahoo return no volume for FX; the app never invents one.
-        return stat?.volume != null ? compact(stat.volume) : "N/A";
-      case "extendedHours":
-        // The app has no extended-hours quotes: always "—", never a made-up price.
-        return "—";
+        return stat?.volume != null ? compact(stat.volume) : "—";
     }
   };
   return (
@@ -629,17 +629,18 @@ function WatchRow({
       role="button"
       tabIndex={0}
       onClick={onSelect}
-      onKeyDown={(e) => e.key === "Enter" && onSelect()}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === "Enter") onSelect(); }}
       title={symbol}
+      style={{gridTemplateColumns}}
       className={cn(
-        "group relative mx-1 flex cursor-default items-center rounded-[4px] pl-3 text-[14px] tabular-nums",
+        "group relative grid cursor-default items-center rounded-[4px] text-[13px] tabular-nums",
         display.tableView ? "h-[26px]" : "h-[30px]",
         active ? "bg-secondary ring-1 ring-inset ring-border" : "hover:bg-secondary",
       )}
     >
       {/* TradingView's flag stub at the row's left edge. */}
       <span aria-hidden="true" className="absolute left-0 top-1/2 h-[14px] w-[7px] -translate-y-1/2 bg-border [clip-path:polygon(0_0,100%_0,60%_50%,100%_100%,0_100%)]" />
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+      <span className="flex min-w-0 items-center gap-1.5 pl-3">
         {display.showLogo && <SymbolFlags symbol={symbol} />}
         <span className="truncate">{label}</span>
         {stat?.delayed && <span className="-mt-2 text-[10px] font-bold text-warning">D</span>}
@@ -647,8 +648,7 @@ function WatchRow({
       {enabledColumns.map((c) => (
         <span
           key={c.key}
-          style={{ width: c.width }}
-          className={cn("shrink-0 pr-2 text-right", c.key === "last" ? "" : tone, c.key === "changePct" && "pr-1")}
+          className={cn("min-w-0 truncate pr-2 text-right", c.key === "last" || c.key === "volume" ? "" : tone)}
         >
           {cell(c.key)}
         </span>
@@ -656,14 +656,9 @@ function WatchRow({
       <button
         type="button"
         title="Remove from watchlist"
-        onClick={(e) => {
-          e.stopPropagation();
-          onRemove();
-        }}
-        className={cn(
-          "absolute right-1 h-6 w-6 items-center justify-center rounded bg-card text-foreground hover:bg-secondary",
-          active ? "flex" : "hidden group-hover:flex",
-        )}
+        aria-label={`Remove ${ticker} from watchlist`}
+        onClick={(e) => { e.stopPropagation(); onRemove(); }}
+        className="mx-auto flex h-6 w-6 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background hover:text-foreground hover:opacity-100 focus-visible:opacity-100"
       >
         <Trash2 className="h-4 w-4" strokeWidth={1.25} />
       </button>

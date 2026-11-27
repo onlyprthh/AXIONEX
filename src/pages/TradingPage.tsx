@@ -732,6 +732,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       <Suspense fallback={null}>
       {alertPanelOpen && <CreateAlertPanel key={t.selectedSymbol} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={titlePrice} digits={t.pipDigits} />}
       {search.open && <SymbolSearchDialog
+        key={search.mode}
         open={search.open}
         initialQuery={search.query}
         initialSource={search.source}
@@ -740,7 +741,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         multiAdd={search.mode === "add"}
         addedSymbols={watchlist.symbols}
         onClose={() => setSearch((s) => ({ ...s, open: false }))}
-        onPick={(s) => (search.mode === "add" ? watchlist.add(s) : t.setSelectedSymbol(s))}
+        onPick={(s) => { if (search.mode === "add") { watchlist.add(s); } else { t.setSelectedSymbol(s); setSearch(prev => ({ ...prev, open: false })); } }}
       />}
       {indicatorsOpen && <IndicatorsDialog
         open={indicatorsOpen}
