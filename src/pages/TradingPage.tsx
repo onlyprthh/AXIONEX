@@ -342,8 +342,16 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || keyStateRef.current.search.open) return;
+      if (e.defaultPrevented || isTypingTarget(e.target) || keyStateRef.current.search.open) return;
       const r = keyStateRef.current.replay;
+      const historyKey = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (historyKey === "z" || historyKey === "y")) {
+        if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+        e.preventDefault();
+        if (historyKey === "y" || e.shiftKey) keyStateRef.current.t.redoDrawing();
+        else keyStateRef.current.t.undoDrawing();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === "/") {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -392,8 +400,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         setSearch({ open: true, query: e.key.toUpperCase(), mode: "change" });
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   // ── Resizable widget page (TradingView: drag the gutter; min 202px)
@@ -866,7 +874,7 @@ const SHORTCUTS: [string, string][] = [
   ["Vertical line", "Alt + V"],
   ["Fib retracement", "Alt + F"],
   ["Rectangle", "Alt + Shift + R"],
-  ["Undo / redo", "Ctrl + Z / Ctrl + Y"],
+  ["Undo / redo", "Ctrl + Z / Ctrl + Shift + Z (or Ctrl + Y)"],
   ["Copy / paste / duplicate drawing", "Ctrl + C / V / D"],
   ["Bar replay: play / pause", "Shift + ↓"],
   ["Bar replay: forward", "Shift + →"],
