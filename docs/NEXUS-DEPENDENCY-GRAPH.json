@@ -865,7 +865,9 @@
       "src/hooks/useTraderPreferences.ts",
       "src/market/timeframes.ts",
       "src/pages/trading/constants.ts",
-      "src/services/store.tsx"
+      "src/services/store.tsx",
+      "src/services/supabase.ts",
+      "src/services/toast.ts"
     ],
     "src/hooks/useDataMigration.ts": [
       "package:react",
@@ -920,7 +922,8 @@
       "package:react",
       "src/lib/safe-storage.ts",
       "src/services/api.ts",
-      "src/services/store.tsx"
+      "src/services/store.tsx",
+      "src/services/toast.ts"
     ],
     "src/index.ts": [
       "src/adapter/index.ts",
@@ -2074,6 +2077,7 @@
       "src/hooks/useChartPreferences.ts",
       "src/lib/drawing-equals.ts",
       "src/lib/safe-storage.ts",
+      "src/lib/web-locks.ts",
       "src/pages/trading/constants.ts",
       "src/services/api.ts",
       "src/services/persistence.ts",

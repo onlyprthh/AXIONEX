@@ -1,6 +1,64 @@
 # NEXUS Hybrid production readiness
 
-**Release recommendation — REJECT pending independent verification and closure of the remaining high-priority gaps.**
+**RELEASE BLOCKED — Full file-level review, production-equivalent account isolation, and deployed Deriv and PostgREST checks are outstanding.**
+
+## 28 November 2026 stabilization pass
+
+Continued from `9d09ae5` and report revision `8f36c1b`. This pass's code commit is `9fb16296198c4a2dc8a3ba5a846323c584b5f983`. Latest fetched `main` is `ff5a0623` and remote `test_main` is `8928bbc9`. The release candidate remains local because the completion gates are open. The prior pass's evidence below is retained for comparison.
+
+| Finding | Priority | Correction and verification |
+| --- | --- | --- |
+| NEX-11 | P0 | Migration continued when the browser rejected the backup. It now stops before cloud requests and leaves the completion guard clear. A quota-fault test verifies that removing the fault lets the same source migrate. |
+| NEX-12 | P0 | Failed lookups could be interpreted as absent rows, and an account switch during a read could redirect a later write. Migration distinguishes failed from empty responses, rechecks the captured identity at asynchronous boundaries and uses insert-if-missing for drawings and preferences. A second owner does not re-import already claimed anonymous drawings. |
+| NEX-13 | P0 | Drawing storage reported successful saves after adapter failures, and a migration result could replace a drawing edited while the cloud request was in flight. The adapter propagates local write failures, the drawing facade returns actual success, and migration checks the expected local list within its write queue and compares cloud content on readback. |
+| NEX-14 | P1 | Chart settings could broadcast an update after a failed local save, prompting sync to read stale settings. Storage success now gates the update notification and a failed write leaves the old values in place. Late trader-preference loads also recheck the active account. |
+
+Defensive source review covered migration ownership, stale upsert races, drawing persistence, preferences and the live data boundaries. Daybreak again denied eligibility. The local dependency audit returned zero advisories and the targeted tracked-source credential-marker scan returned zero matches. A clean package audit does not establish authorization or runtime safety.
+
+Biquote's batched live REST call returned EURUSD, GBPUSD, USDJPY and XAUUSD from MetaTrader 5 (Broker 1), reporting an open market and non-stale results for each. The configured legacy Deriv WebSocket failed to connect from this host. Deriv's newer official public endpoint returned 10 finite historical quote ticks and 10 finite one-minute candles for each requested symbol within the bounded probe window. The sample verifies endpoint reachability and response shape. It leaves history completeness, streaming under load and production-origin behavior open. The configured transport default remains the existing one. [Deriv tick history](https://developers.deriv.com/docs/data/ticks-history/) · [Biquote API](https://biquote.io/docs/)
+
+The final hosted Playwright fixture passed all 16 scenarios. The cloud deep-link smoke passed. A six-minute cloud preview soak on the prior candidate build also passed, with six samples and no uncaught page errors. Uncollected heap started at 8.66 MB and peaked at 41.97 MB. The soak used the deterministic local preview and was shorter than the configured 72-hour production observation window.
+
+The final instrumented Vitest run passed **826 tests**, with one opt-in live test skipped. Coverage was 44.82% of lines and 37.78% of branches. Typecheck, strict lint, cloud and library builds, package shape and the compressed bundle budget passed.
+
+| Controlled local comparison | Original `test_main` baseline | Current build |
+| --- | ---: | ---: |
+| First-load size, raw / gzip | 938.7 / 278.5 KB | 941.0 / 279.3 KB |
+| Median startup to canvas and tool | 769 ms | 728 ms |
+| Median pointer-frame p95 | 16.8 ms | 16.9 ms |
+| Median post-collection heap | 7,572,092 bytes | 7,578,936 bytes |
+
+The performance probe used five headless Edge contexts per build at 1440×900, alternating order and blocking external requests. These samples do not establish a production performance gain.
+
+Disposable PostgreSQL 17.5 again applied all six migrations and passed the existing owner isolation and stale-write assertions. The expected migration is `supabase/migrations/20261127182828_protect_sync_revisions.sql`. First apply the unchanged repository migration chain and the candidate migration to an isolated staging database. Use the CI SQL assertions to confirm 15 RLS-enabled tables, 15 restrictive owner policies and 15 revision guards. Then send simultaneous authenticated PostgREST updates to a synthetic row using both the same revision and ascending revisions, and verify HTTP conflict handling, final row state and the client's recovery state. Repeat with two distinct authorized test accounts and a tombstone. The disposable runner used here exercises PostgreSQL SQL semantics and does not establish concurrent hosted PostgREST behavior.
+
+If rollback is needed after an authorized deployment, create a new forward rollback migration containing the following SQL. It drops the candidate guard only. The existing RLS, table schema, contents and publications remain intact. Revert the candidate application commit and validate retry behavior on staging. Review and authorize any production application of either migration separately.
+
+```sql
+BEGIN;
+DO $rollback$
+DECLARE
+  target text;
+BEGIN
+  FOREACH target IN ARRAY ARRAY[
+    'drawings', 'chart_preferences', 'watchlists', 'watchlist_favorites',
+    'chart_templates', 'journal_entries', 'paper_accounts', 'paper_positions',
+    'paper_orders', 'paper_history', 'alerts', 'workspaces',
+    'indicator_settings', 'replay_configs', 'replay_profiles'
+  ] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS nexus_guard_sync_revision ON public.%I', target);
+  END LOOP;
+END;
+$rollback$;
+DROP FUNCTION IF EXISTS public.nexus_guard_sync_revision();
+COMMIT;
+```
+
+The rollback SQL was executed in the disposable database. It left zero candidate triggers, all 15 restrictive owner policies and both synthetic drawing rows in place.
+
+The manifest includes one entry for each of 464 tracked paths. It records 10 audited, 32 audited and remediated, 62 verified through testing and 360 blocked on full file-level evidence. This pass verified the 48 shipped OHLCV files and their manifest for coverage of the declared symbol/interval grid, chronological order, finite values, OHLC ranges and nonnegative volume. The production integration gate also requires hosted account-switch and storage recovery tests, live Deriv verification on an authorized deployed origin and the final review of outstanding paths.
+
+Two concrete identity boundaries require additional work before release. Trader preferences retain a fallback to the old browser-global key when a scoped key is empty. Revision and last-written metadata also retain browser-global keys. Account-scoped outboxes and collection caches cover different storage paths. Verify legacy preference adoption and revision state between two actual owner sessions before promoting the staged guard.
 
 The audit targets `onlyprthh/TradingView` on `test_main`. The remote baseline was `8928bbc9ce4db162ac6432d5875d99ac09d846a5`, two commits and 77 changed paths ahead of production-source `main` at `ff5a062357ac0aa2099a86b9e26815ed0e2922a6`. The intermediate revision `d6f6b33f027b5cf784bf6b57dc28b2e226eea702` is in that ancestry. The local candidate code commit is `9d09ae537186b6e68a3ac7074e95f37848ac8402`. It changes 23 paths relative to the audit baseline and 83 relative to `main`. The production domain returned HTTP 200 with build marker `f36c1275`, confirmed as `f36c1275a4bed96fd87cd15ed2f645425eff1a96` on GitHub. Source `main` is six commits ahead of that deployed marker. [Production workstation](https://nexus-trading-workstation.vercel.app/)
 

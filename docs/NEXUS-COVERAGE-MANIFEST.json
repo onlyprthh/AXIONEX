@@ -3,35 +3,35 @@
   "scope": "Every tracked baseline path and every delivered audit document. Dependency packages are enumerated in the graph.",
   "notes": "A passing suite cannot establish per-file verification. Blocked includes outstanding independent audit work, with the blocker shown per path.",
   "totals": {
-    "Audited": 13,
-    "Audited and remediated": 22,
-    "Blocked": 417,
-    "Verified through testing": 12
+    "Audited": 10,
+    "Audited and remediated": 32,
+    "Blocked": 360,
+    "Verified through testing": 62
   },
   "coverageTotal": {
     "lines": {
-      "total": 18025,
-      "covered": 8049,
+      "total": 18074,
+      "covered": 8102,
       "skipped": 0,
-      "pct": 44.65
+      "pct": 44.82
     },
     "statements": {
-      "total": 21528,
-      "covered": 9184,
+      "total": 21590,
+      "covered": 9248,
       "skipped": 0,
-      "pct": 42.66
+      "pct": 42.83
     },
     "functions": {
-      "total": 4474,
-      "covered": 1887,
+      "total": 4481,
+      "covered": 1894,
       "skipped": 0,
-      "pct": 42.17
+      "pct": 42.26
     },
     "branches": {
-      "total": 14739,
-      "covered": 5533,
+      "total": 14794,
+      "covered": 5590,
       "skipped": 0,
-      "pct": 37.53
+      "pct": 37.78
     },
     "branchesTrue": {
       "total": 0,
@@ -123,18 +123,18 @@
     },
     {
       "file": "docs/CLOUD_DEPLOYMENT.md",
-      "status": "Blocked",
-      "evidence": "Configuration, source or support document inventoried. Full content review and direct behavior or provenance evidence remain outstanding."
+      "status": "Audited",
+      "evidence": "Reviewed explicit public Deriv transport controls and the requirement to verify on the deployed origin before changing defaults."
     },
     {
       "file": "docs/NEXUS-COVERAGE-MANIFEST.json",
-      "status": "Audited",
-      "evidence": "Generated audit deliverable. Check inventory/graph scope and status notes."
+      "status": "Audited and remediated",
+      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations."
     },
     {
       "file": "docs/NEXUS-DEPENDENCY-GRAPH.json",
-      "status": "Audited",
-      "evidence": "Generated audit deliverable. Check inventory/graph scope and status notes."
+      "status": "Audited and remediated",
+      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations."
     },
     {
       "file": "docs/NEXUS-HYBRID-ROADMAP.md",
@@ -143,8 +143,8 @@
     },
     {
       "file": "docs/NEXUS-PRODUCTION-READINESS.md",
-      "status": "Audited",
-      "evidence": "Generated audit deliverable. Check inventory/graph scope and status notes."
+      "status": "Audited and remediated",
+      "evidence": "Locally reviewed and changed. See the report for coverage and evidence limitations."
     },
     {
       "file": "docs/NEXUS_CHECKLIST.md",
@@ -593,8 +593,8 @@
     },
     {
       "file": "src/__tests__/chart-settings.test.tsx",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Audited and remediated",
+      "evidence": "Added browser Storage quota regression covering skipped preference update publication and unchanged persisted values."
     },
     {
       "file": "src/__tests__/comparison.test.ts",
@@ -713,8 +713,8 @@
     },
     {
       "file": "src/__tests__/migration.test.ts",
-      "status": "Blocked",
-      "evidence": "Suite is included in the repository inventory. Its assertion quality and fixture representativeness have not been individually reviewed."
+      "status": "Audited and remediated",
+      "evidence": "Added backup failure, unavailable cloud read, account-switch and second-owner migration regressions."
     },
     {
       "file": "src/__tests__/order-book.test.ts",
@@ -878,8 +878,8 @@
     },
     {
       "file": "src/adapter/demo.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 29/52 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed StorageDriver boundary. Built-in local driver now propagates write and remove failures to callers.",
       "coverage": {
         "lines": {
           "total": 52,
@@ -888,10 +888,10 @@
           "pct": 55.76
         },
         "branches": {
-          "total": 21,
-          "covered": 7,
+          "total": 25,
+          "covered": 9,
           "skipped": 0,
-          "pct": 33.33
+          "pct": 36
         },
         "functions": {
           "total": 29,
@@ -1148,20 +1148,20 @@
     },
     {
       "file": "src/hooks/useChartPreferences.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 85/90 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Reviewed persistence and save notification. Failed chart settings writes preserve previous values and report failure.",
       "coverage": {
         "lines": {
-          "total": 90,
-          "covered": 85,
+          "total": 93,
+          "covered": 88,
           "skipped": 0,
-          "pct": 94.44
+          "pct": 94.62
         },
         "branches": {
-          "total": 81,
-          "covered": 67,
+          "total": 83,
+          "covered": 69,
           "skipped": 0,
-          "pct": 82.71
+          "pct": 83.13
         },
         "functions": {
           "total": 18,
@@ -1338,26 +1338,26 @@
     },
     {
       "file": "src/hooks/useTraderPreferences.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 11/46 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Rejected local writes do not trigger the preference sync event. Async results are checked against the active account.",
       "coverage": {
         "lines": {
-          "total": 46,
+          "total": 51,
           "covered": 11,
           "skipped": 0,
-          "pct": 23.91
+          "pct": 21.56
         },
         "branches": {
-          "total": 20,
+          "total": 28,
           "covered": 8,
           "skipped": 0,
-          "pct": 40
+          "pct": 28.57
         },
         "functions": {
-          "total": 18,
+          "total": 19,
           "covered": 4,
           "skipped": 0,
-          "pct": 22.22
+          "pct": 21.05
         }
       }
     },
@@ -3233,8 +3233,8 @@
     },
     {
       "file": "src/market/feeds/deriv.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 304/352 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Verified through testing",
+      "evidence": "Provider fixture coverage verifies request routing and the modern symbol response. Public raw history endpoint returned finite quotes and OHLC for four target instruments. Hosted origin and legacy transport remain open.",
       "coverage": {
         "lines": {
           "total": 352,
@@ -5078,20 +5078,20 @@
     },
     {
       "file": "src/services/api.ts",
-      "status": "Blocked",
-      "evidence": "Instrumented tests executed 70/123 lines. Review missed paths and validate the public behavior covered by this module.",
+      "status": "Audited and remediated",
+      "evidence": "Drawing operations now return real adapter write results. Migration replacement uses the existing queue and checks the expected current drawing list.",
       "coverage": {
         "lines": {
-          "total": 123,
-          "covered": 70,
+          "total": 128,
+          "covered": 74,
           "skipped": 0,
-          "pct": 56.91
+          "pct": 57.81
         },
         "branches": {
-          "total": 102,
-          "covered": 51,
+          "total": 108,
+          "covered": 56,
           "skipped": 0,
-          "pct": 50
+          "pct": 51.85
         },
         "functions": {
           "total": 64,
@@ -5183,23 +5183,23 @@
     },
     {
       "file": "src/services/demo/data/ADAUSD_15m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ADAUSD_1d.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ADAUSD_1h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ADAUSD_1m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5223,43 +5223,43 @@
     },
     {
       "file": "src/services/demo/data/ADAUSD_1w.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "426 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ADAUSD_30m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ADAUSD_4h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ADAUSD_5m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BNBUSD_15m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BNBUSD_1d.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BNBUSD_1h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BNBUSD_1m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5283,33 +5283,33 @@
     },
     {
       "file": "src/services/demo/data/BNBUSD_1w.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "449 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BNBUSD_30m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BNBUSD_4h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BNBUSD_5m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BTCUSD_15m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BTCUSD_1d.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5333,13 +5333,13 @@
     },
     {
       "file": "src/services/demo/data/BTCUSD_1h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BTCUSD_1m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5363,28 +5363,28 @@
     },
     {
       "file": "src/services/demo/data/BTCUSD_1w.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "461 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BTCUSD_30m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BTCUSD_4h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/BTCUSD_5m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ETHUSD_15m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5408,18 +5408,18 @@
     },
     {
       "file": "src/services/demo/data/ETHUSD_1d.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ETHUSD_1h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ETHUSD_1m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5443,43 +5443,43 @@
     },
     {
       "file": "src/services/demo/data/ETHUSD_1w.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "461 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ETHUSD_30m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ETHUSD_4h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/ETHUSD_5m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/SOLUSD_15m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/SOLUSD_1d.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/SOLUSD_1h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/SOLUSD_1m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5503,43 +5503,43 @@
     },
     {
       "file": "src/services/demo/data/SOLUSD_1w.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "305 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/SOLUSD_30m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/SOLUSD_4h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/SOLUSD_5m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/XRPUSD_15m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/XRPUSD_1d.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/XRPUSD_1h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/XRPUSD_1m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior.",
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness.",
       "coverage": {
         "lines": {
           "total": 0,
@@ -5563,28 +5563,28 @@
     },
     {
       "file": "src/services/demo/data/XRPUSD_1w.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "424 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/XRPUSD_30m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/XRPUSD_4h.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/XRPUSD_5m.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "1000 demo candles validated for stable ordering, finite prices, candle range invariants and nonnegative volume. Fixture checks do not establish live provenance or gap completeness."
     },
     {
       "file": "src/services/demo/data/manifest.json",
-      "status": "Blocked",
-      "evidence": "Static inventory only. Instrumented tests did not establish execution for this path. Confirm entry points and runtime behavior."
+      "status": "Verified through testing",
+      "evidence": "Manifest enumerates all 48 tracked symbol/interval fixtures and has a parseable generation timestamp."
     },
     {
       "file": "src/services/demo/engine.ts",
@@ -5663,26 +5663,26 @@
     },
     {
       "file": "src/services/migration.ts",
-      "status": "Audited",
-      "evidence": "Traced key classification, backup gates and collection migration order. Multi-account legacy adoption and every storage-failure combination still require verification.",
+      "status": "Audited and remediated",
+      "evidence": "Backup-first gate, account and legacy ownership checks, cloud read gating and verified drawing and preference readbacks now have regression coverage.",
       "coverage": {
         "lines": {
-          "total": 242,
-          "covered": 200,
+          "total": 275,
+          "covered": 243,
           "skipped": 0,
-          "pct": 82.64
+          "pct": 88.36
         },
         "branches": {
-          "total": 212,
-          "covered": 160,
+          "total": 238,
+          "covered": 198,
           "skipped": 0,
-          "pct": 75.47
+          "pct": 83.19
         },
         "functions": {
-          "total": 41,
-          "covered": 38,
+          "total": 45,
+          "covered": 43,
           "skipped": 0,
-          "pct": 92.68
+          "pct": 95.55
         }
       }
     },
@@ -5804,25 +5804,25 @@
     {
       "file": "src/services/supabase.ts",
       "status": "Audited and remediated",
-      "evidence": "Fault tests cover enqueue, legacy migration, recovery, retirement and ack reporting. Browser fixture exercises real Storage failure.",
+      "evidence": "Verified prior outbox behavior and separated absent preferences from unavailable reads. Legacy migration uses insert-if-missing operations.",
       "coverage": {
         "lines": {
-          "total": 441,
-          "covered": 384,
+          "total": 444,
+          "covered": 387,
           "skipped": 0,
-          "pct": 87.07
+          "pct": 87.16
         },
         "branches": {
-          "total": 392,
-          "covered": 272,
+          "total": 401,
+          "covered": 282,
           "skipped": 0,
-          "pct": 69.38
+          "pct": 70.32
         },
         "functions": {
-          "total": 100,
-          "covered": 85,
+          "total": 102,
+          "covered": 87,
           "skipped": 0,
-          "pct": 85
+          "pct": 85.29
         }
       }
     },
