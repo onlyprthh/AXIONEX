@@ -16,6 +16,23 @@ export type StylePatch = Partial<
     | "arrowStart"
     | "arrowEnd"
     | "fontSize"
+    | "fibLevels"
+    | "fibLevelColors"
+    | "fibShowConnector"
+    | "fibShowLevels"
+    | "fibShowPrices"
+    | "fibLabelSide"
+    | "reverse"
+    | "extendLeft"
+    | "extendRight"
+    | "positionProfitColor"
+    | "positionStopColor"
+    | "alwaysShowStats"
+    | "rangeShowBorder"
+    | "rangeShowVolume"
+    | "rangeShowStats"
+    | "rangeTextColor"
+    | "rangeLabelColor"
   >
 >;
 
@@ -58,6 +75,23 @@ export function pickStyle(d: DrawingLine): StylePatch {
     arrowStart: d.arrowStart,
     arrowEnd: d.arrowEnd,
     fontSize: d.fontSize,
+    fibLevels: d.fibLevels,
+    fibLevelColors: d.fibLevelColors,
+    fibShowConnector: d.fibShowConnector,
+    fibShowLevels: d.fibShowLevels,
+    fibShowPrices: d.fibShowPrices,
+    fibLabelSide: d.fibLabelSide,
+    reverse: d.reverse,
+    extendLeft: d.extendLeft,
+    extendRight: d.extendRight,
+    positionProfitColor: d.positionProfitColor,
+    positionStopColor: d.positionStopColor,
+    alwaysShowStats: d.alwaysShowStats,
+    rangeShowBorder: d.rangeShowBorder,
+    rangeShowVolume: d.rangeShowVolume,
+    rangeShowStats: d.rangeShowStats,
+    rangeTextColor: d.rangeTextColor,
+    rangeLabelColor: d.rangeLabelColor,
   };
 }
 
