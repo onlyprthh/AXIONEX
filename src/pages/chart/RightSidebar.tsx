@@ -1,3 +1,4 @@
+import { displayTicker } from "../../market/symbols.ts";
 import { AlarmClock, ChevronDown, CircleHelp, Columns3, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { priceDigits, type useWatchlist } from "./shared.ts";
@@ -603,7 +604,7 @@ function WatchRow({
   onSelect: () => void;
   onRemove: () => void;
 }) {
-  const ticker = symbol.slice(symbol.indexOf(":") + 1);
+  const ticker = displayTicker(symbol);
   const tone = !stat || stat.change === 0 ? "" : stat.change > 0 ? "text-success" : "text-destructive";
   const d = stat ? priceDigits(stat.last) : 2;
   const label = display.symbolMode === "name" ? displayNameFor(symbol) : ticker;
@@ -633,7 +634,7 @@ function WatchRow({
       className={cn(
         "group relative mx-1 flex cursor-default items-center rounded-[4px] pl-3 text-[14px] tabular-nums",
         display.tableView ? "h-[26px]" : "h-[30px]",
-        active ? "ring-[1.5px] ring-inset ring-foreground" : "hover:bg-secondary",
+        active ? "bg-secondary ring-1 ring-inset ring-border" : "hover:bg-secondary",
       )}
     >
       {/* TradingView's flag stub at the row's left edge. */}
@@ -681,7 +682,7 @@ function compact(v: number): string {
 function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: QuoteStats; symbolInfo?: Symbol }) {
   const colon = symbol.indexOf(":");
   const exchange = colon > 0 ? symbol.slice(0, colon) : "";
-  const ticker = symbol.slice(colon + 1);
+  const ticker = displayTicker(symbol);
   const d = stat ? priceDigits(stat.last) : 2;
   const tone = !stat || stat.change >= 0 ? "text-success" : "text-destructive";
   const sessions = useSymbolSessions(symbol);

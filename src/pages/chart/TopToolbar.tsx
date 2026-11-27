@@ -1,3 +1,4 @@
+import { displayTicker } from "../../market/symbols.ts";
 import {
   AlarmClockPlus,
   Activity,
@@ -239,7 +240,7 @@ export function TopToolbar(p: TopToolbarProps) {
     if (IMPLEMENTED_CHART_TYPES.has(style)) updateChartPreferences({ chartType: style });
     else notAvailable(`${style} chart type`);
   };
-  const ticker = p.symbol.includes(":") ? p.symbol.slice(p.symbol.indexOf(":") + 1) : p.symbol;
+  const ticker = displayTicker(p.symbol);
 
   return (
     <div role="toolbar" aria-label="Chart toolbar" className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">

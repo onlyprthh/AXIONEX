@@ -1,3 +1,4 @@
+import { displayTicker } from "./market/symbols.ts";
 import { isTimeframe, parseTimeframe } from "./market/timeframes.ts";
 import type { Timeframe } from "./pages/trading/constants.ts";
 
@@ -92,7 +93,7 @@ export function ensureChartPath(): void {
 
 /** TradingView's tab title: `AAPL 342.15 ▼ −1.60%`. */
 export function chartTitle(symbol: string, last?: number, changePct?: number, digits = 2): string {
-  const ticker = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
+  const ticker = displayTicker(symbol);
   if (last == null || !Number.isFinite(last)) return ticker;
   const price = last.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   if (changePct == null || !Number.isFinite(changePct) || changePct === 0) return `${ticker} ${price} 0%`;

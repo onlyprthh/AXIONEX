@@ -28,6 +28,12 @@ export function parseId(id: string): ParsedId {
   };
 }
 
+/** Display only: keep provider identifiers intact in subscriptions and storage. */
+export function displayTicker(id: string): string {
+  const { ticker } = parseId(id);
+  return ticker.replace(/^(FRX|CRY)(?=[A-Z]{6,}$)/, "");
+}
+
 // ── Yahoo ↔ TradingView ids ─────────────────────────────────
 
 /** Exchanges whose tickers Yahoo spells exactly the same, with no suffix. */

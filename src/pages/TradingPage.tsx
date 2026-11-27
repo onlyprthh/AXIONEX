@@ -1,3 +1,4 @@
+import { displayTicker } from "../market/symbols.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { ChevronDown, ChevronUp, Maximize2, Menu, Rewind } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -465,11 +466,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <NexusBrand compact />
           {mainMenu}
           <div className="nexus-command-divider" />
-          <div className="nexus-command-view"><span>WORKSPACE</span><strong>{t.selectedSymbol.split(":").pop()} <small>{intervalShort(t.timeframe)}</small></strong></div>
+          <div className="nexus-command-view"><span>WORKSPACE</span><strong>{displayTicker(t.selectedSymbol)} <small>{intervalShort(t.timeframe)}</small></strong></div>
           <nav className="nexus-workspace-nav" aria-label="Workspace panels">
             <button type="button" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}>Markets</button>
             <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
             <button type="button" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}>Paper trading</button>
+            <button type="button" onClick={addAlert} className="nexus-alert-entry">Alerts</button>
             <button type="button" aria-pressed={focusMode} onClick={() => setFocusMode(v => !v)} title="Hide side panels for chart focus">{focusMode ? "Exit focus" : "Focus"}</button>
           </nav>
           <div className="nexus-command-end">
@@ -708,7 +710,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         initialQuery={search.query}
         initialSource={search.source}
         currentSource={activeProvider}
-        title={search.mode === "add" ? "Add symbol" : "Symbol Search"}
+        title={search.mode === "add" ? "Add symbols" : "Symbol Search"}
+        multiAdd={search.mode === "add"}
+        addedSymbols={watchlist.symbols}
         onClose={() => setSearch((s) => ({ ...s, open: false }))}
         onPick={(s) => (search.mode === "add" ? watchlist.add(s) : t.setSelectedSymbol(s))}
       />}

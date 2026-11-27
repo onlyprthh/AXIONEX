@@ -103,6 +103,7 @@ export function useWatchlist() {
   });
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const save = (next: WatchlistCatalog) => {
+    catalogRef.current = next;
     setCatalog(next);
     writeCatalog(next);
     // The legacy single-list key stays in sync so an older build still sees the active list.
@@ -221,11 +222,13 @@ export function useWatchlist() {
       return fresh.length;
     },
     add: (symbol: string) => {
-      if (symbols.includes(symbol)) return;
-      const next = sections.map((s) => ({ ...s, symbols: [...s.symbols] }));
-      if (next.length === 0) next.push({ section: "SYMBOLS", symbols: [] });
+      const latest = catalogRef.current;
+      const current = activeList(latest);
+      if (current.sections.some(s => s.symbols.includes(symbol))) return;
+      const next = current.sections.map(s => ({ ...s, symbols: [...s.symbols] }));
+      if (!next.length) next.push({ section: "SYMBOLS", symbols: [] });
       next[next.length - 1]!.symbols.push(symbol);
-      saveSections(next);
+      save({ ...latest, lists: latest.lists.map(l => l.id === current.id ? { ...l, sections: next } : l) });
     },
     remove: (symbol: string) =>
       saveSections(

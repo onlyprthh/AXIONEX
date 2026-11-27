@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import type { WatchlistSection } from "../../market/index.ts";
-import { parseId, toYahooTicker } from "../../market/symbols.ts";
+import { displayTicker, parseId, toYahooTicker } from "../../market/symbols.ts";
 import { DEMO_SYMBOL_NAMES } from "../../services/demo/instruments.ts";
 import { ownerId, watchlistsCollection, type WatchlistRow } from "../../services/persistence.ts";
 
@@ -309,7 +309,7 @@ const DISPLAY_NAMES: Record<string, string> = {
 };
 
 export function displayNameFor(symbol: string): string {
-  return DISPLAY_NAMES[symbol] ?? symbol.slice(symbol.indexOf(":") + 1);
+  return DISPLAY_NAMES[symbol] ?? displayTicker(symbol);
 }
 
 // ── Group by ────────────────────────────────────────────────────────────────

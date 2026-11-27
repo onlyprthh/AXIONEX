@@ -247,9 +247,10 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           const shownBox: LabelBox | null = yShown !== null ? pillBox(yShown, false) : null;
           // The pill is fixed-width and right-aligned at the scale's right
           // edge — never full-width, whatever the scale width is.
-          const pillW = LAST_PRICE_PILL_WIDTH * h;
-          const pillLeft = bitmapSize.width - pillW;
-          const textX = Math.round(pillLeft + TEXT_LEFT * h);
+          // Fill the entire price scale, including the former left gap.
+          const pillW = bitmapSize.width;
+          const pillLeft = 0;
+          const textX = Math.round(TEXT_LEFT * h);
 
           // ONE label only (TradingView, Phase 4 issue 5): when the newest
           // bar is off-screen the last visible bar's price is the label;
@@ -271,11 +272,12 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
             ctx.lineWidth = lw;
             ctx.strokeRect(pillLeft + lw / 2, y0 + lw / 2, pillW - lw, boxH - lw);
             ctx.fillStyle = c;
-            ctx.fillText(format.format(value(shown)), textX, Math.round((shownBox.priceTextY ?? top + HALF_LINE) * v));
+            ctx.fillText(format.format(value(shown)), textX, Math.round((top + HALF_LINE) * v));
             return;
           }
 
           if (src.opts.alignLabels !== false) alignLabels([lastBox], bitmapSize.height / v);
+          const shift = lastBox.top - pillBox(yLast, !!countdown).top;
           const lastTop = lastBox.top;
           const lastH = lastBox.height;
           // The filled pill: the Symbol-row label colour (black by default),
@@ -285,10 +287,10 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           ctx.fillStyle = labelColor ? solid(labelColor) : colorOf(last);
           ctx.fillRect(pillLeft, Math.round(lastTop * v), pillW, Math.round(lastH * v));
           ctx.fillStyle = "#ffffff";
-          ctx.fillText(format.format(value(last)), textX, Math.round((lastBox.priceTextY ?? lastTop + HALF_LINE) * v));
+          ctx.fillText(format.format(value(last)), textX, Math.round(((lastBox.priceTextY ?? lastTop + HALF_LINE) + shift) * v));
           if (countdown) {
             ctx.fillStyle = labelColor ? COUNTDOWN_TEXT_COLOR : "#ffffff";
-            ctx.fillText(countdown, textX, Math.round((lastBox.countdownTextY ?? lastTop + COUNTDOWN_DY) * v));
+            ctx.fillText(countdown, textX, Math.round(((lastBox.countdownTextY ?? lastTop + COUNTDOWN_DY) + shift) * v));
           }
         });
       },

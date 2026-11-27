@@ -1,4 +1,5 @@
-import { Search, X } from "lucide-react";
+import { displayTicker } from "../../market/symbols.ts";
+import { Check, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils.ts";
@@ -62,6 +63,8 @@ export function SymbolSearchDialog({
   title,
   onClose,
   onPick,
+  multiAdd = false,
+  addedSymbols = [],
 }: {
   open: boolean;
   initialQuery?: string;
@@ -71,6 +74,8 @@ export function SymbolSearchDialog({
   title?: string;
   onClose: () => void;
   onPick: (symbol: string) => void;
+  multiAdd?: boolean;
+  addedSymbols?: readonly string[];
 }) {
   return open ? (
     <SearchBody
@@ -80,6 +85,8 @@ export function SymbolSearchDialog({
       title={title}
       onClose={onClose}
       onPick={onPick}
+      multiAdd={multiAdd}
+      addedSymbols={addedSymbols}
     />
   ) : null;
 }
@@ -91,6 +98,8 @@ function SearchBody({
   title,
   onClose,
   onPick,
+  multiAdd = false,
+  addedSymbols = [],
 }: {
   initialQuery: string;
   initialSource: string;
@@ -98,6 +107,8 @@ function SearchBody({
   title?: string;
   onClose: () => void;
   onPick: (symbol: string) => void;
+  multiAdd?: boolean;
+  addedSymbols?: readonly string[];
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState(0);
@@ -108,6 +119,7 @@ function SearchBody({
   const cat = CATEGORIES[category];
   const { groups, total, loading, errors } = useInstrumentSearch(query, cat?.type, source);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const ref = useDismiss<HTMLDivElement>(true, onClose);
   const typedId = /^[A-Z0-9_.]+:[A-Z0-9_.!&-]+$/i.test(query.trim()) ? query.trim().toUpperCase() : null;
 
@@ -131,8 +143,11 @@ function SearchBody({
   const pick = (id: string, key: string) => {
     saveRecentSymbol(key, id);
     setRecent(loadRecentSymbols());
-    onPick(id);
-    onClose();
+    if (!multiAdd || !addedSymbols.includes(id)) onPick(id);
+    if (multiAdd) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    } else onClose();
   };
 
   const pickRow = (index: number) => {
@@ -193,6 +208,7 @@ function SearchBody({
           <div className="flex h-[56px] shrink-0 items-center gap-2 px-5">
             <Search className="h-[22px] w-[22px] shrink-0" strokeWidth={1.5} />
             <input
+              ref={inputRef}
               autoFocus
               value={query}
               onChange={(e) => {
@@ -282,13 +298,14 @@ function SearchBody({
             {typedId && !groups.some((g) => g.sources.some((s) => s.id === typedId)) && (
               <Row
                 id={typedId}
-                ticker={typedId.split(":")[1] ?? typedId}
+                ticker={displayTicker(typedId)}
                 description="Open this symbol"
                 type=""
                 query={query}
                 active={false}
                 index={-1}
                 badges={[]}
+                added={addedSymbols.includes(typedId)}
                 onPick={(id) => pick(id, typedId)}
               />
             )}
@@ -299,13 +316,14 @@ function SearchBody({
                   <Row
                     key={r.key}
                     id={r.id}
-                    ticker={r.key}
+                    ticker={displayTicker(r.id)}
                     description={r.id}
                     type=""
                     query={query}
                     active={i === cursor}
                     index={i}
                     badges={[{ source: providerIdOfSymbolId(r.id), id: r.id }]}
+                    added={addedSymbols.includes(r.id)}
                     onPick={(id) => pick(id, r.key)}
                   />
                 ))}
@@ -325,6 +343,7 @@ function SearchBody({
                   active={rowIndex === cursor}
                   index={rowIndex}
                   badges={g.sources.map((s) => ({ source: s.source, id: s.id }))}
+                  added={g.sources.some(s => addedSymbols.includes(s.id))}
                   onPick={(id) => pick(id, g.key)}
                   onHover={() => setCursor(rowIndex)}
                 />
@@ -358,9 +377,9 @@ function SearchBody({
           </div>
 
           <div className="flex shrink-0 items-center justify-between gap-4 border-t border-border px-5 py-3 text-[12px] text-muted-foreground">
-            <span>Simply start typing while on the chart to pull up this search box</span>
+            <span>{multiAdd ? "Add multiple symbols. Type to replace the selected search." : "Simply start typing while on the chart to pull up this search box"}</span>
             <span className="shrink-0">
-              <kbd>↑</kbd> <kbd>↓</kbd> move <kbd>Enter</kbd> open <kbd>Esc</kbd> close
+              <kbd>↑</kbd> <kbd>↓</kbd> move <kbd>Enter</kbd> {multiAdd ? "add" : "open"} <kbd>Esc</kbd> close
             </span>
           </div>
         </div>
@@ -381,6 +400,7 @@ function Row({
   badges,
   onPick,
   onHover,
+  added = false,
 }: {
   id: string;
   ticker: string;
@@ -392,6 +412,7 @@ function Row({
   badges: Array<{ source: string; id: string }>;
   onPick: (id: string) => void;
   onHover?: () => void;
+  added?: boolean;
 }) {
   // The typed prefix of the ticker is shown in blue, as TradingView does.
   const q = query.trim().toUpperCase();
@@ -424,6 +445,7 @@ function Row({
           )}
         </div>
       </div>
+      {added && <Check size={15} className="shrink-0 text-success" aria-label="Already in watchlist" />}
       <span className="flex shrink-0 items-center gap-1">
         {badges.map((b) => (
           <button
