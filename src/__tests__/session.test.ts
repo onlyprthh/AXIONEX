@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { activeCandleRemainingSeconds, resolveMarketClosure, quoteAgeMs, scheduledClosure } from "../lib/workspace-health.ts";
 import {
   countdownText,
   daySegments,
@@ -138,5 +139,45 @@ describe("DST session boundaries (issue #18)", () => {
     expect(edge!.remainingSeconds).toBeGreaterThan(0);
     const lands = at("2026-03-08T06:30:00Z") + edge!.remainingSeconds * 1000;
     expect(lands).toBe(Date.parse("2026-03-09T08:00:00Z")); // Monday pre-market; Sunday has no session
+  });
+});
+
+
+describe("session-aware active candle countdown", () => {
+  const now = at("2026-11-27T22:30:00Z");
+  const fresh = now - 1000;
+  const start = at("2026-11-27T20:00:00Z") / 1000;
+  const base = { barStart: start, timeframe: "4h", timestamp: fresh, now, closure: null, online: true };
+
+  it.each(["4h", "1d", "1w", "1M"])("does not count an explicitly closed %s candle even with an unexpired nominal boundary", timeframe => {
+    const closure = resolveMarketClosure("Market closed", null, quoteAgeMs(fresh, now));
+    expect(activeCandleRemainingSeconds({ ...base, timeframe, closure })).toBeNull();
+  });
+
+  it("uses the same closure decision for weekend fallback and fresh events", () => {
+    const schedule = scheduledClosure(null, "forex", now);
+    expect(schedule).not.toBeNull();
+    expect(resolveMarketClosure(null, schedule, null)).toBe(schedule);
+    expect(resolveMarketClosure(null, schedule, 60_001)).toBe(schedule);
+    expect(resolveMarketClosure(null, schedule, 1000)).toBeNull();
+  });
+
+  it("does not imply active trading when a quote is missing, stale, invalid or offline", () => {
+    for (const timestamp of [undefined, now - 60_001, NaN, now + 60_000]) {
+      expect(activeCandleRemainingSeconds({ ...base, timestamp })).toBeNull();
+    }
+    expect(activeCandleRemainingSeconds({ ...base, online: false })).toBeNull();
+  });
+
+  it("only resumes for a current candle with a recent event inside its actual interval", () => {
+    expect(activeCandleRemainingSeconds(base)).toBe(5400);
+    expect(activeCandleRemainingSeconds({ ...base, timestamp: start * 1000 - 1 })).toBeNull();
+    expect(activeCandleRemainingSeconds({ ...base, barStart: start + 4 * 3600 })).toBeNull();
+    expect(activeCandleRemainingSeconds({ ...base, barStart: start - 4 * 3600 })).toBeNull();
+  });
+
+  it("uses real calendar month boundaries", () => {
+    const monthNow = at("2026-11-30T23:59:00Z");
+    expect(activeCandleRemainingSeconds({ ...base, barStart: at("2026-11-01T00:00:00Z") / 1000, timeframe: "1M", now: monthNow, timestamp: monthNow - 1000 })).toBe(60);
   });
 });

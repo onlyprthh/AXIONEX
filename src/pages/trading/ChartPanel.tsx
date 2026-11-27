@@ -97,7 +97,7 @@ import { MarketStatusPill } from "./MarketStatusPill.tsx";
 import { useSymbolSessions } from "../../market/index.ts";
 import { useActiveProvider } from "../../market/hooks.ts";
 import { diagnostics as marketDiagnostics } from "../../market/diagnostics.ts";
-import { quoteAgeMs, scheduledClosure } from "../../lib/workspace-health.ts";
+import { activeCandleRemainingSeconds, quoteAgeMs, resolveMarketClosure, scheduledClosure } from "../../lib/workspace-health.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
@@ -2373,28 +2373,32 @@ export function ChartPanel({
       label.setState(null);
       return;
     }
+    let scheduleMinute = -1;
+    let schedule: string | null = null;
     const tick = () => {
       if (countdownRef.current !== label) return;
       const now = Date.now();
+      const minute = Math.floor(now / 60_000);
+      if (minute !== scheduleMinute) {
+        scheduleMinute = minute;
+        schedule = scheduledClosure(countdownSessions, countdownCategory, minute * 60_000);
+      }
       const notice = marketDiagnostics.getMarketClosed(selectedSymbol, activeProvider, now);
-      const age = quoteAgeMs(countdownQuoteTime.current, now);
-      // Match useMarketClosure: explicit provider notices win, while a fresh
-      // quote overrides a generic calendar estimate. Keep the price pill.
-      if (notice || ((age === null || age > 60_000) && scheduledClosure(countdownSessions, countdownCategory, now))) {
+      const timestamp = countdownQuoteTime.current;
+      const closure = resolveMarketClosure(notice, schedule, quoteAgeMs(timestamp, now));
+      const last = lastCandleRef.current;
+      const left = last && lastLoadKeyRef.current === `${selectedSymbol}:${timeframe}`
+        ? activeCandleRemainingSeconds({
+            barStart: fromChartTime(last.time as number), timeframe, timestamp,
+            now, closure, online: navigator.onLine,
+          })
+        : null;
+      if (left === null) {
         if (label.state !== null) label.setState(null);
         return;
       }
-      const last = lastCandleRef.current;
-      if (!last) return label.setState(null);
-      // Monthly bars close at the calendar month end (barEndSec), not after
-      // a nominal 30 days — otherwise the countdown is days off. The guard
-      // uses the bar's true length, since a 31-day month is longer than the
-      // nominal 30-day interval.
-      const start = fromChartTime(last.time as number);
-      const barLen = barEndSec(start, timeframe) - start;
-      const left = barEndSec(start, timeframe) - now / 1000;
-      if (left <= 0 || left > barLen) return label.setState(null);
-      label.setState({ text: countdownText(left) });
+      const text = countdownText(left);
+      if (label.state?.text !== text) label.setState({ text });
     };
     tick();
     const id = setInterval(tick, 1000);

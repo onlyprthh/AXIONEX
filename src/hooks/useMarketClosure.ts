@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { diagnostics } from "../market/diagnostics.ts";
 import { useSymbolSessions } from "../market/hooks.ts";
-import { quoteAgeMs, scheduledClosure } from "../lib/workspace-health.ts";
+import { quoteAgeMs, resolveMarketClosure, scheduledClosure } from "../lib/workspace-health.ts";
 
 export function useMarketClosure(symbol: string, provider: string | null, category: string | undefined, timestamp?: number) {
   const [now, setNow] = useState(Date.now);
@@ -28,6 +28,6 @@ export function useMarketClosure(symbol: string, provider: string | null, catego
   const age = quoteAgeMs(timestamp, now);
   // Fresh ticks outweigh a generic calendar estimate. An explicit notice
   // from the serving provider is cleared by that provider's next tick.
-  const closure = notice ?? (age === null || age > 60_000 ? schedule : null);
+  const closure = resolveMarketClosure(notice, schedule, age);
   return { closure, now, online, age };
 }
