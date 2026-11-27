@@ -1,4 +1,5 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { createPortal } from "react-dom";
 import { useDismiss } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
@@ -249,13 +250,15 @@ export function Modal({
   children: ReactNode;
 }) {
   const ref = useDismiss<HTMLDivElement>(open, onClose);
+  const drag = useDragOffset();
+  useEffect(() => { if (!open) drag.reset(); }, [open, drag.reset]);
   if (!open) return null;
   // Portalled to document.body (same `.opencharts` pattern as the Settings
   // dialog): `fixed inset-0` must be viewport-relative, not relative to a
   // transformed ancestor inside the chart panel — otherwise the dialog can
   // land off-centre instead of in the middle of the screen.
   return createPortal(
-    <div className="opencharts">
+    <div className="opencharts nexus-settings-portal" data-theme={document.documentElement.classList.contains("light") ? "light" : "dark"}>
       {/* Centred in the middle, like Settings — not near the top. The shell
           is the Settings plate (rgba(39,39,42,0.82)): only the colour and
           transparency, never the layout or content. */}
@@ -264,10 +267,10 @@ export function Modal({
           ref={ref}
           role="dialog"
           aria-label={typeof title === "string" ? title : undefined}
-          className="tv-plate flex max-h-[calc(100vh-110px)] w-full flex-col overflow-hidden rounded-[16px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
-          style={{ maxWidth: width, height }}
+          className="tv-plate nexus-shared-dialog flex max-h-[calc(100vh-110px)] w-full flex-col overflow-hidden rounded-[16px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
+          style={{ maxWidth: width, height, ...drag.style }}
         >
-          <div className="flex h-[66px] shrink-0 items-center justify-between pl-5 pr-4">
+          <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip nexus-settings-header flex h-[66px] shrink-0 items-center justify-between pl-5 pr-4">
             <h2 className="text-[20px] font-semibold">{title}</h2>
             <button
               type="button"
