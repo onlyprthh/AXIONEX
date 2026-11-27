@@ -323,5 +323,14 @@ export function useFavorites(key: string) {
     setFavorites(next);
     safeStorage.setItem(key, JSON.stringify(next));
   };
-  return { favorites, toggle };
+  const move = (item: string, target: string) => {
+    const from = favorites.indexOf(item), to = favorites.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    const next = [...favorites];
+    next.splice(from, 1);
+    next.splice(to, 0, item);
+    setFavorites(next);
+    safeStorage.setJSON(key, next);
+  };
+  return { favorites, toggle, move };
 }
