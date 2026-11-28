@@ -23,7 +23,7 @@ export function HistoryShortfallBanner({ shortfall }: { shortfall: HistoryShortf
         `NEXUS reached its ${provider} history-load budget of ${shortfall.baseLimit.toLocaleString()} ${shortfall.baseTimeframe} bars. ` +
         `Additional history requires further backfill.`
       : `Only ${loaded} of ${requested} requested ${shortfall.timeframe} bars loaded — ` +
-        `the feed returned only ${shortfall.baseLoaded.toLocaleString()} ${shortfall.baseTimeframe} bars for this interval.`;
+        `received ${shortfall.baseLoaded.toLocaleString()} ${shortfall.baseTimeframe} source bars; further history or aggregation coverage is needed.`;
   return (
     <div
       role="status"

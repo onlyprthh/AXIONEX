@@ -786,6 +786,33 @@ describe("aggregation shortfall (issue #18 D4)", () => {
     expect(shortfall).toBeNull();
   });
 
+  it("tops up calendar aggregation when the complete base request yields fewer target candles", async () => {
+    const day = 86_400;
+    const end = Date.UTC(2026, 10, 1) / 1000;
+    const getCandles = vi.fn(async (r: CandleRequest) => {
+      const right = r.toMs == null ? end : r.toMs / 1000;
+      return Array.from({ length: r.limit! }, (_, i) => candle(right - (r.limit! - i) * day));
+    });
+    const provider = fakeProvider("deriv", { timeframes: ["1d"], getCandles });
+    const page = await candlesFromMeta(provider, { symbol: "FX:EURUSD", timeframe: "1M", limit: 200 });
+    expect(page.candles).toHaveLength(200);
+    expect(page.shortfall).toBeNull();
+    expect(getCandles.mock.calls.length).toBeGreaterThan(1);
+    expect(getCandles.mock.calls[1]![0].toMs).toBe((end - 6030 * day) * 1000);
+  });
+
+  it("reports a target-count shortfall even if all requested base bars arrived and top-up fails", async () => {
+    const end = Date.UTC(2026, 10, 1) / 1000;
+    const getCandles = vi.fn(async (r: CandleRequest) => {
+      if (r.toMs != null) throw new Error("history unavailable");
+      return Array.from({ length: r.limit! }, (_, i) => candle(end - (r.limit! - i) * 86400));
+    });
+    const provider = fakeProvider("deriv", { timeframes: ["1d"], getCandles });
+    const page = await candlesFromMeta(provider, { symbol: "FX:EURUSD", timeframe: "1M", limit: 200 });
+    expect(page.candles.length).toBeLessThan(200);
+    expect(page.shortfall).toMatchObject({ requested: 200, loaded: page.candles.length, baseRequested: 6030, baseLoaded: 6030 });
+  });
+
   it("exposes the shortfall on the composite, and clears it when a load is complete", async () => {
     const md = createCompositeMarketData([cappedDeriv]);
     expect(md.getHistoryShortfall("FX:EURUSD", "67m", 5000)).toBeNull();

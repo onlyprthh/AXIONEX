@@ -9,7 +9,7 @@ import type {
   Unsubscribe,
 } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
-import { parseId, windowCandles } from "./symbols.ts";
+import { cleanCandles, parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
 import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
@@ -29,8 +29,8 @@ import {
 } from "./feeds/instrumentSearch.ts";
 
 /**
- * Bars at `req.timeframe` from one provider, with the shortfall when the
- * provider returned fewer base bars than the aggregation needed.
+ * Bars at `req.timeframe` from one provider, with a shortfall whenever
+ * the resulting requested-count window is incomplete.
  *
  * Custom intervals are built by merging finer bars: a 67m chart needs
  * (limit + 1) × 67 1m bars for a 5,000-bar window, but the feed answers at
@@ -59,15 +59,38 @@ export async function candlesFromMeta(
   }
   const factor = Math.ceil(timeframeSeconds(req.timeframe) / timeframeSeconds(base));
   const baseRequested = req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : 0;
-  const rows = await p.getCandles({
+  let rows = cleanCandles(await p.getCandles({
     ...req,
     timeframe: base,
-    limit: req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : req.limit,
-  });
-  const aggregated = aggregateTimeframe(rows, req.timeframe);
-  const candles = windowCandles(aggregated, req);
+    limit: baseRequested || req.limit,
+  }));
+  let candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+  // Native bar ratios are estimates: session boundaries, irregular provider
+  // timestamps and calendar months can yield fewer target buckets even
+  // when the full base count arrived. Repair that count with bounded,
+  // strictly older, same-provider history. Never pad prices or cross venues.
+  if (p.id === "deriv" && req.fromMs == null && req.toMs == null &&
+      req.limit != null && req.limit > 0 && rows.length >= baseRequested) {
+    for (let attempt = 0; attempt < 2 && candles.length < req.limit && rows.length < DERIV_HISTORY_BAR_LIMIT; attempt++) {
+      req.signal?.throwIfAborted();
+      const oldest = rows[0]?.time;
+      if (oldest == null || oldest <= 0) break;
+      const extra = Math.min(DERIV_HISTORY_BAR_LIMIT - rows.length, Math.max(16, (req.limit - candles.length + 4) * factor));
+      try {
+        const earlier = await p.getCandles({ ...req, timeframe: base, limit: extra, toMs: oldest * 1000 });
+        req.signal?.throwIfAborted();
+        const older = cleanCandles(earlier).filter(bar => bar.time < oldest);
+        if (!older.length) break;
+        rows = [...older.slice(-extra), ...rows];
+        candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+      } catch {
+        req.signal?.throwIfAborted();
+        break; // retain the valid recent window and expose its shortfall
+      }
+    }
+  }
   const shortfall =
-    req.limit != null && req.limit > 0 && baseRequested > 0 && rows.length < baseRequested && aggregated.length < req.limit
+    req.fromMs == null && req.toMs == null && req.limit != null && req.limit > 0 && candles.length < req.limit
       ? {
           provider: p.id,
           timeframe: req.timeframe,

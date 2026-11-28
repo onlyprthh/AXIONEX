@@ -55,11 +55,13 @@ describe("progressive chart history", () => {
     shallow.candles.unshift({ ...shallow.candles[0]!, time: 0, timestamp: 0 });
     const deep = payload(2);
     deep.metadata.historyShortfall = { provider: "deriv", timeframe: "15m", requested: 5000, loaded: 1, baseTimeframe: "15m", baseRequested: 5000, baseLoaded: 1, baseLimit: 32000 };
-    load.mockResolvedValueOnce(shallow).mockResolvedValue(deep);
+    let resolveDeep!: (data: MarketDataCandlesPayload) => void;
+    load.mockResolvedValueOnce(shallow).mockImplementationOnce(() => new Promise(done => { resolveDeep = done; }));
     const { result, unmount } = renderHook(() => useChartHistory("FX:EURUSD", "15m", 400, 5000), { wrapper });
     await act(() => vi.advanceTimersByTimeAsync(10));
     await act(() => vi.advanceTimersByTimeAsync(410));
     expect(load.mock.calls.map(([, , limit]) => limit)).toEqual([400, 5000]);
+    await act(async () => { resolveDeep(deep); await vi.advanceTimersByTimeAsync(5); });
     // React Query schedules observer notifications after the promise settles.
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(result.current?.candles).toHaveLength(2);
