@@ -59,6 +59,9 @@ describe("progressive chart history", () => {
     const { result, unmount } = renderHook(() => useChartHistory("FX:EURUSD", "15m", 400, 5000), { wrapper });
     await act(() => vi.advanceTimersByTimeAsync(10));
     await act(() => vi.advanceTimersByTimeAsync(410));
+    expect(load.mock.calls.map(([, , limit]) => limit)).toEqual([400, 5000]);
+    // React Query schedules observer notifications after the promise settles.
+    await act(() => vi.advanceTimersByTimeAsync(10));
     expect(result.current?.candles).toHaveLength(2);
     expect(result.current?.metadata.historyShortfall?.loaded).toBe(2);
     unmount();
