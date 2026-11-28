@@ -172,10 +172,11 @@ export interface ProfileBar {
  * to the last loaded bar. Null when the drawing has no usable points.
  */
 export function profileRange(
-  drawing: { type: string; points?: { time: number }[]; profileExtendRight?: boolean },
+  drawing: { type: string; points?: { time: number }[]; time?: number; time2?: number; profileExtendRight?: boolean },
   lastBarTime: number | null,
 ): { start: number; end: number } | null {
-  const pts = drawing.points ?? [];
+  const pts = drawing.points?.length ? drawing.points : drawing.time == null ? [] :
+    [{ time: drawing.time }, ...(drawing.time2 == null ? [] : [{ time: drawing.time2 }])];
   if (drawing.type === "avp") {
     const anchor = pts[0]?.time;
     if (anchor == null || lastBarTime == null || !Number.isFinite(anchor)) return null;
@@ -216,7 +217,7 @@ export function effectiveTickRange<B extends ProfileBar>(
   const rangeBars = bars.filter((b) => barEnd(b) > range.start && b.time <= range.end);
   const last = rangeBars[rangeBars.length - 1];
   return {
-    start: range.start,
+    start: rangeBars[0] ? Math.max(range.start, rangeBars[0].time) : range.start,
     end: last ? barEnd(last) - 1 : range.end,
     rangeBars,
   };
@@ -299,11 +300,30 @@ export async function backfillTicks(
   for (let page = 0; page < TICK_MAX_PAGES; page++) {
     if (pageEnd < args.start) break;
     args.signal?.throwIfAborted();
-    const { ticks } = await fetchPage(
-      { symbol: args.symbol, start: args.start, end: pageEnd, count: TICK_PAGE_COUNT },
-      args.signal,
-    );
+    let received: DerivTick[];
     requestsUsed++;
+    try {
+      const result = await fetchPage(
+        { symbol: args.symbol, start: args.start, end: pageEnd, count: TICK_PAGE_COUNT },
+        args.signal,
+      );
+      received = result.ticks;
+    } catch (error) {
+      args.signal?.throwIfAborted();
+      if (!all.length) throw error;
+      // Keep genuine observations from completed pages, but never present
+      // a failed older request as complete coverage.
+      truncated = true;
+      break;
+    }
+    args.signal?.throwIfAborted();
+    const ticks = received.filter(t => Number.isFinite(t.time) && Number.isFinite(t.price) &&
+      t.price > 0 && t.time >= args.start && t.time <= pageEnd);
+    if (ticks.length !== received.length) {
+      all.push(...ticks);
+      truncated = true;
+      break;
+    }
     if (ticks.length === 0) break;
     // The server returns the latest ticks in the window; keep the walk
     // moving to strictly older ticks only.

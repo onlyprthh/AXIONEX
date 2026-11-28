@@ -701,3 +701,20 @@ describe("D8 boundary honesty and tick-driven range (drawings-recon 04)", () => 
     expect(byTicks.profile!.pocPrice).toBeCloseTo(byRows.profile!.pocPrice!, 9);
   });
 });
+
+
+it("legacy profile anchors preserve extend-right and clamp to actual loaded candles", () => {
+  expect(profileRange({ type: "frvp", time: T0, time2: T0 + TF, profileExtendRight: true }, T0 + 3 * TF)).toEqual({start:T0,end:T0+3*TF});
+  const effective = effectiveTickRange({start:T0-TF,end:T0+TF}, [{time:T0,open:1,high:2,low:1,close:2},{time:T0+TF,open:1,high:2,low:1,close:2}], "1h");
+  expect(effective.start).toBe(T0);
+});
+it("retains verified recent ticks when an older page fails", async () => {
+  let calls = 0;
+  const out = await backfillTicks(async (req) => {
+    if (++calls > 1) throw new Error("upstream interrupted");
+    return {ticks:Array.from({length:TICK_PAGE_COUNT},(_,i)=>({time:req.end-TICK_PAGE_COUNT+1+i,price:1}))};
+  }, {symbol:"frxEURUSD", start:T0,end:T0+10000});
+  expect(out.ticks).toHaveLength(TICK_PAGE_COUNT);
+  expect(out.truncated).toBe(true);
+  expect(out.requestsUsed).toBe(2);
+});

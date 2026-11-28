@@ -1,8 +1,10 @@
-import type { BackfillResult } from "./tickVolume.ts";
+import { TICK_MAX_TICKS, type BackfillResult } from "./tickVolume.ts";
 import { abortError, raceWithSignal } from "./abort.ts";
 
 export interface TickCacheOptions {
   maxEntries?: number;
+  /** Total number of cached quote observations across all ranges. */
+  maxTicks?: number;
   /** TTL for a live-anchored range (its end keeps moving). */
   latestTtlMs?: number;
   /** TTL for a historical range (end < now − 24 h): ticks are immutable. */
@@ -48,31 +50,45 @@ export class TickCache {
   private readonly entries = new Map<string, Entry>();
   private readonly flights = new Map<string, Flight>();
   private readonly maxEntries: number;
+  private readonly maxTicks: number;
+  private tickCount = 0;
   private readonly now: () => number;
   private readonly latestTtl: number;
   private readonly historicalTtl: number;
   private readonly timeoutMs: number;
 
   constructor(options: TickCacheOptions = {}) {
-    this.maxEntries = options.maxEntries ?? 64;
+    this.maxEntries = Math.max(1, options.maxEntries ?? 64);
+    this.maxTicks = Math.max(1, options.maxTicks ?? 200_000);
     this.now = options.now ?? Date.now;
     this.latestTtl = options.latestTtlMs ?? 30_000;
     this.historicalTtl = options.historicalTtlMs ?? 3_600_000;
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
-  private put(key: TickCacheKey, rangeEndSec: number, value: BackfillResult): void {
-    if (!value.ticks.length) return;
-    const k = keyOf(key);
+  private delete(k: string): void {
+    const entry = this.entries.get(k);
+    if (entry) this.tickCount -= entry.value.ticks.length;
     this.entries.delete(k);
-    const historical = rangeEndSec * 1000 < this.now() - 86_400_000;
-    const ttl = historical ? this.historicalTtl : this.latestTtl;
-    this.entries.set(k, { value, provider: key[0], expires: this.now() + ttl });
-    while (this.entries.size > this.maxEntries) {
+  }
+
+  private trim(): void {
+    while (this.entries.size > this.maxEntries || this.tickCount > this.maxTicks) {
       const first = this.entries.keys().next().value;
       if (first === undefined) break;
-      this.entries.delete(first);
+      this.delete(first);
     }
+  }
+
+  private put(key: TickCacheKey, rangeEndSec: number, value: BackfillResult): void {
+    if (!value.ticks.length || value.ticks.length > this.maxTicks) return;
+    const k = keyOf(key);
+    this.delete(k);
+    const historical = rangeEndSec * 1000 < this.now() - 86_400_000;
+    const ttl = value.truncated ? this.latestTtl : historical ? this.historicalTtl : this.latestTtl;
+    this.entries.set(k, { value, provider: key[0], expires: this.now() + ttl });
+    this.tickCount += value.ticks.length;
+    this.trim();
   }
 
   async read(
@@ -84,9 +100,10 @@ export class TickCache {
     const k = keyOf(key);
     const cached = this.entries.get(k);
     if (cached) {
-      this.entries.delete(k);
+      this.delete(k);
       if (cached.expires > this.now() && cached.provider === key[0]) {
         this.entries.set(k, cached);
+        this.tickCount += cached.value.ticks.length;
         return cached.value;
       }
     }
@@ -151,19 +168,36 @@ export class TickCache {
     const rangeEndSec = key[3];
     if (rangeEndSec * 1000 < this.now() - 86_400_000) return null; // historical: immutable
     const seen = new Set(entry.value.ticks.map((t) => `${t.time}:${t.price}`));
-    const fresh = ticks.filter((t) => Number.isFinite(t.time) && Number.isFinite(t.price) && t.price > 0 && !seen.has(`${t.time}:${t.price}`));
+    const fresh = ticks.filter((t) => {
+      const id = `${t.time}:${t.price}`;
+      if (!Number.isSafeInteger(t.time) || t.time < key[2] || t.time > key[3] || !Number.isFinite(t.price) || t.price <= 0 || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
     if (!fresh.length) return null;
     const merged = [...entry.value.ticks, ...fresh].sort((a, b) => a.time - b.time);
-    entry.value = { ...entry.value, ticks: merged };
-    return entry.value;
+    const limit = Math.min(TICK_MAX_TICKS, this.maxTicks);
+    const bounded = merged.slice(-limit);
+    const value = { ...entry.value, ticks: bounded, truncated: entry.value.truncated || bounded.length < merged.length };
+    // Refresh LRU order but preserve expiry so a live stream cannot keep
+    // an incomplete historical fetch cached forever.
+    this.delete(k);
+    this.entries.set(k, { ...entry, value });
+    this.tickCount += bounded.length;
+    this.trim();
+    return value;
   }
 
   invalidate(key: TickCacheKey): void {
-    this.entries.delete(keyOf(key));
+    const k = keyOf(key);
+    this.delete(k);
+    const flight = this.flights.get(k);
+    if (flight) { this.flights.delete(k); flight.controller.abort(); }
   }
 
   clear(): void {
     this.entries.clear();
+    this.tickCount = 0;
     for (const flight of this.flights.values()) flight.controller.abort();
     this.flights.clear();
   }

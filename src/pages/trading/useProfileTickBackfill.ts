@@ -244,13 +244,13 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       // and the tick path already counts ticks at per-second resolution.
       const ltfSelection = selectLtfGranularity({
         tool: d.type as "frvp" | "avp",
-        rangeStartSec: range.start,
+        rangeStartSec: rangeBars.start,
         rangeEndSec: clampedEnd,
         chartIntervalSec: timeframeSeconds(timeframe),
       });
       const ltfKey =
         ltfSelection != null && ltfSelection.granularitySec > 1
-          ? `${activeProvider ?? "?"}:${selectedSymbol}:${range.start}:${clampedEnd}:${ltfSelection.granularitySec}`
+          ? `${activeProvider ?? "?"}:${selectedSymbol}:${rangeBars.start}:${clampedEnd}:${ltfSelection.granularitySec}`
           : null;
       // A stale LTF snapshot belongs to the previous range: clear it
       // before any refetch, so the chart-bar profile shows meanwhile.
@@ -267,7 +267,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
           ltfJobs.push({
             id: d.id,
             symbol: selectedSymbol,
-            start: range.start,
+            start: rangeBars.start,
             end: clampedEnd,
             selection: ltfSelection,
             rows: d.profileRows,
@@ -294,7 +294,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       }
       // Recompute the effective range on the clamped end so the job's
       // bars, start and end all agree on one code path.
-      const clamped = replayEnd != null ? effectiveTickRange({ start: range.start, end: clampedEnd }, bars, timeframe) : rangeBars;
+      const clamped = clampedEnd !== rangeBars.end ? effectiveTickRange({ start: rangeBars.start, end: clampedEnd }, bars, timeframe) : rangeBars;
       if (clamped.rangeBars.length === 0) {
         setSnap(d.id, null);
         continue;
@@ -312,7 +312,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         rowSize: d.profileRowSize,
         ltf:
           ltfKey != null && ltfSelection != null
-            ? { selection: ltfSelection, start: range.start, end: clampedEnd }
+            ? { selection: ltfSelection, start: rangeBars.start, end: clampedEnd }
             : null,
       });
     }
@@ -456,13 +456,12 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
   // the appended price is exactly that quote — no mid approximation.
   // Live-Deriv verification is impossible from this VM; see the report.
   useEffect(() => {
-    if (!hasAdapter() || activeProvider !== "deriv") return;
+    if (!hasAdapter() || activeProvider !== "deriv" || replayEnd != null) return;
     const unsubscribe = getAdapter().marketData.subscribe((event) => {
-      if (event.type !== "tick" || event.symbol !== selectedSymbol) return;
+      if (event.type !== "tick" || event.symbol !== selectedSymbol || (event.source != null && event.source !== "deriv") || event.timestamp == null) return;
       const price = event.bid;
-      const time = Math.floor((event.timestamp ?? Date.now()) / 1000);
+      const time = Math.floor(event.timestamp / 1000);
       if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time)) return;
-      if (replayEnd != null && time > replayEnd) return;
       for (const [id, job] of jobsRef.current) {
         if (time < job.start || time > job.end) continue;
         const snap = snapshotsRef.current.get(id);

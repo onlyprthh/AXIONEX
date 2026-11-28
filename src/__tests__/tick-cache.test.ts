@@ -74,3 +74,32 @@ describe("TickCache.appendTicks (drawings-recon 04 P4)", () => {
     expect(cache.appendTicks(liveKey, [])).toBeNull();
   });
 });
+
+
+describe("tick observation budget", () => {
+  it("bounds total cached observations and evicts least recently used ranges", async () => {
+    const cache = new TickCache({ now: () => NOW, maxTicks: 3 });
+    const a: [string, string, number, number] = ["deriv", "frxEURUSD", T0, T0 + 3600];
+    const b: [string, string, number, number] = ["deriv", "frxGBPUSD", T0, T0 + 3600];
+    const load = async () => ({ ticks: [{ time: T0 + 1, price: 1 }, { time: T0 + 2, price: 2 }], requestsUsed: 1, truncated: false });
+    await cache.read(a, load);
+    await cache.read(b, load);
+    let misses = 0;
+    await cache.read(a, async () => { misses++; return load(); });
+    expect(misses).toBe(1);
+    const next = cache.appendTicks(a, [{ time: T0 + 3, price: 3 }, { time: T0 + 4, price: 4 }, { time: T0 + 4, price: 4 }, { time: T0 + 3601, price: 5 }]);
+    expect(next?.ticks.map(t => t.price)).toEqual([2, 3, 4]);
+    expect(next?.truncated).toBe(true);
+  });
+  it("expires truncated historical results quickly instead of caching missing coverage for an hour", async () => {
+    let now = NOW;
+    const cache = new TickCache({ now: () => now, latestTtlMs: 1000 });
+    const key: [string,string,number,number] = ["deriv","frxEURUSD",1,100];
+    let loads = 0;
+    const load = async () => { loads++; return { ticks: [{time:1,price:1}], requestsUsed:1, truncated:true }; };
+    await cache.read(key, load);
+    now += 1001;
+    await cache.read(key, load);
+    expect(loads).toBe(2);
+  });
+});
