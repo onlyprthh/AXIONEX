@@ -5,12 +5,12 @@ import {
   canSyncToSupabase,
   dispatchSyncStatus,
   isSupabaseConfigured,
-  getSupabaseUserId,
   supabaseDrawings,
 } from "../services/supabase";
 import { bumpRevision, drawingScope, getPending, getWritten, observeRevision, recordPending } from "../services/revisions";
-import { getConflicts, recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
+import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 // One reversible mutation for the undo/redo stacks.
 type HistoryOp =
@@ -42,6 +42,12 @@ function sortByZ(list: DrawingLine[]): DrawingLine[] {
 }
 
 const NO_DRAWINGS: DrawingLine[] = [];
+
+function reportLocalWrite(write: Promise<boolean>): void {
+  const scope = workspaceScope();
+  const report = () => { if (workspaceScope() === scope) dispatchSyncStatus("offline", "Drawing change could not be saved to browser storage"); };
+  void write.then((saved) => { if (!saved) report(); }, report);
+}
 
 /**
  * Merge cloud drawing rows (with revision + deleted_at) with a local set.
@@ -88,9 +94,13 @@ export function mergeRemoteDrawings(
       continue;
     }
     if (drawingsEqual(localDrawing, row.drawing)) continue;
-    const baseline = getPending(scope) ?? getWritten(scope);
-    const localChanged = baseline ? JSON.stringify(localDrawing) !== baseline.hash : !drawingsEqual(localDrawing, row.drawing);
-    const cloudChanged = baseline ? row.revision > baseline.revision : true;
+    const pending = getPending(scope);
+    const written = getWritten(scope);
+    const baseline = pending ?? written;
+    // A queued mutation is not proof that the remote holds it. Preserve
+    // a differing unacknowledged local edit on a revision collision.
+    const localChanged = !!pending || !written || JSON.stringify(localDrawing) !== written.hash;
+    const cloudChanged = baseline ? row.revision >= baseline.revision : true;
     if (localChanged && cloudChanged) {
       recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, baseline?.revision ?? 0, row.revision, { symbol, timeframe });
       conflicts += 1;
@@ -113,8 +123,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // matching and render as empty until the new set arrives. (The old code
   // cleared state from an effect, which cost an extra render and briefly
   // showed the wrong symbol's drawings.)
-  const [loaded, setLoaded] = useState<{ symbol: string; list: DrawingLine[] }>({
+  const [loaded, setLoaded] = useState<{ symbol: string; scope: string | null; list: DrawingLine[] }>({
     symbol,
+    scope: workspaceScope(),
     list: NO_DRAWINGS,
   });
   // Bumped when the Phase 3 data migration finishes (it writes the merged
@@ -125,18 +136,26 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // so a sign-out mid-session cannot silently redirect later saves to the
   // anonymous key. The migration re-snapshots it (it just wrote the
   // merged set under the new owner).
-  const ownerRef = useRef<string | null>(getSupabaseUserId());
+  const ownerRef = useRef<string | null>(workspaceScope());
   useEffect(() => {
     const onMigrated = () => {
-      ownerRef.current = getSupabaseUserId();
+      const scope = workspaceScope();
+      if (ownerRef.current !== scope) {
+        stacksBySymbolRef.current.clear();
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+        pendingSupabaseRef.current.clear();
+        lastPushRef.current = null;
+      }
+      ownerRef.current = scope;
       setReloadToken((t) => t + 1);
     };
     window.addEventListener("nexus-drawings-migrated", onMigrated);
     return () => window.removeEventListener("nexus-drawings-migrated", onMigrated);
   }, []);
-  const drawings = loaded.symbol === symbol ? loaded.list : NO_DRAWINGS;
+  const drawings = loaded.symbol === symbol && loaded.scope === workspaceScope() ? loaded.list : NO_DRAWINGS;
   const setDrawings = useCallback(
-    (list: DrawingLine[]) => setLoaded({ symbol, list }),
+    (list: DrawingLine[]) => setLoaded({ symbol, scope: workspaceScope(), list }),
     [symbol],
   );
   // Mirror of `drawings` so mutators can read current state synchronously
@@ -152,8 +171,6 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const redoStackRef = useRef<HistoryOp[]>([]);
   /** Epoch ms of the last `pushHistory` call (coalescing windows). */
   const lastPushRef = useRef<number | null>(null);
-  // L8: a local mutation is waiting in the fire-and-forget save queue.
-  const localDirtyRef = useRef(false);
   // The current timeframe, for the conflict meta only. Kept in a ref so
   // the load effect below does not re-run (and reset undo/redo) when the
   // timeframe changes — the merge does not depend on it.
@@ -175,7 +192,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
-    if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
+    const scope = workspaceScope();
+    if (!scope || pendingOwnerRef.current !== scope) return;
     // Each write carries a revision (optimistic concurrency). The revision
     // is bumped immediately so two concurrent flushes never stamp the
     // same one; the last-written baseline is recorded by the DRAIN when
@@ -185,25 +203,10 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
     dispatchSyncStatus("saving", `Saving ${pending.length} drawing${pending.length === 1 ? "" : "s"}…`);
     void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
+      if (workspaceScope() !== scope) return;
       dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
     });
   }, [symbol, timeframe]);
-
-  // L8: the local store is the offline fallback — make sure a mutation
-  // that is still in the fire-and-forget save queue is queued for the
-  // local store before the page dies. The store driver is synchronous
-  // localStorage behind async wrappers, so this chain is microtasks only
-  // and drains before unload; the Supabase outbox is the durable fallback
-  // if a custom async driver is ever plugged in. Skipped while a drawing
-  // conflict is unresolved: the merged in-memory state shows the cloud
-  // version, and writing it here would clobber the preserved local
-  // version in the local store.
-  const flushLocalSync = useCallback(() => {
-    if (!localDirtyRef.current) return;
-    localDirtyRef.current = false;
-    if (getConflicts().some((c) => c.table === "drawings")) return;
-    void api.chartDrawings.replaceAll(symbol, [...drawingsRef.current], ownerRef.current).catch(() => {});
-  }, [symbol]);
 
   // G4: the unload-flush twin of `flushSupabase`. The async flush awaits
   // `navigator.locks.request` before it persists, and a fast reload can
@@ -215,7 +218,6 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // The status is honest — queued locally, not cloud-acked (the drain
   // reports the ack when it lands).
   const flushSupabaseSync = useCallback(() => {
-    flushLocalSync();
     if (supabaseTimerRef.current) {
       clearTimeout(supabaseTimerRef.current);
       supabaseTimerRef.current = null;
@@ -223,19 +225,20 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
     if (pending.length === 0) return;
-    if (!canSyncToSupabase() || pendingOwnerRef.current !== getSupabaseUserId()) return;
+    const scope = workspaceScope();
+    if (!scope || pendingOwnerRef.current !== scope) return;
     const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
     const saved = supabaseDrawings.upsertManySync(symbol, timeframe, rows);
     if (saved) {
       for (const { drawing, revision } of rows) recordPending(drawingScope(symbol, drawing.id), revision, drawing);
     }
     dispatchSyncStatus("offline", saved ? "Saved locally — syncs on next load" : "Saved locally — Supabase sync failed");
-  }, [symbol, timeframe, flushLocalSync]);
+  }, [symbol, timeframe]);
 
   const queueSupabaseUpsert = useCallback(
     (d: DrawingLine) => {
-      if (!canSyncToSupabase()) return;
-      const owner = getSupabaseUserId();
+      const owner = workspaceScope();
+      if (!owner || ownerRef.current !== owner) return;
       if (pendingOwnerRef.current !== owner) pendingSupabaseRef.current.clear();
       pendingOwnerRef.current = owner;
       pendingSupabaseRef.current.set(d.id, d);
@@ -251,16 +254,16 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // an unmount during navigation has the same discard race as pagehide.
   useEffect(() => () => {
     if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
-    flushLocalSync();
     const pending = [...pendingSupabaseRef.current.values()];
     pendingSupabaseRef.current.clear();
-    if (pending.length > 0 && canSyncToSupabase() && pendingOwnerRef.current === getSupabaseUserId()) {
+    const scope = workspaceScope();
+    if (pending.length > 0 && scope && pendingOwnerRef.current === scope) {
       const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
       if (supabaseDrawings.upsertManySync(symbol, timeframe, rows)) {
         for (const { drawing, revision } of rows) recordPending(drawingScope(symbol, drawing.id), revision, drawing);
       }
     }
-  }, [symbol, timeframe, flushLocalSync]);
+  }, [symbol, timeframe]);
 
   // G4: a reload does not run React unmount cleanups, so flush a pending
   // debounced drawing write on pagehide/beforeunload too — a drag that
@@ -270,9 +273,11 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const onPageHide = () => flushSupabaseSync();
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onPageHide);
+    window.addEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onPageHide);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
     };
   }, [flushSupabaseSync]);
 
@@ -316,19 +321,20 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       undoStackRef.current = next.undo;
       redoStackRef.current = next.redo;
       currentSymbolRef.current = symbol;
+      lastPushRef.current = null;
     }
     let cancelled = false;
     const version = mutationRef.current;
-    const owner = getSupabaseUserId();
+    const owner = workspaceScope();
     void (async () => {
-      const local = await api.chartDrawings.list(symbol, ownerRef.current).catch(() => [] as DrawingLine[]);
-      if (cancelled || version !== mutationRef.current) return;
+      const local = await api.chartDrawings.list(symbol).catch(() => [] as DrawingLine[]);
+      if (cancelled || version !== mutationRef.current || owner !== workspaceScope() || ownerRef.current !== owner) return;
       const sortedLocal = sortByZ(local ?? []);
       drawingsRef.current = sortedLocal;
-      setLoaded({ symbol, list: sortedLocal });
+      setLoaded({ symbol, scope: workspaceScope(), list: sortedLocal });
 
       const remote = await supabaseDrawings.list(symbol);
-      if (cancelled || version !== mutationRef.current || owner !== getSupabaseUserId()) return;
+      if (cancelled || version !== mutationRef.current || owner !== workspaceScope()) return;
       if (remote === null) {
         dispatchSyncStatus(
           isSupabaseConfigured() ? "offline" : "local",
@@ -339,8 +345,10 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         return;
       }
       const { merged, localOnly, conflicts } = mergeRemoteDrawings(sortedLocal, remote, symbol, timeframeRef.current);
+      const mergedById = new Map(merged.map(d => [d.id, d]));
+      invalidateHistoryForIds(new Set(sortedLocal.filter(d => !mergedById.has(d.id) || !drawingsEqual(d, mergedById.get(d.id)!)).map(d => d.id)));
       drawingsRef.current = merged;
-      setLoaded({ symbol, list: merged });
+      setLoaded({ symbol, scope: workspaceScope(), list: merged });
       if (conflicts > 0) {
         dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
       } else {
@@ -350,7 +358,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     return () => {
       cancelled = true;
     };
-  }, [symbol, reloadToken]);
+  }, [symbol, reloadToken, invalidateHistoryForIds]);
 
   // Remote refresh (Realtime / poll): when a change arrives on another
   // device, re-merge the cloud rows into the current set WITHOUT
@@ -359,12 +367,16 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // drawings table is not in the Realtime subscription (it is loaded per
   // symbol), so the poll tick dispatches the same event for it.
   useEffect(() => {
+    let active = true;
     const onRemote = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
       if (detail?.table !== "drawings" && !detail?.poll) return;
       if (!canSyncToSupabase()) return;
+      const scope = workspaceScope();
+      const version = mutationRef.current;
+      if (ownerRef.current !== scope) return;
       void supabaseDrawings.list(symbol).then((remote) => {
-        if (!remote) return;
+        if (!active || !remote || workspaceScope() !== scope || mutationRef.current !== version) return;
         const before = drawingsRef.current;
         const { merged, conflicts } = mergeRemoteDrawings(before, remote, symbol, timeframe);
         if (JSON.stringify(merged) === JSON.stringify(before)) return;
@@ -378,15 +390,16 @@ export function useChartDrawings(symbol: string, timeframe: string) {
           if (!m || !drawingsEqual(d, m)) changed.add(d.id);
         }
         invalidateHistoryForIds(changed);
+        for (const id of changed) pendingSupabaseRef.current.delete(id);
         drawingsRef.current = merged;
-        setLoaded({ symbol, list: merged });
+        setLoaded({ symbol, scope: workspaceScope(), list: merged });
         if (conflicts > 0) {
           dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
         }
       });
     };
     window.addEventListener("nexus-sync-remote", onRemote);
-    return () => window.removeEventListener("nexus-sync-remote", onRemote);
+    return () => { active = false; window.removeEventListener("nexus-sync-remote", onRemote); };
   }, [symbol, timeframe, invalidateHistoryForIds]);
 
   // L7: a "Keep mine" conflict resolution re-saved the preserved local
@@ -394,37 +407,39 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // on screen until the next reload.
   useEffect(() => {
     const onResolved = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ table?: string; local?: unknown; meta?: { symbol?: unknown } }>).detail;
-      if (detail?.table !== "drawings") return;
+      const detail = (ev as CustomEvent<{ table?: string; local?: unknown; meta?: { symbol?: unknown }; scope?: string | null }>).detail;
+      if (detail?.table !== "drawings" || detail.scope !== workspaceScope() || ownerRef.current !== detail.scope) return;
       if (typeof detail.meta?.symbol !== "string" || detail.meta.symbol !== symbol) return;
       const drawing = detail.local as DrawingLine | undefined;
       if (!drawing || typeof drawing !== "object" || typeof drawing.id !== "string") return;
       if (!drawingsRef.current.some((d) => d.id === drawing.id)) return;
+      mutationRef.current++;
+      invalidateHistoryForIds(new Set([drawing.id]));
+      pendingSupabaseRef.current.delete(drawing.id);
       drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === drawing.id ? drawing : x)));
-      setLoaded({ symbol, list: drawingsRef.current });
+      reportLocalWrite(api.chartDrawings.save(symbol, timeframe, drawing).then(({ saved }) => saved));
+      setLoaded({ symbol, scope: workspaceScope(), list: drawingsRef.current });
     };
     window.addEventListener(SYNC_RESOLVED_EVENT, onResolved);
     return () => window.removeEventListener(SYNC_RESOLVED_EVENT, onResolved);
-  }, [symbol]);
+  }, [symbol, timeframe, invalidateHistoryForIds]);
 
   // ── Primitive applies (state + ref mirror + server, no history) ──
 
   const applyAdd = useCallback((d: DrawingLine) => {
     mutationRef.current++;
-    localDirtyRef.current = true;
     drawingsRef.current = sortByZ([...drawingsRef.current, d]);
     setDrawings(drawingsRef.current);
-    api.chartDrawings.save(symbol, timeframe, d, ownerRef.current).catch(() => {});
+    reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
     queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
   // The drawings POST endpoint upserts by drawingId, so edits reuse save().
   const applyUpdate = useCallback((d: DrawingLine) => {
     mutationRef.current++;
-    localDirtyRef.current = true;
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === d.id ? d : x)));
     setDrawings(drawingsRef.current);
-    api.chartDrawings.save(symbol, timeframe, d, ownerRef.current).catch(() => {});
+    reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
     queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
@@ -433,32 +448,32 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     const present = ds.filter((d) => drawingsRef.current.some((x) => x.id === d.id));
     if (present.length === 0) return;
     mutationRef.current++;
-    localDirtyRef.current = true;
     const byId = new Map(present.map((d) => [d.id, d]));
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => byId.get(x.id) ?? x));
     setDrawings(drawingsRef.current);
     for (const d of present) {
-      api.chartDrawings.save(symbol, timeframe, d, ownerRef.current).catch(() => {});
+      reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
       queueSupabaseUpsert(d);
     }
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
   const applyRemove = useCallback((id: string) => {
     mutationRef.current++;
-    localDirtyRef.current = true;
     // A queued drag-save must not recreate a deleted drawing.
     pendingSupabaseRef.current.delete(id);
     const removed = drawingsRef.current.find((x) => x.id === id);
     drawingsRef.current = drawingsRef.current.filter((x) => x.id !== id);
     setDrawings(drawingsRef.current);
-    api.chartDrawings.remove(id, symbol, ownerRef.current).catch(() => {});
-    if (canSyncToSupabase()) {
+    reportLocalWrite(api.chartDrawings.remove(id, symbol).then(({ deleted }) => deleted));
+    const scope = workspaceScope();
+    if (scope && ownerRef.current === scope) {
       dispatchSyncStatus("saving", "Saving…");
       // A tombstone, not a hard delete: the row is upserted with
       // deleted_at set and the revision bumped, so the deletion
       // propagates to other devices and a stale queued save cannot
       // resurrect the drawing.
       void supabaseDrawings.remove(symbol, id, bumpRevision(drawingScope(symbol, id)), removed, timeframe).then((ok) => {
+        if (workspaceScope() !== scope) return;
         dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
       });
     }
@@ -511,30 +526,33 @@ export function useChartDrawings(symbol: string, timeframe: string) {
 
   const addDrawing = useCallback(
     (d: DrawingLine) => {
+      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol || drawingsRef.current.some(x => x.id === d.id)) return;
       pushHistory({ kind: "add", drawing: d });
       applyAdd(d);
     },
-    [pushHistory, applyAdd],
+    [pushHistory, applyAdd, symbol],
   );
 
   const updateDrawing = useCallback(
     (d: DrawingLine) => {
+      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const before = drawingsRef.current.find((x) => x.id === d.id);
       // M3: a no-op update (Ok with no changes, a same-value click)
       // records no history and writes nothing.
-      if (before && drawingsEqual(before, d)) return;
-      if (before) pushHistory({ kind: "update", before, after: d });
+      if (!before || drawingsEqual(before, d)) return;
+      pushHistory({ kind: "update", before, after: d });
       applyUpdate(d);
     },
-    [pushHistory, applyUpdate],
+    [pushHistory, applyUpdate, symbol],
   );
 
   /** M4: one undo step for a multi-drawing update (multi-select drag, nudge). */
   const updateDrawings = useCallback(
     (ds: DrawingLine[]) => {
+      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const befores: DrawingLine[] = [];
       const afters: DrawingLine[] = [];
-      for (const d of ds) {
+      for (const d of new Map(ds.map(d => [d.id, d])).values()) {
         const before = drawingsRef.current.find((x) => x.id === d.id);
         if (before && !drawingsEqual(before, d)) {
           befores.push(before);
@@ -545,21 +563,23 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       pushHistory({ kind: "updateMany", before: befores, after: afters });
       applyUpdateMany(afters);
     },
-    [pushHistory, applyUpdateMany],
+    [pushHistory, applyUpdateMany, symbol],
   );
 
   const removeDrawing = useCallback(
     (id: string) => {
+      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const drawing = drawingsRef.current.find((x) => x.id === id);
-      if (drawing) pushHistory({ kind: "remove", drawing });
+      if (!drawing) return;
+      pushHistory({ kind: "remove", drawing });
       applyRemove(id);
     },
-    [pushHistory, applyRemove],
+    [pushHistory, applyRemove, symbol],
   );
 
   const clearDrawings = useCallback(() => {
+    if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol || !drawingsRef.current.length) return;
     mutationRef.current++;
-    localDirtyRef.current = true;
     pendingSupabaseRef.current.clear();
     const cleared = drawingsRef.current;
     if (cleared.length > 0) {
@@ -567,13 +587,15 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     }
     drawingsRef.current = [];
     setDrawings([]);
-    api.chartDrawings.clear(symbol, ownerRef.current).catch(() => {});
-    if (canSyncToSupabase()) {
+    reportLocalWrite(api.chartDrawings.clear(symbol).then(({ cleared }) => cleared));
+    const scope = workspaceScope();
+    if (scope && ownerRef.current === scope) {
       // Tombstone every drawing (one batch), each with a bumped revision,
       // so the deletion propagates instead of resurrecting on another
       // device. The drawings are captured before the clear above.
       const rows = cleared.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
       void supabaseDrawings.clear(symbol, rows, timeframe).then((ok) => {
+        if (workspaceScope() !== scope) return;
         dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
       });
     }
@@ -604,18 +626,22 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   );
 
   const undo = useCallback(() => {
+    if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+    lastPushRef.current = null;
     const op = undoStackRef.current.pop();
     if (!op) return;
     revertOp(op);
     redoStackRef.current.push(op);
-  }, [revertOp]);
+  }, [revertOp, symbol]);
 
   const redo = useCallback(() => {
+    if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+    lastPushRef.current = null;
     const op = redoStackRef.current.pop();
     if (!op) return;
     replayOp(op);
     undoStackRef.current.push(op);
-  }, [replayOp]);
+  }, [replayOp, symbol]);
 
   return { drawings, addDrawing, updateDrawing, updateDrawings, removeDrawing, clearDrawings, undo, redo };
 }
