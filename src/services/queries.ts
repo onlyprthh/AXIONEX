@@ -176,6 +176,16 @@ export function useChartHistory(symbol: string, timeframe: string, firstLimit: n
   const deep = useQuery({
     ...deepOptions,
     enabled: deepenedFor === key || !!cachedDeep?.candles.length,
+    refetchInterval: (query) => {
+      const metadata = query.state.data?.metadata;
+      if (metadata?.isPartial) return 3_000;
+      const shortfall = metadata?.historyShortfall;
+      // A recoverable history shortfall is not a permanent cap. Allow a
+      // small number of slow retries, respecting the provider cooldown.
+      if (shortfall && shortfall.baseLimit != null && shortfall.baseRequested <= shortfall.baseLimit
+        && query.state.dataUpdateCount < 4) return 65_000;
+      return 5 * 60_000;
+    },
   });
   const hasDeep = !!deep.data?.candles.length;
   const first = useQuery({ ...candleOptions(symbol, timeframe, firstLimit), enabled: !hasDeep });
@@ -185,6 +195,13 @@ export function useChartHistory(symbol: string, timeframe: string, firstLimit: n
     const timer = window.setTimeout(() => setDeepenedFor(key), 400);
     return () => window.clearTimeout(timer);
   }, [hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
+  // A failed deepening attempt must not shrink the visible history.
+  // Choose a whole response, never combine candles across unknown sources.
+  if (deep.data && first.data && deep.data.candles.length < first.data.candles.length) {
+    const shortfall = deep.data.metadata.historyShortfall;
+    return { ...first.data, metadata: { ...first.data.metadata,
+      historyShortfall: shortfall ? { ...shortfall, loaded: first.data.candles.length } : null } };
+  }
   return hasDeep ? deep.data : first.data;
 }
 
