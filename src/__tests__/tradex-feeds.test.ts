@@ -671,6 +671,67 @@ describe("deriv provider over a fake socket", () => {
     }
   });
 
+  it("isolates historical connections from live subscriptions and reuses idle history sockets", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, historyConnections: 2, transport: "public" });
+    try {
+      const emit = vi.fn();
+      p.setInterest(["FX:EURUSD"], emit);
+      const live = FakeWS.instances[0]!;
+      live.open();
+      const sub = lastSent(live);
+      const a = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1m", limit: 1 });
+      const b = p.getCandles({ symbol: "FX:GBPUSD", timeframe: "1m", limit: 1 });
+      const h1 = FakeWS.instances[1]!;
+      const h2 = FakeWS.instances[2]!;
+      h1.open(); h2.open();
+      const candle = { epoch: 1760000000, open: 1.1, high: 1.2, low: 1, close: 1.15 };
+      h1.receive({ req_id: lastSent(h1).req_id, candles: [candle] });
+      h2.receive({ req_id: lastSent(h2).req_id, candles: [candle] });
+      await expect(a).resolves.toHaveLength(1);
+      await expect(b).resolves.toHaveLength(1);
+      const retry = p.getCandles({ symbol: "FX:USDJPY", timeframe: "1m", limit: 1 });
+      expect(FakeWS.instances).toHaveLength(3);
+      h1.close();
+      await expect(retry).rejects.toThrow("connection lost");
+      live.receive({ req_id: sub.req_id, msg_type: "tick", subscription: { id: "live-eur" }, tick: { quote: 1.15, epoch: 1760000000, symbol: "frxEURUSD" } });
+      expect(emit).toHaveBeenCalledTimes(1);
+      expect(live.readyState).toBe(1);
+    } finally { p.dispose?.(); }
+  });
+
+  it("bounds queued history work and cancels without interrupting another request", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, historyConnections: 1, transport: "public" });
+    try {
+      const a = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1m", limit: 1 });
+      const controller = new AbortController();
+      const b = p.getCandles({ symbol: "FX:GBPUSD", timeframe: "1m", limit: 1, signal: controller.signal });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      expect(FakeWS.instances).toHaveLength(1);
+      controller.abort();
+      await expect(b).rejects.toMatchObject({ name: "AbortError" });
+      ws.receive({ req_id: lastSent(ws).req_id, candles: [{ epoch: 1760000000, open: 1.1, high: 1.2, low: 1, close: 1.15 }] });
+      await expect(a).resolves.toHaveLength(1);
+      expect(ws.sent).toHaveLength(1);
+    } finally { p.dispose?.(); }
+  });
+
+  it("honors a provider rate limit across all history workers", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, historyConnections: 1, transport: "public" });
+    try {
+      const a = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1m", limit: 1 });
+      const b = p.getCandles({ symbol: "FX:GBPUSD", timeframe: "1m", limit: 1 });
+      const settled = Promise.allSettled([a, b]);
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      ws.receive({ req_id: lastSent(ws).req_id, error: { code: "RateLimit", message: "Retry later" } });
+      expect((await settled).every(result => result.status === "rejected")).toBe(true);
+      await expect(p.getCandles({ symbol: "FX:USDJPY", timeframe: "1m", limit: 1 })).rejects.toThrow("RateLimit");
+      expect(ws.sent).toHaveLength(1);
+      expect(FakeWS.instances).toHaveLength(1);
+    } finally { p.dispose?.(); }
+  });
+
   it("loads candles from ticks_history, volume stays missing", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {
