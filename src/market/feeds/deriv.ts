@@ -245,8 +245,16 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   // Production uses independent history workers. Existing injected socket
   // fixtures opt into the new transport explicitly.
   const historyConnections = options.historyConnections ?? (options.webSocketImpl ? 0 : HISTORY_PARALLELISM);
-  const historyPool = SocketImpl && historyConnections > 0 ? new DerivHistoryPool(SocketImpl, wsUrl, historyConnections, RPC_TIMEOUT_MS) : null;
-  const historyRpc = (request: Record<string, unknown>, signal?: AbortSignal) => historyPool ? historyPool.request(request, signal) : rpc(request, signal);
+  // The composite disconnects on React StrictMode cleanup and may later
+  // reconnect the same adapter. Dispose old workers, then lazily create
+  // fresh workers on the next request, rather than retaining a closed pool.
+  let historyPool: DerivHistoryPool | null = null;
+  const historyRpc = (request: Record<string, unknown>, signal?: AbortSignal) => {
+    if (!SocketImpl || historyConnections <= 0) return rpc(request, signal);
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+    historyPool ??= new DerivHistoryPool(SocketImpl, wsUrl, historyConnections, RPC_TIMEOUT_MS);
+    return historyPool.request(request, signal);
+  };
 
   let socket: WebSocket | null = null;
   let openPromise: Promise<void> | null = null;
@@ -627,6 +635,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
 
   const close = () => {
     historyPool?.dispose();
+    historyPool = null;
     resumeHistory.clear();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;

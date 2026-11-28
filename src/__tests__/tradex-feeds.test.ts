@@ -694,6 +694,24 @@ describe("deriv provider over a fake socket", () => {
     }
   });
 
+  it("reopens independent history workers after an adapter disconnect", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public", historyConnections: 2 });
+    const req = { symbol: "FX:EURUSD", timeframe: "1h", limit: 1 };
+    try {
+      for (let pass = 0; pass < 2; pass++) {
+        const pending = p.getCandles(req);
+        const ws = FakeWS.instances.at(-1)!;
+        ws.open();
+        await flush();
+        ws.receive({ req_id: lastSent(ws).req_id, candles: [{ epoch: 1760000000, open: 1, high: 2, low: 1, close: 2 }] });
+        await expect(pending).resolves.toHaveLength(1);
+        p.dispose?.();
+        expect(ws.readyState).toBe(3);
+      }
+      expect(FakeWS.instances).toHaveLength(2);
+    } finally { p.dispose?.(); }
+  });
+
   it("loads 5,000 45m candles through parallel public-API history windows", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
     try {

@@ -293,3 +293,22 @@ describe("owner-scoped local keys (L9)", () => {
     await teardown(hook);
   });
 });
+
+
+it("does not carry outgoing drawings into a symbol whose local snapshot is still loading", async () => {
+  const hook = mountDrawings();
+  await act(async () => {});
+  act(() => hook.result.current.addDrawing(d1));
+  const persisted = { ...d2, id: "existing-gbp" };
+  let release!: (rows: DrawingLine[]) => void;
+  const gate = new Promise<DrawingLine[]>(resolve => { release = resolve; });
+  const original = api.chartDrawings.list;
+  const read = vi.spyOn(api.chartDrawings, "list").mockImplementation(symbol => symbol === "FX:GBPUSD" ? gate : original(symbol));
+  hook.rerender({ s: "FX:GBPUSD" });
+  act(() => hook.result.current.addDrawing(d2));
+  expect(hook.result.current.drawings).toEqual([d2]);
+  await act(async () => { release([persisted]); await gate; });
+  expect(hook.result.current.drawings.map(d => d.id).sort()).toEqual([d2.id, persisted.id].sort());
+  read.mockRestore();
+  await teardown(hook);
+});

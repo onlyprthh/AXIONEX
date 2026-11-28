@@ -146,6 +146,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // (needed to capture `before` snapshots for undo without stale closures).
   // Only ever touched from event handlers and async callbacks, never render.
   const drawingsRef = useRef<DrawingLine[]>([]);
+  const localReadyRef = useRef(false);
   // M1: one undo/redo stack per symbol — switching symbols used to wipe
   // both stacks, so coming back lost the whole history for the first
   // symbol. The live refs always point at the current symbol's stacks.
@@ -176,6 +177,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         undoStackRef.current = [];
         redoStackRef.current = [];
         pendingSupabaseRef.current.clear();
+        drawingsRef.current = [];
+        localReadyRef.current = false;
         lastPushRef.current = null;
       }
       ownerRef.current = scope;
@@ -322,16 +325,26 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       undoStackRef.current = next.undo;
       redoStackRef.current = next.redo;
       currentSymbolRef.current = symbol;
+      drawingsRef.current = [];
+      localReadyRef.current = false;
       lastPushRef.current = null;
     }
     let cancelled = false;
-    const version = mutationRef.current;
+    let version = mutationRef.current;
     const owner = workspaceScope();
     void (async () => {
       const local = await api.chartDrawings.list(symbol).catch(() => [] as DrawingLine[]);
-      if (cancelled || version !== mutationRef.current || owner !== workspaceScope() || ownerRef.current !== owner) return;
-      const sortedLocal = sortByZ(local ?? []);
+      if (cancelled || owner !== workspaceScope() || ownerRef.current !== owner) return;
+      if (version !== mutationRef.current && localReadyRef.current) return;
+      // A drawing can be added while the local snapshot is loading.
+      // Preserve both the persisted incoming symbol and its new additions.
+      // Destructive edits are guarded until that first snapshot arrives.
+      const mergedLocal = new Map((local ?? []).map(d => [d.id, d]));
+      if (!localReadyRef.current) for (const d of drawingsRef.current) mergedLocal.set(d.id, d);
+      const sortedLocal = sortByZ([...mergedLocal.values()]);
       drawingsRef.current = sortedLocal;
+      localReadyRef.current = true;
+      version = mutationRef.current;
       setLoaded({ symbol, scope: workspaceScope(), list: sortedLocal });
 
       const remote = await supabaseDrawings.list(symbol);
@@ -375,7 +388,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       if (!canSyncToSupabase()) return;
       const scope = workspaceScope();
       const version = mutationRef.current;
-      if (ownerRef.current !== scope) return;
+      if (ownerRef.current !== scope || !localReadyRef.current) return;
       void supabaseDrawings.list(symbol).then((remote) => {
         if (!active || !remote || workspaceScope() !== scope || mutationRef.current !== version) return;
         const before = drawingsRef.current;
@@ -536,7 +549,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
 
   const updateDrawing = useCallback(
     (d: DrawingLine) => {
-      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+      if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const before = drawingsRef.current.find((x) => x.id === d.id);
       // M3: a no-op update (Ok with no changes, a same-value click)
       // records no history and writes nothing.
@@ -550,7 +563,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   /** M4: one undo step for a multi-drawing update (multi-select drag, nudge). */
   const updateDrawings = useCallback(
     (ds: DrawingLine[]) => {
-      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+      if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const befores: DrawingLine[] = [];
       const afters: DrawingLine[] = [];
       for (const d of new Map(ds.map(d => [d.id, d])).values()) {
@@ -569,7 +582,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
 
   const removeDrawing = useCallback(
     (id: string) => {
-      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+      if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const drawing = drawingsRef.current.find((x) => x.id === id);
       if (!drawing) return;
       pushHistory({ kind: "remove", drawing });
@@ -579,7 +592,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   );
 
   const clearDrawings = useCallback(() => {
-    if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol || !drawingsRef.current.length) return;
+    if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol || !drawingsRef.current.length) return;
     mutationRef.current++;
     pendingSupabaseRef.current.clear();
     const cleared = drawingsRef.current;
@@ -627,7 +640,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   );
 
   const undo = useCallback(() => {
-    if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+    if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
     lastPushRef.current = null;
     const op = undoStackRef.current.pop();
     if (!op) return;
@@ -636,7 +649,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   }, [revertOp, symbol]);
 
   const redo = useCallback(() => {
-    if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+    if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
     lastPushRef.current = null;
     const op = redoStackRef.current.pop();
     if (!op) return;
