@@ -61,10 +61,14 @@ function broadcastAlarmStop(): void {
 }
 
 /** Stop the sound in this tab only — no broadcast, no persisted-record change. */
-export function stopLocalAlarms() {
+function stopSoundLoop() {
   if (timer !== null) { clearInterval(timer); timer = null; }
   for (const voice of voices) { try { voice.stop(); } catch { /* already stopped */ } try { voice.disconnect(); } catch { /* already disconnected */ } }
   voices.clear();
+}
+
+export function stopLocalAlarms() {
+  stopSoundLoop();
   if (alarms.length) { alarms = []; publish(); }
 }
 
@@ -112,7 +116,11 @@ function setAudioReady(ready: boolean) {
 
 function startLoop() {
   if (!alarms.length || timer !== null) return;
-  const play = () => setAudioReady(playPriceAlert());
+  const play = () => {
+    const ready = playPriceAlert();
+    setAudioReady(ready);
+    if (!ready) stopSoundLoop();
+  };
   play();
   if (audioReady) timer = setInterval(play, 2100);
 }
@@ -129,9 +137,16 @@ function armAudioResume(): void {
   if (resumeArmed || typeof window === "undefined" || !audio) return;
   resumeArmed = true;
   const resume = () => {
-    if (!audio) return;
-    if (audio.state === "suspended") {
-      void audio.resume().then(() => { startLoop(); publish(); }).catch(() => undefined);
+    if (!audio || (!alarms.length && audio.state === "closed")) return;
+    if (!ensureAudio()) return;
+    const context = audio;
+    if (!context) return;
+    if (context.state === "suspended" || String(context.state) === "interrupted") {
+      void context.resume().then(() => {
+        if (audio !== context) return;
+        setAudioReady(context.state === "running");
+        startLoop();
+      }).catch(() => setAudioReady(false));
     } else startLoop();
   };
   window.addEventListener("pointerdown", resume);
@@ -142,7 +157,18 @@ function armAudioResume(): void {
 function ensureAudio(): boolean {
   if (typeof AudioContext === "undefined") return false;
   try {
-    audio ??= new AudioContext();
+    if (!audio || audio.state === "closed") {
+      const context = new AudioContext();
+      audio = context;
+      // Install even when an alarm, rather than Enable sound, created it.
+      context.onstatechange = () => {
+        if (audio !== context) return;
+        const running = context.state === "running";
+        setAudioReady(running);
+        if (running) startLoop();
+        else stopSoundLoop(); // preserve alarm records through interruption
+      };
+    }
     return true;
   } catch { return false; }
 }
@@ -150,15 +176,8 @@ function ensureAudio(): boolean {
 /** Call in a real click gesture to comply with browser autoplay rules. */
 export async function enableAlertAudio(): Promise<boolean> {
   try {
-    const hadAudio = audio !== null;
     if (!ensureAudio()) return false;
     armAudioResume();
-    if (!hadAudio && audio) {
-      audio.onstatechange = () => {
-        setAudioReady(audio?.state === "running");
-        if (audioReady) startLoop();
-      };
-    }
     const ctx = audio;
     if (!ctx) return false;
     if (ctx.state === "suspended" || String(ctx.state) === "interrupted") await ctx.resume();
