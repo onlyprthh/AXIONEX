@@ -90,10 +90,10 @@ export function parseDerivTicksHistory(value: unknown): DerivTick[] {
   const n = Math.min(prices.length, times.length);
   const ticks: DerivTick[] = [];
   for (let i = 0; i < n; i++) {
-    const price = Number(prices[i]);
-    const time = Number(times[i]);
-    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time) || time <= 0) continue;
-    ticks.push({ time: Math.floor(time), price });
+    const price = historyNumber(prices[i]);
+    const time = historyNumber(times[i]);
+    if (!Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(time) || time <= 0) continue;
+    ticks.push({ time, price });
   }
   ticks.sort((a, b) => a.time - b.time);
   return ticks;
@@ -675,7 +675,9 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     // increment. Preserve fractional legacy fixtures for compatibility.
     const pipSize = Number.isInteger(pip) && pip >= 0 && pip <= 12 ? Number("1e-" + pip) :
       Number.isFinite(pip) && pip > 0 && pip < 1 ? pip : undefined;
-    return { ticks: parseDerivTicksHistory(history), pipSize };
+    const ticks = parseDerivTicksHistory(history);
+    if (ticks.length !== history.times.length) throw new ProviderError("deriv", "malformed tick history row");
+    return { ticks, pipSize };
   }
 
   return {

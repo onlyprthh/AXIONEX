@@ -104,6 +104,7 @@ export function renderEntry(
   e: ResolvedEntry,
   info: DrawCtxInfo,
 ): void {
+  if (e.unresolved) return;
   switch (e.d.type) {
     case "trendline":
       renderTrendline(scope, e, info);
