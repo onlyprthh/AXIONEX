@@ -646,7 +646,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     const pip = r.pip_size == null ? NaN : Number(r.pip_size);
     // ticks_history reports decimal places; active_symbols reports a price
     // increment. Preserve fractional legacy fixtures for compatibility.
-    const pipSize = Number.isInteger(pip) && pip >= 0 && pip <= 12 ? 10 ** -pip :
+    const pipSize = Number.isInteger(pip) && pip >= 0 && pip <= 12 ? Number("1e-" + pip) :
       Number.isFinite(pip) && pip > 0 && pip < 1 ? pip : undefined;
     return { ticks: parseDerivTicksHistory(history), pipSize };
   }

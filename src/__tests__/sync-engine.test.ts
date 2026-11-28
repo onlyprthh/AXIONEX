@@ -513,7 +513,7 @@ describe("non-UUID ids are never sent", () => {
     for (const row of rows) expect(row.id).toBeUndefined();
   });
 
-  it("replaces the local red/forex lists with the cloud rows by name on load", async () => {
+  it("merges cloud rows by name while preserving local editor identities", async () => {
     signIn();
     const redId = "11111111-1111-4111-8111-111111111111";
     const forexId = "22222222-2222-4222-8222-222222222222";
@@ -530,10 +530,10 @@ describe("non-UUID ids are never sent", () => {
     vi.stubGlobal("fetch", fetchMock);
     const merged = await loadCatalogFromCloud(defaultCatalog());
     const red = merged.lists.find((l) => l.name === "Red list")!;
-    expect(red.id).toBe(redId);
+    expect(red.id).toBe("red");
     expect(red.kind).toBe("flagged");
     expect(red.sections[0]!.symbols).toEqual(["NASDAQ:MSFT"]);
-    expect(merged.activeId).toBe(forexId);
+    expect(merged.activeId).toBe("forex");
     expect(merged.lists.filter((l) => l.kind === "hotlist")).toHaveLength(9);
   });
 
