@@ -202,6 +202,7 @@ interface ActiveSymbolRow {
   market?: string;
   exchange_is_open?: boolean;
   pip_size?: number;
+  pip?: number | string;
 }
 
 export interface DerivOptions {
@@ -532,7 +533,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       if (typeof symbol !== "string" || !symbol || typeof market !== "string" || !Object.prototype.hasOwnProperty.call(DERIV_MARKETS, market)) return [];
       const category = DERIV_MARKETS[market]!;
       const display = row.display_name ?? row.underlying_symbol_name ?? symbol;
-      const pip = Number(row.pip_size);
+      const pip = Number(row.pip_size ?? row.pip);
       return [{ symbol, display, category, tickSize: Number.isFinite(pip) && pip > 0 ? pip : STATIC_BY_SYMBOL.get(symbol)?.tickSize ?? 0.00001 }];
     });
   }
@@ -585,8 +586,9 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     const r = await historyRpc(req, signal);
     const err = r.error as { code?: string; message?: string } | undefined;
     if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
-    const rows = (r.candles as DerivCandleRow[] | undefined) ?? [];
-    return rows.map((c) => ({
+    if (!Array.isArray(r.candles)) throw new ProviderError("deriv", "malformed candle response");
+    const rows = r.candles as DerivCandleRow[];
+    return rows.filter(c => c != null && typeof c === "object").map((c) => ({
       time: Number(c.epoch),
       open: Number(c.open),
       high: Number(c.high),
@@ -629,7 +631,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         ticks_history: symbol,
         style: "ticks",
         start: Math.floor(req.start),
-        end: Math.floor(req.end),
+        end: transport === "public" ? String(Math.floor(req.end)) : Math.floor(req.end),
         count: req.count ?? TICK_PAGE_COUNT,
       },
       signal,
