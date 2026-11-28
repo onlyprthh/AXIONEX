@@ -1,4 +1,4 @@
-import { clearPending, drawingScope, observeRevision, prefsScope, recordWritten } from "./revisions.ts";
+import { clearPending, drawingScope, observeRevision, prefsScope, recordPending, recordWritten } from "./revisions.ts";
 /**
  * Supabase client for chart autosave (drawings + chart preferences) and the
  * Nexus sync engine (Phase 4).
@@ -815,40 +815,79 @@ function scheduleWrite(userId: string): Promise<boolean> {
   return result;
 }
 
-function recordDbAck(table: SyncTable | null, op: PendingWrite): void {
+// Record durable queue entries separately from confirmed database acknowledgements.
+function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: boolean): void {
   if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates")) return;
+  if (table !== "drawings" && table !== "chart_preferences") return;
+  const owner = getStoredSupabaseUserId();
+  if (!owner) return;
   try {
-    if (table === "drawings") {
-      const rows: unknown = JSON.parse(op.body ?? "[]");
-      if (!Array.isArray(rows)) return;
-      for (const row of rows as Array<Record<string, unknown>>) {
-        if (!row || typeof row !== "object" || row.deleted_at) continue;
-        if (typeof row.symbol !== "string" || typeof row.drawing_id !== "string" || typeof row.revision !== "number") continue;
-        if (!row.drawing || typeof row.drawing !== "object") continue;
-        const scope = drawingScope(row.symbol, row.drawing_id);
-        recordWritten(scope, row.revision, row.drawing);
-        observeRevision(scope, row.revision);
-        clearPending(scope, row.revision);
+    const parsed: unknown = JSON.parse(op.body ?? "null");
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    for (const value of rows) {
+      if (!value || typeof value !== "object") continue;
+      const row = value as Record<string, unknown>;
+      if (row.user_id !== owner || typeof row.symbol !== "string" || typeof row.revision !== "number" || !Number.isFinite(row.revision) || row.revision <= 0) continue;
+      if (table === "drawings" && typeof row.drawing_id !== "string") continue;
+      const scope = table === "drawings" ? drawingScope(row.symbol, row.drawing_id as string) : prefsScope(row.symbol);
+      if (row.deleted_at) {
+        if (ack) { observeRevision(scope, row.revision); clearPending(scope, row.revision); }
+        continue;
       }
-      return;
-    }
-    if (table === "chart_preferences") {
-      const parsed: unknown = JSON.parse(op.body ?? "{}");
-      const rows = Array.isArray(parsed) ? parsed : [parsed];
-      for (const row of rows as Array<Record<string, unknown>>) {
-        if (!row || typeof row !== "object" || row.deleted_at) continue;
-        if (typeof row.revision !== "number" || !row.prefs || typeof row.prefs !== "object") continue;
-        const scope = prefsScope(typeof row.symbol === "string" ? row.symbol : "");
-        recordWritten(scope, row.revision, row.prefs);
-        observeRevision(scope, row.revision);
+      const content = table === "drawings" ? row.drawing : row.prefs;
+      if (!content || typeof content !== "object") continue;
+      observeRevision(scope, row.revision);
+      if (ack) {
+        recordWritten(scope, row.revision, content);
         clearPending(scope, row.revision);
-      }
+      } else recordPending(scope, row.revision, content);
     }
   } catch {
-    // The write already landed; only the baseline is missing.
+    // Revision metadata is best-effort. The durable outbox remains authoritative.
   }
 }
 
+// JSONB does not preserve object-key order. Arrays still retain their order.
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  }
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(k => Object.prototype.hasOwnProperty.call(right, k) && sameJson(left[k], right[k]));
+}
+
+/** Acknowledge a conflict only when a fresh owner-scoped read proves every
+ * queued row already exists with identical content and a sufficient revision.
+ * Never overwrite a differing remote edit by automatically bumping a revision.
+ */
+async function verifyAlreadyApplied(userId: string, op: PendingWrite, table: SyncTable | null): Promise<PendingWrite | null> {
+  if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates") || (table !== "drawings" && table !== "chart_preferences")) return null;
+  try {
+    const parsed: unknown = JSON.parse(op.body ?? "null");
+    const rows = (Array.isArray(parsed) ? parsed : [parsed]) as Array<Record<string, unknown>>;
+    if (!rows.length || rows.some(row => !row || row.user_id !== userId || typeof row.symbol !== "string" || typeof row.revision !== "number" || row.deleted_at !== null)) return null;
+    const symbol = rows[0]!.symbol as string;
+    if (rows.some(row => row.symbol !== symbol)) return null;
+    const columns = table === "drawings" ? "user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at" : "user_id,symbol,prefs,revision,deleted_at";
+    const result = await postgrest<Array<Record<string, unknown>>>(
+      `/${table}?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=${columns}`, { method: "GET" },
+    );
+    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
+    const confirmed: Array<Record<string, unknown>> = [];
+    for (const row of rows) {
+      const remote = result.data.find(r => r && r.user_id === userId && r.symbol === symbol && (table !== "drawings" || r.drawing_id === row.drawing_id));
+      if (!remote || remote.deleted_at !== null || typeof remote.revision !== "number" || !Number.isFinite(remote.revision) || remote.revision < (row.revision as number)) return null;
+      if (table === "drawings" ? (remote.timeframe !== row.timeframe || !sameJson(remote.drawing, row.drawing)) : !sameJson(remote.prefs, row.prefs)) return null;
+      confirmed.push({ ...row, revision: remote.revision });
+    }
+    return { ...op, body: JSON.stringify(Array.isArray(parsed) ? confirmed : confirmed[0]) };
+  } catch {
+    return null;
+  }
+}
 
 /** Whether the current owner's durable queue is at its hard limit. */
 export function isOutboxFull(): boolean {
@@ -919,7 +958,9 @@ async function drainOutbox(userId: string): Promise<boolean> {
       headers: op.prefer ? { Prefer: op.prefer } : undefined,
     });
     if (syncUserId() !== userId) return false;
-    if (!result.ok) {
+    const alreadyApplied = !result.ok && result.status === 409 ? await verifyAlreadyApplied(userId, op, table) : null;
+    if (syncUserId() !== userId) return false;
+    if (!result.ok && !alreadyApplied) {
       const status = result.status;
       if (table) updateLedger(userId, table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, table)?.errors ?? 0) + 1) });
       if (status && PERMANENT_SYNC_STATUSES.has(status)) {
@@ -954,7 +995,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
       notifyDrainResult(false, "outbox could not be updated");
       return false;
     }
-    recordDbAck(table, op);
+    recordOutboxRevision(table, alreadyApplied ?? op, true);
     // G12: per-write ack latency — from queueWrite to this ack.
     // The clock lives in the entry now, so a reload (or another tab)
     // draining this write still reports a real latency.
@@ -991,6 +1032,7 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
   // Append is one atomic setItem: no lock, no await before persisting.
   // (This also removes the original G4 hazard from the async path.)
   if (!persistOutboxEntry(userId, entry)) return false;
+  recordOutboxRevision(table, entry, false);
   // A new write is a reason to retry: reset a stuck backoff and drain now.
   if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
   if (syncUserId() !== userId) return false;
@@ -1034,14 +1076,15 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
   try {
     if (getStoredSupabaseUserId() !== userId) return false;
     if (countOutboxEntries(userId) >= MAX_WRITES) {
-    dispatchSyncStatus("offline", "Sync outbox is full; queued changes retained. Retry synchronization before saving again.");
-    return false;
-  }
+      dispatchSyncStatus("offline", "Sync outbox is full; queued changes retained. Retry synchronization before saving again.");
+      return false;
+    }
     // One atomic setItem under a per-entry key: two tabs flushing on
     // pagehide at the same instant write different keys and cannot
     // clobber each other. The write is durable before this returns —
     // the G4 fast-reload guarantee, unchanged.
     if (!persistOutboxEntry(userId, entry)) return false;
+    recordOutboxRevision(table, entry, false);
     if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
     if (syncUserId() !== userId) return true;
     // Best-effort drain: fire-and-forget — the entry is already durable,
