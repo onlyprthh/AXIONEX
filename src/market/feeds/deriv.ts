@@ -19,6 +19,7 @@ import { abortError, combineSignals, raceWithSignal } from "../abort.ts";
 import { diagnostics } from "../diagnostics.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
+import { DerivHistoryPool } from "./derivHistoryPool.ts";
 import {
   TICK_PAGE_COUNT,
   type DerivTick,
@@ -205,6 +206,8 @@ interface ActiveSymbolRow {
 
 export interface DerivOptions {
   webSocketImpl?: typeof WebSocket;
+  /** 0 selects the legacy shared transport for compatibility fixtures. */
+  historyConnections?: number;
   appId?: string;
   /** Explicit transport override; hosted builds prefer the supported public API. */
   transport?: "legacy" | "public";
@@ -219,6 +222,12 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     : import.meta.env.MODE === "cloud" ? "public" : "legacy");
   const wsUrl = transport === "public" ? PUBLIC_WS_URL : `${WS_URL}?app_id=${encodeURIComponent(appId)}`;
 
+  // Production uses independent history workers. Existing injected socket
+  // fixtures opt into the new transport explicitly.
+  const historyConnections = options.historyConnections ?? (options.webSocketImpl ? 0 : HISTORY_PARALLELISM);
+  const historyPool = SocketImpl && historyConnections > 0 ? new DerivHistoryPool(SocketImpl, wsUrl, historyConnections, RPC_TIMEOUT_MS) : null;
+  const historyRpc = (request: Record<string, unknown>, signal?: AbortSignal) => historyPool ? historyPool.request(request, signal) : rpc(request, signal);
+
   let socket: WebSocket | null = null;
   let openPromise: Promise<void> | null = null;
   let reqId = 0;
@@ -231,7 +240,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   let wanted = new Map<string, Set<string>>(); // underlying -> app aliases
   let reconnectAttempts = 0;
   let emitTick: ((tick: LiveTick) => void) | null = null;
-  let symbolsCache: { at: number; rows: DerivStatic[] } | null = null;
+  let symbolsCache: { at: number; rows: DerivStatic[]; authoritative: boolean; stale?: boolean } | null = null;
   let symbolsPromise: Promise<DerivStatic[]> | null = null;
   let everConnected = false;
 
@@ -512,14 +521,14 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   }
 
   async function loadSymbols(): Promise<DerivStatic[]> {
-    if (symbolsCache && Date.now() - symbolsCache.at < SYMBOLS_TTL_MS) return symbolsCache.rows;
+    if (symbolsCache && Date.now() - symbolsCache.at < (symbolsCache.authoritative && !symbolsCache.stale ? SYMBOLS_TTL_MS : 60_000)) return symbolsCache.rows;
     if (symbolsPromise) return symbolsPromise;
     symbolsPromise = (async () => {
       try {
         const r = await rpc({ active_symbols: "brief" });
         const mapped = normalizeSymbols(r.active_symbols);
         if (mapped.length > 0) {
-          symbolsCache = { at: Date.now(), rows: mapped };
+          symbolsCache = { at: Date.now(), rows: mapped, authoritative: true };
           status("online", `${mapped.length} symbols`);
           return mapped;
         }
@@ -529,12 +538,10 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       } finally {
         symbolsPromise = null;
       }
-      // Cache the static fallback too (same TTL): without this, every
-      // search re-pays the connect-failure latency before falling back,
-      // so a search can time out even though the fallback is ready.
-      // The TTL refresh re-tries active_symbols, so a recovered Deriv
-      // replaces the static list within the hour.
-      symbolsCache = { at: Date.now(), rows: staticSymbols() };
+      // Retain the last verified catalogue on a transient failure. Retry
+      // discovery in one minute, not an hour; the static list is only a hint.
+      const previous = symbolsCache;
+      symbolsCache = { at: Date.now(), rows: previous?.authoritative ? previous.rows : staticSymbols(), authoritative: previous?.authoritative ?? false, stale: true };
       return symbolsCache.rows;
     })();
     return symbolsPromise;
@@ -558,7 +565,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       ...(exactWindow ? {} : { adjust_start_time: 1 }),
     };
     if (start != null) req.start = start;
-    const r = await rpc(req, signal);
+    const r = await historyRpc(req, signal);
     const err = r.error as { code?: string; message?: string } | undefined;
     if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
     const rows = (r.candles as DerivCandleRow[] | undefined) ?? [];
@@ -573,6 +580,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   }
 
   const close = () => {
+    historyPool?.dispose();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;
     reconnectAttempts = 0;
@@ -598,7 +606,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     signal?: AbortSignal,
   ): Promise<DerivTickPage> {
     const symbol = toDerivSymbol(req.symbol) ?? req.symbol;
-    const r = await rpc(
+    const r = await historyRpc(
       {
         ticks_history: symbol,
         style: "ticks",
@@ -682,7 +690,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const sym = toDerivSymbol(id);
       if (!sym) return null;
       const rows = await loadSymbols();
-      const found = rows.find((s) => s.symbol === sym) ?? STATIC_BY_SYMBOL.get(sym);
+      const found = rows.find((s) => s.symbol === sym) ?? (symbolsCache?.authoritative ? undefined : STATIC_BY_SYMBOL.get(sym));
       if (!found) return null;
       return makeSymbol({
         id: `DERIV:${sym}`,
