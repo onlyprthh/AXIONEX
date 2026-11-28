@@ -755,12 +755,11 @@ describe("deriv provider over a fake socket", () => {
     }
   });
 
-  it.each([1000, 7])("loads 5,000 45m candles with first-page size %i and parallel public-API history windows", async (firstPageSize) => {
-    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+  it.each([[1000, 0], [7, 0], [1000, 3], [7, 3]])("loads 5,000 45m candles with first-page size %i and %i history workers", async (firstPageSize, historyConnections) => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public", historyConnections });
     try {
       const result = candlesFromMeta(p, { symbol: "FX:EURUSD", timeframe: "45m", limit: 5000 });
-      const ws = FakeWS.instances[0]!;
-      ws.open();
+      FakeWS.instances[0]!.open();
       const origin = Date.UTC(2026, 0, 1) / 1000;
       const newest = origin + 17_999 * 900;
       const seen = new Set<unknown>();
@@ -769,11 +768,12 @@ describe("deriv provider over a fake socket", () => {
       let recovered = false;
       for (let round = 0; round < 24; round++) {
         await flush();
-        const pending = ws.sent.map(s => JSON.parse(s) as Record<string, unknown>)
-          .filter(r => r.ticks_history && !seen.has(r.req_id));
+        for (const socket of FakeWS.instances) if (socket.readyState === 0) socket.open();
+        const pending = FakeWS.instances.flatMap(socket => socket.sent.map(s => ({ socket, req: JSON.parse(s) as Record<string, unknown> })))
+          .filter(({ req }) => req.ticks_history && !seen.has(req.req_id));
         if (!pending.length) break;
         maxParallel = Math.max(maxParallel, pending.length);
-        for (const req of pending.reverse()) {
+        for (const { socket, req } of pending.reverse()) {
           seen.add(req.req_id);
           const end = req.end === "latest" ? newest : Number(req.end);
           const last = origin + Math.floor((end - origin) / 900) * 900;
@@ -785,7 +785,7 @@ describe("deriv provider over a fake socket", () => {
             expect(Number(req.end) - start + 1).toBe(1000 * 900);
             if (firstPageSize === 7 && !failedWindow) {
               failedWindow = { start: req.start, end: req.end };
-              ws.receive({ req_id: req.req_id, error: { code: "TemporaryError", message: "request timed out" } });
+              socket.receive({ req_id: req.req_id, error: { code: "TemporaryError", message: "request timed out" } });
               continue;
             }
             if (failedWindow && failedWindow.start === req.start && failedWindow.end === req.end) recovered = true;
@@ -794,7 +794,7 @@ describe("deriv provider over a fake socket", () => {
           for (let epoch = last; epoch >= Math.max(start, origin); epoch -= 900) {
             candles.push({ epoch, open: 1.1, high: 1.2, low: 1, close: 1.15 });
           }
-          ws.receive({ req_id: req.req_id, candles });
+          socket.receive({ req_id: req.req_id, candles });
         }
       }
       const page = await result;
