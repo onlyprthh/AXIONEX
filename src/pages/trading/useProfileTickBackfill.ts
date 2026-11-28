@@ -104,6 +104,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     const view = `${activeProvider ?? "?"}:${selectedSymbol}:${timeframe}`;
     if (prevViewRef.current !== "" && prevViewRef.current !== view) {
       snapshotsRef.current.clear();
+      jobsRef.current.clear();
       manager?.clearTickProfiles();
       profileTickCache.clear();
       ltfSnapsRef.current.clear();
@@ -144,7 +145,10 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     for (const id of [...ltfSnapsRef.current.keys()]) {
       if (!liveIds.has(id)) setLtf(id, null);
     }
-    if (!hasAdapter() || !manager || profiles.length === 0) return;
+    if (!hasAdapter() || !manager || profiles.length === 0) {
+      jobsRef.current.clear();
+      return;
+    }
 
     const bars = candles
       .map((c) => ({
@@ -398,6 +402,9 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             );
             if (controller.signal.aborted) return;
             const ltfGrid = await ltfGridPromise;
+            // Cancellation can occur while awaiting the separate LTF grid,
+            // even after the tick request itself already completed.
+            if (controller.signal.aborted) return;
             const gridBars = ltfGrid != null && ltfGrid.length > 0 ? ltfGrid : job.rangeBars;
             const gridTimeframe =
               ltfGrid != null && ltfGrid.length > 0 && job.ltf != null ? job.ltf.selection.timeframe : timeframe;
