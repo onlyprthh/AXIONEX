@@ -1,5 +1,6 @@
 import type { FeedState } from "../market/feeds/status.ts";
 import { marketStatusAt, zonedParts, type SymbolSessions } from "../market/session.ts";
+import { barEndSec, isTimeframe } from "../market/timeframes.ts";
 
 export type QuoteHealth = "replay" | "offline" | "closed" | "reconnecting" | "waiting" | "cached" | "delayed" | "recent" | "aging";
 
@@ -30,6 +31,25 @@ export function scheduledClosure(sessions: SymbolSessions | null, category: stri
  * a generic calendar estimate. Unknown is not equivalent to confirmed open. */
 export function resolveMarketClosure(notice: string | null, schedule: string | null, age: number | null): string | null {
   return notice ?? (age === null || age > 60_000 ? schedule : null);
+}
+
+/** An elapsed wall-clock interval does not prove that a candle is trading.
+ * Only a recent event inside this actual candle establishes an active bar.
+ * Return no deadline for closed, offline, expired or unconfirmed bars.
+ * Never synthesize a quote or modify the provider's OHLC/timestamps. */
+export function activeCandleRemainingSeconds({ barStart, timeframe, timestamp, now, closure, online }: {
+  barStart: number; timeframe: string; timestamp?: number; now: number;
+  closure: string | null; online: boolean;
+}): number | null {
+  if (!online || closure || !isTimeframe(timeframe) || !Number.isFinite(barStart) || barStart <= 0) return null;
+  const age = quoteAgeMs(timestamp, now);
+  if (timestamp == null || age === null || age > 60_000) return null;
+  const quoteMs = timestamp < 1e12 ? timestamp * 1000 : timestamp;
+  const end = barEndSec(barStart, timeframe);
+  const nowSec = now / 1000;
+  const eventSec = quoteMs / 1000;
+  if (!Number.isFinite(end) || end <= barStart || nowSec < barStart || nowSec >= end || eventSec < barStart || eventSec >= end) return null;
+  return end - nowSec;
 }
 
 export function classifyQuote({ replay, networkOnline, feedState, closed, timestamp, delayed, now }: {

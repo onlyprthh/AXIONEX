@@ -167,7 +167,7 @@ export function useCandles(symbol: string, timeframe: string, limit?: number) {
  * Give the first window a chance to arrive on a slow connection before
  * deepening. Re-entering a cached view uses its deep window immediately.
  */
-export function useChartHistory(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): MarketDataCandlesPayload | undefined {
+export function useChartHistoryState(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): { data: MarketDataCandlesPayload | undefined; loading: boolean } {
   const client = useQueryClient();
   const [deepenedFor, setDeepenedFor] = useState<string | null>(null);
   const key = JSON.stringify([symbol, timeframe]);
@@ -185,7 +185,11 @@ export function useChartHistory(symbol: string, timeframe: string, firstLimit: n
     const timer = window.setTimeout(() => setDeepenedFor(key), 400);
     return () => window.clearTimeout(timer);
   }, [hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
-  return hasDeep ? deep.data : first.data;
+  return { data: hasDeep ? deep.data : first.data, loading: deep.isFetching || first.isFetching };
+}
+
+export function useChartHistory(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): MarketDataCandlesPayload | undefined {
+  return useChartHistoryState(symbol, timeframe, firstLimit, deepLimit).data;
 }
 
 export function useAccountMetrics(accountId: string | null) {
