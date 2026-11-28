@@ -17,11 +17,13 @@
  * before the next write — otherwise two devices would both write
  * revision N+1 and the later write would silently win.
  *
- * This module is deliberately dependency-free (safeStorage only) so the
- * low-level sync layer can use it without importing the collections.
+ * An authenticated session only uses project/account-scoped metadata.
+ * Older unscoped metadata is left intact for recovery. Cloud rows supply
+ * the authoritative revision on the next read.
  */
 
 import { safeStorage } from "../lib/safe-storage.ts";
+import { workspaceKey } from "./workspace-scope.ts";
 
 const REVISIONS_KEY = "nexus:revisions:v1";
 
@@ -29,7 +31,7 @@ type RevisionMap = Record<string, number>;
 
 function readMap(): RevisionMap {
   try {
-    const raw = safeStorage.getItem(REVISIONS_KEY);
+    const raw = safeStorage.getItem(workspaceKey(REVISIONS_KEY));
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -45,7 +47,7 @@ function readMap(): RevisionMap {
 
 function writeMap(map: RevisionMap): void {
   try {
-    safeStorage.setItem(REVISIONS_KEY, JSON.stringify(map));
+    safeStorage.setItem(workspaceKey(REVISIONS_KEY), JSON.stringify(map));
   } catch {
     // Revision tracking is best-effort; a full store must not break sync.
   }
@@ -121,7 +123,7 @@ const WRITTEN_KEY = "nexus:revisions:written:v1";
 
 function readWrittenMap(): Record<string, WrittenState> {
   try {
-    const raw = safeStorage.getItem(WRITTEN_KEY);
+    const raw = safeStorage.getItem(workspaceKey(WRITTEN_KEY));
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -145,9 +147,10 @@ function readWrittenMap(): Record<string, WrittenState> {
 export function recordWritten(scope: string, revision: number, content: unknown): void {
   if (!Number.isFinite(revision) || revision <= 0) return;
   const map = readWrittenMap();
+  if ((map[scope]?.revision ?? 0) > revision) return;
   map[scope] = { revision: Math.floor(revision), hash: JSON.stringify(content) };
   try {
-    safeStorage.setItem(WRITTEN_KEY, JSON.stringify(map));
+    safeStorage.setItem(workspaceKey(WRITTEN_KEY), JSON.stringify(map));
   } catch {
     // Best-effort; a full store must not break sync.
   }
@@ -158,23 +161,12 @@ export function getWritten(scope: string): WrittenState | null {
   return readWrittenMap()[scope] ?? null;
 }
 
-// ── Pending (unacked) writes ─────────────────────────────────────────────
-// The unload-flush paths enqueue into the durable outbox synchronously
-// and return before the database acks. Stamping `recordWritten` there
-// (as the flushes used to) claims the cloud holds content it may never
-// receive — if the entry later dead-letters, the next merge sees
-// `localChanged === false` and overwrites local with no conflict. So a
-// sync flush records a PENDING baseline instead: the merge treats the
-// scope as locally-changed until the drain acks it, and the drain
-// (`recordDbAck` in supabase.ts) promotes the pending entry to `written`
-// and clears it. A pending entry is newer than a written one, so it wins
-// as the merge baseline when both exist.
-
+// Pending is a local durable queue marker, not a database acknowledgement.
 const PENDING_KEY = "nexus:revisions:pending:v1";
 
 function readPendingMap(): Record<string, WrittenState> {
   try {
-    const raw = safeStorage.getItem(PENDING_KEY);
+    const raw = safeStorage.getItem(workspaceKey(PENDING_KEY));
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -196,7 +188,7 @@ function readPendingMap(): Record<string, WrittenState> {
 
 function writePendingMap(map: Record<string, WrittenState>): void {
   try {
-    safeStorage.setItem(PENDING_KEY, JSON.stringify(map));
+    safeStorage.setItem(workspaceKey(PENDING_KEY), JSON.stringify(map));
   } catch {
     // Best-effort; a full store must not break sync.
   }
@@ -206,6 +198,7 @@ function writePendingMap(map: Record<string, WrittenState>): void {
 export function recordPending(scope: string, revision: number, content: unknown): void {
   if (!Number.isFinite(revision) || revision <= 0) return;
   const map = readPendingMap();
+  if ((map[scope]?.revision ?? 0) > revision) return;
   map[scope] = { revision: Math.floor(revision), hash: JSON.stringify(content) };
   writePendingMap(map);
 }
@@ -216,9 +209,9 @@ export function getPending(scope: string): WrittenState | null {
 }
 
 /** Clear the pending baseline (called by the drain on DB-ack). */
-export function clearPending(scope: string): void {
+export function clearPending(scope: string, acknowledgedRevision = Infinity): void {
   const map = readPendingMap();
-  if (!(scope in map)) return;
+  if (!(scope in map) || map[scope]!.revision > acknowledgedRevision) return;
   delete map[scope];
   writePendingMap(map);
 }
