@@ -732,6 +732,46 @@ describe("deriv provider over a fake socket", () => {
     } finally { p.dispose?.(); }
   });
 
+  it("uses the public API string end boundary for profile tick history", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, historyConnections: 1, transport: "public" });
+    try {
+      const result = p.fetchTicks!({ symbol: "FX:EURUSD", start: 1760000000, end: 1760000060, count: 1000 });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      const req = lastSent(ws);
+      expect(req).toMatchObject({ ticks_history: "frxEURUSD", style: "ticks", start: 1760000000, end: "1760000060", count: 1000 });
+      ws.receive({ req_id: req.req_id, history: { times: [1760000001, 1760000002], prices: [1.1, 1.2] }, pip_size: 5 });
+      expect((await result).ticks).toEqual([{ time: 1760000001, price: 1.1 }, { time: 1760000002, price: 1.2 }]);
+    } finally { p.dispose?.(); }
+  });
+
+  it("rejects a malformed candle payload instead of interpreting it as an empty session", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, historyConnections: 1, transport: "public" });
+    try {
+      const result = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1m", limit: 1 });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      ws.receive({ req_id: lastSent(ws).req_id, msg_type: "candles" });
+      await expect(result).rejects.toThrow("malformed candle response");
+    } finally { p.dispose?.(); }
+  });
+
+  it("shares the conservative older-history request budget across pooled sockets", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, historyConnections: 2, transport: "public" });
+    try {
+      const start = Math.floor(Date.now() / 1000) - 90 * 86400;
+      for (let i = 0; i < 24; i++) {
+        const result = p.fetchTicks!({ symbol: "FX:EURUSD", start, end: start + 60, count: 10 });
+        const ws = FakeWS.instances[0]!;
+        if (ws.readyState === 0) ws.open();
+        ws.receive({ req_id: lastSent(ws).req_id, history: { times: [], prices: [] } });
+        await result;
+      }
+      await expect(p.fetchTicks!({ symbol: "FX:GBPUSD", start, end: start + 60, count: 10 })).rejects.toThrow("local history budget exhausted");
+      expect(FakeWS.instances.flatMap(ws => ws.sent)).toHaveLength(24);
+    } finally { p.dispose?.(); }
+  });
+
   it("loads candles from ticks_history, volume stays missing", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, appId: "1089" });
     try {
