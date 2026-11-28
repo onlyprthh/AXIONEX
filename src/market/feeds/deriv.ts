@@ -243,6 +243,23 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   let symbolsCache: { at: number; rows: DerivStatic[]; authoritative: boolean; stale?: boolean } | null = null;
   let symbolsPromise: Promise<DerivStatic[]> | null = null;
   let everConnected = false;
+  // Native bars are provider-scoped and memory-only. A fresh overlapping
+  // response is required before reusing older bars from a previous load.
+  const resumeHistory = new Map<string, { at: number; bars: Candle[] }>();
+  const RESUME_TTL_MS = 180_000;
+  const RESUME_MAX_BARS = 64_000;
+  function rememberHistory(key: string, bars: Candle[]): void {
+    if (!bars.length) return;
+    resumeHistory.delete(key);
+    resumeHistory.set(key, { at: Date.now(), bars: bars.map(bar => ({ ...bar })) });
+    let total = [...resumeHistory.values()].reduce((sum, entry) => sum + entry.bars.length, 0);
+    while (total > RESUME_MAX_BARS || resumeHistory.size > 8) {
+      const oldest = resumeHistory.keys().next().value;
+      if (oldest === undefined) break;
+      total -= resumeHistory.get(oldest)!.bars.length;
+      resumeHistory.delete(oldest);
+    }
+  }
 
   const status = (state: Parameters<typeof feedStatus.report>[1], msg: string) => feedStatus.report("deriv", state, msg);
 
@@ -581,6 +598,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
 
   const close = () => {
     historyPool?.dispose();
+    resumeHistory.clear();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;
     reconnectAttempts = 0;
@@ -839,6 +857,8 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   ): Promise<Candle[]> {
     want = Math.min(want, DERIV_HISTORY_BAR_LIMIT);
     const rows = new Map<number, Candle>();
+    const resumeKey = want > PAGE * 2 && endMs == null && startMs == null ? JSON.stringify([symbol, sec]) : null;
+    const cached = resumeKey ? resumeHistory.get(resumeKey) : undefined;
     let end: number | "latest" = endMs != null ? Math.ceil(endMs / 1000) - 1 : "latest";
     // A short latest page can reflect a closure or a temporary upstream limit.
     // Probe one more count-based page before choosing the exact-window width.
@@ -874,7 +894,18 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       let added = 0;
       for (const bar of bounded) if (!rows.has(bar.time)) { rows.set(bar.time, bar); added++; }
       if (!added) break;
-      const oldest = bounded[0]!.time;
+      let oldest = bounded[0]!.time;
+      if (i === 0 && cached && Date.now() - cached.at < RESUME_TTL_MS
+        && cached.bars[cached.bars.length - 1]!.time <= bounded[bounded.length - 1]!.time
+        && cached.bars.some(bar => rows.has(bar.time))) {
+        // The fresh page wins every overlapping timestamp. Reuse only the
+        // older part of the same confirmed source, never an unanchored
+        // cached window, then resume from its oldest real bar.
+        for (const bar of cached.bars) {
+          if (bar.time < oldest) rows.set(bar.time, { ...bar });
+        }
+        oldest = Math.min(oldest, cached.bars[0]!.time);
+      }
       if (startMs != null && oldest * 1000 <= startMs) break;
       // Short pages are normal across session gaps or provider-side limits.
       // Continue only backwards, with a strictly decreasing exclusive cursor.
@@ -890,7 +921,10 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         break;
       }
     }
-    return cleanCandles([...rows.values()]).slice(-want);
+    signal?.throwIfAborted();
+    const result = cleanCandles([...rows.values()]).slice(-want);
+    if (resumeKey) rememberHistory(resumeKey, result);
+    return result;
   }
   async function fetchOlderWindows(
     symbol: string,
