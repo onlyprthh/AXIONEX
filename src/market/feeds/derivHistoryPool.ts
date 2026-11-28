@@ -24,6 +24,8 @@ export class DerivHistoryPool {
   private readonly queue: Job[] = [];
   private nextId = 0;
   private cooldownUntil = 0;
+  private recentRequests: number[] = [];
+  private olderRequests: number[] = [];
   private closed = false;
 
   constructor(private readonly Socket: typeof WebSocket, private readonly url: string, size = 3,
@@ -122,6 +124,25 @@ export class DerivHistoryPool {
   }
 
   private send(slot: Slot, job: Job): void {
+    const now = Date.now();
+    const cutoff = now - 60_000;
+    this.recentRequests = this.recentRequests.filter(t => t > cutoff);
+    this.olderRequests = this.olderRequests.filter(t => t > cutoff);
+    const end = job.request.end === "latest" ? now / 1000 : Number(job.request.end);
+    const explicitStart = job.request.start == null ? NaN : Number(job.request.start);
+    const inferredStart = end - Number(job.request.granularity ?? 0) * Number(job.request.count ?? 0);
+    const oldest = Math.min(end, Number.isFinite(explicitStart) ? explicitStart : inferredStart);
+    const older = Number.isFinite(oldest) && oldest < now / 1000 - 60 * 86_400;
+    // Deriv's published IP/app limits are 30/min for >60-day history
+    // and 220/min for ordinary calls. Keep headroom for live/discovery
+    // and never multiply the budget by the number of worker sockets.
+    if (now < this.cooldownUntil || this.recentRequests.length >= 150 ||
+        (older && this.olderRequests.length >= 24)) {
+      this.finish(job, undefined, new ProviderError("deriv", "RateLimit: local history budget exhausted"), false);
+      return;
+    }
+    this.recentRequests.push(now);
+    if (older) this.olderRequests.push(now);
     try { slot.socket!.send(JSON.stringify({ ...job.request, req_id: job.id })); }
     catch { this.finish(job, undefined, new ProviderError("deriv", "not connected"), true); }
   }
