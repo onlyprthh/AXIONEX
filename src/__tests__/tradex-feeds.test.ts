@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { diagnostics } from "../market/diagnostics.ts";
 import { abortError } from "../market/abort.ts";
-import { createCompositeMarketData } from "../market/composite.ts";
+import { candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { resampleBars } from "../market/feeds/bars.ts";
 import { createBybitProvider, parseBybitTicker } from "../market/feeds/bybit.ts";
 import { createCoinbaseProvider, toCoinbaseProduct } from "../market/feeds/coinbase.ts";
@@ -692,6 +692,47 @@ describe("deriv provider over a fake socket", () => {
     } finally {
       p.dispose?.();
     }
+  });
+
+  it("loads 5,000 45m candles through parallel public-API history windows", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+    try {
+      const result = candlesFromMeta(p, { symbol: "FX:EURUSD", timeframe: "45m", limit: 5000 });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      const origin = Date.UTC(2026, 0, 1) / 1000;
+      const newest = origin + 17_999 * 900;
+      const seen = new Set<unknown>();
+      let maxParallel = 0;
+      for (let round = 0; round < 24; round++) {
+        await flush();
+        const pending = ws.sent.map(s => JSON.parse(s) as Record<string, unknown>)
+          .filter(r => r.ticks_history && !seen.has(r.req_id));
+        if (!pending.length) break;
+        maxParallel = Math.max(maxParallel, pending.length);
+        for (const req of pending.reverse()) {
+          seen.add(req.req_id);
+          const end = req.end === "latest" ? newest : Number(req.end);
+          const last = origin + Math.floor((end - origin) / 900) * 900;
+          const start = req.start == null ? last - (Number(req.count) - 1) * 900 : Number(req.start);
+          if (req.start != null) {
+            expect(typeof req.end).toBe("string");
+            expect(req.adjust_start_time).toBeUndefined();
+          }
+          const candles = [];
+          for (let epoch = last; epoch >= Math.max(start, origin); epoch -= 900) {
+            candles.push({ epoch, open: 1.1, high: 1.2, low: 1, close: 1.15 });
+          }
+          ws.receive({ req_id: req.req_id, candles });
+        }
+      }
+      const page = await result;
+      expect(maxParallel).toBe(3);
+      expect(page.candles).toHaveLength(5000);
+      expect(page.shortfall).toBeNull();
+      expect(new Set(page.candles.map(bar => bar.time)).size).toBe(5000);
+      expect(page.candles.every(bar => bar.volume === undefined)).toBe(true);
+    } finally { p.dispose?.(); }
   });
 
   it("continues past a short history page and keeps strictly older unique bars", async () => {

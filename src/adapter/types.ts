@@ -66,7 +66,7 @@ export interface HistoryShortfall {
   baseRequested: number;
   /** Base bars the feed actually returned. */
   baseLoaded: number;
-  /** The provider's per-request base-bar limit, when known. */
+  /** The application's per-load base-bar budget for the provider, when known. */
   baseLimit: number | null;
 }
 

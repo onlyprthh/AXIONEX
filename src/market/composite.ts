@@ -34,8 +34,8 @@ import {
  *
  * Custom intervals are built by merging finer bars: a 67m chart needs
  * (limit + 1) × 67 1m bars for a 5,000-bar window, but the feed answers at
- * most DERIV_HISTORY_BAR_LIMIT base bars per request, so aggregation only
- * yields ~149 bars. That is a fact about the request, not a data gap — the
+ * most DERIV_HISTORY_BAR_LIMIT base bars per NEXUS load, so aggregation only
+ * yields only a fraction of the requested window. That is a fact about the request, not a data gap — the
  * chart must say so instead of silently presenting 149 bars as the full
  * 5,000-bar window. No shortfall is reported when the window came back
  * complete, even if the feed returned fewer base bars than asked for but
@@ -140,7 +140,7 @@ export interface LiveMarketData extends MarketDataSource {
    * The shortfall of the last history load for `symbol` / `tf` / `limit`,
    * when the feed returned fewer bars than asked for — a custom interval
    * built from finer bars hitting the provider's per-request cap (67m on
-   * Deriv loads ~149 of 5,000 requested bars). Null when the last load for
+   * Deriv may load fewer than 5,000 requested bars). Null when the last load for
    * that key was complete, or when nothing was loaded yet. The chart shows
    * this instead of silently presenting the short window as the full depth.
    */
@@ -418,10 +418,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     what: string,
     candidates = route(id),
     callerSignal?: AbortSignal,
+    deepHistory = false,
   ): Promise<{ value: T; provider: string } | null> {
     const errors: string[] = [];
     let empty: { value: T; provider: string } | null = null;
-    const deadline = Date.now() + (options.hybrid ? 18_000 : Number.MAX_SAFE_INTEGER);
+    const deadline = Date.now() + (options.hybrid ? (deepHistory ? 36_000 : 18_000) : Number.MAX_SAFE_INTEGER);
     for (const p of candidates) {
       if (callerSignal?.aborted) throw abortError(callerSignal);
       const remaining = deadline - Date.now();
@@ -429,7 +430,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const attempt = new AbortController();
       const signal = callerSignal ? combineSignals(callerSignal, attempt.signal) : attempt.signal;
       try {
-        const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, what === "history" && p.id === "deriv" ? 11_000 : 6000) : FIRST_USABLE_TIMEOUT_MS, `${p.id} ${what}`), callerSignal);
+        const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, what === "history" && p.id === "deriv" ? (deepHistory ? 25_000 : 11_000) : 6000) : (deepHistory && p.id === "deriv" ? 25_000 : FIRST_USABLE_TIMEOUT_MS), `${p.id} ${what}`), callerSignal);
         if (what === "history") diagnostics.history(p.id, true);
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
@@ -599,6 +600,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
           "history",
           candidates,
           signal,
+          candidates.some(p => {
+            if (p.id !== "deriv") return false;
+            const base = baseTimeframe(req.timeframe, p.timeframes);
+            const factor = base ? Math.ceil(timeframeSeconds(req.timeframe) / timeframeSeconds(base)) : 1;
+            return (req.limit != null ? (req.limit + 1) * factor : 0) > 2_000;
+          }),
         ),
         signal,
       );

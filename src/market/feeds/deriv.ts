@@ -55,26 +55,14 @@ const OPEN_TIMEOUT_MS = 8_000;
 const RPC_TIMEOUT_MS = 12_000;
 /** Deriv answers at most this many candles per `ticks_history` reply. */
 const PAGE = 1000;
-/**
- * Deep requests are capped so one chart load can't fire dozens of calls.
- * 10 pages × 1,000 = TradeX's 10,000-candle deep history (hub/server.py
- * `deriv_history` pages the same 1,000-candle windows, in parallel).
- * Ours still walks the windows one at a time — correct across gaps, just
- * slower than TradeX's parallel fetch; the cap is the part that matters
- * for how far back the chart can scroll.
- */
-const MAX_PAGES = 10;
-/** Return valid pages before the composite history deadline. */
+/** Limit work per history load, not an upstream entitlement or retention claim.
+ * Deep custom intervals need more base bars than native chart intervals.
+ * Bounded exact-window batches run on the existing multiplexed socket. */
+const MAX_PAGES = 48;
+const HISTORY_PARALLELISM = 3;
 const HISTORY_BUDGET_MS = 9_500;
-/**
- * How many base bars one history request can ever return: 10 pages × 1,000.
- * A custom interval built from finer bars (e.g. 67m from 1m) needs
- * (limit + 1) × 67 base bars for a 5,000-bar window — 335,067 — so it can
- * only ever reach ~149 bars through this cap. Callers that aggregate from
- * Deriv use this to say so honestly instead of presenting the short window
- * as the full depth.
- */
-export const DERIV_HISTORY_BAR_LIMIT = MAX_PAGES * PAGE;
+const DEEP_HISTORY_BUDGET_MS = 23_000;
+export const DERIV_HISTORY_BAR_LIMIT = 32_000;
 /**
  * One `ticks_history` style "ticks" page asks for this many ticks (the
  * legacy default; the request schema sets no maximum). The backfill
@@ -559,14 +547,15 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     end?: number | "latest",
     start?: number,
     signal?: AbortSignal,
+    exactWindow = false,
   ): Promise<Candle[]> {
     const req: Record<string, unknown> = {
       ticks_history: symbol,
       style: "candles",
       granularity,
       count,
-      end: end ?? "latest",
-      adjust_start_time: 1,
+      end: transport === "public" && typeof end === "number" ? String(end) : end ?? "latest",
+      ...(exactWindow ? {} : { adjust_start_time: 1 }),
     };
     if (start != null) req.start = start;
     const r = await rpc(req, signal);
@@ -630,7 +619,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
 
   return {
     id: "deriv",
-    timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+    timeframes: ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "2h", "4h", "8h", "1d"],
     fetchTicks,
 
     canHandle: (id) => toDerivSymbol(id) !== null,
@@ -710,7 +699,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const want = barsWanted(req);
       const endMs = req.toMs != null ? Math.floor(req.toMs) : undefined;
       const startMs = req.fromMs != null ? Math.floor(req.fromMs) : undefined;
-      const deadline = Date.now() + HISTORY_BUDGET_MS;
+      const deadline = Date.now() + (want > PAGE * 2 ? DEEP_HISTORY_BUDGET_MS : HISTORY_BUDGET_MS);
       let confirmedClosed = false;
       try {
         const rows = await fetchWindow(symbol, sec, want, endMs, startMs, req.signal, deadline);
@@ -835,16 +824,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     symbol: string,
     sec: number,
     want: number,
-    endMs?: number,
-    startMs?: number,
+    endMs: number | undefined,
+    startMs: number | undefined,
     signal: AbortSignal | undefined,
     deadline: number,
   ): Promise<Candle[]> {
+    want = Math.min(want, DERIV_HISTORY_BAR_LIMIT);
     const rows = new Map<number, Candle>();
     let end: number | "latest" = endMs != null ? Math.ceil(endMs / 1000) - 1 : "latest";
     for (let i = 0; i < MAX_PAGES && rows.size < want; i++) {
       signal?.throwIfAborted();
-      const remaining = deadline - Date.now();
+      const remaining = Math.min(deadline - Date.now(), HISTORY_BUDGET_MS);
       if (remaining <= 0) {
         if (rows.size) break;
         throw new ProviderError("deriv", "history deadline exceeded");
@@ -878,8 +868,66 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       // Short pages are normal across session gaps or provider-side limits.
       // Continue only backwards, with a strictly decreasing exclusive cursor.
       end = oldest - 1;
+      if (want > PAGE * 2 && startMs == null && rows.size < want) {
+        // A successful recent page anchors older disjoint windows. Unlike
+        // count-only guesses, the explicit bounds prevent weekend adjustment
+        // from shifting a window into its neighbour. Never jump across a
+        // failed window or let a late result replace newer bars.
+        await fetchOlderWindows(symbol, sec, want, end, rows, signal, deadline, MAX_PAGES - i - 1, Math.min(PAGE, bounded.length));
+        break;
+      }
     }
-    return cleanCandles([...rows.values()]);
+    return cleanCandles([...rows.values()]).slice(-want);
+  }
+  async function fetchOlderWindows(
+    symbol: string,
+    sec: number,
+    want: number,
+    cursor: number,
+    rows: Map<number, Candle>,
+    signal: AbortSignal | undefined,
+    deadline: number,
+    pagesLeft: number,
+    width: number,
+  ): Promise<void> {
+    let emptyWindows = 0;
+    while (pagesLeft > 0 && rows.size < want && cursor > 0) {
+      signal?.throwIfAborted();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const windows = [];
+      const n = Math.min(HISTORY_PARALLELISM, pagesLeft, Math.max(1, Math.ceil((want - rows.size) / width)));
+      for (let i = 0; i < n && cursor > 0; i++) {
+        const end = cursor;
+        const start = Math.max(0, end - width * sec + 1);
+        windows.push({ start, end });
+        cursor = start - 1;
+      }
+      pagesLeft -= windows.length;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), remaining);
+      let results: PromiseSettledResult<Candle[]>[];
+      try {
+        const batchSignal = combineSignals(signal, controller.signal);
+        results = await Promise.allSettled(windows.map(({ start, end }) =>
+          fetchCandles(symbol, sec, PAGE, end, start, batchSignal, true)));
+      } finally { clearTimeout(timer); controller.abort(); }
+      signal?.throwIfAborted();
+      // Commit newest-to-oldest regardless of response order. Failed windows
+      // stop the backfill; no non-contiguous older page is stitched past them.
+      for (let i = 0; i < results.length; i++) {
+        const result = results[i]!;
+        if (result.status === "rejected") return;
+        const window = windows[i]!;
+        const valid = cleanCandles(result.value).filter(bar => bar.time >= window.start && bar.time <= window.end);
+        // An upstream response outside its explicit bounds is not proof of
+        // an empty session. Stop instead of skipping a potentially valid gap.
+        if (!valid.length && result.value.length) return;
+        emptyWindows = valid.length ? 0 : emptyWindows + 1;
+        if (emptyWindows >= 4) return;
+        for (const bar of valid) if (!rows.has(bar.time)) rows.set(bar.time, bar);
+      }
+    }
   }
 }
 

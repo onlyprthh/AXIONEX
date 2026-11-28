@@ -47,7 +47,7 @@ export class HistoryCache {
     this.now = options.now ?? Date.now;
     this.latestTtl = options.latestTtlMs ?? 1500;
     this.historicalTtl = options.historicalTtlMs ?? 60_000;
-    this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.timeoutMs = options.timeoutMs ?? 27_000;
   }
 
   private key(provider: string, req: CandleRequest): string {

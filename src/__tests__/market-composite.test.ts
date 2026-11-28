@@ -752,7 +752,7 @@ describe("aggregation shortfall (issue #18 D4)", () => {
       baseTimeframe: "1m",
       baseRequested: 335_067,
       baseLoaded: 10_000,
-      baseLimit: 10_000,
+      baseLimit: 32_000,
     });
   });
 
@@ -772,7 +772,7 @@ describe("aggregation shortfall (issue #18 D4)", () => {
       baseTimeframe: "15m",
       baseRequested: 15_003,
       baseLoaded: 10_000,
-      baseLimit: 10_000,
+      baseLimit: 32_000,
     });
   });
 

@@ -20,8 +20,8 @@ export function HistoryShortfallBanner({ shortfall }: { shortfall: HistoryShortf
   const message =
     shortfall.baseLimit != null && shortfall.baseLoaded >= shortfall.baseLimit
       ? `Only ${loaded} of ${requested} requested ${shortfall.timeframe} bars loaded — ` +
-        `${provider} serves at most ${shortfall.baseLimit.toLocaleString()} ${shortfall.baseTimeframe} bars ` +
-        `per history request, so this interval cannot reach the full depth.`
+        `NEXUS reached its ${provider} history-load budget of ${shortfall.baseLimit.toLocaleString()} ${shortfall.baseTimeframe} bars. ` +
+        `Additional history requires further backfill.`
       : `Only ${loaded} of ${requested} requested ${shortfall.timeframe} bars loaded — ` +
         `the feed returned only ${shortfall.baseLoaded.toLocaleString()} ${shortfall.baseTimeframe} bars for this interval.`;
   return (
