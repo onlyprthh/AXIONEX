@@ -169,6 +169,8 @@ export interface LiveMarketData extends MarketDataSource {
   getQuoteStats(symbol: string): Promise<QuoteStats | null>;
   getActiveProvider(symbol: string): string | null;
   hasFreshQuote(symbol: string): boolean;
+  prefetchChartHistory(req: CandleRequest): Promise<void>;
+  setPrimaryHistoryView(symbol: string, timeframe: string): void;
   /**
    * The shortfall of the last history load for `symbol` / `tf` / `limit`,
    * when the feed returned fewer bars than asked for — a custom interval
@@ -283,6 +285,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
   /** Last timeframe asked for per symbol, so a gap-fill knows which bars to recover. */
   const lastTf = new Map<string, string>();
+  let primaryHistoryView: { symbol: string; timeframe: string } | undefined;
+  let prefetchAfter = 0;
   /** Last tick from any provider (Yahoo / TradingView don't report status). */
   let lastTickAt = 0;
   /** Gap-fill throttle: one recovery per symbol per window. */
@@ -356,7 +360,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     if (!provider) return;
     for (const symbol of interest) {
       if (options.hybrid ? providerFor(symbol)?.id !== id : active.get(symbol) !== id && !provider.canHandle(symbol)) continue;
-      const tf = lastTf.get(symbol);
+      const tf = primaryHistoryView?.symbol === symbol ? primaryHistoryView.timeframe : lastTf.get(symbol);
       if (!tf) continue;
       const last = lastGapFill.get(symbol) ?? 0;
       if (Date.now() - last < GAP_FILL_THROTTLE_MS) continue;
@@ -365,7 +369,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         try {
           const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 }, { background: true });
           const newest = bars[bars.length - 1];
-          if (!newest || (options.hybrid && (!streamEnabled || !interest.includes(symbol) || providerFor(symbol)?.id !== id || lastTf.get(symbol) !== tf))) return;
+          const currentTf = primaryHistoryView?.symbol === symbol ? primaryHistoryView.timeframe : lastTf.get(symbol);
+          if (!newest || (options.hybrid && (!streamEnabled || !interest.includes(symbol) || providerFor(symbol)?.id !== id || currentTf !== tf))) return;
           emitEvent({
             type: "candle",
             symbol,
@@ -671,6 +676,31 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     getSymbols: () => Promise.resolve([...resolved.values()]),
 
     getCandles: (req: CandleRequest) => compositeGetCandles(req),
+
+    async prefetchChartHistory(req) {
+      const now = Date.now();
+      if (!history || !streamEnabled || now < prefetchAfter || req.signal?.aborted) return;
+      const provider = providerFor(req.symbol);
+      // Warm only native intervals on the preferred venue. Custom
+      // aggregation and failover are reserved for deliberate chart loads.
+      if (!provider || (cooling.get(provider.id) ?? 0) > now ||
+          !provider.timeframes?.includes(req.timeframe) || req.limit == null || req.limit < 1 || req.limit > 500) return;
+      prefetchAfter = now + 10_000;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3_000);
+      try {
+        await history.read(provider.id, { ...req, signal: combineSignals(req.signal, controller.signal) }, (signal) =>
+          candlesFromMeta(provider, { ...req, signal }));
+      } catch (error) {
+        if (!isAbortError(error)) noteFailure(provider.id, error);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    setPrimaryHistoryView(symbol, timeframe) {
+      primaryHistoryView = { symbol, timeframe };
+    },
 
     async getQuote(symbol: string): Promise<Quote | null> {
       void resolveSymbol(symbol).catch(() => undefined);
