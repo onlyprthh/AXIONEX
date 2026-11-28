@@ -25,7 +25,7 @@ import {
   type DerivTick,
   type DerivTickPage,
   type TickHistoryRequest,
-} from "../tickVolume.ts";
+} from "../tickHistory.ts";
 
 export type { DerivTick, DerivTickPage, TickHistoryRequest };
 

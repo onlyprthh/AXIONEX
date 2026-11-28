@@ -39,6 +39,13 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       rollupOptions: {
+        // A circular manual chunk can compile and pass source tests, then
+        // crash before React mounts in the production browser. Treat this
+        // bundler diagnostic as a release failure, not a cosmetic warning.
+        onwarn(warning, warn) {
+          if (warning.code === "CIRCULAR_CHUNK" || /Circular chunk:/i.test(warning.message)) throw new Error(warning.message);
+          warn(warning);
+        },
         output: {
           manualChunks(id) {
             if (id.includes("/src/lib/chart-plugins/") && !id.endsWith("/icon-data.ts")) {
