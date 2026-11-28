@@ -165,10 +165,13 @@ export interface ProfileBar {
  * to the last loaded bar. Null when the drawing has no usable points.
  */
 export function profileRange(
-  drawing: { type: string; points?: { time: number }[] },
+  drawing: { type: string; points?: { time: number }[]; time?: number; time2?: number },
   lastBarTime: number | null,
 ): { start: number; end: number } | null {
-  const pts = drawing.points ?? [];
+  // The renderer already accepts legacy time/time2 anchors. Use the same
+  // convention here so saved profiles can fetch their genuine tick data.
+  const pts = drawing.points?.length ? drawing.points :
+    drawing.time == null ? [] : [{ time: drawing.time }, ...(drawing.time2 == null ? [] : [{ time: drawing.time2 }])];
   if (drawing.type === "avp") {
     const anchor = pts[0]?.time;
     if (anchor == null || lastBarTime == null || !Number.isFinite(anchor)) return null;
@@ -205,7 +208,7 @@ export function effectiveTickRange<B extends ProfileBar>(
   const rangeBars = bars.filter((b) => barEnd(b) > range.start && b.time <= range.end);
   const last = rangeBars[rangeBars.length - 1];
   return {
-    start: range.start,
+    start: rangeBars[0] ? Math.max(range.start, rangeBars[0].time) : range.start,
     end: last ? barEnd(last) - 1 : range.end,
     rangeBars,
   };

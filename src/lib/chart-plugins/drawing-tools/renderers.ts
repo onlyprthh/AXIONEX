@@ -495,9 +495,9 @@ function renderPosition(
   const t1 = Math.min(d.time ?? 0, d.time2 ?? 0);
   const t2 = Math.max(d.time ?? 0, d.time2 ?? 0);
   const outcome = positionOutcome(input, t1, t2, bars, bars[bars.length - 1]?.close ?? null);
-  // Price → y by interpolating the entry and target rows (linear price scale).
-  const yOf = (price: number) =>
-    d.targetPrice === d.price ? y1 : y1 + ((price - d.price) * (yTarget - y1)) / (d.targetPrice! - d.price);
+  // Use the actual scale transform (including log/percentage scales).
+  const yOf = (price: number) => info.priceToY?.(price) ??
+    (d.targetPrice === d.price ? y1 : y1 + ((price - d.price) * (yTarget - y1)) / (d.targetPrice! - d.price));
 
   if (outcome.entryBar) {
     const xe = info.timeToX(outcome.entryBar.time);

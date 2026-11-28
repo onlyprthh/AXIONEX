@@ -188,6 +188,13 @@ describe("profile ranges and the no-fetch gate", () => {
     expect(profileRange({ type: "avp", points: [] }, T0)).toBeNull();
   });
 
+  it("supports legacy saved anchors and clips requests to loaded history", () => {
+    const range = profileRange({ type: "frvp", time: T0 - TF, time2: T0 + TF }, T0 + 5 * TF)!;
+    expect(range).toEqual({ start: T0 - TF, end: T0 + TF });
+    expect(effectiveTickRange(range, bars, "1h")).toEqual({ start: T0, end: T0 + 2 * TF - 1, rangeBars: bars.slice(0, 2) });
+    expect(profileRange({ type: "avp", time: T0 }, T0 + TF)).toEqual({ start: T0, end: T0 + TF });
+  });
+
   it("keeps an anchored profile beyond the replay range empty until its bar is revealed", () => {
     const revealed = bars.slice(0, 2);
     const anchor = T0 + 2 * TF + 20;

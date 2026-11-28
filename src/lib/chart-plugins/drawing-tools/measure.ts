@@ -68,13 +68,13 @@ export function measureText(o: {
   const y = o.to.price - o.from.price;
   const pct = (100 * y) / Math.abs(o.from.price);
   const minus = (s: string) => s.replace(/^-/, "−");
-  const pctText = minus(`${(Math.round(100 * pct) / 100).toFixed(2)}%`);
+  const pctText = Number.isFinite(pct) ? minus(`${(Math.round(100 * pct) / 100).toFixed(2)}%`) : "N/A";
   // The pip formatter: the change in ticks (pricescale / minmov), grouped.
-  const ticks = minus(Math.round(y / o.minMove).toLocaleString("en-US"));
+  const ticks = Number.isFinite(o.minMove) && o.minMove > 0 ? minus(Math.round(y / o.minMove).toLocaleString("en-US")) : "N/A";
   const bars = o.to.index - o.from.index;
   const span = o.seconds !== null ? `, ${tvTimeSpan(o.seconds)}` : "";
   const lines = [`${o.formatPrice(y)} (${pctText}) ${ticks}`, `${bars} bars${span}`];
-  if (!Number.isNaN(o.volume)) lines.push(`Vol ${tvVolume(o.volume)}`);
+  if (Number.isFinite(o.volume) && o.volume >= 0) lines.push(`Vol ${tvVolume(o.volume)}`);
   return lines;
 }
 

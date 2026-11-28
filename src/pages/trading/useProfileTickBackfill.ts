@@ -180,7 +180,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       }
       // Recompute the effective range on the clamped end so the job's
       // bars, start and end all agree on one code path.
-      const clamped = replayEnd != null ? effectiveTickRange({ start: range.start, end: clampedEnd }, bars, timeframe) : rangeBars;
+      const clamped = clampedEnd < rangeBars.end ? effectiveTickRange({ start: range.start, end: clampedEnd }, bars, timeframe) : rangeBars;
       if (clamped.rangeBars.length === 0) {
         setSnap(d.id, null);
         continue;

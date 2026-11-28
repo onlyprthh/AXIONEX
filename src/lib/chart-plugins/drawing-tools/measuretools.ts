@@ -150,14 +150,18 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       if (type !== "daterange") {
         const dp = prices[1]! - prices[0]!;
         const ticks = info.tickSize > 0 ? Math.round(dp / info.tickSize) : 0;
-        lines.push(`${dp < 0 ? "−" : ""}${info.priceFormat(Math.abs(dp))} (${((100 * dp) / Math.abs(prices[0]!)).toFixed(2)}%) ${ticks}`);
+        const pct = (100 * dp) / Math.abs(prices[0]!);
+        lines.push(`${dp < 0 ? "−" : ""}${info.priceFormat(Math.abs(dp))} (${Number.isFinite(pct) ? pct.toFixed(2) + "%" : "N/A"}) ${ticks}`);
       }
       if (type !== "pricerange") {
         const range = inRange(times[0]!, times[1]!);
         const count = Math.max(0, range.length - 1) * Math.sign(times[1]! - times[0]! || 1);
         lines.push(`${count} bars, ${tvTimeSpan(times[1]! - times[0]!)}`);
-        const vol = range.reduce((s, x) => s + (x.volume ?? 0), 0);
-        if (d.rangeShowVolume !== false && vol > 0) lines.push(`Vol ${compact(vol)}`);
+        const observed = range.filter(x => x.volume != null && Number.isFinite(x.volume) && x.volume >= 0);
+        const vol = observed.reduce((s, x) => s + x.volume!, 0);
+        if (d.rangeShowVolume !== false && observed.length > 0 && Number.isFinite(vol)) {
+          lines.push(`Vol ${compact(vol)}${observed.length < range.length ? " (partial)" : ""}`);
+        }
       }
       // Above the box when the price rose, else below.
       const up = prices[1]! > prices[0]!;

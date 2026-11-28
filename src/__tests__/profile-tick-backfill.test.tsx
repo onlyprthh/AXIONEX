@@ -116,6 +116,15 @@ describe("useProfileTickBackfill (issue #20)", () => {
       await new Promise((r) => setTimeout(r, 450));
     });
 
+  it("loads tick data for a legacy profile and discloses the clipped history range", async () => {
+    const drawing = { id: "legacy", type: "frvp", color: "#2962ff", price: 1.1, time: T0 - TF, time2: T0 + TF, price2: 1.1 } as DrawingLine;
+    const { snaps } = render({ drawings: [drawing] });
+    await settle();
+    expect(fetchTicks.mock.calls[0]![0].start).toBe(T0);
+    expect(snaps.get("legacy")?.status).toBe("ready");
+    expect(snaps.get("legacy")?.provenance?.drawnRangeTruncated).toBe(true);
+  });
+
   it("provider switch clears the snapshot and refetches on switch back", async () => {
     const { rerender, snaps } = render({ drawings: [frvp("p1", T0, T0 + 3 * TF)] });
     await settle();

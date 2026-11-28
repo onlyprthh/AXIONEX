@@ -31,6 +31,9 @@ describe("Measure", () => {
     });
     expect(lines).toEqual(["−1.00 (−1.00%) −100", "-3 bars, -3m"]);
   });
+  it("does not display infinite percentages, ticks or volume for invalid inputs", () => {
+    expect(measureText({ from: { index: 0, price: 0 }, to: { index: 1, price: 1 }, seconds: 60, volume: Infinity, formatPrice: p => String(p), minMove: 0 })).toEqual(["1 (N/A) N/A", "1 bars, 1m"]);
+  });
   it("formats volume as TradingView's VolumeFormatter", () => {
     expect(tvVolume(999)).toBe("999");
     expect(tvVolume(2230)).toBe("2.23 K");
