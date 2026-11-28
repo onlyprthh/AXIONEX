@@ -1,0 +1,35 @@
+name: Deriv live acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/market/**"
+      - "src/__tests__/deriv-live.test.ts"
+      - ".github/workflows/deriv-live.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deriv-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    if: github.event_name == 'workflow_dispatch' || ((github.head_ref == 'fix/market-history-recovery' || github.head_ref == 'fix/main-integration-recovery') && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Verify actual public provider (no credentials)
+        run: npx vitest run src/__tests__/deriv-live.test.ts --reporter=verbose
+        env:
+          NEXUS_DERIV_LIVE: "1"

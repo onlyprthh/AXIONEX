@@ -9,7 +9,7 @@ import type {
   Unsubscribe,
 } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
-import { parseId, windowCandles } from "./symbols.ts";
+import { cleanCandles, parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
 import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
@@ -52,8 +52,9 @@ function enrichShortfall(
   p: MarketProvider,
   base: Omit<HistoryShortfall, "stopReason" | "oldestLoaded" | "newestLoaded" | "pagesTried" | "retryPossible">,
   candles: Candle[],
+  providerRows: Candle[] = candles,
 ): HistoryShortfall {
-  const walk = p.lastHistoryWalk?.() ?? null;
+  const walk = p.lastHistoryWalk?.(providerRows) ?? null;
   const stopReason = walk?.stopReason ?? "unknown";
   return {
     ...base,
@@ -95,26 +96,34 @@ export async function candlesFromMeta(
   }
   const factor = Math.ceil(timeframeSeconds(req.timeframe) / timeframeSeconds(base));
   const baseRequested = req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : 0;
-  const rows = await p.getCandles({
-    ...req,
-    timeframe: base,
-    limit: req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : req.limit,
-  });
-  const aggregated = aggregateTimeframe(rows, req.timeframe);
-  const candles = windowCandles(aggregated, req);
-  const shortfall =
-    req.limit != null && req.limit > 0 && baseRequested > 0 && rows.length < baseRequested && aggregated.length < req.limit
-      ? enrichShortfall(p, {
-          provider: p.id,
-          timeframe: req.timeframe,
-          requested: req.limit,
-          loaded: candles.length,
-          baseTimeframe: base,
-          baseRequested,
-          baseLoaded: rows.length,
-          baseLimit: p.id === "deriv" ? DERIV_HISTORY_BAR_LIMIT : null,
-        }, candles)
-      : null;
+  const original = await p.getCandles({ ...req, timeframe: base, limit: baseRequested || req.limit });
+  let providerRows = original;
+  let rows = cleanCandles(original);
+  let candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+  if (p.id === "deriv" && req.fromMs == null && req.toMs == null && req.limit != null && req.limit > 0 && rows.length >= baseRequested) {
+    for (let attempt = 0; attempt < 2 && candles.length < req.limit && rows.length < DERIV_HISTORY_BAR_LIMIT; attempt++) {
+      req.signal?.throwIfAborted();
+      const oldest = rows[0]?.time;
+      if (oldest == null || oldest <= 0) break;
+      const extra = Math.min(DERIV_HISTORY_BAR_LIMIT - rows.length, Math.max(16, (req.limit - candles.length + 4) * factor));
+      try {
+        const earlier = await p.getCandles({ ...req, timeframe: base, limit: extra, toMs: oldest * 1000 });
+        req.signal?.throwIfAborted();
+        providerRows = earlier;
+        const older = cleanCandles(earlier).filter(bar => bar.time < oldest);
+        if (!older.length) break;
+        rows = [...older.slice(-extra), ...rows];
+        candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+      } catch {
+        req.signal?.throwIfAborted();
+        break;
+      }
+    }
+  }
+  const shortfall = req.fromMs == null && req.toMs == null && req.limit != null && req.limit > 0 && candles.length < req.limit
+    ? enrichShortfall(p, { provider: p.id, timeframe: req.timeframe, requested: req.limit, loaded: candles.length,
+        baseTimeframe: base, baseRequested, baseLoaded: rows.length, baseLimit: p.id === "deriv" ? DERIV_HISTORY_BAR_LIMIT : null }, candles, providerRows)
+    : null;
   return { candles, shortfall };
 }
 
@@ -647,7 +656,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         signal,
       );
       if (!hit) return [];
+      const chosen = active.get(req.symbol);
+      if (options.hybrid && chosen && chosen !== hit.provider) {
+        throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
+      }
       const { shortfall } = hit.value;
+      if (shortfall?.stopReason === "ended-rate-limit") cooling.set(hit.provider, Date.now() + COOLDOWN_MS);
       if (!windowed) {
         const key = shortfallKey(req.symbol, req.timeframe, req.limit);
         if (shortfall) {
@@ -656,10 +670,6 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         } else {
           shortfalls.delete(key);
         }
-      }
-      const chosen = active.get(req.symbol);
-      if (options.hybrid && chosen && chosen !== hit.provider) {
-        throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
       }
       if (hit.value.candles.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
       return hit.value.candles;

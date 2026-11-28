@@ -32,7 +32,7 @@ export interface MarketProvider {
    * instead of only how many bars arrived. Null before any history load.
    * Omitted by providers that do not track their walks.
    */
-  lastHistoryWalk?(): HistoryWalkInfo | null;
+  lastHistoryWalk?(result?: Candle[]): HistoryWalkInfo | null;
   getStats(id: string): Promise<QuoteStats | null>;
   /**
    * One page of historical quote ticks for a volume profile (issue #20).

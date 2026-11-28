@@ -63,3 +63,19 @@ describe("progressive chart history", () => {
     client.clear();
   });
 });
+
+
+it("does not replace a longer first-paint window with shorter deep history", async () => {
+  vi.useFakeTimers();
+  const { load, wrapper, client } = setup();
+  const first = payload(2);
+  first.candles = [ { ...first.candles[0]!, time: 30, timestamp: 30000 }, ...first.candles ];
+  load.mockResolvedValueOnce(first).mockResolvedValue(payload(3));
+  const { result, unmount } = renderHook(() => useChartHistory("FX:EURUSD", "15m", 400, 8000), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  await act(() => vi.advanceTimersByTimeAsync(420));
+  expect(load.mock.calls.map(([, , limit]) => limit)).toEqual([400, 8000]);
+  expect(result.current?.candles).toEqual(first.candles);
+  unmount();
+  client.clear();
+});
