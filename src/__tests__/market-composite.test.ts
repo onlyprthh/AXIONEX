@@ -891,3 +891,21 @@ describe("quote honesty (issue #17)", () => {
     expect(await md2.getQuote!("FX:EURUSD")).toBeNull();
   });
 });
+
+
+describe("atomic history page contract", () => {
+  it("returns diagnostics attached to each result and never leaks them into an empty range", async () => {
+    const provider = fakeProvider("deriv", { timeframes: ["1h"], getCandles: async request => request.toMs != null ? [] : [candle(60), candle(120)] });
+    const md = createCompositeMarketData([provider], { hybrid: true });
+    try {
+      const [short, full] = await Promise.all([md.getHistoryPage(req({ limit: 10 })), md.getHistoryPage(req({ limit: 2 }))]);
+      expect(short.provider).toBe("deriv");
+      expect(short.shortfall).toMatchObject({requested:10,loaded:2});
+      expect(full.shortfall).toBeNull();
+      const range = await md.getHistoryPage(req({limit:10,toMs:60000}));
+      expect(range.candles).toEqual([]);
+      expect(range.shortfall).toBeNull();
+      expect(short.shortfall?.requested).toBe(10);
+    } finally { md.disconnect?.(); }
+  });
+});

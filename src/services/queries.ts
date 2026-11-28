@@ -193,7 +193,7 @@ export function useChartHistoryState(symbol: string, timeframe: string, firstLim
     return () => window.clearTimeout(timer);
   }, [hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
   const loading = deep.isFetching || first.isFetching;
-  if (deep.data && first.data && deep.data.candles.length < first.data.candles.length) {
+  if (deep.data && first.data && deep.data.metadata.historyProvider === first.data.metadata.historyProvider && deep.data.candles.length < first.data.candles.length) {
     const shortfall = deep.data.metadata.historyShortfall;
     const firstBar = first.data.candles[0];
     const lastBar = first.data.candles.at(-1);

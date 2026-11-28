@@ -79,3 +79,21 @@ it("does not replace a longer first-paint window with shorter deep history", asy
   unmount();
   client.clear();
 });
+
+
+it("does not retain candles belonging to a different history provider", async () => {
+  vi.useFakeTimers();
+  const { load, wrapper, client } = setup();
+  const first = payload(2);
+  first.metadata.historyProvider = "deriv";
+  first.candles = [{...first.candles[0]!,time:30,timestamp:30000},...first.candles];
+  const second = payload(3);
+  second.metadata.historyProvider = "biquote";
+  load.mockResolvedValueOnce(first).mockResolvedValue(second);
+  const { result, unmount } = renderHook(() => useChartHistory("FX:EURUSD", "15m", 400, 8000), {wrapper});
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  await act(() => vi.advanceTimersByTimeAsync(420));
+  expect(result.current?.candles).toEqual(second.candles);
+  unmount();
+  client.clear();
+});

@@ -248,16 +248,21 @@ export const api = {
     range?: { fromMs?: number; toMs?: number },
     signal?: AbortSignal,
   ): Promise<MarketDataCandlesPayload> => {
-    const candles = await api.getCandles(symbol, timeframe, limit, range, signal);
-    // The composite records a truncated window (custom interval built from
-    // finer bars hitting the provider's per-request cap) against the exact
-    // request; the demo and other sources omit it, so nothing is reported
-    // for them. isPartial stays false: a capped window is permanent, not a
-    // backfill in progress, and must not trigger the 3 s partial refetch.
-    const shortfall = getAdapter().marketData.getHistoryShortfall?.(symbol, timeframe, limit) ?? null;
-    const historyCooldownMs = shortfall ? getAdapter().marketData.getProviderCooldownRemainingMs?.(shortfall.provider) ?? null : null;
-    const payload = candlesPayload(candles);
-    return { ...payload, metadata: { ...payload.metadata, historyShortfall: shortfall, historyCooldownMs } };
+    const md = getAdapter().marketData;
+    const req = { symbol, timeframe, limit, fromMs: range?.fromMs, toMs: range?.toMs, signal };
+    // A source change or overlapping range must not attach another request's
+    // diagnostic to these bars. Prefer the atomic contract, retaining the
+    // legacy optional getter only for older third-party adapters.
+    const page = md.getHistoryPage
+      ? await md.getHistoryPage(req)
+      : { candles: await md.getCandles(req),
+          shortfall: range?.fromMs == null && range?.toMs == null ? md.getHistoryShortfall?.(symbol, timeframe, limit) ?? null : null,
+          provider: undefined };
+    signal?.throwIfAborted();
+    if (getAdapter().marketData !== md) throw new DOMException("Market data source changed", "AbortError");
+    const historyCooldownMs = page.shortfall ? md.getProviderCooldownRemainingMs?.(page.shortfall.provider) ?? null : null;
+    const payload = candlesPayload(page.candles);
+    return { ...payload, metadata: { ...payload.metadata, historyShortfall: page.shortfall, historyCooldownMs, historyProvider: page.provider } };
   },
 
   /**

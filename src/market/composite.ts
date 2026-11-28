@@ -173,6 +173,7 @@ export interface InstrumentSearchResponse {
 }
 
 export interface LiveMarketData extends MarketDataSource {
+  getHistoryPage(req: CandleRequest): Promise<HistoryPage & { provider?: string }>;
   searchSymbols(query: string, type?: string): Promise<SymbolSearchResponse>;
   resolveSymbol(symbol: string): Promise<Symbol | null>;
   getQuoteStats(symbol: string): Promise<QuoteStats | null>;
@@ -376,7 +377,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       lastGapFill.set(symbol, Date.now());
       void (async () => {
         try {
-          const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 }, { background: true });
+          const { candles: bars } = await compositeGetHistoryPage({ symbol, timeframe: tf, limit: 50 }, { background: true });
           const newest = bars[bars.length - 1];
           const currentTf = primaryHistoryView?.symbol === symbol ? primaryHistoryView.timeframe : lastTf.get(symbol);
           if (!newest || (options.hybrid && (!streamEnabled || !interest.includes(symbol) || providerFor(symbol)?.id !== id || currentTf !== tf))) return;
@@ -598,7 +599,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     }
   };
 
-  async function compositeGetCandles(req: CandleRequest, opts?: { background?: boolean }): Promise<Candle[]> {
+  async function compositeGetHistoryPage(req: CandleRequest, opts?: { background?: boolean }): Promise<HistoryPage & { provider?: string }> {
     if (!opts?.background && req.fromMs == null && req.toMs == null) lastTf.set(req.symbol, req.timeframe);
     // Charting a symbol is reason enough to know its metadata.
     void resolveSymbol(req.symbol).catch(() => undefined);
@@ -655,7 +656,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         ),
         signal,
       );
-      if (!hit) return [];
+      if (!hit) return { candles: [], shortfall: null };
       const chosen = active.get(req.symbol);
       if (options.hybrid && chosen && chosen !== hit.provider) {
         throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
@@ -672,7 +673,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         }
       }
       if (hit.value.candles.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
-      return hit.value.candles;
+      return { ...hit.value, provider: hit.provider };
     } finally {
       if (primary) {
         if (candleLoad === entry) candleLoad = null;
@@ -685,7 +686,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   return {
     getSymbols: () => Promise.resolve([...resolved.values()]),
 
-    getCandles: (req: CandleRequest) => compositeGetCandles(req),
+    getHistoryPage: (req: CandleRequest) => compositeGetHistoryPage(req),
+    getCandles: async (req: CandleRequest) => (await compositeGetHistoryPage(req)).candles,
 
     async prefetchChartHistory(req) {
       const now = Date.now();
