@@ -87,12 +87,13 @@ describe("audio context interruption recovery", () => {
   vi.useFakeTimers();
   const start = vi.fn(), stop = vi.fn();
   let context: FakeAudio | undefined;
+  const captureContext = (created: FakeAudio) => { context = created; };
   class FakeAudio {
    state = "running";
    currentTime = 0;
    destination = {};
    onstatechange: (() => void) | null = null;
-   constructor() { context = this; }
+   constructor() { captureContext(this); }
    resume = async () => { this.state = "running"; this.onstatechange?.(); };
    createOscillator(){return {type:"sine",frequency:{value:0},connect:vi.fn(),disconnect:vi.fn(),start,stop,onended:null};}
    createGain(){return {gain:{setValueAtTime:vi.fn(),exponentialRampToValueAtTime:vi.fn()},connect:vi.fn(),disconnect:vi.fn()};}
