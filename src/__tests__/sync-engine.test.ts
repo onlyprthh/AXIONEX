@@ -513,6 +513,29 @@ describe("non-UUID ids are never sent", () => {
     for (const row of rows) expect(row.id).toBeUndefined();
   });
 
+  it("splits mixed server UUID and new local watchlists into homogeneous PostgREST batches", async () => {
+    signIn();
+    const redId = "11111111-1111-4111-8111-111111111111";
+    const at = "2026-11-27T00:00:00.000Z";
+    const cloud = [{ id: redId, user_id: "user-123", name: "Red list", symbols: ["NASDAQ:MSFT"], groups: [], is_default: false, revision: 2, deleted_at: null, created_at: at, updated_at: at }];
+    const bodies: Array<Record<string, unknown>[]> = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlists?")) return Promise.resolve({ ok: true, json: async () => cloud });
+      if (init?.method === "POST" && url.includes("/watchlists?")) {
+        const rows = JSON.parse(init.body as string) as Record<string, unknown>[];
+        bodies.push(rows);
+        const shapes = new Set(rows.map(row => JSON.stringify(Object.keys(row).sort())));
+        if (shapes.size > 1) return Promise.resolve({ ok: false, status: 400, json: async () => ({ message: "All object keys must match" }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => [] });
+    }));
+    const merged = await loadCatalogFromCloud(defaultCatalog());
+    expect(await syncCatalogToCloud(merged)).toBe(true);
+    expect(bodies).toHaveLength(2);
+    expect(bodies.flat().find(row => row.name === "Red list")?.id).toBe(redId);
+    expect(bodies.flat().find(row => row.name === "forex")?.id).toBeUndefined();
+  });
+
   it("merges cloud rows by name while preserving local editor identities", async () => {
     signIn();
     const redId = "11111111-1111-4111-8111-111111111111";

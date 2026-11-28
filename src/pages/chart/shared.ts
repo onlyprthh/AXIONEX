@@ -218,7 +218,7 @@ export function useWatchlist() {
       if (previous.name === renamed.name) return true;
       const owner = ownerId();
       if (!owner) { save(next); return true; }
-      if (!isPersistenceActive()) return false;
+      if (!isPersistenceActive() || syncInFlight.current) return false;
       renamingRef.current = true;
       try {
         if (syncTimerRef.current) { clearTimeout(syncTimerRef.current); syncTimerRef.current = null; }
@@ -226,7 +226,17 @@ export function useWatchlist() {
         const flushed = await syncCatalogToCloud(before);
         if (!flushed || ownerId() !== owner) return false;
         const ok = await renameCloudWatchlist(previous, renamed, before.activeId === id);
-        if (!ok || ownerId() !== owner) return false;
+        if (!ok || ownerId() !== owner) {
+          // An unacknowledged rename may already have a durable outbox
+          // entry and local tombstone. Reconcile the actual collection
+          // before another UI save can resurrect its previous name.
+          if (ownerId() === owner) {
+            const current = catalogRef.current;
+            const reconciled = await loadCatalogFromCloud(current);
+            if (ownerId() === owner && catalogRef.current === current) save(reconciled, false);
+          }
+          return false;
+        }
         const current = catalogRef.current;
         const updated = renameCatalogList(current, id, name);
         if (!updated) return false;

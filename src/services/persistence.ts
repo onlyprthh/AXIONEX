@@ -502,7 +502,26 @@ export class SyncedCollection<T extends SyncRowBase> {
     const user = ownerId();
     if (!user) return Promise.resolve(false);
     const dbRows = rows.map((r) => ({ ...this.toRow(r), user_id: user }));
-    return supabaseRows.upsert(this.table, dbRows, this.conflict);
+    if (this.table !== "watchlists") return supabaseRows.upsert(this.table, dbRows, this.conflict);
+    // PostgREST requires homogeneous JSON keys in a bulk insert. A new
+    // local watchlist omits the UUID, while a confirmed row includes it.
+    // Keep ordinary catalogue saves in homogeneous groups. The two UUID
+    // rows used by an atomic rename stay together in one transaction.
+    const groups = new Map<string, DbRow[]>();
+    for (const row of dbRows) {
+      const shape = JSON.stringify(Object.keys(row).sort());
+      const group = groups.get(shape) ?? [];
+      group.push(row);
+      groups.set(shape, group);
+    }
+    return (async () => {
+      let ok = true;
+      for (const group of groups.values()) {
+        if (ownerId() !== user) return false;
+        ok = (await supabaseRows.upsert(this.table, group, this.conflict)) && ok;
+      }
+      return ok && ownerId() === user;
+    })();
   }
 
   /**
