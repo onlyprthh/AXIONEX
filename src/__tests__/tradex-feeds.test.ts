@@ -807,6 +807,40 @@ describe("deriv provider over a fake socket", () => {
     } finally { p.dispose?.(); }
   });
 
+  it("resumes deep native history only after a fresh overlapping page", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+    try {
+      const first = p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 3000 });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      const newest = 1764000000;
+      const bar = (epoch: number) => ({ epoch, open: 1.1, high: 1.2, low: 1, close: 1.15 });
+      await flush();
+      const latest = lastSent(ws);
+      ws.receive({ req_id: latest.req_id, candles: Array.from({ length: 1000 }, (_, i) => bar(newest - i * 900)) });
+      await flush();
+      const windows = ws.sent.map(s => JSON.parse(s) as Record<string, unknown>).filter(r => r.start != null);
+      expect(windows).toHaveLength(2);
+      const older = windows[0]!;
+      ws.receive({ req_id: older.req_id, candles: Array.from({ length: 1000 }, (_, i) => bar(Number(older.end) - 899 - i * 900)) });
+      // Last window fails; the valid older window is retained.
+      ws.receive({ req_id: windows[1]!.req_id, error: { code: "RateLimit", message: "Retry later" } });
+      const partial = await first;
+      expect(partial).toHaveLength(2000);
+      const second = p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 3000 });
+      await flush();
+      const recent = lastSent(ws);
+      ws.receive({ req_id: recent.req_id, candles: Array.from({ length: 1000 }, (_, i) => bar(newest - i * 900)) });
+      await flush();
+      const resumed = lastSent(ws);
+      expect(Number(resumed.end)).toBe(partial[0]!.time - 1);
+      ws.receive({ req_id: resumed.req_id, candles: Array.from({ length: 1000 }, (_, i) => bar(Number(resumed.end) - 899 - i * 900)) });
+      const full = await second;
+      expect(full).toHaveLength(3000);
+      expect(new Set(full.map(x => x.time)).size).toBe(3000);
+    } finally { p.dispose?.(); }
+  });
+
   it("continues past a short history page and keeps strictly older unique bars", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
     try {
