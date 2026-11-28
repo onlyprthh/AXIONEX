@@ -3,6 +3,8 @@ import { abortError, raceWithSignal } from "./abort.ts";
 
 export interface TickCacheOptions {
   maxEntries?: number;
+  /** Total cached observations, across all drawing ranges. */
+  maxTicks?: number;
   /** TTL for a live-anchored range (its end keeps moving). */
   latestTtlMs?: number;
   /** TTL for a historical range (end < now − 24 h): ticks are immutable. */
@@ -48,6 +50,8 @@ export class TickCache {
   private readonly entries = new Map<string, Entry>();
   private readonly flights = new Map<string, Flight>();
   private readonly maxEntries: number;
+  private readonly maxTicks: number;
+  private tickCount = 0;
   private readonly now: () => number;
   private readonly latestTtl: number;
   private readonly historicalTtl: number;
@@ -55,23 +59,31 @@ export class TickCache {
 
   constructor(options: TickCacheOptions = {}) {
     this.maxEntries = options.maxEntries ?? 64;
+    this.maxTicks = options.maxTicks ?? 200_000;
     this.now = options.now ?? Date.now;
     this.latestTtl = options.latestTtlMs ?? 30_000;
     this.historicalTtl = options.historicalTtlMs ?? 3_600_000;
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
-  private put(key: TickCacheKey, rangeEndSec: number, value: BackfillResult): void {
-    if (!value.ticks.length) return;
-    const k = keyOf(key);
+  private delete(k: string): void {
+    const entry = this.entries.get(k);
+    if (entry) this.tickCount -= entry.value.ticks.length;
     this.entries.delete(k);
+  }
+
+  private put(key: TickCacheKey, rangeEndSec: number, value: BackfillResult): void {
+    if (!value.ticks.length || value.ticks.length > this.maxTicks) return;
+    const k = keyOf(key);
+    this.delete(k);
     const historical = rangeEndSec * 1000 < this.now() - 86_400_000;
-    const ttl = historical ? this.historicalTtl : this.latestTtl;
+    const ttl = value.truncated ? this.latestTtl : historical ? this.historicalTtl : this.latestTtl;
     this.entries.set(k, { value, provider: key[0], expires: this.now() + ttl });
-    while (this.entries.size > this.maxEntries) {
+    this.tickCount += value.ticks.length;
+    while (this.entries.size > this.maxEntries || this.tickCount > this.maxTicks) {
       const first = this.entries.keys().next().value;
       if (first === undefined) break;
-      this.entries.delete(first);
+      this.delete(first);
     }
   }
 
@@ -84,9 +96,10 @@ export class TickCache {
     const k = keyOf(key);
     const cached = this.entries.get(k);
     if (cached) {
-      this.entries.delete(k);
+      this.delete(k);
       if (cached.expires > this.now() && cached.provider === key[0]) {
         this.entries.set(k, cached);
+        this.tickCount += cached.value.ticks.length;
         return cached.value;
       }
     }
@@ -136,11 +149,12 @@ export class TickCache {
   }
 
   invalidate(key: TickCacheKey): void {
-    this.entries.delete(keyOf(key));
+    this.delete(keyOf(key));
   }
 
   clear(): void {
     this.entries.clear();
+    this.tickCount = 0;
     for (const flight of this.flights.values()) flight.controller.abort();
     this.flights.clear();
   }

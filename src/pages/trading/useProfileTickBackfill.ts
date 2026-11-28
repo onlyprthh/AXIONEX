@@ -163,8 +163,8 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         continue;
       }
       // Replay clamp: nothing after the cursor is fetched, counted or kept.
-      const clampedEnd = replayEnd != null ? Math.min(rangeBars.end, replayEnd) : rangeBars.end;
-      if (replayEnd != null && rangeBars.start > replayEnd) {
+      const clampedEnd = Math.min(rangeBars.end, replayEnd ?? Math.floor(Date.now() / 1000));
+      if (rangeBars.start > clampedEnd) {
         // Whole profile is beyond the cursor: show nothing, not the stale profile.
         setSnap(d.id, null);
         continue;

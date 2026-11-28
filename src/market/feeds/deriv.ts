@@ -638,11 +638,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     );
     const err = r.error as { code?: string; message?: string } | undefined;
     if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
-    const pip = Number(r.pip_size);
-    return {
-      ticks: parseDerivTicksHistory(r.history),
-      pipSize: Number.isFinite(pip) && pip > 0 ? pip : undefined,
-    };
+    const history = r.history as { times?: unknown; prices?: unknown } | undefined;
+    if (!Array.isArray(history?.times) || !Array.isArray(history?.prices) ||
+        history.times.length !== history.prices.length) {
+      throw new ProviderError("deriv", "malformed tick history response");
+    }
+    const pip = r.pip_size == null ? NaN : Number(r.pip_size);
+    // ticks_history reports decimal places; active_symbols reports a price
+    // increment. Preserve fractional legacy fixtures for compatibility.
+    const pipSize = Number.isInteger(pip) && pip >= 0 && pip <= 12 ? 10 ** -pip :
+      Number.isFinite(pip) && pip > 0 && pip < 1 ? pip : undefined;
+    return { ticks: parseDerivTicksHistory(history), pipSize };
   }
 
   return {

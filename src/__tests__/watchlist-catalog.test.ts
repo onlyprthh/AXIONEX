@@ -6,6 +6,7 @@ import {
   defaultCatalog,
   displayNameFor,
   groupSymbols,
+  mergeCatalogRows,
   normaliseUploadedSymbol,
   parseUpload,
   readDisplayPrefs,
@@ -124,6 +125,15 @@ describe("Alerts settings defaults", () => {
 
 
 describe("watchlist rename", () => {
+  it("retains the local editor and selected list identity when the server supplies its UUID", () => {
+    const local = defaultCatalog();
+    const at = "2026-11-28T00:00:00Z";
+    const rows = [{ id: "cloud-forex", user_id: "owner", name: "forex", symbols: ["FX:EURUSD"], groups: [{ name: "SECTION 1", symbols: ["FX:EURUSD"] }], is_default: true, created_at: at, updated_at: at, revision: 1, deleted_at: null }];
+    const merged = mergeCatalogRows(local, rows, new Set());
+    expect(merged.activeId).toBe("forex");
+    expect(renameCatalogList(merged, "forex", "Majors")?.lists.find(l => l.id === "forex")?.name).toBe("Majors");
+    expect(renameCatalogSection(merged, "forex", "SECTION 1", "Core")?.lists.find(l => l.id === "forex")?.sections[0]?.section).toBe("Core");
+  });
   it("renames a created list without losing its sections or active selection", () => {
     const catalog = defaultCatalog();
     const next = renameCatalogList(catalog, "forex", " FX Majors ")!;

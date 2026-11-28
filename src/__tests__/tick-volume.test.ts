@@ -275,6 +275,23 @@ describe("backfillTicks paging", () => {
     expect(out.truncated).toBe(true);
   });
 
+  it("retains valid tick pages after a later transport error and labels the result partial", async () => {
+    const fetchPage = vi.fn(async (req: TickHistoryRequest) => ({
+      ticks: Array.from({ length: TICK_PAGE_COUNT }, (_, i) => ({ time: req.end - 4999 + i, price: 1.1 })),
+    }));
+    fetchPage.mockRejectedValueOnce(new Error("offline"));
+    await expect(backfillTicks(fetchPage, { symbol: "frxEURUSD", start: T0, end: T0 + 10000 })).rejects.toThrow("offline");
+    fetchPage.mockImplementationOnce(async req => ({ ticks: Array.from({ length: TICK_PAGE_COUNT }, (_, i) => ({ time: req.end - 4999 + i, price: 1.1 })) })).mockRejectedValueOnce(new Error("RateLimit"));
+    const partial = await backfillTicks(fetchPage, { symbol: "frxEURUSD", start: T0, end: T0 + 10000 });
+    expect(partial).toMatchObject({ requestsUsed: 2, truncated: true });
+    expect(partial.ticks).toHaveLength(TICK_PAGE_COUNT);
+  });
+
+  it("rejects shifted tick coverage without admitting out-of-range observations", async () => {
+    const out = await backfillTicks(async () => ({ ticks: [{ time: T0 - 1, price: 1.1 }, { time: T0 + 1, price: 1.2 }] }), { symbol: "frxEURUSD", start: T0, end: T0 + 100 });
+    expect(out).toMatchObject({ ticks: [{ time: T0 + 1, price: 1.2 }], truncated: true });
+  });
+
   it("stops on an empty page and propagates an abort", async () => {
     const out = await backfillTicks(async () => ({ ticks: [] }), {
       symbol: "frxEURUSD",
@@ -330,6 +347,20 @@ describe("TickCache", () => {
     expect(loadSignal?.aborted).toBe(true);
     const results = await settled;
     expect(results.every((r) => r.status === "rejected")).toBe(true);
+  });
+
+  it("bounds total cached ticks and gives partial historical results a short TTL", async () => {
+    let now = 1_700_100_000_000;
+    const cache = new TickCache({ maxTicks: 2, now: () => now, latestTtlMs: 1000, historicalTtlMs: 60_000 });
+    const load = vi.fn(async () => ({ ticks: [{ time: 1, price: 1.1 }], requestsUsed: 1, truncated: true }));
+    const a: [string, string, number, number] = ["deriv", "a", 0, 100];
+    const b: [string, string, number, number] = ["deriv", "b", 0, 100];
+    const c: [string, string, number, number] = ["deriv", "c", 0, 100];
+    await cache.read(a, load); await cache.read(b, load); await cache.read(c, load);
+    await cache.read(b, load); expect(load).toHaveBeenCalledTimes(3);
+    await cache.read(a, load); expect(load).toHaveBeenCalledTimes(4);
+    now += 1001;
+    await cache.read(a, load); expect(load).toHaveBeenCalledTimes(5);
   });
 
   it("keeps historical ranges long and live-anchored ranges short", async () => {

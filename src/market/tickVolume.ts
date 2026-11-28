@@ -288,11 +288,30 @@ export async function backfillTicks(
   for (let page = 0; page < TICK_MAX_PAGES; page++) {
     if (pageEnd < args.start) break;
     args.signal?.throwIfAborted();
-    const { ticks } = await fetchPage(
-      { symbol: args.symbol, start: args.start, end: pageEnd, count: TICK_PAGE_COUNT },
-      args.signal,
-    );
+    let received: DerivTick[];
     requestsUsed++;
+    try {
+      const result = await fetchPage(
+        { symbol: args.symbol, start: args.start, end: pageEnd, count: TICK_PAGE_COUNT },
+        args.signal,
+      );
+      received = result.ticks;
+    } catch (error) {
+      args.signal?.throwIfAborted();
+      if (!all.length) throw error;
+      // Keep genuine observations from completed pages, but never present
+      // a failed older request as complete coverage.
+      truncated = true;
+      break;
+    }
+    args.signal?.throwIfAborted();
+    const ticks = received.filter(t => Number.isFinite(t.time) && Number.isFinite(t.price) &&
+      t.price > 0 && t.time >= args.start && t.time <= pageEnd);
+    if (ticks.length !== received.length) {
+      all.push(...ticks);
+      truncated = true;
+      break;
+    }
     if (ticks.length === 0) break;
     // The server returns the latest ticks in the window; keep the walk
     // moving to strictly older ticks only.
