@@ -194,6 +194,16 @@ interface DerivCandleRow {
   close: string | number;
 }
 
+function historyReplyError(error: { code?: string; message?: string }): ProviderError {
+  const message = error.code ? `${error.code}: ${error.message ?? ""}`.trim() : (error.message ?? "ticks_history failed");
+  return new ProviderError("deriv", message, /rate.?limit|too many requests/i.test(message) ? 429 : undefined);
+}
+
+/** Number(null) and Number("") are zero, not real market observations. */
+function historyNumber(value: unknown): number {
+  return typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN;
+}
+
 interface ActiveSymbolRow {
   symbol?: string;
   display_name?: string;
@@ -585,17 +595,25 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     if (start != null) req.start = start;
     const r = await historyRpc(req, signal);
     const err = r.error as { code?: string; message?: string } | undefined;
-    if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
+    if (err) throw historyReplyError(err);
     if (!Array.isArray(r.candles)) throw new ProviderError("deriv", "malformed candle response");
     const rows = r.candles as DerivCandleRow[];
-    return rows.filter(c => c != null && typeof c === "object").map((c) => ({
-      time: Number(c.epoch),
-      open: Number(c.open),
-      high: Number(c.high),
-      low: Number(c.low),
-      close: Number(c.close),
-      volume: undefined,
-    }));
+    const bars = rows.map((c) => {
+      const time = historyNumber(c?.epoch);
+      const open = historyNumber(c?.open);
+      const high = historyNumber(c?.high);
+      const low = historyNumber(c?.low);
+      const close = historyNumber(c?.close);
+      if (!Number.isSafeInteger(time) || time <= 0 ||
+        ![open, high, low, close].every(v => Number.isFinite(v) && v > 0) ||
+        high < Math.max(open, close) || low > Math.min(open, close)) {
+        // Reject the page rather than creating a hidden hole or a zero-price
+        // candle. The backfill retains already verified newer pages.
+        throw new ProviderError("deriv", "malformed candle row");
+      }
+      return { time, open, high, low, close, volume: undefined };
+    });
+    return bars;
   }
 
   const close = () => {
@@ -637,7 +655,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       signal,
     );
     const err = r.error as { code?: string; message?: string } | undefined;
-    if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
+    if (err) throw historyReplyError(err);
     const history = r.history as { times?: unknown; prices?: unknown } | undefined;
     if (!Array.isArray(history?.times) || !Array.isArray(history?.prices) ||
         history.times.length !== history.prices.length) {

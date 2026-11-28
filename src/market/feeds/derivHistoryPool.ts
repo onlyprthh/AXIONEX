@@ -36,7 +36,7 @@ export class DerivHistoryPool {
   request(request: Reply, signal?: AbortSignal): Promise<Reply> {
     if (signal?.aborted) return Promise.reject(abortError(signal));
     if (this.closed) return Promise.reject(new ProviderError("deriv", "history pool closed"));
-    if (Date.now() < this.cooldownUntil) return Promise.reject(new ProviderError("deriv", "RateLimit: history pool cooling down"));
+    if (Date.now() < this.cooldownUntil) return Promise.reject(new ProviderError("deriv", "RateLimit: history pool cooling down", 429));
     if (this.queue.length >= 64) return Promise.reject(new ProviderError("deriv", "history queue full"));
     return new Promise((resolve, reject) => {
       const job: Job = { request, signal, resolve, reject, done: false, id: ++this.nextId };
@@ -106,7 +106,7 @@ export class DerivHistoryPool {
           const err = reply.error as { code?: string; message?: string } | undefined;
           if (/rate.?limit|too many requests/i.test(String(err?.code ?? "") + " " + String(err?.message ?? ""))) {
             this.cooldownUntil = Date.now() + 60_000;
-            for (const queued of [...this.queue]) this.finish(queued, undefined, new ProviderError("deriv", "RateLimit: history pool cooling down"), false, false);
+            for (const queued of [...this.queue]) this.finish(queued, undefined, new ProviderError("deriv", "RateLimit: history pool cooling down", 429), false, false);
           }
           this.finish(slot.job, reply);
         };
@@ -138,7 +138,7 @@ export class DerivHistoryPool {
     // and never multiply the budget by the number of worker sockets.
     if (now < this.cooldownUntil || this.recentRequests.length >= 150 ||
         (older && this.olderRequests.length >= 24)) {
-      this.finish(job, undefined, new ProviderError("deriv", "RateLimit: local history budget exhausted"), false);
+      this.finish(job, undefined, new ProviderError("deriv", "RateLimit: local history budget exhausted", 429), false);
       return;
     }
     this.recentRequests.push(now);

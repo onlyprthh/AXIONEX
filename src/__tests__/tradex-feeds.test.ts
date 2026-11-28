@@ -725,8 +725,8 @@ describe("deriv provider over a fake socket", () => {
       const ws = FakeWS.instances[0]!;
       ws.open();
       ws.receive({ req_id: lastSent(ws).req_id, error: { code: "RateLimit", message: "Retry later" } });
-      expect((await settled).every(result => result.status === "rejected")).toBe(true);
-      await expect(p.getCandles({ symbol: "FX:USDJPY", timeframe: "1m", limit: 1 })).rejects.toThrow("RateLimit");
+      expect((await settled).every(result => result.status === "rejected" && result.reason.status === 429)).toBe(true);
+      await expect(p.getCandles({ symbol: "FX:USDJPY", timeframe: "1m", limit: 1 })).rejects.toMatchObject({ status: 429 });
       expect(ws.sent).toHaveLength(1);
       expect(FakeWS.instances).toHaveLength(1);
     } finally { p.dispose?.(); }
@@ -753,6 +753,17 @@ describe("deriv provider over a fake socket", () => {
       ws.open();
       ws.receive({ req_id: lastSent(ws).req_id, msg_type: "candles" });
       await expect(result).rejects.toThrow("malformed candle response");
+    } finally { p.dispose?.(); }
+  });
+
+  it.each([null, "", "bad", 0])("rejects malformed or zero provider prices (%s)", async (invalid) => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, historyConnections: 1, transport: "public" });
+    try {
+      const result = p.getCandles({ symbol: "FX:EURUSD", timeframe: "1m", limit: 1 });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      ws.receive({ req_id: lastSent(ws).req_id, candles: [{ epoch: 1760000000, open: invalid, high: 1.2, low: 1, close: 1.15 }] });
+      await expect(result).rejects.toThrow("malformed candle row");
     } finally { p.dispose?.(); }
   });
 
