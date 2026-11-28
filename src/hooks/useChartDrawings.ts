@@ -137,22 +137,6 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // anonymous key. The migration re-snapshots it (it just wrote the
   // merged set under the new owner).
   const ownerRef = useRef<string | null>(workspaceScope());
-  useEffect(() => {
-    const onMigrated = () => {
-      const scope = workspaceScope();
-      if (ownerRef.current !== scope) {
-        stacksBySymbolRef.current.clear();
-        undoStackRef.current = [];
-        redoStackRef.current = [];
-        pendingSupabaseRef.current.clear();
-        lastPushRef.current = null;
-      }
-      ownerRef.current = scope;
-      setReloadToken((t) => t + 1);
-    };
-    window.addEventListener("nexus-drawings-migrated", onMigrated);
-    return () => window.removeEventListener("nexus-drawings-migrated", onMigrated);
-  }, []);
   const drawings = loaded.symbol === symbol && loaded.scope === workspaceScope() ? loaded.list : NO_DRAWINGS;
   const setDrawings = useCallback(
     (list: DrawingLine[]) => setLoaded({ symbol, scope: workspaceScope(), list }),
@@ -183,6 +167,23 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const pendingOwnerRef = useRef<string | null>(null);
   const mutationRef = useRef(0);
   const supabaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const onMigrated = () => {
+      const scope = workspaceScope();
+      if (ownerRef.current !== scope) {
+        stacksBySymbolRef.current.clear();
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+        pendingSupabaseRef.current.clear();
+        lastPushRef.current = null;
+      }
+      ownerRef.current = scope;
+      setReloadToken((t) => t + 1);
+    };
+    window.addEventListener("nexus-drawings-migrated", onMigrated);
+    return () => window.removeEventListener("nexus-drawings-migrated", onMigrated);
+  }, []);
 
   const flushSupabase = useCallback(() => {
     if (supabaseTimerRef.current) {

@@ -2426,6 +2426,7 @@ export function ChartPanel({
   useEffect(() => {
     countdownQuoteTime.current = !tick?.source || tick.source === activeProvider ? tick?.timestamp : undefined;
   }, [selectedSymbol, activeProvider, tick?.source, tick?.timestamp]);
+  const lastLoadKeyRef = useRef<string>("");
   useEffect(() => {
     const label = countdownRef.current;
     if (!label) return;
@@ -3402,7 +3403,6 @@ export function ChartPanel({
   // Where the history's intraday bars start each day, for live bucketing.
   const sessionOffsetRef = useRef(0);
   const sessionOpenByDayRef = useRef<Map<number, number>>(new Map());
-  const lastLoadKeyRef = useRef<string>("");
   // Symbol of the last data load that got the default range fit. The fit
   // runs only for a new symbol (or the first load) — TradingView carries
   // the price scale across timeframe changes, so an interval switch for
