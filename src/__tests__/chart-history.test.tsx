@@ -48,6 +48,22 @@ describe("progressive chart history", () => {
     unmount();
   });
 
+  it("keeps the larger first paint if deepening returns a shorter partial response", async () => {
+    vi.useFakeTimers();
+    const { load, wrapper } = setup();
+    const shallow = payload(1);
+    shallow.candles.unshift({ ...shallow.candles[0]!, time: 0, timestamp: 0 });
+    const deep = payload(2);
+    deep.metadata.historyShortfall = { provider: "deriv", timeframe: "15m", requested: 5000, loaded: 1, baseTimeframe: "15m", baseRequested: 5000, baseLoaded: 1, baseLimit: 32000 };
+    load.mockResolvedValueOnce(shallow).mockResolvedValue(deep);
+    const { result, unmount } = renderHook(() => useChartHistory("FX:EURUSD", "15m", 400, 5000), { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    await act(() => vi.advanceTimersByTimeAsync(410));
+    expect(result.current?.candles).toHaveLength(2);
+    expect(result.current?.metadata.historyShortfall?.loaded).toBe(2);
+    unmount();
+  });
+
   it("uses the exact cached deep view without fetching the shallow window again", async () => {
     const { client, load, wrapper } = setup();
     client.setQueryData([...queryKeys.market.candles("FX:EURUSD", "15m"), 8000], payload(3));
