@@ -832,6 +832,9 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     want = Math.min(want, DERIV_HISTORY_BAR_LIMIT);
     const rows = new Map<number, Candle>();
     let end: number | "latest" = endMs != null ? Math.ceil(endMs / 1000) - 1 : "latest";
+    // A short latest page can reflect a closure or a temporary upstream limit.
+    // Probe one more count-based page before choosing the exact-window width.
+    let observedPageSize = 0;
     for (let i = 0; i < MAX_PAGES && rows.size < want; i++) {
       signal?.throwIfAborted();
       const remaining = Math.min(deadline - Date.now(), HISTORY_BUDGET_MS);
@@ -868,12 +871,14 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       // Short pages are normal across session gaps or provider-side limits.
       // Continue only backwards, with a strictly decreasing exclusive cursor.
       end = oldest - 1;
-      if (want > PAGE * 2 && startMs == null && rows.size < want) {
+      observedPageSize = Math.max(observedPageSize, bounded.length);
+      if (want > PAGE * 2 && startMs == null && rows.size < want
+        && (observedPageSize >= PAGE || i >= 1)) {
         // A successful recent page anchors older disjoint windows. Unlike
         // count-only guesses, the explicit bounds prevent weekend adjustment
         // from shifting a window into its neighbour. Never jump across a
         // failed window or let a late result replace newer bars.
-        await fetchOlderWindows(symbol, sec, want, end, rows, signal, deadline, MAX_PAGES - i - 1, Math.min(PAGE, bounded.length));
+        await fetchOlderWindows(symbol, sec, want, end, rows, signal, deadline, MAX_PAGES - i - 1, Math.min(PAGE, observedPageSize));
         break;
       }
     }
@@ -890,7 +895,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     pagesLeft: number,
     width: number,
   ): Promise<void> {
-    let emptyWindows = 0;
+    let emptyBatches = 0;
     while (pagesLeft > 0 && rows.size < want && cursor > 0) {
       signal?.throwIfAborted();
       const remaining = deadline - Date.now();
@@ -915,18 +920,38 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       signal?.throwIfAborted();
       // Commit newest-to-oldest regardless of response order. Failed windows
       // stop the backfill; no non-contiguous older page is stitched past them.
+      const before = rows.size;
       for (let i = 0; i < results.length; i++) {
-        const result = results[i]!;
-        if (result.status === "rejected") return;
+        let result = results[i]!;
         const window = windows[i]!;
+        // Retry a transient transport failure once, within the original
+        // request/deadline budget. Do not retry rate limits or API denials.
+        if (result.status === "rejected") {
+          const message = String(result.reason instanceof Error ? result.reason.message : result.reason);
+          const remaining = deadline - Date.now();
+          if (pagesLeft <= 0 || remaining <= 0 || !/connection lost|connection replaced|request timed out|not connected|WebSocket initialization failed/i.test(message)) return;
+          pagesLeft--;
+          const retry = new AbortController();
+          const timer = setTimeout(() => retry.abort(), remaining);
+          try {
+            const value = await fetchCandles(symbol, sec, PAGE, window.end, window.start, combineSignals(signal, retry.signal), true);
+            result = { status: "fulfilled", value };
+          } catch {
+            signal?.throwIfAborted();
+            return;
+          } finally { clearTimeout(timer); retry.abort(); }
+        }
+        signal?.throwIfAborted();
         const valid = cleanCandles(result.value).filter(bar => bar.time >= window.start && bar.time <= window.end);
         // An upstream response outside its explicit bounds is not proof of
         // an empty session. Stop instead of skipping a potentially valid gap.
         if (!valid.length && result.value.length) return;
-        emptyWindows = valid.length ? 0 : emptyWindows + 1;
-        if (emptyWindows >= 4) return;
         for (const bar of valid) if (!rows.has(bar.time)) rows.set(bar.time, bar);
       }
+      // TradeX counts empty batches rather than individual windows. A
+      // weekend may span several windows, particularly on 1m history.
+      emptyBatches = rows.size === before ? emptyBatches + 1 : 0;
+      if (emptyBatches >= 4) return;
     }
   }
 }
