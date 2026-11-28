@@ -69,6 +69,7 @@ class AdapterWsClient {
   private stateListeners = new Set<(s: ConnectionState) => void>();
   private teardown: Unsubscribe[] = [];
   private connected = false;
+  private attachment = 0;
   private attachedMarket: ReturnType<typeof getAdapter>["marketData"] | undefined;
 
   constructor() {
@@ -100,16 +101,19 @@ class AdapterWsClient {
     if (!hasAdapter()) return;
     const adapter = getAdapter();
     this.attachedMarket = adapter.marketData;
+    const attachment = ++this.attachment;
+    const current = () => this.connected && this.attachment === attachment;
 
     this.teardown.push(
       adapter.marketData.subscribe((event: MarketEvent) => {
+        if (!current()) return;
         if (event.type === "tick") {
           publish("market-data", {
             eventType: "MarketTick",
             symbol: event.symbol,
             bid: event.bid,
             ask: event.ask,
-            occurredAt: event.timestamp ?? Date.now(),
+            occurredAt: event.timestamp,
             priceBasis: event.priceBasis,
             source: event.source,
           });
@@ -132,6 +136,7 @@ class AdapterWsClient {
     if (adapter.trading) {
       this.teardown.push(
         adapter.trading.subscribe((event: TradingEvent) => {
+          if (!current()) return;
           const channel = TRADING_EVENT_CHANNEL[event.type];
           if (channel) publish(channel, toChannelEvent(event));
         }),
@@ -139,18 +144,19 @@ class AdapterWsClient {
     }
 
     if (adapter.marketData.onConnectionChange) {
-      this.teardown.push(adapter.marketData.onConnectionChange((s) => this.setState(s)));
+      this.teardown.push(adapter.marketData.onConnectionChange((s) => { if (current()) this.setState(s); }));
     }
 
     void adapter.marketData.connect?.();
 
     // Sources that do not report health are treated as connected once attached.
     if (!adapter.marketData.onConnectionChange) {
-      setTimeout(() => this.setState("connected"), 0);
+      setTimeout(() => { if (current()) this.setState("connected"); }, 0);
     }
   }
 
   private detach(): void {
+    ++this.attachment;
     this.attachedMarket?.disconnect?.();
     this.attachedMarket = undefined;
     for (const off of this.teardown.splice(0)) {

@@ -1,0 +1,61 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, render } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MarketDataBridge } from "../components/MarketDataBridge.tsx";
+import { useTradingStore } from "../services/store.tsx";
+import { wsClient } from "../services/ws.ts";
+import { setAdapter } from "../adapter/registry.ts";
+import { type MarketEvent, type MarketDataSource } from "../adapter/types.ts";
+
+afterEach(() => { wsClient.disconnect(); vi.restoreAllMocks(); });
+
+describe("market event integrity", () => {
+  it("does not forward a tick with absent or invalid exchange time", () => {
+    const previous = useTradingStore.getState().updateTick;
+    const updateTick = vi.fn();
+    useTradingStore.setState({ updateTick });
+    const client = new QueryClient();
+    const view = render(<QueryClientProvider client={client}><MarketDataBridge /></QueryClientProvider>);
+    try {
+      act(() => {
+        const base = {eventType:"MarketTick",symbol:"FX:EURUSD",bid:1,ask:1};
+        wsClient.emit("market-data", base);
+        wsClient.emit("market-data", {...base, occurredAt:"unparseable"});
+        wsClient.emit("market-data", {...base, occurredAt:1760000000000});
+      });
+      expect(updateTick).toHaveBeenCalledTimes(1);
+      expect(updateTick).toHaveBeenCalledWith("FX:EURUSD",1,1,1760000000000,undefined,undefined);
+    } finally { view.unmount(); client.clear(); useTradingStore.setState({updateTick:previous}); }
+  });
+  it("rejects malformed and out-of-order candles while allowing updates within a bar", () => {
+    const store = useTradingStore.getState();
+    const saved = store.liveCandleUpdates;
+    const symbol = "TEST:INTEGRITY";
+    const key = symbol + ":1m";
+    const bar = {open:1,high:2,low:1,close:2,timestamp:1760000000000};
+    try {
+      store.updateCandleFromWs(symbol,"1m",bar);
+      store.updateCandleFromWs(symbol,"1m",{...bar,timestamp:bar.timestamp-60000});
+      store.updateCandleFromWs(symbol,"1m",{...bar,high:0});
+      store.updateCandleFromWs(symbol,"1m",{...bar,volume:NaN});
+      expect(useTradingStore.getState().liveCandleUpdates[key]).toEqual(bar);
+      store.updateCandleFromWs(symbol,"1m",{...bar,close:1.5});
+      expect(useTradingStore.getState().liveCandleUpdates[key]?.close).toBe(1.5);
+    } finally { useTradingStore.setState({liveCandleUpdates:saved}); }
+  });
+  it("ignores delayed callbacks and connection timers after disconnect", async () => {
+    let emit!: (event: MarketEvent) => void;
+    const marketData: MarketDataSource = {getSymbols:async()=>[],getCandles:async()=>[],subscribe:handler=>{emit=handler;return()=>undefined;}};
+    const restore = setAdapter({name:"delayed",marketData});
+    const handler = vi.fn();
+    const off = wsClient.subscribe("market-data",handler);
+    try {
+      wsClient.connect();
+      wsClient.disconnect();
+      emit({type:"tick",symbol:"FX:EURUSD",bid:1,ask:1,timestamp:1760000000000});
+      await new Promise(resolve=>setTimeout(resolve,5));
+      expect(handler).not.toHaveBeenCalled();
+      expect(wsClient.state).toBe("disconnected");
+    } finally { off(); wsClient.disconnect(); restore(); }
+  });
+});

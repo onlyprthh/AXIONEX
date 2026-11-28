@@ -151,13 +151,10 @@ type AccountWsEvent = {
   marginUsed?: number;
 };
 
-function toTimestamp(value: number | string | undefined): number {
-  if (typeof value === "number") return value;
-  if (typeof value === "string") {
-    const parsed = Date.parse(value);
-    return Number.isNaN(parsed) ? Date.now() : parsed;
-  }
-  return Date.now();
+/** A missing exchange timestamp is not a fresh market observation. */
+function toTimestamp(value: number | string | undefined): number | null {
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
 export function MarketDataBridge() {
@@ -173,10 +170,12 @@ export function MarketDataBridge() {
     const unsub = wsClient.subscribe("market-data", (event) => {
       const wsEvent = event as MarketDataEvent;
       if (wsEvent.eventType === "MarketTick") {
-        updateTick(wsEvent.symbol, wsEvent.bid, wsEvent.ask, toTimestamp(wsEvent.occurredAt), wsEvent.priceBasis, wsEvent.source);
+        const timestamp = toTimestamp(wsEvent.occurredAt);
+        if (timestamp !== null) updateTick(wsEvent.symbol, wsEvent.bid, wsEvent.ask, timestamp, wsEvent.priceBasis, wsEvent.source);
       } else if ((wsEvent as { eventType: string }).eventType === "HftLiveTick") {
         const liveTick = wsEvent as unknown as { symbol: string; bid: number; ask: number; occurredAt?: number | string };
-        updateLiveTick(liveTick.symbol, liveTick.bid, liveTick.ask, toTimestamp(liveTick.occurredAt));
+        const timestamp = toTimestamp(liveTick.occurredAt);
+        if (timestamp !== null) updateLiveTick(liveTick.symbol, liveTick.bid, liveTick.ask, timestamp);
       } else if (wsEvent.eventType === "CandleUpdate") {
         updateCandleFromWs(wsEvent.symbol, wsEvent.timeframe, {
           open: wsEvent.open,

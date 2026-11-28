@@ -1,5 +1,5 @@
 import type { Quote } from "../adapter/types.ts";
-import { getAdapter } from "../adapter/registry.ts";
+import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import type {
   OrderModification,
   PositionModification,
@@ -259,7 +259,7 @@ export const api = {
           shortfall: range?.fromMs == null && range?.toMs == null ? md.getHistoryShortfall?.(symbol, timeframe, limit) ?? null : null,
           provider: undefined };
     signal?.throwIfAborted();
-    if (getAdapter().marketData !== md) throw new DOMException("Market data source changed", "AbortError");
+    if (!hasAdapter() || getAdapter().marketData !== md) throw new DOMException("Market data source changed", "AbortError");
     const historyCooldownMs = page.shortfall ? md.getProviderCooldownRemainingMs?.(page.shortfall.provider) ?? null : null;
     const payload = candlesPayload(page.candles);
     return { ...payload, metadata: { ...payload.metadata, historyShortfall: page.shortfall, historyCooldownMs, historyProvider: page.provider } };
