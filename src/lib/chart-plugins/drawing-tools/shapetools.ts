@@ -1,4 +1,5 @@
 import { tvDash } from "./geometry";
+import { DEFAULT_FILL_OPACITY } from "../../../pages/trading/constants";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { ResolvedEntry } from "./types";
 
@@ -58,6 +59,25 @@ function rgba(hex: string, alpha: number): string {
 function headSize(t: number): number {
   if (t < 92) return 18;
   return Math.min(Math.max(Math.min(0.25 * t, 106), 18), 0.9 * t);
+}
+
+/**
+ * A filled arrowhead at `to`, pointing along from → to (same 12px head as
+ * the trendline's drawArrowhead; the context is already pixel-scaled).
+ */
+function arrowhead(ctx: CanvasRenderingContext2D, from: P, to: P, color: string): void {
+  const ang = Math.atan2(to.y - from.y, to.x - from.x);
+  const len = 12;
+  const spread = Math.PI / 7;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(to.x, to.y);
+  ctx.lineTo(to.x - len * Math.cos(ang - spread), to.y - len * Math.sin(ang - spread));
+  ctx.lineTo(to.x - len * Math.cos(ang + spread), to.y - len * Math.sin(ang + spread));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
@@ -174,17 +194,16 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
       }
       ctx.lineJoin = "round";
       stroke();
-      // Path ends in an arrow (rightEnd: Arrow).
+      // TradingView's Path ends in an arrow by default, and the arrow can
+      // mark the beginning as well as the end (TV blog, 2020). The old
+      // inline stroked arrow drew the end arrow unconditionally and ignored
+      // arrowStart/arrowEnd entirely; the markers are now the shared filled
+      // arrowhead, like the curve's. arrowEnd defaults ON: a path without
+      // the field (legacy drawings) renders the arrow, matching the old
+      // behaviour and TV's default.
       if (type === "path" && pts.length >= 2) {
-        const p1 = pts[pts.length - 2]!;
-        const p2 = pts[pts.length - 1]!;
-        const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-        const h = 4 + lw * 3;
-        ctx.beginPath();
-        ctx.moveTo(p2.x - h * Math.cos(ang - 0.45), p2.y - h * Math.sin(ang - 0.45));
-        ctx.lineTo(p2.x, p2.y);
-        ctx.lineTo(p2.x - h * Math.cos(ang + 0.45), p2.y - h * Math.sin(ang + 0.45));
-        stroke();
+        if (d.arrowStart) arrowhead(ctx, pts[1]!, pts[0]!, d.color);
+        if (d.arrowEnd !== false) arrowhead(ctx, pts[pts.length - 2]!, pts[pts.length - 1]!, d.color);
       }
       break;
     }
@@ -226,16 +245,46 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
     case "curve":
     case "doublecurve": {
       if (!b) break;
+      // Control points live in e.controlPts (resolved from
+      // d.controlPoints); pts[2..] is only the legacy fallback.
+      const ctrl = e.controlPts ?? (c ? [c, ...(pts[3] ? [pts[3]] : [])] : []);
+      const [c1, c2] = ctrl;
+      const path = c1 ? curvePath(type, a!, b, c1, c2) : null;
+      // The drawn path: the extended samples when Extend is on (a canvas
+      // quadratic cannot draw t < 0 / t > 1), else the true Bézier. The
+      // samples double as the arrow tangents and the hit-test path, so the
+      // visible curve and the hit geometry are the same list.
+      const samples = e.extendedCurve ?? (path ? sampleCurve(path) : [a!, b]);
+      // Background fill (TradingView's Style-tab Background): the shaded
+      // region between the arc and its chord — the base arc only, never
+      // the extension.
+      if (d.showBackground && path) {
+        ctx.beginPath();
+        traceCurve(ctx, path);
+        ctx.lineTo(a!.x, a!.y);
+        ctx.closePath();
+        ctx.fillStyle = fill(DEFAULT_FILL_OPACITY);
+        ctx.fill();
+      }
       ctx.beginPath();
-      if (!c) {
+      if (e.extendedCurve) {
+        e.extendedCurve.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      } else if (path) {
+        traceCurve(ctx, path);
+      } else {
         // While placing: a straight line until the control points exist.
         ctx.moveTo(a!.x, a!.y);
         ctx.lineTo(b.x, b.y);
-      } else {
-        traceCurve(ctx, curvePath(type, a!, b, c, pts[3]));
       }
       ctx.lineCap = "round";
       stroke();
+      // End markers sit at the ends of the DRAWN path (pane-edge ends when
+      // extended, anchors otherwise), pointing along the path — the same
+      // convention as the trendline's extended-segment arrows.
+      if (samples.length >= 2) {
+        if (d.arrowStart) arrowhead(ctx, samples[1]!, samples[0]!, d.color);
+        if (d.arrowEnd) arrowhead(ctx, samples[samples.length - 2]!, samples[samples.length - 1]!, d.color);
+      }
       break;
     }
   }
@@ -266,6 +315,11 @@ export function controlPoints(type: string, a: P, b: P): P[] {
   return [];
 }
 
+/** Recompute a curve's default control points from its anchors (C3 reset). */
+export function resetControlPoints(type: string, a: P, b: P): P[] {
+  return controlPoints(type, a, b);
+}
+
 type Seg = { kind: "quad"; c: P; to: P } | { kind: "cubic"; c1: P; c2: P; to: P };
 
 /**
@@ -292,6 +346,94 @@ function traceCurve(ctx: CanvasRenderingContext2D, path: { from: P; segs: Seg[] 
     if (s.kind === "quad") ctx.quadraticCurveTo(s.c.x, s.c.y, s.to.x, s.to.y);
     else ctx.bezierCurveTo(s.c1.x, s.c1.y, s.c2.x, s.c2.y, s.to.x, s.to.y);
   }
+}
+
+/** Evaluate one curve segment at parameter t (quadratic or cubic Bézier). */
+function evalSeg(from: P, s: Seg, t: number): P {
+  if (s.kind === "quad") {
+    const u = 1 - t;
+    return add(add(scale(from, u * u), scale(s.c, 2 * u * t)), scale(s.to, t * t));
+  }
+  const u = 1 - t;
+  return add(
+    add(scale(from, u ** 3), scale(s.c1, 3 * u * u * t)),
+    add(scale(s.c2, 3 * u * t * t), scale(s.to, t ** 3)),
+  );
+}
+
+/**
+ * March one quadratic segment past one of its ends until the pane edge, in
+ * ~3px steps like sampleCurve. `backward` marches t below 0 (past `from`);
+ * otherwise t above 1 (past `to`). `wantLeft` stops at x <= 0, else at
+ * x >= paneWidth. Bounded (|t| <= 4, 2000 points) so a near-vertical curve
+ * whose end tangent points away from the edge can never run away — the
+ * extension is the same quadratic continued, never a straight tangent line.
+ */
+function marchQuad(from: P, c: P, to: P, backward: boolean, edge: number, wantLeft: boolean): P[] {
+  const lenApprox = len(sub(c, from)) + len(sub(to, c));
+  const step = Math.max(3 / (lenApprox || 1), 0.02);
+  const out: P[] = [];
+  const done = (p: P) => (wantLeft ? p.x <= edge : p.x >= edge);
+  if (backward) {
+    for (let t = -step; t >= -4; t -= step) {
+      const p = evalSeg(from, { kind: "quad", c, to }, t);
+      out.push(p);
+      if (done(p) || out.length > 2000) break;
+    }
+    // March order is nearest-first; the drawn path wants farthest-first.
+    return out.reverse();
+  }
+  for (let t = 1 + step; t <= 5; t += step) {
+    const p = evalSeg(from, { kind: "quad", c, to }, t);
+    out.push(p);
+    if (done(p) || out.length > 2000) break;
+  }
+  return out;
+}
+
+/**
+ * The drawn curve as sampled points, extended past the anchors when the
+ * Style-tab Extend toggles are on (TradingView's "extend the curve's
+ * trajectory indefinitely", per its Curve help page). Each end extends along
+ * its own quadratic's parametrisation to the pane edge — the leftmost end
+ * to x = 0, the rightmost to the pane width — whichever anchor that is, so
+ * a curve drawn right-to-left extends the correct ends. Without Extend this
+ * is exactly sampleCurve; the hit test consumes the same list, so the
+ * visible curve and the hit geometry always agree.
+ */
+export function extendedCurveSamples(
+  path: { from: P; segs: Seg[] },
+  paneWidth: number,
+  extendLeft: boolean,
+  extendRight: boolean,
+): P[] {
+  const base = sampleCurve(path);
+  const segs = path.segs;
+  if ((!extendLeft && !extendRight) || segs.length === 0) return base;
+  const first = segs[0]!;
+  const last = segs[segs.length - 1]!;
+  // A curve path's first and last segments are always quads.
+  if (first.kind !== "quad" || last.kind !== "quad") return base;
+  const a = path.from;
+  const b = last.to;
+  const leftIsStart = a.x <= b.x;
+  let fromLast = path.from;
+  for (let i = 0; i < segs.length - 1; i++) fromLast = segs[i]!.to;
+  // The start end continues backwards (t < 0 on the first quad), the end
+  // forwards (t > 1 on the last quad).
+  const startExt = (edge: number, wantLeft: boolean) => marchQuad(a, first.c, first.to, true, edge, wantLeft);
+  const endExt = (edge: number, wantLeft: boolean) => marchQuad(fromLast, last.c, last.to, false, edge, wantLeft);
+  let prepend: P[] = [];
+  let append: P[] = [];
+  if (extendLeft) {
+    if (leftIsStart) prepend = startExt(0, true);
+    else append = endExt(0, true);
+  }
+  if (extendRight) {
+    if (leftIsStart) append = endExt(paneWidth, false);
+    else prepend = startExt(paneWidth, false);
+  }
+  return [...prepend, ...base, ...append];
 }
 
 /** Samples the curve (as TradingView's hit test does, ~3px steps). */

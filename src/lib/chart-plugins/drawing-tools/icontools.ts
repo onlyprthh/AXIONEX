@@ -165,11 +165,17 @@ export function hitIconTool(e: ResolvedEntry, p: P, handleTol: number): Hit | nu
   const corners = iconCorners(center, size, angle);
   const selected = e.state === "selected";
   if (selected) {
+    // Nearest corner wins (M5): the corners overlap on small icons.
+    let best: Hit | null = null;
+    let bestDist = Infinity;
     for (let i = 0; i < 4; i++) {
-      if (Math.hypot(p.x - corners[i]!.x, p.y - corners[i]!.y) <= handleTol) {
-        return { id: d.id, region: { kind: "iconCorner", index: i } };
+      const dd = Math.hypot(p.x - corners[i]!.x, p.y - corners[i]!.y);
+      if (dd <= handleTol && dd < bestDist) {
+        bestDist = dd;
+        best = { id: d.id, region: { kind: "iconCorner", index: i } };
       }
     }
+    if (best) return best;
   }
   // Into the glyph's frame: rotate back by the drawing angle.
   const r = -(angle - Math.PI / 2);
@@ -180,11 +186,18 @@ export function hitIconTool(e: ResolvedEntry, p: P, handleTol: number): Hit | nu
   const half = (size + 2 * padding(size)) / 2;
   if (Math.abs(lx) <= half && Math.abs(ly) <= half) return { id: d.id, region: { kind: "body" } };
   if (selected && !d.locked) {
+    // Nearest corner wins here too (M5) — the rotate ring is outside the
+    // resize corners, so the nearest one is the one being turned.
+    let best: Hit | null = null;
+    let bestDist = Infinity;
     for (let i = 0; i < 4; i++) {
-      if (Math.hypot(p.x - corners[i]!.x, p.y - corners[i]!.y) <= 20) {
-        return { id: d.id, region: { kind: "iconRotate", index: i } };
+      const dd = Math.hypot(p.x - corners[i]!.x, p.y - corners[i]!.y);
+      if (dd <= 20 && dd < bestDist) {
+        bestDist = dd;
+        best = { id: d.id, region: { kind: "iconRotate", index: i } };
       }
     }
+    if (best) return best;
   }
   return null;
 }

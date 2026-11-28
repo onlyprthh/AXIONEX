@@ -1,7 +1,7 @@
 import { tvDash } from "./geometry";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawingLineStyle } from "../../../pages/trading/constants";
-import { formatQty, positionOutcome, positionSizing, trimNumber } from "./position-math";
+import { POSITION_DEFAULTS, formatQty, positionOutcome, positionSizing, positionStatEnabled, trimNumber, type PositionStatKey } from "./position-math";
 import type { DrawCtxInfo, ResolvedEntry, ResolvedFibLevel } from "./types";
 import { renderDrawingLabel } from "./drawingtext";
 import { renderFibTool } from "./fibtools";
@@ -21,10 +21,10 @@ import { renderPattern } from "./patterns";
  * the same blue whatever the drawing's own colour is. Hover produces no
  * visible change on real TV, so there is deliberately no hover variant.
  */
-const HANDLE_RADIUS = 3.5;
+const HANDLE_RADIUS = 4.5;
 const HANDLE_FILL = "#202631";
 const HANDLE_COLOR = "#2962ff";
-const HANDLE_LINE_WIDTH = 1.5;
+const HANDLE_LINE_WIDTH = 2;
 const LINE_WIDTH = 2;
 // TradingView fills fib bands at transparency 80.
 const FIB_BAND_ALPHA = 0.2;
@@ -106,7 +106,7 @@ export function renderEntry(
 ): void {
   switch (e.d.type) {
     case "trendline":
-      renderTrendline(scope, e);
+      renderTrendline(scope, e, info);
       break;
     case "horizontal":
       renderHorizontal(scope, e);
@@ -130,7 +130,11 @@ export function renderEntry(
       renderEllipse(scope, e);
       break;
     case "arrow":
-      renderArrow(scope, e);
+      // TradingView's Arrow is a trendline sibling (its own help page,
+      // read 28 Nov 2026): same line, midpoint handle, middle-point dot,
+      // stats box and alert badge — only the right end defaults to an
+      // arrowhead, so a legacy arrow without the field keeps its head.
+      renderTrendline(scope, e, info, true);
       break;
     case "triangle":
       renderTriangle(scope, e);
@@ -221,7 +225,12 @@ export function renderEntry(
     case "curve":
     case "doublecurve":
       renderShapeTool(scope, e);
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
+      if (showHandles(e)) {
+        // Anchors are circles; control points are squares, so the handle
+        // that bends the curve is visually distinct (TV glyph unverified).
+        for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
+        for (const p of e.controlPts ?? []) drawSquareHandle(scope, toBitmap(scope, p.x, p.y));
+      }
       break;
     case "textnote":
     case "pricenote":
@@ -302,15 +311,21 @@ function renderVertical(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry
 }
 
 // Parallel channel: the main anchor line plus a copy offset by (price3 − price1),
-// with a translucent fill between them.
+// with a translucent fill between them. The offset line runs through the
+// offset anchor (x3, y3), parallel to the main line (M4): the old code
+// started it at (x1, y3), so dragging the offset handle sideways changed
+// the stored time3 without moving anything on screen. A legacy channel
+// without time3 falls back to the main line's x, as before.
 function renderChannel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
   if (e.y3 == null) return;
-  const dy = e.y3 - e.y1;
+  const x3 = e.x3 ?? e.x1;
+  const dx = e.x2 - e.x1;
+  const dy = e.y2 - e.y1;
   const a1 = toBitmap(scope, e.x1, e.y1);
   const b1 = toBitmap(scope, e.x2, e.y2);
-  const a2 = toBitmap(scope, e.x1, e.y3);
-  const b2 = toBitmap(scope, e.x2, e.y2 + dy);
+  const a2 = toBitmap(scope, x3, e.y3);
+  const b2 = toBitmap(scope, x3 + dx, e.y3 + dy);
   const ctx = scope.context;
   ctx.save();
   ctx.fillStyle = hexToRgba(e.d.fillColor ?? e.d.color, e.d.fillOpacity ?? 0.1);
@@ -350,18 +365,6 @@ function renderEllipse(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry)
   ctx.stroke();
   ctx.restore();
   if (showHandles(e)) drawRectHandles(scope, a, b);
-}
-
-function renderArrow(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
-  const a = toBitmap(scope, e.x1, e.y1);
-  const b = toBitmap(scope, e.x2, e.y2);
-  strokeLine(scope, a, b, e.d.color, e.d.width ?? LINE_WIDTH, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
-  drawArrowhead(scope, a, b, e.d.color);
-  if (showHandles(e)) {
-    drawHandle(scope, a);
-    drawHandle(scope, b);
-  }
 }
 
 function drawArrowhead(
@@ -473,13 +476,37 @@ function renderPosition(
   e: ResolvedEntry,
   info: DrawCtxInfo,
 ): void {
-  const { x1, x2, y1, yStop, yTarget, d } = e;
-  if (x1 === null || x2 === null || y1 === null || yStop == null || yTarget == null) return;
+  const { x1, x2, y1, d } = e;
+  if (x1 === null || x2 === null || y1 === null) return;
   if (d.stopPrice == null || d.targetPrice == null) return;
+  // P8: a level off the visible scale must not make the whole tool
+  // vanish. A null coordinate means the price is outside the pane: place
+  // it just past the edge it left through (from the visible price bounds),
+  // so the entry line and the visible zone still draw.
+  const paneH = info.paneHeight ?? scope.mediaSize.height;
+  const yForLevel = (price: number, fallback: number | null): number => {
+    const y = info.priceToY?.(price) ?? fallback;
+    if (y !== null && y !== undefined) return y;
+    const topPrice = info.yToPrice?.(0);
+    const botPrice = info.yToPrice?.(paneH);
+    if (topPrice != null && botPrice != null) {
+      if (price >= Math.max(topPrice, botPrice)) return -40;
+      if (price <= Math.min(topPrice, botPrice)) return paneH + 40;
+    }
+    return price > d.price ? -40 : paneH + 40;
+  };
+  const yStop = yForLevel(d.stopPrice, e.yStop ?? null);
+  const yTarget = yForLevel(d.targetPrice, e.yTarget ?? null);
   const xa = Math.min(x1, x2);
   const xb = Math.max(x1, x2);
-  posFill(scope, xa, xb, y1, yTarget, hexToRgba(d.positionProfitColor ?? POS_PROFIT, d.fillOpacity ?? 0.2));
-  posFill(scope, xa, xb, y1, yStop, hexToRgba(d.positionStopColor ?? POS_STOP, d.fillOpacity ?? 0.2));
+  // TV's Stop Color and Target Color rows each carry their own opacity
+  // (live-TV settings test, 29 Nov 2026). A saved position carrying the
+  // old global fillOpacity but no per-zone opacity renders identically —
+  // fillOpacity is the fallback for both zones.
+  const profitAlpha = d.positionProfitOpacity ?? d.fillOpacity ?? 0.2;
+  const stopAlpha = d.positionStopOpacity ?? d.fillOpacity ?? 0.2;
+  posFill(scope, xa, xb, y1, yTarget, hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha));
+  posFill(scope, xa, xb, y1, yStop, hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha));
 
   const input = {
     side: d.side === "short" ? ("short" as const) : ("long" as const),
@@ -489,22 +516,36 @@ function renderPosition(
     accountSize: d.accountSize,
     lotSize: d.lotSize,
     riskPct: d.riskPct,
+    riskMode: d.riskMode,
+    riskAmount: d.riskAmount,
     leverage: d.leverage,
+    pointValue: d.pointValue,
   };
   const bars = info.bars();
   const t1 = Math.min(d.time ?? 0, d.time2 ?? 0);
   const t2 = Math.max(d.time ?? 0, d.time2 ?? 0);
-  const outcome = positionOutcome(input, t1, t2, bars, bars[bars.length - 1]?.close ?? null);
-  // Price → y by interpolating the entry and target rows (linear price scale).
+  // TradingView: Open PnL with no bars inside the box uses the close of the
+  // last bar at or before the box's right edge — not the series' last close,
+  // which may sit after the box (a box drawn on history would otherwise
+  // show future data as its outcome).
+  let lastPrice: number | null = null;
+  for (const b of bars) {
+    if (b.time <= t2) lastPrice = b.close;
+    else break;
+  }
+  const outcome = positionOutcome(input, t1, t2, bars, lastPrice);
+  // P7: price → y through the series (correct on a log scale), falling
+  // back to the entry/target interpolation only when no mapper exists.
   const yOf = (price: number) =>
-    d.targetPrice === d.price ? y1 : y1 + ((price - d.price) * (yTarget - y1)) / (d.targetPrice! - d.price);
+    info.priceToY?.(price) ??
+    (d.targetPrice === d.price ? y1 : y1 + ((price - d.price) * (yTarget - y1)) / (d.targetPrice! - d.price));
 
   if (outcome.entryBar) {
     const xe = info.timeToX(outcome.entryBar.time);
     const xc = info.timeToX(outcome.closeTime);
     if (xe !== null && xc !== null) {
       const yc = yOf(outcome.closePrice);
-      posFill(scope, Math.max(xa, xe), Math.min(xb, xc), y1, yc, hexToRgba(outcome.pnl >= 0 ? d.positionProfitColor ?? POS_PROFIT : d.positionStopColor ?? POS_STOP, d.fillOpacity ?? 0.2));
+      posFill(scope, Math.max(xa, xe), Math.min(xb, xc), y1, yc, hexToRgba(outcome.pnl >= 0 ? d.positionProfitColor ?? POS_PROFIT : d.positionStopColor ?? POS_STOP, outcome.pnl >= 0 ? profitAlpha : stopAlpha));
       // Entry → close path: dashed, ending in an arrow (TradingView's rightend Arrow).
       const pa = toBitmap(scope, xe, y1);
       const pb = toBitmap(scope, xc, yc);
@@ -513,13 +554,17 @@ function renderPosition(
     }
   }
   // Level edges in the zone colours, then the entry line.
-  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), hexToRgba(d.positionProfitColor ?? POS_PROFIT, d.fillOpacity ?? 0.2), 1);
-  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), hexToRgba(d.positionStopColor ?? POS_STOP, d.fillOpacity ?? 0.2), 1);
+  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha), 1);
+  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha), 1);
   strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xb, y1), d.color, d.width ?? 1, dashFor(d.lineStyle, d.width ?? 1));
 
   // Drawn in TradingView's order: lines, then the labels over them, then the
   // drag handles on top of everything.
-  if (d.alwaysShowStats || e.state !== "normal") renderPositionLabels(scope, e, info, input, outcome, { xa, xb, y1, yTarget, yStop });
+  if (d.alwaysShowStats || e.state !== "normal") {
+    // Labels stay inside the pane even when their level is off-scale.
+    const clampY = (y: number) => Math.max(10, Math.min(paneH - 10, y));
+    renderPositionLabels(scope, e, info, input, outcome, { xa, xb, y1, yTarget: clampY(yTarget), yStop: clampY(yStop) });
+  }
   if (showHandles(e)) {
     drawSquareHandle(scope, toBitmap(scope, xa, yTarget));
     drawSquareHandle(scope, toBitmap(scope, xa, yStop));
@@ -541,38 +586,78 @@ function renderPositionLabels(
 
   const sizing = positionSizing(input);
   const xm = (xa + xb) / 2;
-  const levelText = (name: string, level: number, amount: number) => {
+  const fontSize = d.positionFontSize ?? 12;
+  const textColor = d.positionTextColor ?? "#ffffff";
+  const compact = d.compactStats ?? false;
+  const stats = d.positionStats; // undefined = all thirteen on
+  const on = (k: PositionStatKey) => positionStatEnabled(stats, k);
+  const account = input.accountSize ?? POSITION_DEFAULTS.accountSize;
+  const pnlText = (amount: number) => {
+    const p = amount - account;
+    return `${p < 0 ? "−" : ""}${info.priceFormat(Math.abs(p))}`;
+  };
+  // TradingView's label format (Short Position help page, 28 Nov 2026):
+  // "Target: 6.64 (2.399%) 664, Amount: 1250, P&L: 250.00" — offsets
+  // space-separated, then Amount and P&L after commas. Each part follows
+  // the Stats dropdown; a line with no enabled parts is omitted entirely.
+  // Compact stats mode drops the offset triple from the level lines and
+  // collapses the middle tag to "Qty: …, Risk/Reward Ratio: …".
+  const levelLines = (name: "Target" | "Stop", level: number, amount: number, prefix: "tp" | "sl"): string[] => {
+    if (compact) {
+      const parts: string[] = [];
+      if (on(`${prefix}Amount` as PositionStatKey)) parts.push(`Amount: ${trimNumber(amount)}`);
+      if (on(`${prefix}Pl` as PositionStatKey)) parts.push(`P&L: ${pnlText(amount)}`);
+      return parts.length ? [`${name}: ${parts.join(", ")}`] : [];
+    }
     const off = Math.abs(level - d.price);
     const pct = d.price ? (off / d.price) * 100 : 0;
     const ticks = info.tickSize > 0 ? Math.round(off / info.tickSize) : 0;
-    return `${name}: ${info.priceFormat(off)} (${pct.toFixed(3)}%) ${ticks}, Amount: ${trimNumber(amount)}`;
+    const offsets: string[] = [];
+    if (on(`${prefix}Price` as PositionStatKey)) offsets.push(info.priceFormat(off));
+    if (on(`${prefix}Pct` as PositionStatKey)) offsets.push(`(${pct.toFixed(3)}%)`);
+    if (on(`${prefix}Ticks` as PositionStatKey)) offsets.push(String(ticks));
+    const tail: string[] = [];
+    if (on(`${prefix}Amount` as PositionStatKey)) tail.push(`Amount: ${trimNumber(amount)}`);
+    if (on(`${prefix}Pl` as PositionStatKey)) tail.push(`P&L: ${pnlText(amount)}`);
+    const body = [offsets.join(" "), tail.join(", ")].filter(Boolean).join(", ");
+    return body ? [`${name}: ${body}`] : [];
   };
+  const target = levelLines("Target", input.target, sizing.amountTarget, "tp");
+  const stop = levelLines("Stop", input.stop, sizing.amountStop, "sl");
   const pnl = outcome.pnl;
-  const pnlText = `${pnl < 0 ? "-" : ""}${info.priceFormat(Math.abs(pnl))}`;
-  const target = [levelText("Target", input.target, sizing.amountTarget)];
-  const stop = [levelText("Stop", input.stop, sizing.amountStop)];
-  const middle = [
-    `${outcome.kind === "open" ? "Open" : "Closed"} PnL: ${pnlText}, Qty: ${formatQty(sizing.qty)}`,
-    `Risk/reward ratio: ${trimNumber(sizing.rr)}`,
-  ];
+  const pnlText2 = `${pnl < 0 ? "−" : ""}${info.priceFormat(Math.abs(pnl))}`;
+  const middle: string[] = [];
+  if (compact) {
+    const parts: string[] = [];
+    if (on("qty")) parts.push(`Qty: ${formatQty(sizing.qty, d.qtyPrecision)}`);
+    if (on("rr")) parts.push(`Risk/Reward Ratio: ${trimNumber(sizing.rr)}`);
+    if (parts.length) middle.push(parts.join(", "));
+  } else {
+    const first: string[] = [];
+    if (on("openClosedPl")) first.push(`${outcome.kind === "open" ? "Open" : "Closed"} P&L: ${pnlText2}`);
+    if (on("qty")) first.push(`Qty: ${formatQty(sizing.qty, d.qtyPrecision)}`);
+    if (first.length) middle.push(first.join(", "));
+    if (on("rr")) middle.push(`Risk/Reward Ratio: ${trimNumber(sizing.rr)}`);
+  }
+  if (!target.length && !stop.length && !middle.length) return;
   // TradingView's _createLabelsRenderers: when the widest label leaves no
   // more than 8px beside the anchor in the box, the level labels move out by
   // anchor radius + 8 and the middle label leaves the entry line by half its
   // height + anchor radius + 8, toward the smaller zone (stop on a tie).
-  const widest = Math.max(...[target, stop, middle].map((l) => posLabelSize(scope, l).w));
+  const widest = Math.max(...[target, stop, middle].filter((l) => l.length).map((l) => posLabelSize(scope, l, fontSize).w));
   const crowded = xb - xa - widest - POS_ANCHOR_RADIUS <= 8;
   const levelGap = crowded ? POS_ANCHOR_RADIUS + 8 : 0;
   let yMid = y1;
   if (crowded) {
     const side = Math.abs(input.target - input.entry) > Math.abs(input.stop - input.entry) ? -1 : 1;
     const dir = yTarget < yStop ? 1 : -1;
-    yMid = y1 + dir * side * (posLabelSize(scope, middle).h / 2 + POS_ANCHOR_RADIUS + 8);
+    yMid = y1 + dir * side * (posLabelSize(scope, middle, fontSize).h / 2 + POS_ANCHOR_RADIUS + 8);
   }
   const targetAbove = yTarget < yStop;
-  posLabel(scope, xm, yTarget, targetAbove ? "above" : "below", target, d.positionProfitColor ?? POS_PROFIT, undefined, levelGap);
-  posLabel(scope, xm, yStop, targetAbove ? "below" : "above", stop, d.positionStopColor ?? POS_STOP, undefined, levelGap);
+  if (target.length) posLabel(scope, xm, yTarget, targetAbove ? "above" : "below", target, d.positionProfitColor ?? POS_PROFIT, undefined, levelGap, fontSize, textColor);
+  if (stop.length) posLabel(scope, xm, yStop, targetAbove ? "below" : "above", stop, d.positionStopColor ?? POS_STOP, undefined, levelGap, fontSize, textColor);
   // Grey at zero, else green / red, with a white border.
-  posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? d.positionProfitColor ?? POS_PROFIT : pnl < 0 ? d.positionStopColor ?? POS_STOP : POS_LINE, "#39414f");
+  if (middle.length) posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? d.positionProfitColor ?? POS_PROFIT : pnl < 0 ? d.positionStopColor ?? POS_STOP : POS_LINE, "#39414f", 0, fontSize, textColor);
 }
 
 function posFill(
@@ -610,23 +695,23 @@ function drawSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void 
 // TradingView's text box metrics for these labels: 12px lines with no extra
 // spacing, vertical padding of a third of the line, 4px horizontal padding
 // and an even total width. Anchors are 6px in radius for the mouse.
-const POS_LINE_H = 12;
+// The Style-tab Text font size scales the lines (line height = font size).
 const POS_PAD_Y = 4;
 const POS_PAD_X = 4;
 const POS_ANCHOR_RADIUS = 6;
 
-/** Label box size in CSS pixels. */
-function posLabelSize(scope: BitmapCoordinatesRenderingScope, lines: string[]): { w: number; h: number } {
+/** Label box size in CSS pixels, at the Style-tab text size. */
+function posLabelSize(scope: BitmapCoordinatesRenderingScope, lines: string[], fontSize = 12): { w: number; h: number } {
   const ctx = scope.context;
   ctx.save();
-  ctx.font = `12px ${POS_FONT}`;
+  ctx.font = `${fontSize}px ${POS_FONT}`;
   const text = Math.max(...lines.map((l) => ctx.measureText(l).width));
   ctx.restore();
   const w = Math.round(text + POS_PAD_X * 2);
-  return { w: w % 2 ? w + 1 : w, h: lines.length * POS_LINE_H + POS_PAD_Y * 2 };
+  return { w: w % 2 ? w + 1 : w, h: lines.length * fontSize + POS_PAD_Y * 2 };
 }
 
-/** Solid rounded label with white 12px text, centred on x. */
+/** Solid rounded label with Style-tab text colour/size, centred on x. */
 function posLabel(
   scope: BitmapCoordinatesRenderingScope,
   x: number,
@@ -636,20 +721,22 @@ function posLabel(
   bg: string,
   border?: string,
   offsetY = 0,
+  fontSize = 12,
+  textColor = "#ffffff",
 ): void {
   const ctx = scope.context;
   const hpr = scope.horizontalPixelRatio;
   const vpr = scope.verticalPixelRatio;
-  const size = posLabelSize(scope, lines);
+  const size = posLabelSize(scope, lines, fontSize);
   const w = size.w * hpr;
   const h = size.h * vpr;
-  const lineH = POS_LINE_H * vpr;
+  const lineH = fontSize * vpr;
   const padY = POS_PAD_Y * vpr;
   const cx = x * hpr;
   const gap = offsetY * vpr;
   const top = place === "above" ? y * vpr - gap - h : place === "below" ? y * vpr + gap : y * vpr - h / 2;
   ctx.save();
-  ctx.font = `${Math.round(12 * vpr)}px ${POS_FONT}`;
+  ctx.font = `${Math.round(fontSize * vpr)}px ${POS_FONT}`;
   ctx.beginPath();
   ctx.roundRect(cx - w / 2, top, w, h, 4 * hpr);
   ctx.fillStyle = bg;
@@ -659,14 +746,14 @@ function posLabel(
     ctx.lineWidth = hpr;
     ctx.stroke();
   }
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = textColor;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   lines.forEach((l, i) => ctx.fillText(l, cx, top + padY + lineH * (i + 0.5)));
   ctx.restore();
 }
 
-function renderTrendline(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
+function renderTrendline(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry, info?: DrawCtxInfo, arrowEndDefault = false): void {
   if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
   const a = toBitmap(scope, e.x1, e.y1);
   const b = toBitmap(scope, e.x2, e.y2);
@@ -674,53 +761,105 @@ function renderTrendline(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntr
   const sa = toBitmap(scope, seg.x1, seg.y1);
   const sb = toBitmap(scope, seg.x2, seg.y2);
   strokeLine(scope, sa, sb, e.d.color, e.d.width ?? LINE_WIDTH, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
-  if (e.d.arrowEnd) drawArrowhead(scope, sa, sb, e.d.color);
+  // An arrow's right end is an arrowhead by default (TradingView's Arrow
+  // tool); a missing field still renders it, so legacy arrows keep theirs.
+  // A trendline's ends are plain unless the toggles say otherwise.
+  if (arrowEndDefault ? e.d.arrowEnd !== false : e.d.arrowEnd) drawArrowhead(scope, sa, sb, e.d.color);
   if (e.d.arrowStart) drawArrowhead(scope, sb, sa, e.d.color);
   if (showHandles(e)) {
     drawHandle(scope, a);
     drawHandle(scope, b);
+    // TradingView shows a midpoint handle on a selected trendline
+    // (verified live 28 Nov 2026: round blue handles at the lower endpoint
+    // and at the midpoint). It sits on the drawn segment, so with
+    // extensions it is the segment midpoint, not the anchor midpoint.
+    // It needs no hit region of its own: it lies on the line body, so
+    // dragging it moves the whole line, as on TradingView.
+    drawHandle(scope, { x: Math.round((sa.x + sb.x) / 2), y: Math.round((sa.y + sb.y) / 2) });
+  }
+  if (e.d.middlePoint) {
+    // Style-tab "Middle point": a permanent dot at the segment midpoint,
+    // in the line's own colour, whether selected or not.
+    const ctx = scope.context;
+    const mx = Math.round((sa.x + sb.x) / 2);
+    const my = Math.round((sa.y + sb.y) / 2);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(mx, my, 3 * scope.horizontalPixelRatio, 0, Math.PI * 2);
+    ctx.fillStyle = e.d.color;
+    ctx.fill();
+    ctx.restore();
   }
   if (e.d.alertEnabled) {
+    // Offset off the anchor handle (it sat on the same pixel as the handle).
     const right = a.x >= b.x ? a : b;
-    drawAlertBadge(scope, right.x, right.y);
+    drawAlertBadge(scope, right.x + 14 * scope.horizontalPixelRatio, right.y - 10 * scope.verticalPixelRatio);
   }
-  if (e.stats && e.stats.length > 0) drawStatsBox(scope, b, e.stats, e.d, a);
+  // e.stats may be empty when only the angle row is enabled — the box is
+  // still drawn (drawStatsBox appends the angle row itself).
+  if (e.stats) drawStatsBox(scope, b, e.stats, e.d, a, info?.background);
 }
 
-// Δprice / % / bars / angle readout near the second anchor (TV-style).
+// Δprice / % / bars / angle readout (TV-style). Position honours
+// statsPosition ("end" = second anchor, the TV "Right" default; "middle"
+// = segment midpoint; "start" = first anchor; "auto" = the end anchor
+// unless it crowds the right edge, then the start anchor). The angle row renders only
+// when statsFields.angle is on. Background follows the pane: light on a
+// dark pane, dark on a light pane (the old hardcoded dark box was unreadable
+// on the light #9092aa preset).
 function drawStatsBox(
   scope: BitmapCoordinatesRenderingScope,
   at: BPt,
   stats: string[],
-  d: { color: string },
+  d: { color: string; statsFields?: { angle?: boolean }; statsPosition?: "end" | "middle" | "start" | "auto" },
   from: BPt,
+  background?: string,
 ): void {
   const ctx = scope.context;
   const hpr = scope.horizontalPixelRatio;
   const vpr = scope.verticalPixelRatio;
   const angleDeg = Math.round((Math.atan2(from.y - at.y, at.x - from.x) * 180) / Math.PI);
-  const lines = [...stats, `${angleDeg}°`];
+  const lines = d.statsFields?.angle === false ? [...stats] : [...stats, `${angleDeg}°`];
+  if (lines.length === 0) return;
+  const anchor =
+    d.statsPosition === "start"
+      ? from
+      : d.statsPosition === "middle"
+        ? { x: (at.x + from.x) / 2, y: (at.y + from.y) / 2 }
+        : d.statsPosition === "auto" && at.x > scope.bitmapSize.width * 0.7
+          ? from
+          : at;
   ctx.save();
   ctx.font = `${Math.round(10 * vpr)}px monospace`;
   const lineH = 13 * vpr;
   const pad = 6 * hpr;
   const width = Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2;
   const height = lines.length * lineH + pad;
-  const x = Math.min(at.x + 10 * hpr, scope.bitmapSize.width - width);
-  const y = Math.min(at.y + 10 * vpr, scope.bitmapSize.height - height);
-  ctx.fillStyle = "rgba(20, 24, 35, 0.92)";
+  const x = Math.max(0, Math.min(anchor.x + 10 * hpr, scope.bitmapSize.width - width));
+  const y = Math.max(0, Math.min(anchor.y + 10 * vpr, scope.bitmapSize.height - height));
+  const light = isLightBackground(background);
+  ctx.fillStyle = light ? "rgba(255, 255, 255, 0.92)" : "rgba(20, 24, 35, 0.92)";
   ctx.beginPath();
   ctx.roundRect(x, y, width, height, 4 * hpr);
   ctx.fill();
   ctx.strokeStyle = d.color;
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = "#e0e3ea";
+  ctx.fillStyle = light ? "#1b1f2a" : "#e0e3ea";
   ctx.textBaseline = "top";
   lines.forEach((line, i) => {
     ctx.fillText(line, x + pad, y + pad / 2 + i * lineH);
   });
   ctx.restore();
+}
+
+/** True for light pane backgrounds (#9092aa preset, white, …). */
+function isLightBackground(bg?: string): boolean {
+  if (!bg) return false;
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})/i.exec(bg);
+  if (!m) return false;
+  const lum = 0.299 * parseInt(m[1]!, 16) + 0.587 * parseInt(m[2]!, 16) + 0.114 * parseInt(m[3]!, 16);
+  return lum > 110;
 }
 
 function renderHorizontal(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
@@ -756,20 +895,39 @@ function drawAlertBadge(scope: BitmapCoordinatesRenderingScope, x: number, y: nu
   ctx.restore();
 }
 
-function renderRectangle(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
+export function renderRectangle(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
   const a = toBitmap(scope, e.x1, e.y1);
   const b = toBitmap(scope, e.x2, e.y2);
   const ctx = scope.context;
   ctx.save();
-  ctx.fillStyle = hexToRgba(e.d.color, RECT_FILL_ALPHA);
-  ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  // Step 0 (drawings-recon 01 §3.8 / 02 R1): honour the dialog's fill
+  // colour/opacity, exactly like ellipse/triangle — previously hardcoded
+  // to the line colour at 0.14, so the Fill controls changed nothing.
+  // Rectangle recon: Background off means border only (live TV Style tab).
+  if (e.d.showBackground !== false) {
+    ctx.fillStyle = hexToRgba(e.d.fillColor ?? e.d.color, e.d.fillOpacity ?? RECT_FILL_ALPHA);
+    ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  }
   ctx.strokeStyle = e.d.color;
   ctx.lineWidth = (e.d.width ?? 1.5) * scope.verticalPixelRatio;
   applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
   ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  // Middle line (TV Style tab, default off): a horizontal line across the
+  // box at the mid price, purple dashed unless the drawing says otherwise.
+  if (e.d.showMiddleLine) {
+    const midY = Math.round((a.y + b.y) / 2);
+    strokeLine(
+      scope,
+      { x: Math.min(a.x, b.x), y: midY },
+      { x: Math.max(a.x, b.x), y: midY },
+      e.d.middleLineColor ?? "#9c27b0",
+      1,
+      dashFor(e.d.middleLineStyle ?? "dashed", 1),
+    );
+  }
   ctx.restore();
-  if (showHandles(e)) drawRectangleHandles(scope, a, b);
+  if (showHandles(e)) drawRectangleHandles(scope, { x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 });
 }
 
 /**
@@ -787,29 +945,63 @@ function drawRectHandles(scope: BitmapCoordinatesRenderingScope, a: BPt, b: BPt)
  * A rectangle's eight handles, exactly as on live TradingView (verified
  * 27 Nov 2026): four corner CIRCLES plus four edge-midpoint SQUARES, no
  * centre handle.
+ *
+ * One reconciled exception (rectangle recon): a midpoint handle is hidden
+ * when its edge is too short for it to sit clear of the corners. A very
+ * narrow rectangle on live TV (28 Nov 2026) showed SIX handles — the
+ * top/bottom midpoints were gone, the side midpoints stayed — while a
+ * wide one showed all eight. The threshold is two handle diameters
+ * (~20 media px): below it the midpoint would overlap a corner. The
+ * same rule gates hit-testing (hit-test.ts rectEdgeHit), so a hidden
+ * handle cannot be grabbed either.
  */
-function drawRectangleHandles(scope: BitmapCoordinatesRenderingScope, a: BPt, b: BPt): void {
+export const RECT_HANDLE_MIN_EDGE = 20;
+
+export interface RectHandlePosition {
+  x: number;
+  y: number;
+  kind: "corner" | "edge";
+}
+
+export function rectHandlePositions(left: number, top: number, right: number, bottom: number): RectHandlePosition[] {
+  const midX = (left + right) / 2;
+  const midY = (top + bottom) / 2;
+  const out: RectHandlePosition[] = [
+    { x: left, y: top, kind: "corner" },
+    { x: right, y: top, kind: "corner" },
+    { x: left, y: bottom, kind: "corner" },
+    { x: right, y: bottom, kind: "corner" },
+  ];
+  if (right - left >= RECT_HANDLE_MIN_EDGE) {
+    out.push({ x: midX, y: top, kind: "edge" });
+    out.push({ x: midX, y: bottom, kind: "edge" });
+  }
+  if (bottom - top >= RECT_HANDLE_MIN_EDGE) {
+    out.push({ x: left, y: midY, kind: "edge" });
+    out.push({ x: right, y: midY, kind: "edge" });
+  }
+  return out;
+}
+
+function drawRectangleHandles(scope: BitmapCoordinatesRenderingScope, a: { x: number; y: number }, b: { x: number; y: number }): void {
+  // Media px in, bitmap out: rectHandlePositions works in media px (the
+  // 20px edge threshold is a screen distance), handles draw in bitmap px.
   const left = Math.min(a.x, b.x);
   const right = Math.max(a.x, b.x);
   const top = Math.min(a.y, b.y);
   const bottom = Math.max(a.y, b.y);
-  const midX = (left + right) / 2;
-  const midY = (top + bottom) / 2;
-  drawHandle(scope, { x: left, y: top });
-  drawHandle(scope, { x: right, y: top });
-  drawHandle(scope, { x: left, y: bottom });
-  drawHandle(scope, { x: right, y: bottom });
-  drawSquareHandle(scope, { x: midX, y: top });
-  drawSquareHandle(scope, { x: midX, y: bottom });
-  drawSquareHandle(scope, { x: left, y: midY });
-  drawSquareHandle(scope, { x: right, y: midY });
+  for (const p of rectHandlePositions(left, top, right, bottom)) {
+    const bp = toBitmap(scope, p.x, p.y);
+    if (p.kind === "corner") drawHandle(scope, bp);
+    else drawSquareHandle(scope, bp);
+  }
 }
 
 function renderFibonacci(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   if (e.x1 === null || e.x2 === null || !e.fibLevels) return;
   const xA = Math.round((e.d.extendLeft ? 0 : Math.min(e.x1, e.x2)) * scope.horizontalPixelRatio);
   const xB = Math.round((e.d.extendRight ? scope.mediaSize.width : Math.max(e.x1, e.x2)) * scope.horizontalPixelRatio);
-  renderFibBands(scope, e.fibLevels, xA, xB, e.d.fillOpacity ?? FIB_BAND_ALPHA);
+  if (e.d.fibShowBackground !== false) renderFibBands(scope, e.fibLevels, xA, xB, e.d.fillOpacity ?? FIB_BAND_ALPHA);
   renderFibConnector(scope, e);
   for (const lvl of e.fibLevels) renderFibLevel(scope, lvl, xA, xB, e);
 }
@@ -828,7 +1020,10 @@ function renderFibBands(
     if (top.y === null || bottom.y === null) continue;
     const yA = Math.round(top.y * scope.verticalPixelRatio);
     const yB = Math.round(bottom.y * scope.verticalPixelRatio);
-    ctx.fillStyle = hexToRgba(bottom.color, Math.max(0, Math.min(1, alpha)));
+    // The band takes the lower level's colour, dimmed by the background
+    // opacity AND that level's own opacity (TV: colour + opacity per level).
+    const bandAlpha = Math.max(0, Math.min(1, alpha)) * (bottom.opacity ?? 1);
+    ctx.fillStyle = hexToRgba(bottom.color, bandAlpha);
     ctx.fillRect(xA, Math.min(yA, yB), xB - xA, Math.abs(yB - yA));
   }
 }
@@ -842,37 +1037,59 @@ function renderFibLevel(
 ): void {
   if (lvl.y === null) return;
   const y = Math.round(lvl.y * scope.verticalPixelRatio);
-  // TradingView: 2px level lines, 12px labels left of the levels.
-  strokeLine(scope, { x: xA, y }, { x: xB, y }, lvl.color, e.d.width ?? 2, dashFor(e.d.lineStyle, e.d.width ?? 2));
-  if (!lvl.label) return;
+  // Per-level style, else the shared Levels line style (default 2 / solid) —
+  // the drawing's own width/lineStyle belong to the Trend line, not the levels.
+  const w = lvl.width ?? 2;
+  const lineColor = hexToRgba(lvl.color, lvl.opacity ?? 1);
+  strokeLine(scope, { x: xA, y }, { x: xB, y }, lineColor, w, dashFor(lvl.lineStyle ?? "solid", w));
   const ctx = scope.context;
   ctx.save();
-  ctx.font = `${Math.round(12 * scope.verticalPixelRatio)}px ${POS_FONT}`;
+  const fontSize = e.d.fibLabelFontSize ?? 12;
+  ctx.font = `${Math.round(fontSize * scope.verticalPixelRatio)}px ${POS_FONT}`;
   const gap = 6 * scope.horizontalPixelRatio;
-  const w = ctx.measureText(lvl.label).width;
   const paneW = scope.bitmapSize.width;
-  const right = e.d.fibLabelSide === "right";
-  const preferred = right ? xB + gap : xA - gap - w;
-  const x = Math.max(gap, Math.min(paneW - w - gap, preferred));
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.strokeStyle = "#101113";
-  ctx.lineWidth = 3 * scope.verticalPixelRatio;
-  ctx.lineJoin = "round";
-  ctx.strokeText(lvl.label, x, y);
-  ctx.fillStyle = lvl.color;
-  ctx.fillText(lvl.label, x, y);
+  const drawRun = (text: string, right: boolean) => {
+    const labelW = ctx.measureText(text).width;
+    const preferred = right ? xB + gap : xA - gap - labelW;
+    const x = Math.max(gap, Math.min(paneW - labelW - gap, preferred));
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.strokeStyle = "#101113";
+    ctx.lineWidth = 3 * scope.verticalPixelRatio;
+    ctx.lineJoin = "round";
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = lvl.color;
+    ctx.fillText(text, x, y);
+  };
+  // TV's "Text": custom per-level text beside the level, at its own
+  // position along the level; on the same side as the value label it
+  // follows the value in one run, on the other side it is a second run.
+  const text = e.d.fibShowText !== false ? (lvl.text ?? "").trim() : "";
+  const labelRight = e.d.fibLabelSide === "right";
+  const textRight = e.d.fibTextSide === "right";
+  if (text && textRight === labelRight) {
+    if (lvl.label) drawRun(`${lvl.label} ${text}`, labelRight);
+    else drawRun(text, labelRight);
+  } else {
+    if (lvl.label) drawRun(lvl.label, labelRight);
+    if (text) drawRun(text, textRight);
+  }
   ctx.restore();
 }
 
 // Dashed diagonal between the two anchors, like TradingView's fib trend
-// connector — also where the drag handles live.
+// connector — also where the drag handles live. The connector is the
+// drawing's own line (colour / width / style from the Trend line row);
+// the levels have their own shared style (Levels line row).
 function renderFibConnector(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
   const a = toBitmap(scope, e.x1, e.y1);
   const b = toBitmap(scope, e.x2, e.y2);
-  // The trend line: cold grey, 2px, dashed.
-  if (e.d.fibShowConnector !== false) strokeLine(scope, a, b, e.d.color, 1, [6, 4]);
+  // The trend line: the drawing's colour, 1px, dashed (TV's fib dialog).
+  if (e.d.fibShowConnector !== false) {
+    const w = e.d.width ?? 1;
+    strokeLine(scope, a, b, e.d.color, w, dashFor(e.d.lineStyle ?? "dashed", w));
+  }
   if (showHandles(e)) {
     drawHandle(scope, a);
     drawHandle(scope, b);

@@ -313,14 +313,18 @@ export class MeasurePrimitive implements ISeriesPrimitive<Time> {
     const byTime = new Map(vol.map((v) => [v.time as number, (v as { value?: number }).value ?? 0]));
     let sum = 0;
     let seen = false;
+    let anyNonZero = false;
     for (let i = Math.max(0, Math.min(i1, i2)); i <= Math.min(bars.length - 1, Math.max(i1, i2)); i++) {
       const v = byTime.get(bars[i]!.time as number);
       if (v !== undefined) {
         seen = true;
+        if (v !== 0) anyNonZero = true;
         sum += v;
       }
     }
-    return seen ? sum : NaN;
+    // A volume series whose bars are all explicitly 0 is no volume at
+    // all: the label omits the Vol line instead of printing "Vol 0".
+    return seen && anyNonZero ? sum : NaN;
   }
 
   draw(ctx: CanvasRenderingContext2D, paneH: number): void {

@@ -1,0 +1,151 @@
+/**
+ * TradingView's lower-timeframe (LTF) volume-profile calculation
+ * (FRVP / AVP help pages, "Volume Profile Indicators: basic concepts").
+ *
+ * A profile over a range does not have to be built from the chart's own
+ * bars: TradingView walks a ladder of finer timeframes until the range
+ * holds fewer than 5000 bars, and builds the profile from those bars —
+ * so a 199-day range on a 1D chart is profiled from ~4,770 hourly bars
+ * instead of 199 daily bars. That is the depth mechanism behind a dense
+ * profile on a high timeframe.
+ *
+ * FRVP ladder: 1, 5, 15, 30, 60, 240, 1D. AVP ladder: 1, 3, 5, 15, 30,
+ * 60, 240, 1D. If the range totals 5 minutes or less, or any
+ * second-based timeframe is used, data comes from 1S regardless — 1S
+ * candles are impossible via Deriv (60 s minimum granularity), so a 1S
+ * selection never attempts a candle fetch (the tick path already counts
+ * ticks at per-second resolution; the traded path falls back to the
+ * chart bars). On futures/spread charts one step below the current
+ * timeframe is used. Limited LTF history deep in history falls back to
+ * the chart timeframe.
+ *
+ * This module is pure: ladder selection, provenance and labelling. The
+ * fetch lives in useProfileTickBackfill, which hands the computed
+ * profile to the primitive as a snapshot — the same shape as the tick
+ * backfill (issue #20). Nothing here fabricates volume: LTF bars are
+ * real provider candles, and a failed or empty fetch falls back to the
+ * chart bars with an honest label, never to invented values.
+ */
+
+import type { VolumeProfileResult } from "../lib/chart-plugins/drawing-tools/volume-profile.ts";
+
+/** TradingView's bar-count ceiling for one LTF step. */
+export const LTF_MAX_BARS = 5000;
+
+/** FRVP ladder, finest first (minutes as seconds). */
+export const FRVP_LADDER_SEC = [60, 300, 900, 1800, 3600, 14400, 86400] as const;
+/** AVP ladder, finest first — includes 3m, which FRVP skips. */
+export const AVP_LADDER_SEC = [60, 180, 300, 900, 1800, 3600, 14400, 86400] as const;
+
+export function ltfTimeframe(granularitySec: number): string {
+  switch (granularitySec) {
+    case 1: return "1s";
+    case 60: return "1m";
+    case 180: return "3m";
+    case 300: return "5m";
+    case 900: return "15m";
+    case 1800: return "30m";
+    case 3600: return "1h";
+    case 14400: return "4h";
+    case 86400: return "1d";
+    default: return `${Math.round(granularitySec / 60)}m`;
+  }
+}
+
+export interface LtfSelection {
+  granularitySec: number;
+  timeframe: string;
+  estimatedBars: number;
+  /** True when even 1D leaves ≥5000 bars: the fetch is capped at 5000. */
+  capped: boolean;
+  reason: string;
+}
+
+/**
+ * Pick the LTF granularity for a profile range, or null when the chart
+ * timeframe is already as fine as the ladder would choose (no LTF fetch
+ * can improve the profile). `rangeEndSec` is the inclusive last second.
+ */
+export function selectLtfGranularity(args: {
+  tool: "frvp" | "avp";
+  rangeStartSec: number;
+  rangeEndSec: number;
+  chartIntervalSec: number;
+  isSecondBased?: boolean;
+  isFuturesOrSpread?: boolean;
+}): LtfSelection | null {
+  const { tool, chartIntervalSec } = args;
+  const spanSec = args.rangeEndSec - args.rangeStartSec + 1;
+  if (!(spanSec > 0) || !(chartIntervalSec > 0)) return null;
+  const ladder: readonly number[] = tool === "avp" ? AVP_LADDER_SEC : FRVP_LADDER_SEC;
+
+  // Second-based chart, or a range of 5 minutes or less: 1S regardless.
+  if (args.isSecondBased || spanSec <= 300) {
+    return { granularitySec: 1, timeframe: "1s", estimatedBars: spanSec, capped: false, reason: "second-based" };
+  }
+
+  // Futures / spread charts use one step below the current timeframe.
+  if (args.isFuturesOrSpread) {
+    const idx = ladder.indexOf(chartIntervalSec);
+    const finer = idx > 0 ? ladder[idx - 1]! : null;
+    if (finer == null || finer >= chartIntervalSec) return null;
+    return {
+      granularitySec: finer,
+      timeframe: ltfTimeframe(finer),
+      estimatedBars: Math.ceil(spanSec / finer),
+      capped: false,
+      reason: "futures/spread one step below chart timeframe",
+    };
+  }
+
+  for (const g of ladder) {
+    const estimatedBars = Math.ceil(spanSec / g);
+    if (estimatedBars < LTF_MAX_BARS) {
+      if (g >= chartIntervalSec) return null;
+      return { granularitySec: g, timeframe: ltfTimeframe(g), estimatedBars, capped: false, reason: "ladder" };
+    }
+  }
+  // Even 1D leaves ≥5000 bars: use 1D and report the cap honestly.
+  if (86400 >= chartIntervalSec) return null;
+  return {
+    granularitySec: 86400,
+    timeframe: "1d",
+    estimatedBars: Math.ceil(spanSec / 86400),
+    capped: true,
+    reason: "range exceeds 5000 bars even at 1D",
+  };
+}
+
+/** Provenance for an LTF profile, stored on the snapshot and surfaced to the renderer. */
+export interface LtfProvenance {
+  source: "ltf-candles";
+  provider: string;
+  symbol: string;
+  granularitySec: number;
+  timeframe: string;
+  chartTimeframe: string;
+  rangeStart: number;
+  rangeEnd: number;
+  barCount: number;
+  estimatedBars: number;
+  capped: boolean;
+  fetchedAt: number;
+}
+
+/** What the renderer holds per profile drawing: the LTF-computed profile plus its provenance. */
+export interface LtfProfileSnapshot {
+  status: "ready" | "error";
+  result: VolumeProfileResult | null;
+  provenance: LtfProvenance | null;
+  error?: string;
+}
+
+/** Exact labels. An LTF profile says which timeframe fed it — never just "Volume". */
+export function ltfTitle(provenance: LtfProvenance): string {
+  return `Lower timeframe · ${provenance.timeframe} · ${provenance.barCount.toLocaleString("en-US")} bars`;
+}
+
+export function ltfCappedLine(provenance: LtfProvenance): string | null {
+  if (!provenance.capped) return null;
+  return "Range exceeds 5,000 bars even at 1D — oldest bars omitted";
+}

@@ -4,8 +4,9 @@ import { hitFibArcs, hitFibCircles, hitRayFan, hitSpeedFan, hitSpiral, pitchfanT
 import { gannBox, hitGannSquare } from "./gann";
 import { hitIconTool } from "./icontools";
 import { curvePath, sampleCurve } from "./shapetools";
-import { hitSector } from "./measuretools";
+import { hitSector, rangeLabelBoxes } from "./measuretools";
 import { hitForecast } from "./forecast";
+import { RECT_HANDLE_MIN_EDGE } from "./renderers";
 import type { Hit, HitRegion, PriceKey, ResolvedEntry, TimeKey } from "./types";
 
 // TradingView's interaction tolerances (mouse / touch): an anchor is hit
@@ -19,6 +20,33 @@ interface Tol {
   handle: number;
   line: number;
   curve: number;
+}
+
+/** Nearest candidate within tolerance wins (M5): overlapping handles
+ * used to resolve by check order, so the wrong handle could grab. Ties
+ * keep the first-listed candidate (the old precedence). */
+function nearest<T>(cands: { dist: number; value: T }[], tol: number): T | null {
+  let best: T | null = null;
+  let bestDist = Infinity;
+  for (const c of cands) {
+    if (c.dist <= tol && c.dist < bestDist) {
+      bestDist = c.dist;
+      best = c.value;
+    }
+  }
+  return best;
+}
+
+/** A click on a resolved drawn segment (M3): the trend angle's derived
+ * segment, or an extended line tool's resolved geometry. */
+function hitSegs(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
+  if (e.seg && distToSegment(p, { x: e.seg.x1, y: e.seg.y1 }, { x: e.seg.x2, y: e.seg.y2 }) <= tol.line) {
+    return bodyHit(e);
+  }
+  if (e.extendedSegs?.some((s) => distToSegment(p, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }) <= tol.line)) {
+    return bodyHit(e);
+  }
+  return null;
 }
 
 /**
@@ -75,10 +103,34 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       return hitVertices(e, p, tol) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
     case "curve":
     case "doublecurve": {
-      const v = hitVertices(e, p, tol);
-      const [a, b, c, d] = e.pts ?? [];
-      if (v || !a || !b) return v;
-      const line = c ? sampleCurve(curvePath(e.d.type, a, b, c, d)) : [a, b];
+      // Control points and vertices compete by distance (M5): the
+      // nearest handle within tolerance wins, ties going to the control
+      // point (the old precedence) — dragging one bends the curve, not
+      // an anchor.
+      const ctrl = e.controlPts ?? [];
+      const handle = nearest<Hit>(
+        [
+          ...ctrl.map((c, i) => ({
+            dist: dist(p, c),
+            value: { id: e.d.id, region: { kind: "controlPoint", index: i } } as Hit,
+          })),
+          ...(e.pts ?? []).map((pt, i) => ({
+            dist: dist(p, pt),
+            value: { id: e.d.id, region: { kind: "vertex", index: i } } as Hit,
+          })),
+        ],
+        tol.handle,
+      );
+      if (handle) return handle;
+      const [a, b] = e.pts ?? [];
+      if (!a || !b) return null;
+      const c = ctrl[0];
+      const d = ctrl[1];
+      // The body is the same sampled list the renderer strokes — the
+      // extended samples when Extend is on — so a click on the visible
+      // curve (including its extension) selects it and a click off it
+      // does not.
+      const line = e.extendedCurve ?? (c ? sampleCurve(curvePath(e.d.type, a, b, c, d)) : [a, b]);
       for (let i = 1; i < line.length; i++) {
         if (distToSegment(p, line[i - 1]!, line[i]!) <= tol.line) return { id: e.d.id, region: { kind: "body" } };
       }
@@ -124,7 +176,12 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
     case "anchoredvwap":
     case "pricerange":
     case "daterange":
-    case "datepricerange":
+    case "datepricerange": {
+      // D8: the stats label is part of the drawing — clicking it selects it.
+      if ((rangeLabelBoxes.get(e.d.id) ?? []).some((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h))
+        return bodyHit(e);
+      return hitVertices(e, p, tol) ?? hitTextBox(e, p) ?? hitSegs(e, p, tol) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
+    }
     case "textnote":
     case "pricenote":
     case "pin":
@@ -140,7 +197,11 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       if (!c || !w || !h) return null;
       if (e.state === "selected") {
         const corners = imageCorners(c, w, h);
-        for (let i = 0; i < 4; i++) if (dist(p, corners[i]!) <= tol.handle) return { id: e.d.id, region: { kind: "imageCorner", index: i } };
+        const corner = nearest<Hit>(
+          corners.map((corner, i) => ({ dist: dist(p, corner), value: { id: e.d.id, region: { kind: "imageCorner", index: i } } as Hit })),
+          tol.handle,
+        );
+        if (corner) return corner;
       }
       const inside = p.x >= c.x - w / 2 && p.x <= c.x + w / 2 && p.y >= c.y - h / 2 && p.y <= c.y + h / 2;
       return inside ? { id: e.d.id, region: { kind: "body" } } : null;
@@ -152,7 +213,11 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       const [a, b] = e.pts ?? [];
       if (!a || !b) return hitVertices(e, p, tol);
       const corners = [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }];
-      for (let i = 0; i < 4; i++) if (dist(p, corners[i]!) <= tol.handle) return { id: e.d.id, region: { kind: "vertex", index: i } };
+      const corner = nearest<Hit>(
+        corners.map((c, i) => ({ dist: dist(p, c), value: { id: e.d.id, region: { kind: "vertex", index: i } } as Hit })),
+        tol.handle,
+      );
+      if (corner) return corner;
       const l = Math.min(a.x, b.x) - tol.line;
       const r = Math.max(a.x, b.x) + tol.line;
       const t = Math.min(a.y, b.y) - tol.line;
@@ -256,13 +321,14 @@ function hitHull(e: ResolvedEntry, p: Pt): Hit | null {
   return pointInBox(p, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), 0) ? bodyHit(e) : null;
 }
 
-// Any anchor of a point-list drawing drags on its own.
+// Any anchor of a point-list drawing drags on its own; the nearest
+// within tolerance wins (M5), not the last in the list.
 function hitVertices(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const pts = e.pts ?? [];
-  for (let i = pts.length - 1; i >= 0; i--) {
-    if (dist(p, pts[i]!) <= tol.handle) return { id: e.d.id, region: { kind: "vertex", index: i } };
-  }
-  return null;
+  return nearest<Hit>(
+    pts.map((pt, i) => ({ dist: dist(p, pt), value: { id: e.d.id, region: { kind: "vertex", index: i } } as Hit })),
+    tol.handle,
+  );
 }
 
 // A brush stroke is grabbed anywhere along it and moves as a whole.
@@ -280,15 +346,31 @@ function hitVertical(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
 }
 
 function hitChannel(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  const anchor = anchorHit(e, p, tol);
-  if (anchor) return anchor;
-  if (e.x1 !== null && e.y3 != null && dist(p, { x: e.x1, y: e.y3 }) <= tol.handle) {
-    return { id: e.d.id, region: { kind: "point", timeKey: "time3", priceKey: "price3" } };
-  }
-  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null || e.y3 == null) return null;
-  const dy = e.y3 - e.y1;
+  // The offset handle sits on the offset line's own anchor (x3, y3) — the
+  // renderer draws it there (M4) — and competes with the main anchors by
+  // distance (M5), not by check order. A legacy channel without time3
+  // falls back to the main line's x, as the renderer does.
+  const x3 = e.x3 ?? e.x1;
+  const handle = nearest<Hit>(
+    [
+      ...(e.x1 !== null && e.y1 !== null
+        ? [{ dist: dist(p, { x: e.x1, y: e.y1 }), value: pointHit(e, "time", "price") }]
+        : []),
+      ...(e.x2 !== null && e.y2 !== null
+        ? [{ dist: dist(p, { x: e.x2, y: e.y2 }), value: pointHit(e, "time2", "price2") }]
+        : []),
+      ...(x3 !== null && e.y3 != null
+        ? [{ dist: dist(p, { x: x3, y: e.y3 }), value: pointHit(e, "time3", "price3") }]
+        : []),
+    ],
+    tol.handle,
+  );
+  if (handle) return handle;
+  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null || e.y3 == null || x3 === null) return null;
+  const dx = e.x2 - e.x1;
+  const dy = e.y2 - e.y1;
   const onMain = distToSegment(p, { x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }) <= tol.line;
-  const onOff = distToSegment(p, { x: e.x1, y: e.y3 }, { x: e.x2, y: e.y2 + dy }) <= tol.line;
+  const onOff = distToSegment(p, { x: x3, y: e.y3 }, { x: x3 + dx, y: e.y3 + dy }) <= tol.line;
   return onMain || onOff ? bodyHit(e) : null;
 }
 
@@ -323,6 +405,7 @@ function pointHit(e: ResolvedEntry, timeKey: TimeKey | null, priceKey: PriceKey 
 
 // Position handles: target / entry / stop on the left edge; the entry's right
 // end resizes the width. Body = anywhere inside the entry↔stop↔target span.
+// Overlapping handles resolve to the NEAREST (M5), not first-match.
 function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const { x1, x2, y1, yStop, yTarget } = e;
   if (x1 === null || x2 === null || y1 === null) return null;
@@ -330,14 +413,20 @@ function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const xb = Math.max(x1, x2);
   // Handles sit on the left edge (target, entry, stop) and at the entry's
   // right end (width), as on TradingView.
-  if (yTarget != null && dist(p, { x: xa, y: yTarget }) <= tol.handle) {
-    return pointHit(e, null, "targetPrice");
-  }
-  if (yStop != null && dist(p, { x: xa, y: yStop }) <= tol.handle) {
-    return pointHit(e, null, "stopPrice");
-  }
-  if (dist(p, { x: xa, y: y1 }) <= tol.handle) return pointHit(e, "time", "price");
-  if (dist(p, { x: xb, y: y1 }) <= tol.handle) return pointHit(e, "time2", null);
+  const handle = nearest<Hit>(
+    [
+      ...(yTarget != null
+        ? [{ dist: dist(p, { x: xa, y: yTarget }), value: pointHit(e, null, "targetPrice") }]
+        : []),
+      ...(yStop != null
+        ? [{ dist: dist(p, { x: xa, y: yStop }), value: pointHit(e, null, "stopPrice") }]
+        : []),
+      { dist: dist(p, { x: xa, y: y1 }), value: pointHit(e, "time", "price") },
+      { dist: dist(p, { x: xb, y: y1 }), value: pointHit(e, "time2", null) },
+    ],
+    tol.handle,
+  );
+  if (handle) return handle;
   const ys = [y1, yStop ?? y1, yTarget ?? y1];
   const top = Math.min(...ys);
   const bot = Math.max(...ys);
@@ -350,20 +439,29 @@ function bodyHit(e: ResolvedEntry): Hit {
   return { id: e.d.id, region: { kind: "body" } };
 }
 
-/** Anchor-handle check shared by all two-point drawings. */
+/** Anchor-handle check shared by all two-point drawings: the nearest
+ * anchor within tolerance wins (M5). */
 function anchorHit(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  if (e.x1 !== null && e.y1 !== null && dist(p, { x: e.x1, y: e.y1 }) <= tol.handle) {
-    return { id: e.d.id, region: { kind: "point", timeKey: "time", priceKey: "price" } };
-  }
-  if (e.x2 !== null && e.y2 !== null && dist(p, { x: e.x2, y: e.y2 }) <= tol.handle) {
-    return { id: e.d.id, region: { kind: "point", timeKey: "time2", priceKey: "price2" } };
-  }
-  return null;
+  return nearest<Hit>(
+    [
+      ...(e.x1 !== null && e.y1 !== null
+        ? [{ dist: dist(p, { x: e.x1, y: e.y1 }), value: pointHit(e, "time", "price") }]
+        : []),
+      ...(e.x2 !== null && e.y2 !== null
+        ? [{ dist: dist(p, { x: e.x2, y: e.y2 }), value: pointHit(e, "time2", "price2") }]
+        : []),
+    ],
+    tol.handle,
+  );
 }
 
 function hitTrendline(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const anchor = anchorHit(e, p, tol);
   if (anchor) return anchor;
+  // The label's text box is clickable (inline editing) — it sits off the
+  // line, so without this the manager's inTextBox route could never fire.
+  const boxHit = hitTextBox(e, p);
+  if (boxHit) return boxHit;
   const seg =
     e.seg ??
     (e.x1 !== null && e.y1 !== null && e.x2 !== null && e.y2 !== null
@@ -382,18 +480,22 @@ function hitHorizontal(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
 
 function hitRectangle(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
-  const corner = rectCornerHit(e, p, tol);
-  if (corner) return corner;
-  const edge = rectEdgeHit(e, p, tol);
-  if (edge) return edge;
+  // Corners and edge midpoints compete by distance (M5): the nearest
+  // handle within tolerance wins, ties going to the corner (the old
+  // corner-first precedence).
+  const handle = nearest<Hit>([...rectCornerCands(e, p), ...rectEdgeCands(e, p)], tol.handle);
+  if (handle) return handle;
   return pointInBox(p, e.x1, e.y1, e.x2, e.y2, tol.line) ? bodyHit(e) : null;
 }
 
 // Edge-midpoint handles: each moves ONE side only, so the hit region carries
 // a single key (the other stays null). Which stored key an edge is resolved
 // at hit time, so dragging past the opposite edge inverts the rectangle
-// naturally — the dragged key stays the dragged edge.
-function rectEdgeHit(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
+// naturally — the dragged key stays the dragged edge. A midpoint handle
+// that the renderer hides (edge shorter than RECT_HANDLE_MIN_EDGE — the
+// narrow-rectangle six-handle case on live TV) is not hit-testable either:
+// the point falls through to the body hit below.
+function rectEdgeCands(e: ResolvedEntry, p: Pt): { dist: number; value: Hit }[] {
   const left = Math.min(e.x1!, e.x2!);
   const right = Math.max(e.x1!, e.x2!);
   const top = Math.min(e.y1!, e.y2!);
@@ -404,35 +506,42 @@ function rectEdgeHit(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const bottomKey: PriceKey = e.y1! <= e.y2! ? "price2" : "price";
   const leftKey: TimeKey = e.x1! <= e.x2! ? "time" : "time2";
   const rightKey: TimeKey = e.x1! <= e.x2! ? "time2" : "time";
+  const wide = right - left >= RECT_HANDLE_MIN_EDGE;
+  const tall = bottom - top >= RECT_HANDLE_MIN_EDGE;
   const edges: { x: number; y: number; region: HitRegion }[] = [
-    { x: midX, y: top, region: { kind: "point", timeKey: null, priceKey: topKey } },
-    { x: midX, y: bottom, region: { kind: "point", timeKey: null, priceKey: bottomKey } },
-    { x: left, y: midY, region: { kind: "point", timeKey: leftKey, priceKey: null } },
-    { x: right, y: midY, region: { kind: "point", timeKey: rightKey, priceKey: null } },
+    ...(wide
+      ? [
+          { x: midX, y: top, region: { kind: "point" as const, timeKey: null, priceKey: topKey } },
+          { x: midX, y: bottom, region: { kind: "point" as const, timeKey: null, priceKey: bottomKey } },
+        ]
+      : []),
+    ...(tall
+      ? [
+          { x: left, y: midY, region: { kind: "point" as const, timeKey: leftKey, priceKey: null } },
+          { x: right, y: midY, region: { kind: "point" as const, timeKey: rightKey, priceKey: null } },
+        ]
+      : []),
   ];
-  for (const edge of edges) {
-    if (dist(p, edge) <= tol.handle) {
-      return { id: e.d.id, region: edge.region };
-    }
-  }
-  return null;
+  return edges.map((edge) => ({ dist: dist(p, edge), value: { id: e.d.id, region: edge.region } }));
 }
 
 // Each corner maps to the time/price keys it controls, so dragging a derived
 // corner (e.g. x1,y2) resizes via time + price2 like TradingView.
 function rectCornerHit(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
+  return nearest<Hit>(rectCornerCands(e, p), tol.handle);
+}
+
+function rectCornerCands(e: ResolvedEntry, p: Pt): { dist: number; value: Hit }[] {
   const corners = [
     { x: e.x1!, y: e.y1!, timeKey: "time", priceKey: "price" },
     { x: e.x2!, y: e.y2!, timeKey: "time2", priceKey: "price2" },
     { x: e.x1!, y: e.y2!, timeKey: "time", priceKey: "price2" },
     { x: e.x2!, y: e.y1!, timeKey: "time2", priceKey: "price" },
   ] as const;
-  for (const c of corners) {
-    if (dist(p, c) <= tol.handle) {
-      return { id: e.d.id, region: { kind: "point", timeKey: c.timeKey, priceKey: c.priceKey } };
-    }
-  }
-  return null;
+  return corners.map((c) => ({
+    dist: dist(p, c),
+    value: { id: e.d.id, region: { kind: "point", timeKey: c.timeKey, priceKey: c.priceKey } },
+  }));
 }
 
 function hitFibonacci(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {

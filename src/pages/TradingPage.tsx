@@ -1,7 +1,8 @@
 import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
+import { displayTicker } from "../market/symbols.ts";
 import type { IChartApi, Time } from "lightweight-charts";
-import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet } from "lucide-react";
+import { ChevronDown, ChevronUp, Command, Maximize2, Menu, Rewind } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
@@ -33,7 +34,6 @@ import { usePriceAlerts } from "../hooks/usePriceAlerts.ts";
 import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { CHANGE_INTERVAL_EVENT, ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
-import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
 import { HistoryShortfallBanner } from "./trading/HistoryShortfallBanner.tsx";
 import type { CursorMode } from "./trading/constants.ts";
 
@@ -128,14 +128,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     t.setDrawingTool("none");
   };
   const [crosshairBar, setCrosshairBar] = useState<CrosshairBar | null>(null);
-  const updateCrosshairBar = useCallback((bar: CrosshairBar | null) => {
-    setCrosshairBar(previous => {
-      if (previous && bar && previous.time === bar.time && previous.open === bar.open &&
-        previous.high === bar.high && previous.low === bar.low && previous.close === bar.close &&
-        previous.volume === bar.volume && previous.prevClose === bar.prevClose) return previous;
-      return bar;
-    });
-  }, []);
 
   // The bottom panel shows Replay Trading while a replay is on.
   const replayOn = replay.mode !== "off";
@@ -148,7 +140,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const bottomOpen = (tradeOpen && !replayOn && !paperCollapsed) || (replayOn && replayPanelOpen);
 
   // ── Live prices for the charted symbol; TradingView-style tab title
-  useMarketInterest([t.selectedSymbol], "chart");
+  useMarketInterest([t.selectedSymbol]);
   const stats = useQuoteStats([t.selectedSymbol])[t.selectedSymbol];
   const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;
   const currentStats = !activeProvider || stats?.provider === activeProvider ? stats : undefined;
@@ -321,20 +313,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // A start can fail (no bars loaded yet — e.g. an instrument the feed has
   // no history for): say so instead of silently leaving the picker open.
   const startReplayAt = (s: number) => {
-    if (!replay.profilesReady) {
-      replay.refreshProfiles();
-      toast.warning("Bar replay", "Connect to load your paper profiles, then try again.");
+    if (replay.startAt(s)) {
+      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
       return;
     }
-    void replay.startAt(s).then((result) => {
-      if (result === "started") {
-        window.dispatchEvent(new Event(RESET_VIEW_EVENT));
-      } else if (result === "locked") {
-        toast.warning("Bar replay", "Finish the replay in the other tab first.");
-      } else {
-        toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
-      }
-    });
+    toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
   };
   const candleSec = (i: number) => {
     // First / random start from the replay's own series, so they can land on
@@ -538,7 +521,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             selected={t.selectedSymbol}
             symbolInfo={t.symbolInfo}
             onSelect={t.setSelectedSymbol}
-            onPrefetch={t.prefetchSymbol}
             onAdd={() => setSearch({ open: true, query: "", mode: "add" })}
             watchlist={watchlist}
           />
@@ -609,11 +591,32 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
 
   return (
     <div data-focus={hosted && focusMode} className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
+      {hosted && (
+        <header className="nexus-command">
+          <NexusBrand compact />
+          {mainMenu}
+          <div className="nexus-command-divider" />
+          <button type="button" className="nexus-command-view nexus-instrument-summary" title="Change active instrument" onClick={() => setSearch({ open: true, query: "", mode: "change" })}><span>ACTIVE INSTRUMENT</span><strong>{displayTicker(t.selectedSymbol)} <small>{intervalShort(t.timeframe)}</small></strong></button>
+          <div className="nexus-command-quote" aria-label="Latest instrument quote"><strong>{titlePrice != null && Number.isFinite(titlePrice) ? titlePrice.toFixed(t.pipDigits) : "—"}</strong><span data-direction={currentStats?.changePct == null || currentStats.changePct === 0 ? "flat" : currentStats.changePct > 0 ? "up" : "down"}>{currentStats?.changePct == null ? "—" : `${currentStats.changePct > 0 ? "+" : ""}${currentStats.changePct.toFixed(2)}%`}</span></div>
+          <nav className="nexus-workspace-nav" aria-label="Workspace panels">
+            <button type="button" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}>Markets</button>
+            <button type="button" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}>Objects</button>
+            <button type="button" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}>Paper trading</button>
+            <button type="button" aria-pressed={alertPanelOpen} onClick={addAlert}>Alerts</button>
+            <button type="button" aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")} title="Hide side panels for chart focus">{focusMode ? "Exit focus" : "Focus"}</button>
+          </nav>
+          <button type="button" className="nexus-command-launch" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={13}/><span>Commands</span><kbd>Ctrl K</kbd></button>
+          <div className="nexus-command-end">
+            <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
+            <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
+            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
+            <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
+          </div>
+        </header>
+      )}
       <ActivePriceAlarm />
-      <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
-        {hosted && <div className="nexus-toolbar-brand"><NexusBrand compact /></div>}
-        {mainMenu}
-        {hosted && <button type="button" className="nexus-mobile-commands" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={18}/></button>}
+      <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar" : ""}`}>
+        {!hosted && mainMenu}
         <TopToolbar
           showProfile={!hosted}
           showFeedStatus={!hosted}
@@ -649,21 +652,17 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           feedCurrentSource={activeProvider}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
-        {hosted && (
-          <div className="nexus-command-end">
-            <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
-            <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
-            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
-            <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
-          </div>
-        )}
         <ChangeIntervalBox symbol={t.selectedSymbol} onTimeframe={t.setTimeframe} />
+        {/* The market-closure chip lives in the hosted command bar; in
+            non-hosted mode it sits here at the toolbar's right end, so the
+            closure surface exists in both modes without the old full-width
+            banner row above the chart. */}
+        {!hosted && <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />}
       </div>
 
       {/* The feed-status lights live in the top toolbar's right area
           (Phase 4 issue 1, revised) — no separate strip row. */}
-      {!replayOn && <MarketClosedBanner symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} />}
-      <HistoryShortfallBanner shortfall={t.historyShortfall} />
+      <HistoryShortfallBanner shortfall={t.historyShortfall} engineState={{ inFlight: t.historyLoading, cooldownMs: t.historyCooldownMs }} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
       <div className={`mt-[4px] flex min-h-0 flex-1 gap-[4px]${hosted ? " nexus-workspace-body" : ""}`}>
@@ -726,7 +725,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDraftExitDrag={(field,value) => changeDraft({...draftExits,[field]:String(value)})}
                 replayTradeEvents={t.replayTradeEvents}
                 isReplaying={t.isReplaying}
-                replayMarkPrice={t.replay.snapshot?.price}
                 historicalExtra={t.historicalExtra}
                 setHistoricalExtra={t.setHistoricalExtra}
                 activePlugins={t.activePlugins}
@@ -744,7 +742,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onChartApi={setChartApi}
                 snapshotLegendRef={snapshotLegendRef}
                 settingsRequest={settingsRequest}
-                onCrosshairBar={sidePage === "objtree" && !focusMode ? updateCrosshairBar : undefined}
+                // Only while the Data window can show it: this fires on every mouse move.
+                onCrosshairBar={sidePage === "objtree" ? setCrosshairBar : undefined}
                 onOpenObjectTree={() => setSidePage("objtree")}
                 tradingConnected={tradeOpen || replay.mode === "running"}
               />
@@ -850,17 +849,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             <RightRail page={sidePage} onPage={setSidePage} />
           </div>}
         </div>
-        {hosted && (
-          <nav className="nexus-utility-rail nexus-workspace-rail" aria-label="Workspace panels">
-            <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
-            <button type="button" title="Alerts" aria-label="Alerts" aria-pressed={alertPanelOpen} onClick={addAlert}><AlarmClock size={22} strokeWidth={1.4}/></button>
-            <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
-            <div className="nexus-rail-divider" />
-            <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}><Wallet size={21} strokeWidth={1.4}/></button>
-            <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
-            <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={21} strokeWidth={1.4}/></button>
-          </nav>
-        )}
       </div>
 
       <Suspense fallback={null}>

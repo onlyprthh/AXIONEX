@@ -20,6 +20,7 @@
  */
 
 import { barEndSec } from "./timeframes.ts";
+import { tickAlignedRows } from "../lib/chart-plugins/drawing-tools/volume-profile.ts";
 
 export interface DerivTick {
   /** Epoch seconds (Deriv `history.times` are integer seconds). */
@@ -108,6 +109,9 @@ export interface VolumeProfileShape {
   pocPrice: number;
   vaLow: number;
   vaHigh: number;
+  /** Top of the vaHigh row / bottom of the vaLow row (VAH / VAL prices). */
+  vaHighPrice: number;
+  vaLowPrice: number;
   coveredBars: number;
   rangeBars: number;
 }
@@ -140,6 +144,9 @@ export function tickVolumeTitle(provenance: TickVolumeProvenance): string {
 }
 
 export function tickCoverageLine(provenance: TickVolumeProvenance): string {
+  // A floored % could still print 100% while a full page silently lost
+  // ticks sharing its oldest second (see backfillTicks), so the line no
+  // longer claims a percentage at all.
   return `· ${provenance.coveredBars}/${provenance.rangeBars} bars with ticks · history completeness unverified`;
 }
 
@@ -165,7 +172,7 @@ export interface ProfileBar {
  * to the last loaded bar. Null when the drawing has no usable points.
  */
 export function profileRange(
-  drawing: { type: string; points?: { time: number }[] },
+  drawing: { type: string; points?: { time: number }[]; profileExtendRight?: boolean },
   lastBarTime: number | null,
 ): { start: number; end: number } | null {
   const pts = drawing.points ?? [];
@@ -180,7 +187,11 @@ export function profileRange(
     const a = pts[0]?.time;
     const b = pts[1]?.time;
     if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return null;
-    return { start: Math.min(a, b), end: Math.max(a, b) };
+    // TradingView's Extend Right keeps building the profile with every
+    // candle to the right of the second coordinate — the tick range runs
+    // to the last loaded bar, matching the traded range in resolveDrawing.
+    const end = drawing.profileExtendRight && lastBarTime != null ? Math.max(a, b, lastBarTime) : Math.max(a, b);
+    return { start: Math.min(a, b), end };
   }
   return null;
 }
@@ -342,6 +353,9 @@ export interface TickProfileInput {
   requestsUsed: number;
   truncated: boolean;
   uncertainBoundarySeconds?: readonly number[];
+  /** Ticks-per-row layout (rows of `rowSize` price units from the range low). */
+  rowLayout?: "rows" | "ticksPerRow";
+  rowSize?: number;
   fetchedAt: number;
 }
 
@@ -494,6 +508,9 @@ export function tickVolumeProfile(input: TickProfileInput): {
     lo = Math.min(lo, tick.price);
   }
   let rowCount = rows;
+  if (input.rowLayout === "ticksPerRow" && Number.isFinite(input.rowSize) && input.rowSize! > 0 && hi > lo) {
+    rowCount = Math.max(1, Math.min(500, Math.ceil((hi - lo) / input.rowSize! - 1e-9)));
+  }
   if (hi === lo) {
     const step =
       Number.isFinite(input.tickSize) && input.tickSize != null && input.tickSize > 0
@@ -503,7 +520,21 @@ export function tickVolumeProfile(input: TickProfileInput): {
     hi += step / 2;
     rowCount = 1;
   }
-  const rowH = (hi - lo) / rowCount;
+  // Number-of-Rows tick-rounding (same rule as the traded path): rows
+  // mode aligns to whole ticks and may exceed the request; ticks-per-row
+  // mode is already tick-based.
+  let rowH: number;
+  if (input.rowLayout === "ticksPerRow" && Number.isFinite(input.rowSize) && input.rowSize! > 0) {
+    rowH = (hi - lo) / rowCount;
+  } else {
+    const aligned = tickAlignedRows(hi, lo, rowCount, input.tickSize ?? NaN);
+    if (aligned != null) {
+      rowCount = aligned.rows;
+      rowH = aligned.rowH;
+    } else {
+      rowH = (hi - lo) / rowCount;
+    }
+  }
   if (!(rowH > 0) || !Number.isFinite(rowH)) return { profile: null, provenance };
   const up = new Array<number>(rowCount).fill(0);
   const down = new Array<number>(rowCount).fill(0);
@@ -546,6 +577,8 @@ export function tickVolumeProfile(input: TickProfileInput): {
       pocPrice: lo + (poc + 0.5) * rowH,
       vaLow,
       vaHigh,
+      vaHighPrice: lo + (vaHigh + 1) * rowH,
+      vaLowPrice: lo + vaLow * rowH,
       coveredBars,
       rangeBars,
       perBarTicks,

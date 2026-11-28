@@ -133,14 +133,6 @@ describe("tickVolumeProfile counting", () => {
     expect(profile!.up.length).toBe(1);
     expect(profile!.pocPrice).toBeCloseTo(1.1, 7);
   });
-
-  it("bins observed quote extremes even when a visible candle is stale", () => {
-    const { profile } = tickVolumeProfile(profileInput([
-      { time: T0 + 5, price: 1.096 },
-      { time: T0 + 6, price: 1.104 },
-    ]));
-    expect(profile).toMatchObject({ lo: 1.096, hi: 1.104, up: [1, 0, 0, 1] });
-  });
 });
 
 describe("tick volume labelling", () => {
@@ -188,14 +180,22 @@ describe("profile ranges and the no-fetch gate", () => {
     expect(profileRange({ type: "avp", points: [] }, T0)).toBeNull();
   });
 
-  it("keeps an anchored profile beyond the replay range empty until its bar is revealed", () => {
-    const revealed = bars.slice(0, 2);
-    const anchor = T0 + 2 * TF + 20;
-    const drawing = { type: "avp", points: [{ time: anchor }] };
-    const before = profileRange(drawing, revealed.at(-1)!.time)!;
-    expect(effectiveTickRange(before, revealed, "1h")).toEqual({ start: anchor, end: anchor, rangeBars: [] });
-    const after = profileRange(drawing, bars[2]!.time)!;
-    expect(effectiveTickRange(after, bars.slice(0, 3), "1h")).toEqual({ start: anchor, end: T0 + 3 * TF - 1, rangeBars: [bars[2]] });
+  it("extends the frvp tick range to the last bar when Extend right is on", () => {
+    // TradingView's Extend Right keeps building the profile with every
+    // candle to the right of the second coordinate — the tick fetch must
+    // cover the same extended range as the traded profile.
+    expect(
+      profileRange(
+        { type: "frvp", points: [{ time: T0 + 100 }, { time: T0 + 50 }], profileExtendRight: true },
+        T0 + 9 * TF,
+      ),
+    ).toEqual({ start: T0 + 50, end: T0 + 9 * TF });
+    expect(
+      profileRange(
+        { type: "frvp", points: [{ time: T0 + 100 }, { time: T0 + 50 }] },
+        T0 + 9 * TF,
+      ),
+    ).toEqual({ start: T0 + 50, end: T0 + 100 });
   });
 
   it("extends the drawn end to the close of its bar and keeps the containing first bar", () => {
@@ -253,7 +253,6 @@ describe("backfillTicks paging", () => {
     expect(out.ticks).toHaveLength(TICK_PAGE_COUNT + 1);
     expect(out.truncated).toBe(false);
     expect(out.requestsUsed).toBe(2);
-    expect(out.uncertainBoundarySeconds).toEqual([seen[1]!.end + 1]);
     // Ascending, and the page-2 tick (oldest) comes first.
     expect(out.ticks[0]!.time).toBeLessThan(out.ticks[1]!.time);
   });
@@ -575,10 +574,14 @@ describe("monthly calendar boundaries (issue #20)", () => {
     expect(tickCoverageLine(provenance)).toBe("· 1/1 bars with ticks · history completeness unverified");
   });
 
-  it("reports the observed bar count when one bar has no ticks", () => {
+  it("a range missing one bar rounds down, never up to 100%", () => {
     const ticks = [0, 1, 2, 3, 4].map((i) => ({ time: T0 + i * TF + 10, price: 1.1 }));
     const { provenance } = tickVolumeProfile(profileInput(ticks));
-    expect(tickCoverageLine(provenance)).toContain("5/6 bars with ticks");
+    // No percentage is claimed any more: a full page can silently lose
+    // ticks sharing its oldest second, so the line reports the bar count
+    // and says completeness is unverified.
+    expect(tickCoverageLine(provenance)).toBe("· 5/6 bars with ticks · history completeness unverified");
+    expect(tickCoverageLine(provenance)).not.toContain("%");
     expect(tickPartialLine(provenance)).not.toBeNull();
   });
 
@@ -643,5 +646,58 @@ describe("TickCache provider identity (issue #20)", () => {
     const b = await cache.read(["biquote", "frxEURUSD", 0, 100], load);
     expect(load).toHaveBeenCalledTimes(2);
     expect(a).not.toBe(b);
+  });
+});
+
+describe("D8 boundary honesty and tick-driven range (drawings-recon 04)", () => {
+  it("records the oldest second of every full page as an uncertain boundary", async () => {
+    const fetchPage = async (req: TickHistoryRequest) => ({
+      ticks: Array.from({ length: TICK_PAGE_COUNT }, (_, i) => ({
+        time: req.end - (TICK_PAGE_COUNT - 1) + i,
+        price: 1.1,
+      })),
+    });
+    // Two full pages, then the walk stops at the start.
+    const out = await backfillTicks(fetchPage, { symbol: "frxEURUSD", start: T0 + 10_000 - 2 * TICK_PAGE_COUNT + 1, end: T0 + 10_000 });
+    expect(out.requestsUsed).toBe(2);
+    expect(out.uncertainBoundarySeconds).toEqual([T0 + 10_000 - TICK_PAGE_COUNT + 1, T0 + 10_000 - 2 * TICK_PAGE_COUNT + 1]);
+    const { provenance } = tickVolumeProfile(profileInput(out.ticks, { uncertainBoundarySeconds: out.uncertainBoundarySeconds }));
+    expect(tickPartialLine(provenance)).toBe("Partial — ticks may be missing at 2 page boundaries");
+  });
+
+  it("keeps an AVP anchor after the last bar as the range start (D8a)", () => {
+    // A saved anchor after the replay's last bar is still the start:
+    // reversing it would include observed data before the anchor and
+    // defeat the replay cutoff.
+    const anchor = T0 + 6 * TF;
+    expect(profileRange({ type: "avp", points: [{ time: anchor }] }, T0 + 5 * TF)).toEqual({
+      start: anchor,
+      end: anchor,
+    });
+    expect(profileRange({ type: "avp", points: [{ time: T0 }] }, T0 + 5 * TF)).toEqual({
+      start: T0,
+      end: T0 + 5 * TF,
+    });
+  });
+
+  it("extends hi/lo from the ticks themselves, not only the candles (D8c)", () => {
+    const { profile } = tickVolumeProfile(
+      profileInput([{ time: T0 + 10, price: 1.2 }, { time: T0 + 20, price: 1.05 }]),
+    );
+    expect(profile!.hi).toBeCloseTo(1.2, 9);
+    expect(profile!.lo).toBeCloseTo(1.05, 9);
+  });
+
+  it("ticks-per-row with row size = range/rows matches the rows layout", () => {
+    const ticks = [
+      { time: T0 + 10, price: 1.0995 },
+      { time: T0 + 20, price: 1.1005 },
+      { time: T0 + 30, price: 1.1005 },
+    ];
+    const byRows = tickVolumeProfile(profileInput(ticks, { rows: 2 }));
+    const byTicks = tickVolumeProfile(profileInput(ticks, { rowLayout: "ticksPerRow", rowSize: 0.001 }));
+    expect(byTicks.profile!.up).toEqual(byRows.profile!.up);
+    expect(byTicks.profile!.down).toEqual(byRows.profile!.down);
+    expect(byTicks.profile!.pocPrice).toBeCloseTo(byRows.profile!.pocPrice!, 9);
   });
 });

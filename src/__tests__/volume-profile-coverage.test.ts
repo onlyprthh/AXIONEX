@@ -7,9 +7,14 @@ const up = { low: 1, high: 5, open: 1, close: 5, volume: 100 };
 describe("volume profiles", () => {
   it("matches a hand-calculated overlap reference, conserving both directional totals", () => {
     const result = calculateVolumeProfile([up, { low: 1.5, high: 3.5, open: 3.5, close: 1.5, volume: 40 }], 4);
+    // Totals [35, 45, 35, 25], POC row 1, target 98. TradingView's rule
+    // (basic concepts): POC 45, remaining 53; the 35/35 tie is equidistant
+    // from the POC, so the row above wins — add row 2 (35), remaining 18;
+    // the next larger candidate (35 below) exceeds it, so stop. VA rows
+    // 1–2: the area holds 80 of the 98 target, never more.
     expect(result).toMatchObject({
       kind: "profile",
-      profile: { up: [25, 25, 25, 25], down: [10, 20, 10, 0], poc: 1, pocPrice: 2.5, vaLow: 0, vaHigh: 2, coveredBars: 2 },
+      profile: { up: [25, 25, 25, 25], down: [10, 20, 10, 0], poc: 1, pocPrice: 2.5, vaLow: 1, vaHigh: 2, coveredBars: 2 },
     });
   });
 
@@ -27,7 +32,9 @@ describe("volume profiles", () => {
     const result = calculateVolumeProfile([bar], Infinity, NaN, 0.00001);
     expect(result).toMatchObject({ kind: "profile", profile: { pocPrice: bar.close, down: [7] } });
     const bounded = calculateVolumeProfile([up], 1_000_000, 100);
-    expect(bounded.kind === "profile" && bounded.profile.up.length).toBe(500);
+    // TradingView's tick-rounding: 400 ticks at 1 tick/row minimum gives
+    // 400 rows, not the requested 500 — rows never exceed the tick count.
+    expect(bounded.kind === "profile" && bounded.profile.up.length).toBe(400);
   });
 
   it("includes both fixed-range endpoint candles, regardless of anchor order", () => {
@@ -64,4 +71,76 @@ it("monthly tick range and traded range agree on the same bars (issue #20)", () 
   const tick = effectiveTickRange({ start, end }, bars, "1M");
   expect(traded.bars.map((b) => b.time)).toEqual(tick.rangeBars.map((b) => b.time));
   expect(tick.end).toBe(Date.UTC(2024, 2, 1) / 1000 - 1);
+});
+
+describe("volume profile value-area lines and row layouts (drawings-recon 04 P3)", () => {
+  it("reports VAH/VAL prices matching the hand-calculated value area", () => {
+    // Same reference as the first test: totals [35, 45, 35, 25], POC row 1,
+    // value area rows 1–2 under TradingView's stop-before-exceed rule, so
+    // VA low is the bottom of row 1 (2) and VA high is the top of row 2 (4).
+    const result = calculateVolumeProfile([up, { low: 1.5, high: 3.5, open: 3.5, close: 1.5, volume: 40 }], 4);
+    expect(result).toMatchObject({
+      kind: "profile",
+      profile: { vaLow: 1, vaHigh: 2, vaLowPrice: 2, vaHighPrice: 4, pocPrice: 2.5 },
+    });
+  });
+
+  it("stops the value area before a row that would exceed the target (TV rule)", () => {
+    // Totals [10, 100, 40, 40], sum 190, target 133, POC row 1 (100),
+    // remaining 33. The larger candidate above (40) exceeds it, so the
+    // area stops at the POC alone — it never holds more than the target.
+    const row = (low: number, volume: number) => ({ low, high: low + 1, open: low, close: low + 1, volume });
+    const result = calculateVolumeProfile([row(1, 10), row(2, 100), row(3, 40), row(4, 40)], 4);
+    expect(result).toMatchObject({
+      kind: "profile",
+      profile: { vaLow: 1, vaHigh: 1, vaLowPrice: 2, vaHighPrice: 3, pocPrice: 2.5 },
+    });
+    if (result.kind === "profile") {
+      const vaTotal = result.profile.up
+        .slice(result.profile.vaLow, result.profile.vaHigh + 1)
+        .reduce((a, u, i) => a + u + result.profile.down[result.profile.vaLow + i]!, 0);
+      expect(vaTotal).toBeLessThanOrEqual(133);
+    }
+  });
+
+  it("breaks equal-volume ties toward the row closer to the POC (TV rule)", () => {
+    // Totals [20, 20, 60, 50, 20, 20], sum 190, target 133, POC row 2
+    // (60), remaining 73. Above (50) beats below (20) — add row 3,
+    // remaining 23. Now above (20) ties below (20): below is one row from
+    // the POC, above is two, so below wins and fits (20 ≤ 23) — add row 1,
+    // remaining 3. The next row (20) exceeds it, so stop. VA rows 1–3.
+    const row = (low: number, volume: number) => ({ low, high: low + 1, open: low, close: low + 1, volume });
+    const result = calculateVolumeProfile(
+      [row(1, 20), row(2, 20), row(3, 60), row(4, 50), row(5, 20), row(6, 20)], 6,
+    );
+    expect(result).toMatchObject({
+      kind: "profile",
+      profile: { vaLow: 1, vaHigh: 3, vaLowPrice: 2, vaHighPrice: 5, pocPrice: 3.5 },
+    });
+  });
+
+  it("ticks-per-row with row size = range/rows matches the rows layout", () => {
+    const bars = [up, { low: 1.5, high: 3.5, open: 3.5, close: 1.5, volume: 40 }];
+    const byRows = calculateVolumeProfile(bars, 4);
+    const byTicks = calculateVolumeProfile(bars, 4, 70, undefined, { rowLayout: "ticksPerRow", rowSize: 1 });
+    expect(byRows.kind).toBe("profile");
+    expect(byTicks.kind).toBe("profile");
+    if (byRows.kind === "profile" && byTicks.kind === "profile") {
+      expect(byTicks.profile.up).toEqual(byRows.profile.up);
+      expect(byTicks.profile.down).toEqual(byRows.profile.down);
+      expect(byTicks.profile.vaHighPrice).toBe(byRows.profile.vaHighPrice);
+      expect(byTicks.profile.vaLowPrice).toBe(byRows.profile.vaLowPrice);
+    }
+  });
+
+  it("total mode conserves the combined volume per row", () => {
+    const bars = [up, { low: 1.5, high: 3.5, open: 3.5, close: 1.5, volume: 40 }];
+    const result = calculateVolumeProfile(bars, 4);
+    expect(result.kind).toBe("profile");
+    if (result.kind === "profile") {
+      const totals = result.profile.up.map((u, i) => u + result.profile.down[i]!);
+      expect(totals).toEqual([35, 45, 35, 25]);
+      expect(totals.reduce((a, b) => a + b, 0)).toBe(140);
+    }
+  });
 });

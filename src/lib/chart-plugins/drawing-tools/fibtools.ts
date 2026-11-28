@@ -93,6 +93,15 @@ export const FIB_LEVELS_TV: [number, boolean, string][] = [
 ];
 const FIB_VISIBLE = FIB_LEVELS_TV.filter((l) => l[1]);
 
+/**
+ * The SDK colour for a fib coefficient, visible or hidden (FIB_LEVELS_TV).
+ * A custom-added hidden level (e.g. 1.272) takes its TV colour instead of
+ * the generic blue fallback — the visible table alone does not know it.
+ */
+export function fibLevelColor(level: number): string | undefined {
+  return FIB_LEVELS_TV.find((l) => l[0] === level)?.[2];
+}
+
 // Circles / speed arcs: 11 levels, all shown.
 const CIRCLE_LEVELS: [number, string][] = [
   [0.236, RED], [0.382, ORANGE], [0.5, MINTY], [0.618, IGUANA], [0.786, SKY], [1, GRAY],

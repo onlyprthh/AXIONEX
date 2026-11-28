@@ -248,7 +248,7 @@ export type DrawingTool =
 /** Stored drawing kinds (excludes placement-only aliases). */
 export type DrawingType = Exclude<
   DrawingTool,
-  "none" | "ray" | "extended" | "infoline" | "long-position" | "short-position" | "measure"
+  "none" | "ray" | "extended" | "infoline" | "long-position" | "short-position" | "measure" | "eraser"
 >;
 
 export type DrawingLineStyle = "solid" | "dashed" | "dotted";
@@ -259,6 +259,8 @@ export type MagnetMode = "none" | "weak" | "strong";
 /** Per-interval visibility ranges (TradingView's Visibility tab). */
 export interface VisibilityRanges {
   ticks?: boolean;
+  /** Seconds row enabled (TV default off — the range is shown disabled). */
+  secondsOn?: boolean;
   seconds?: [number, number];
   minutes?: [number, number];
   hours?: [number, number];
@@ -274,13 +276,27 @@ export interface VisibilityRanges {
  * inspection of 27 Nov 2026 (trendline: Text tab only, no inline editing;
  * rectangle: Text tab plus inline "+ Add text") and the reference
  * platform's tool settings for the rest. Ray / extended line store as
- * "trendline", so they are covered by it. Everything else — arrow,
- * position tools, fibonacci tools, patterns, gann, measure, brush/path,
+ * "trendline", so they are covered by it. Everything else — position
+ * tools, fibonacci tools, patterns, gann, measure, brush/path,
  * icons/images — has no free-text label on TradingView and stays
  * unchanged; annotation tools already edit text their own way.
+ * Arrow DOES have a Text tab on TradingView (its own help page,
+ * "Arrow drawing tool", read 28 Nov 2026): colour, font size, bold /
+ * italic, text box, Text alignment dropdowns, AND inline editing on the
+ * chart ("You can edit the text of an arrow directly on the chart").
+ * Its Text-tab alignment defaults (Top + Center) come from that page's
+ * own settings screenshot — flagged for the final live-TV test.
+ *
+ * Settled 28 Nov 2026 (owner decision, superseding the brief's inline-text
+ * ask): real TradingView has NO inline on-chart text editing for
+ * trendlines — text lives only in the settings Text tab (confirmed live
+ * 27 Nov 2026) — so NEXUS renders no "+ Add text" placeholder for a
+ * trendline and never opens the inline editor on one. The rectangle keeps
+ * Text tab plus inline "+ Add text"; the arrow has both per its help page.
  */
 export const TEXT_TOOLS: ReadonlySet<DrawingType> = new Set([
   "trendline",
+  "arrow",
   "horizontal",
   "horzray",
   "vertical",
@@ -351,14 +367,66 @@ export interface DrawingLine {
   cells?: string[][];
   /** Info line: the trend line's stats stay shown, not just while selected. */
   alwaysShowStats?: boolean;
-  /** Trendline only: extend the line to the pane edges. */
+  /** Trendline / rectangle: extend the shape to the pane edges. */
   extendLeft?: boolean;
   extendRight?: boolean;
+  /** Rectangle only: draw the horizontal middle line (TV Style tab,
+   * default off; its colour/style preset is purple dashed). */
+  showMiddleLine?: boolean;
+  middleLineColor?: string;
+  middleLineStyle?: DrawingLineStyle;
+  /** Rectangle only: fill the background (TV Style tab, default on).
+   * Off means border only; the fill colour/opacity are still stored. */
+  showBackground?: boolean;
+  /** Trendline only: show a marker dot at the line's midpoint (TV Style tab, default off). */
+  middlePoint?: boolean;
+  /** Label the anchor prices on the price axis (Style tab "Price labels").
+   * Trendline: default off. Position: default on, per TV's doc screenshot. */
+  showPriceLabels?: boolean;
   /** Hidden drawings stay in the object tree but don't render or hit-test. */
   hidden?: boolean;
   /** Volume profile resolution and percentage of volume used for the value area. */
   profileRows?: number;
   profileValueArea?: number;
+  /** Volume mode: TradingView's Volume input — up/down split (default),
+   * one total per row, or the delta (up − down) per row. */
+  profileVolumeMode?: "upDown" | "total" | "delta";
+  /** Row layout: `rows` equal slices (default) or rows of `profileRowSize` price units. */
+  profileRowLayout?: "rows" | "ticksPerRow";
+  profileRowSize?: number;
+  /** Profile width as a fraction of the range width (FRVP default 0.3, AVP 0.96).
+   * TradingView's Style tab shows this as "Width (% of the box)". */
+  profileWidth?: number;
+  profileUpColor?: string;
+  profileDownColor?: string;
+  /** TradingView's "Value area up / down" colours: rows inside the value
+   * area use these; rows outside use the up/down colours. Default to the
+   * up/down colours, so a fresh profile looks exactly as before. */
+  profileVaUpColor?: string;
+  profileVaDownColor?: string;
+  profilePocColor?: string;
+  profileVahColor?: string;
+  profileValColor?: string;
+  profileShowPoc?: boolean;
+  profileShowVah?: boolean;
+  profileShowVal?: boolean;
+  /** Always show the provenance label (default true); previously only on hover/select. */
+  profileShowLabels?: boolean;
+  profileShowHistogram?: boolean;
+  /** TradingView's Style "Values": the per-row volume numbers on the
+   * histogram (total / "up, down" / delta, following the Volume mode). */
+  profileShowValues?: boolean;
+  profileValuesColor?: string;
+  /** TradingView's "Placement": which side of the range the histogram
+   * anchors to. "left" (default) grows right from the left border. */
+  profilePlacement?: "left" | "right";
+  /** TradingView's "Histogram Box": background colour + opacity of the
+   * profile area. Defaults keep the old look (#37a6ef at 6%). */
+  profileBoxColor?: string;
+  profileBoxOpacity?: number;
+  profileExtendRight?: boolean;
+  /** Date/price range stats label font size in px; default 12. */
+  rangeLabelFontSize?: number;
   /** Render order — higher draws on top. Defaults to creation order. */
   zIndex?: number;
   /** Timeframe the drawing was created on (used by visibility "tf"). */
@@ -397,20 +465,82 @@ export interface DrawingLine {
   visibilityRanges?: VisibilityRanges;
   /** Trend line Δprice / % / bars / angle readout (TradingView default off). */
   showStats?: boolean;
+  /** Which trendline stats rows render (all on by default, preserving output).
+   * The seven rows are TradingView's Style-tab INFO list, in its order:
+   * Price range, Percent change, Change in pips, Bars range, Date/time
+   * range, Distance, Angle. The same field is the date-and-price-range
+   * tools' 6-row Stats checklist (TV's Info section): price, percent,
+   * pips, bars, date/time, volume — no Distance/Angle for range tools.
+   * A missing key is ON; a missing object is all-on. */
+  statsFields?: { price?: boolean; pct?: boolean; pips?: boolean; bars?: boolean; datetime?: boolean; distance?: boolean; angle?: boolean; volume?: boolean };
+  /** Where the trendline stats box sits: "end" (second anchor, TV "Right"),
+   * "middle" (TV "Center"), "start" (TV "Left") or "auto" (TV "Auto": the
+   * end anchor unless it crowds the right edge, then the start anchor). */
+  statsPosition?: "end" | "middle" | "start" | "auto";
+  /** Curve / double curve: control points, kept separate from the anchors
+   * in `points` (which holds only [a, b]) so time2/price2 mirror anchor b,
+   * not a control point. Legacy curves stored controls in points[2..];
+   * see migrateCurveDrawing() in validate.ts. */
+  controlPoints?: { time: number; price: number }[];
+  /** Settings-schema version of this drawing (1 = per-tool schemas). */
+  schemaVersion?: number;
   /** Custom fibonacci levels (fractions); defaults applied when absent. */
   fibLevels?: number[];
   fibLevelColors?: Record<string, string>;
+  /** Per-level line width / style (F1); absent = the shared Levels line style. */
+  fibLevelStyles?: Record<string, { width?: number; lineStyle?: DrawingLineStyle }>;
+  /** Per-level opacity 0..1 (TV: color + opacity per level); absent = 1. */
+  fibLevelOpacities?: Record<string, number>;
+  /** Shared Levels line width / style (TV "Levels line" row); defaults 2 / solid. */
+  fibLevelsWidth?: number;
+  fibLevelsLineStyle?: DrawingLineStyle;
+  /** Level-value display: "values" (0.618) or "percents" (61.8%); default values. */
+  fibLevelsMode?: "values" | "percents";
+  /** Per-level custom text (TV: click the text field of a level and type). */
+  fibLevelTexts?: Record<string, string>;
+  /** Custom level text on/off + its position along the level (TV "Text" row). */
+  fibShowText?: boolean;
+  fibTextSide?: "left" | "right";
+  /** Background bands on/off (F2); default true (opacity still via fillOpacity). */
+  fibShowBackground?: boolean;
+  /** Fib level label font size in px (F6); default 12. */
+  fibLabelFontSize?: number;
   fibShowConnector?: boolean;
   fibShowLevels?: boolean;
   fibShowPrices?: boolean;
   fibLabelSide?: "left" | "right";
   positionProfitColor?: string;
   positionStopColor?: string;
+  /** Per-zone opacity for Long/Short positions — TV's Stop Color and
+   * Target Color rows each carry their own opacity. `fillOpacity` is the
+   * legacy global value: a saved position carrying it but no per-zone
+   * opacity renders identically (fillOpacity is the fallback for both).
+   * (Live-TV settings test, 29 Nov 2026.) */
+  positionProfitOpacity?: number;
+  positionStopOpacity?: number;
   rangeShowBorder?: boolean;
+  /** LEGACY (range tools): the pre-checklist toggles. A drawing saved
+   * before the 6-row Stats checklist keeps these fields; the checklist
+   * (statsFields) wins when present, and these are the fallback when it
+   * is absent — rangeShowStats === false turns every row off,
+   * rangeShowVolume === false turns the Volume row off. */
   rangeShowVolume?: boolean;
   rangeShowStats?: boolean;
   rangeTextColor?: string;
   rangeLabelColor?: string;
+  /** Label rows for the range tools, per TV's help page: "Label (text
+   * colour, opacity, font size)" and "Label background (toggle + colour +
+   * opacity)". (Live-TV settings test, 29 Nov 2026.) */
+  rangeTextOpacity?: number;
+  rangeShowLabelBackground?: boolean;
+  rangeLabelBackgroundOpacity?: number;
+  /** Date-range-only extend (TV's "Extend — Date range": the band spans
+   * the full pane height) and Price-range-only extend (TV's "Extend —
+   * Price range": the band spans the full pane width). Resolve-time
+   * stretching — the stored anchors never move. (Live-TV settings test,
+   * 29 Nov 2026.) */
+  rangeExtendVertical?: boolean;
+  rangeExtendHorizontal?: boolean;
   // ── Position tool (long/short risk-reward) ──
   side?: "long" | "short";
   /** Stop-loss price (position tool). */
@@ -425,6 +555,22 @@ export interface DrawingLine {
   lotSize?: number;
   /** Position tool leverage cap on quantity (default 10 000). */
   leverage?: number;
+  /** Position tool point value: currency per price unit per lot (default 1). */
+  pointValue?: number;
+  /** Position Risk mode: % of the account (TV default) or an absolute amount. */
+  riskMode?: "percent" | "amount";
+  /** Position absolute risk amount in account currency (riskMode "amount"). */
+  riskAmount?: number;
+  /** Position quantity display precision in decimals (undefined = Default). */
+  qtyPrecision?: number;
+  /** Position label text colour (Style tab Text; TV default white). */
+  positionTextColor?: string;
+  /** Position label font size in px (Style tab Text; TV default 12). */
+  positionFontSize?: number;
+  /** Position compact stats mode (Style tab; shortens the performance tags). */
+  compactStats?: boolean;
+  /** Position stats shown (Style tab Stats dropdown; undefined = all 13). */
+  positionStats?: string[];
   // ── Price alerts on lines ──
   /** When set, the platform alerts when price crosses this line. */
   alertEnabled?: boolean;
@@ -444,6 +590,16 @@ export const DRAWING_COLORS = [
 ] as const;
 
 export const DRAWING_WIDTHS = [1, 2, 3, 4] as const;
+
+/**
+ * Single source of truth for a shape's default fill opacity (rectangle /
+ * ellipse / triangle renderer fallback, dialog Fill slider, floating
+ * toolbar). Creation, dialog and renderer must all agree on this value.
+ */
+export const DEFAULT_FILL_OPACITY = 0.14;
+
+/** Settings-schema version stamped on drawings when edited in the dialog. */
+export const DRAWING_SCHEMA_VERSION = 1;
 
 /** One bar of `tf` in milliseconds (months count as 30 days). */
 export function timeframeMs(tf: string): number {

@@ -1,15 +1,14 @@
 import { AlarmClockPlus, Ellipsis, LayoutTemplate, Lock, LockOpen, Settings } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { cn } from "../../lib/utils.ts";
-import type { DrawingLine, DrawingLineStyle } from "../trading/constants.ts";
+import { DEFAULT_FILL_OPACITY, type DrawingLine, type DrawingLineStyle } from "../trading/constants.ts";
+import { ALERTABLE_TYPES, FILLABLE_TYPES, TEXT_COLORED_TYPES, capabilitiesFor, schemaDefaultsFor } from "../trading/drawing-settings-schema.ts";
+import { getStyleDefaults, getTemplatesFor, saveTemplate } from "../trading/drawingStyles.ts";
 import { TrashIcon } from "./icons.tsx";
 import { notAvailable } from "./notAvailable.ts";
 import { MenuItem, Popover } from "./ui.tsx";
 import { ColorPicker } from "./ColorPicker.tsx";
 import { baseHex, hexAlpha, withOpacity } from "./colors.ts";
-
-// The renderers' default background transparency (RECT_FILL_ALPHA).
-const DEFAULT_FILL_OPACITY = 0.14;
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -41,12 +40,21 @@ const STYLES: { style: DrawingLineStyle; label: string; dash?: string }[] = [
   { style: "dotted", label: "Dotted line", dash: "1.5 3" },
 ];
 
-const FILLABLE = new Set(["rectangle", "ellipse", "triangle", "channel", "xabcd", "cypher", "headshoulders", "trianglepattern"]);
-const ALERTABLE = new Set(["horizontal", "trendline"]);
+// Capability sets come from the single TOOL_CAPABILITIES table
+// (drawing-settings-schema.ts) — the dialog and toolbar no longer keep
+// their own disagreeing FILLABLE / TEXT_COLORED lists. The toolbar's
+// Templates button opens TradingView's template menu (Save as…,
+// Apply defaults, saved templates for this tool).
+const FILLABLE = FILLABLE_TYPES;
+const ALERTABLE = ALERTABLE_TYPES;
+/** Range tools expose their background in the toolbar too — their fill
+ * lives in RangeSettings in the dialog, not FillControls, but the
+ * toolbar button patches the same fillColor / fillOpacity. */
+const TOOLBAR_FILL = (type: string): boolean => FILLABLE.has(type) || capabilitiesFor(type).toolbarFill;
 /** Line tools that also carry a text label get a text-colour button, as on TradingView. */
-const TEXT_COLORED = new Set(["trendline", "horizontal", "vertical", "rectangle"]);
+const TEXT_COLORED = TEXT_COLORED_TYPES;
 
-type Popup = "line" | "fill" | "text" | "width" | "style" | "more" | null;
+type Popup = "templates" | "line" | "fill" | "text" | "width" | "style" | "more" | null;
 
 export function DrawingToolbar({
   drawing,
@@ -68,6 +76,12 @@ export function DrawingToolbar({
   const toggle = (p: Exclude<Popup, null>) => setPopup((cur) => (cur === p ? null : p));
   const close = () => setPopup(null);
   const isText = drawing.type === "text";
+  // Volume profiles have no line colour / width / style: the renderer
+  // never reads color/width/lineStyle for them (dialog D4). Showing those
+  // buttons would patch dead fields — hide them, as the dialog hides the
+  // generic line controls. The background button stays: for profiles it
+  // patches the histogram-box colour/opacity (TV's "Histogram Box").
+  const isProfile = drawing.type === "frvp" || drawing.type === "avp";
   const width = drawing.width ?? 2;
 
   return (
@@ -97,12 +111,46 @@ export function DrawingToolbar({
           {[2, 6, 10, 14].flatMap((y) => [<circle key={`a${y}`} cx="1.5" cy={y} r="1" />, <circle key={`b${y}`} cx="4.5" cy={y} r="1" />])}
         </svg>
       </span>
-      <Btn title="Templates" onClick={() => notAvailable("Drawing templates")}>
-        <LayoutTemplate className="h-[20px] w-[20px]" strokeWidth={1.25} />
-      </Btn>
+      <Popover
+        open={popup === "templates"}
+        onClose={close}
+        trigger={
+          <Btn title="Templates" active={popup === "templates"} onClick={() => toggle("templates")}>
+            <LayoutTemplate className="h-[20px] w-[20px]" strokeWidth={1.25} />
+          </Btn>
+        }
+      >
+        <MenuItem
+          onClick={() => {
+            const name = window.prompt("Template name")?.trim();
+            if (name) saveTemplate(name, drawing);
+            close();
+          }}
+        >
+          Save as…
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            // Defaults never wipe the text content.
+            const { text: _text, ...defaults } = {
+              ...schemaDefaultsFor(drawing.type),
+              ...getStyleDefaults()[drawing.type],
+            };
+            patch(defaults as Partial<DrawingLine>);
+            close();
+          }}
+        >
+          Apply defaults
+        </MenuItem>
+        {getTemplatesFor(drawing.type, drawing.side).map((t) => (
+          <MenuItem key={t.name} onClick={() => { patch(t.style); close(); }}>
+            {t.name}
+          </MenuItem>
+        ))}
+      </Popover>
       <Sep />
 
-      {!isText && (
+      {!isText && !isProfile && (
         <ColorButton
           title="Line tool colors"
           glyph={<PencilGlyph />}
@@ -115,17 +163,17 @@ export function DrawingToolbar({
           onOpacity={(o) => patch({ color: withOpacity(drawing.color, o) })}
         />
       )}
-      {FILLABLE.has(drawing.type) && (
+      {TOOLBAR_FILL(drawing.type) && (
         <ColorButton
           title="Line tool background color"
           glyph={<BucketGlyph />}
-          color={baseHex(drawing.fillColor ?? drawing.color)}
-          opacity={drawing.fillOpacity ?? DEFAULT_FILL_OPACITY}
+          color={isProfile ? (drawing.profileBoxColor ?? "#37a6ef") : baseHex(drawing.fillColor ?? drawing.color)}
+          opacity={isProfile ? (drawing.profileBoxOpacity ?? 0.06) : (drawing.fillOpacity ?? DEFAULT_FILL_OPACITY)}
           open={popup === "fill"}
           onToggle={() => toggle("fill")}
           onClose={close}
-          onPick={(fillColor) => patch({ fillColor })}
-          onOpacity={(fillOpacity) => patch({ fillOpacity })}
+          onPick={(c) => patch(isProfile ? { profileBoxColor: c } : { fillColor: c })}
+          onOpacity={(o) => patch(isProfile ? { profileBoxOpacity: o } : { fillOpacity: o })}
         />
       )}
       {(isText || TEXT_COLORED.has(drawing.type)) && (
@@ -147,7 +195,7 @@ export function DrawingToolbar({
           }}
         />
       )}
-      {!isText && (
+      {!isText && !isProfile && (
         <Popover
           open={popup === "width"}
           className="min-w-0"
@@ -169,7 +217,7 @@ export function DrawingToolbar({
           ))}
         </Popover>
       )}
-      {!isText && (
+      {!isText && !isProfile && (
         <Popover
           open={popup === "style"}
           onClose={close}

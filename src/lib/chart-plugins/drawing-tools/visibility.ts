@@ -1,10 +1,14 @@
 import { parseTimeframe } from "../../../market/timeframes.ts";
 import type { DrawingLine } from "../../../pages/trading/constants.ts";
 
-/** TradingView's Visibility-tab defaults: the interval counts a drawing shows on. */
+/** TradingView's Visibility-tab defaults: the interval counts a drawing shows on.
+ * Verified live 28 Nov 2026 on the owner's trendline: Ticks off, Seconds off
+ * (range 1–59, shown disabled), Minutes 1–59, Hours 1–24, Days 1–366,
+ * Weeks 1–52, Months 1–12, Ranges on. */
 export const VISIBILITY_DEFAULTS = {
-  ticks: true,
-  seconds: [0, 59] as [number, number],
+  ticks: false,
+  secondsOn: false,
+  seconds: [1, 59] as [number, number],
   minutes: [1, 59] as [number, number],
   hours: [1, 24] as [number, number],
   days: [1, 366] as [number, number],

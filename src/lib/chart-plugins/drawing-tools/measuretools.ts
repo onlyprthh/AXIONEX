@@ -1,7 +1,10 @@
 import { tvDash } from "./geometry";
+import { tvVolume } from "./measure";
+import { profileRowValues } from "./volume-profile";
 import { firstPatternPrice, lastPatternPrice, modeValue } from "./barspattern";
 import { optimalCandlestickWidth } from "./ghostfeed";
-import { drawForecast, forecastStatus, tvTimeSpan } from "./forecast";
+import { drawForecast, forecastStatus } from "./forecast";
+import { rangeStats, resolveRangeStatsFields } from "./range-stats";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawCtxInfo, ResolvedEntry } from "./types";
 
@@ -41,20 +44,21 @@ export function isMeasureTool(type: string): type is MeasureToolType {
   return type in MEASURE_TOOLS;
 }
 
+/** Where each range tool's stats label was last drawn (for hit testing, D8). */
+export const rangeLabelBoxes = new Map<string, { x: number; y: number; w: number; h: number }[]>();
+
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 type P = { x: number; y: number };
-
-function compact(v: number): string {
-  const a = Math.abs(v);
-  if (a >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-  if (a >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (a >= 1e3) return `${(v / 1e3).toFixed(2)}K`;
-  return String(Math.round(v));
-}
 
 /** TradingView's TimeSpanFormatter: "3d 4h", "2h 15m", "45m". */
 
 /** Small seeded generator so a ghost feed keeps its shape between frames. */
+
+/** Line height of a statistics label, in px: the 16px slot fits the
+ * default 12px font; larger fonts get room instead of overlapping. */
+export function rangeLabelLineHeight(fontSize: number): number {
+  return Math.max(16, fontSize + 4);
+}
 
 export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry, info: DrawCtxInfo): void {
   const d = e.d;
@@ -90,10 +94,11 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
     ctx.lineWidth = lw;
     ctx.stroke();
   };
-  const box = (lines: string[], at: P, bg: string, fg: string, shadow = false) => {
-    ctx.font = `12px ${FONT}`;
+  const box = (lines: string[], at: P, bg: string | null, fg: string, shadow = false, fontSize = 12) => {
+    ctx.font = `${fontSize}px ${FONT}`;
+    const lh = rangeLabelLineHeight(fontSize);
     const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
-    const h = lines.length * 16 + 10;
+    const h = lines.length * lh + 10;
     const x = at.x - w / 2;
     const y = at.y - h / 2;
     ctx.save();
@@ -102,18 +107,21 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       ctx.shadowBlur = 4;
       ctx.shadowOffsetY = 2;
     }
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 4);
-    ctx.fillStyle = bg;
-    ctx.fill();
+    // A null background draws the text with no box behind it (the range
+    // tools' "Label background" toggle, off).
+    if (bg !== null) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 4);
+      ctx.fillStyle = bg;
+      ctx.fill();
+    }
     ctx.restore();
     ctx.fillStyle = fg;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    lines.forEach((l, i) => ctx.fillText(l, at.x, y + 5 + 16 * i + 8));
+    lines.forEach((l, i) => ctx.fillText(l, at.x, y + 5 + lh * i + lh / 2));
     return { w, h };
   };
-  const inRange = (from: number, to: number) => bars.filter((b) => b.time >= Math.min(from, to) && b.time <= Math.max(from, to));
 
   switch (type) {
     case "pricerange":
@@ -146,28 +154,76 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
         line({ x: midX, y: a.y }, { x: midX, y: b.y }, d.color, lw, [...tvDash(d.lineStyle, lw)]);
         if (Math.abs(b.y - a.y) >= 25 * lw) arrowHead({ x: midX, y: a.y }, { x: midX, y: b.y }, d.color);
       }
-      const lines: string[] = [];
-      if (type !== "daterange") {
-        const dp = prices[1]! - prices[0]!;
-        const ticks = info.tickSize > 0 ? Math.round(dp / info.tickSize) : 0;
-        lines.push(`${dp < 0 ? "−" : ""}${info.priceFormat(Math.abs(dp))} (${((100 * dp) / Math.abs(prices[0]!)).toFixed(2)}%) ${ticks}`);
-      }
-      if (type !== "pricerange") {
-        const range = inRange(times[0]!, times[1]!);
-        const count = Math.max(0, range.length - 1) * Math.sign(times[1]! - times[0]! || 1);
-        lines.push(`${count} bars, ${tvTimeSpan(times[1]! - times[0]!)}`);
-        const vol = range.reduce((s, x) => s + (x.volume ?? 0), 0);
-        if (d.rangeShowVolume !== false && vol > 0) lines.push(`Vol ${compact(vol)}`);
-      }
+      // One shared, tested helper (range-stats.ts): grouped U+2212 ticks,
+      // "—" % on a zero first price, tvVolume, partial-volume / partial-
+      // history honesty. The checklist (statsFields, or the legacy toggles
+      // for older saved drawings) decides which rows the label shows.
+      const fields = resolveRangeStatsFields(d);
+      const stats = rangeStats({
+        prices: [prices[0]!, prices[1]!],
+        times: [times[0]!, times[1]!],
+        bars,
+        tickSize: info.tickSize,
+        priceFormat: info.priceFormat,
+        showPrice: type !== "daterange",
+        showTime: type !== "pricerange",
+        fields,
+      });
+      const lines = stats.lines;
+      // TV's Label rows (live-TV settings test, 29 Nov 2026): text colour
+      // + opacity + font size, and a Label background toggle + colour +
+      // opacity. The background is on unless explicitly off, so older
+      // saved drawings keep their label background.
+      const labelFg = rgba(d.rangeTextColor ?? "#e4e7ed", d.rangeTextOpacity ?? 1);
+      const labelBg = d.rangeShowLabelBackground === false
+        ? null
+        : rgba(d.rangeLabelColor ?? "#252a34", d.rangeLabelBackgroundOpacity ?? 1);
       // Above the box when the price rose, else below.
       const up = prices[1]! > prices[0]!;
       const top = Math.min(a.y, b.y);
       const bottom = Math.max(a.y, b.y);
-      const h = lines.length * 16 + 10;
-      if (d.rangeShowStats !== false) {
+      const fontSize = d.rangeLabelFontSize ?? 12;
+      const h = lines.length * rangeLabelLineHeight(fontSize) + 10;
+      // D8: the stats label is hit-testable (recorded like forecastBoxes).
+      const labelBoxes: { x: number; y: number; w: number; h: number }[] = [];
+      let labelTop = 0;
+      let labelBottom = 0;
+      if (lines.length) {
         const labelY = Math.max(h / 2 + 4, Math.min(scope.mediaSize.height - h / 2 - 4, up ? top - 8 - h / 2 : bottom + 8 + h / 2));
-        box(lines, { x: midX, y: labelY }, d.rangeLabelColor ?? "#252a34", d.rangeTextColor ?? "#e4e7ed", true);
+        const size = box(lines, { x: midX, y: labelY }, labelBg, labelFg, true, fontSize);
+        labelBoxes.push({ x: midX - size.w / 2, y: labelY - size.h / 2, w: size.w, h: size.h });
+        labelTop = labelY - size.h / 2;
+        labelBottom = labelY + size.h / 2;
       }
+      // Custom text from the Text tab: TV shows it on the chart alongside
+      // the range box. TV's docs don't pin its exact placement, so it
+      // renders as a line under the stats label — FLAG: placement
+      // unverified (live-TV settings test, 29 Nov 2026). When every stats
+      // row is unchecked the text takes the label position itself.
+      const customText = d.text?.trim() ? d.text.trim() : "";
+      if (customText) {
+        const textFontSize = d.fontSize ?? 12;
+        const textLh = rangeLabelLineHeight(textFontSize);
+        ctx.font = `${d.bold ? "bold " : ""}${d.italic ? "italic " : ""}${textFontSize}px ${FONT}`;
+        const textW = ctx.measureText(customText).width;
+        let textY: number;
+        if (lines.length) {
+          textY = labelBottom + 4 + textLh / 2;
+          if (textY + textLh / 2 > scope.mediaSize.height - 2) textY = labelTop - 4 - textLh / 2;
+          textY = Math.max(textLh / 2 + 2, textY);
+        } else {
+          const th = textLh + 10;
+          textY = Math.max(th / 2 + 4, Math.min(scope.mediaSize.height - th / 2 - 4, up ? top - 8 - th / 2 : bottom + 8 + th / 2));
+        }
+        ctx.save();
+        ctx.fillStyle = rgba(d.textColor ?? d.color, 1);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(customText, midX, textY);
+        ctx.restore();
+        labelBoxes.push({ x: midX - textW / 2, y: textY - textLh / 2, w: textW, h: textLh });
+      }
+      if (labelBoxes.length) rangeLabelBoxes.set(d.id, labelBoxes);
       break;
     }
     case "forecast": {
@@ -373,7 +429,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
     case "avp": {
       const geometry = e.volumeProfile;
       if (!geometry) break;
-      const { left, right, top, bottom, result, label, partialHistory, tickLines } = geometry;
+      const { left, right, top, bottom, result, label, partialHistory, tickLines, ltfLines } = geometry;
       const annotations: string[] = [];
       if (partialHistory) annotations.push("Partial history · loaded bars only");
       if (result.kind !== "profile") {
@@ -387,25 +443,100 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       }
 
       const vp = result.profile;
-      ctx.fillStyle = "rgba(55, 166, 239, 0.06)";
+      // TradingView's "Histogram Box": background colour + opacity of the
+      // profile area (defaults keep the old look: #37a6ef at 6%).
+      ctx.fillStyle = rgba(d.profileBoxColor ?? "#37a6ef", d.profileBoxOpacity ?? 0.06);
       ctx.fillRect(left, top, right - left, bottom - top);
-      const width = (right - left) * (type === "avp" ? 0.96 : 0.3);
-      for (let row = 0; row < vp.up.length; row++) {
-        const high = yOf(vp.lo + (row + 1) * vp.rowH);
-        const low = yOf(vp.lo + row * vp.rowH);
-        if (high === null || low === null) continue;
-        const y = Math.min(high, low);
-        const h = Math.max(1, Math.abs(high - low) - 1);
-        const inValueArea = row >= vp.vaLow && row <= vp.vaHigh;
-        const up = (vp.up[row]! / vp.maxRowVolume) * width;
-        const down = (vp.down[row]! / vp.maxRowVolume) * width;
-        ctx.fillStyle = inValueArea ? "rgba(87, 183, 165, 0.75)" : "rgba(87, 183, 165, 0.5)";
-        ctx.fillRect(left, y, up, h);
-        ctx.fillStyle = inValueArea ? "rgba(206, 122, 130, 0.75)" : "rgba(206, 122, 130, 0.5)";
-        ctx.fillRect(left + up, y, down, h);
+      // Profile width / colours are real settings now (D4/D6); the
+      // defaults keep the old look pixel-identical (FRVP 30%, AVP 96%,
+      // teal/red rows, black POC).
+      const width = (right - left) * (d.profileWidth ?? (type === "avp" ? 0.96 : 0.3));
+      const upColor = d.profileUpColor ?? "#57b7a5";
+      const downColor = d.profileDownColor ?? "#ce7a82";
+      // Rows inside the value area use TradingView's "Value area up/down"
+      // colours; rows outside use the up/down colours. The VA colours
+      // default to the up/down colours, so a fresh profile looks exactly
+      // as before.
+      const vaUpColor = d.profileVaUpColor ?? upColor;
+      const vaDownColor = d.profileVaDownColor ?? downColor;
+      const mode = d.profileVolumeMode === "delta" ? "delta" : d.profileVolumeMode === "total" ? "total" : "upDown";
+      const { rows: rowValues, scale } = profileRowValues(vp, mode);
+      const placeRight = d.profilePlacement === "right";
+      const showValues = d.profileShowValues !== false;
+      const valuesColor = d.profileValuesColor ?? "#d1d4dc";
+      if (d.profileShowHistogram !== false) {
+        for (const rv of rowValues) {
+          const high = yOf(vp.lo + (rv.row + 1) * vp.rowH);
+          const low = yOf(vp.lo + rv.row * vp.rowH);
+          if (high === null || low === null) continue;
+          const y = Math.min(high, low);
+          const h = Math.max(1, Math.abs(high - low) - 1);
+          const alpha = rv.inValueArea ? 0.75 : 0.5;
+          const upC = rv.inValueArea ? vaUpColor : upColor;
+          const downC = rv.inValueArea ? vaDownColor : downColor;
+          // Bar segments are measured from the anchor edge: the left
+          // border for Placement left, the right border for Placement
+          // right (mirrored — up stays on the outside edge).
+          const seg = (offset: number, len: number, color: string) => {
+            if (len <= 0) return;
+            const x = placeRight ? right - offset - len : left + offset;
+            ctx.fillStyle = rgba(color, alpha);
+            ctx.fillRect(x, y, len, h);
+          };
+          let barLen = 0;
+          if (mode === "delta") {
+            barLen = scale > 0 ? (Math.abs(rv.delta) / scale) * width : 0;
+            seg(0, barLen, rv.delta >= 0 ? upC : downC);
+          } else if (mode === "total") {
+            barLen = scale > 0 ? (rv.total / scale) * width : 0;
+            seg(0, barLen, upC);
+          } else {
+            const upLen = scale > 0 ? (rv.up / scale) * width : 0;
+            const downLen = scale > 0 ? (rv.down / scale) * width : 0;
+            barLen = upLen + downLen;
+            seg(0, upLen, upC);
+            seg(upLen, downLen, downC);
+          }
+          // TradingView's "Values": the per-row number on the histogram —
+          // total for Total, "up, down" for Up/Down, delta for Delta.
+          if (showValues && h >= 10) {
+            const text =
+              mode === "delta" ? tvVolume(rv.delta)
+              : mode === "total" ? tvVolume(rv.total)
+              : `${tvVolume(rv.up)}, ${tvVolume(rv.down)}`;
+            const tw = typeof ctx.measureText === "function" ? ctx.measureText(text).width : text.length * 6;
+            const x = placeRight
+              ? Math.max(left + 2, right - barLen - tw - 3)
+              : Math.min(left + barLen + 3, right - tw - 2);
+            ctx.save();
+            ctx.font = `10px ${FONT}`;
+            ctx.fillStyle = valuesColor;
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(text, x, y + h / 2);
+            ctx.restore();
+          }
+        }
       }
-      const poc = yOf(vp.pocPrice);
-      if (poc !== null) line({ x: left, y: poc }, { x: right, y: poc }, "#c7ac79", 1.5);
+      // POC / VAH / VAL lines (D5), each with a price label at the right
+      // end; extend-right stretches them to the pane edge when enabled.
+      // The labels ride with their line's toggle, as on TradingView.
+      const lineEnd = d.profileExtendRight ? scope.mediaSize.width : right;
+      const levelLine = (price: number, color: string, labelText: string) => {
+        const y = yOf(price);
+        if (y === null) return;
+        line({ x: left, y }, { x: lineEnd, y }, color, 1.5);
+        ctx.save();
+        ctx.font = `11px ${FONT}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${labelText} ${info.priceFormat(price)}`, lineEnd - 2, y - 8);
+        ctx.restore();
+      };
+      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#000000", "POC");
+      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? "#089981", "VAH");
+      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? "#f23645", "VAL");
       if (tickLines) {
         // Tick-derived: the exact "Tick volume · N ticks" lines are the
         // label — never "Volume", never the OHLCV-estimate note, and never
@@ -413,8 +544,12 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
         annotations.unshift(...tickLines);
       } else {
         if (vp.coveredBars < vp.rangeBars) annotations.push(`Partial volume · ${vp.coveredBars}/${vp.rangeBars} bars`);
-        if (e.state === "selected" || e.state === "hovered") annotations.push("OHLCV estimate");
+        // D10: the OHLCV estimate note is always on — an overlap-allocated
+        // estimate must never look like traded volume at rest.
+        annotations.push("OHLCV estimate");
       }
+      // LTF-derived: which timeframe fed the profile, first in the box.
+      if (ltfLines) annotations.unshift(...ltfLines);
       if (annotations.length) box(annotations, label, "#24302f", "#dfece8");
       break;
     }

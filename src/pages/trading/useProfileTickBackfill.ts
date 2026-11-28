@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { getAdapter, hasAdapter } from "../../adapter/registry.ts";
 import type { LiveMarketData } from "../../market/composite.ts";
 import { isAbortError } from "../../market/abort.ts";
 import { toDerivSymbol } from "../../market/feeds/deriv.ts";
 import { profileTickCache } from "../../market/tickCache.ts";
+import { selectLtfGranularity, type LtfProfileSnapshot, type LtfProvenance, type LtfSelection } from "../../market/ltfProfile.ts";
+import { timeframeSeconds } from "../../market/timeframes.ts";
 import {
   backfillTicks,
   decideProfileBackfill,
@@ -14,6 +16,7 @@ import {
   type ProfileBar,
   type TickProfileSnapshot,
 } from "../../market/tickVolume.ts";
+import { calculateVolumeProfile } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import type { DrawingToolsManager } from "../../lib/chart-plugins/drawing-tools/manager.ts";
 import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { Candle } from "../../services/schemas.ts";
@@ -76,6 +79,23 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
   const { drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd } = input;
   const snapshotsRef = useRef(new Map<string, TickProfileSnapshot>());
   const prevViewRef = useRef("");
+  /** Last backfill job per drawing id, for the incremental live-tick path. */
+  const jobsRef = useRef(new Map<string, Job & { key: [string, string, number, number] }>());
+  const setSnap = useCallback((id: string, snap: TickProfileSnapshot | null): void => {
+    if (snap === null) snapshotsRef.current.delete(id);
+    else snapshotsRef.current.set(id, snap);
+    managerRef.current?.setTickProfile(id, snap);
+  }, [managerRef]);
+
+  /** LTF snapshots per profile drawing (profile-depth P2). */
+  const ltfSnapsRef = useRef(new Map<string, LtfProfileSnapshot>());
+  /** Last LTF selection key per drawing id, for clear-on-range-change. */
+  const ltfKeysRef = useRef(new Map<string, string>());
+  const setLtf = useCallback((id: string, snap: LtfProfileSnapshot | null): void => {
+    if (snap === null) ltfSnapsRef.current.delete(id);
+    else ltfSnapsRef.current.set(id, snap);
+    managerRef.current?.setLtfProfile(id, snap);
+  }, [managerRef]);
 
   useLayoutEffect(() => {
     const manager = managerRef.current;
@@ -86,6 +106,9 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       snapshotsRef.current.clear();
       manager?.clearTickProfiles();
       profileTickCache.clear();
+      ltfSnapsRef.current.clear();
+      ltfKeysRef.current.clear();
+      manager?.clearLtfProfiles();
     }
     prevViewRef.current = view;
     if (replayEnd != null) {
@@ -95,16 +118,17 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
           manager?.setTickProfile(id, null);
         }
       }
+      for (const [id, snapshot] of ltfSnapsRef.current) {
+        if (snapshot.provenance && snapshot.provenance.rangeEnd > replayEnd) {
+          ltfSnapsRef.current.delete(id);
+          manager?.setLtfProfile(id, null);
+        }
+      }
     }
   }, [activeProvider, selectedSymbol, timeframe, replayEnd, managerRef]);
 
   useEffect(() => {
     const manager = managerRef.current;
-    const setSnap = (id: string, snap: TickProfileSnapshot | null): void => {
-      if (snap === null) snapshotsRef.current.delete(id);
-      else snapshotsRef.current.set(id, snap);
-      manager?.setTickProfile(id, snap);
-    };
 
     const profiles = drawings.filter(
       (d) =>
@@ -116,6 +140,9 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     const liveIds = new Set(profiles.map((d) => d.id));
     for (const id of [...snapshotsRef.current.keys()]) {
       if (!liveIds.has(id)) setSnap(id, null);
+    }
+    for (const id of [...ltfSnapsRef.current.keys()]) {
+      if (!liveIds.has(id)) setLtf(id, null);
     }
     if (!hasAdapter() || !manager || profiles.length === 0) return;
 
@@ -138,34 +165,121 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     const md = getAdapter().marketData as Partial<LiveMarketData>;
     const fetchTicksFn =
       typeof md.fetchTicks === "function" ? md.fetchTicks.bind(md) : undefined;
+    const fetchCandlesFn =
+      typeof md.getCandles === "function" ? md.getCandles.bind(md) : undefined;
     const derivSymbol = toDerivSymbol(selectedSymbol);
 
-    interface Job {
-      id: string;
-      derivSymbol: string;
-      start: number;
-      end: number;
-      drawnRange: { start: number; end: number };
-      rangeBars: readonly ProfileBar[];
-      rows: number | undefined;
-      valueArea: number | undefined;
-    }
+    // Lower-timeframe bars for a profile range (profile-depth P2): a
+    // bounded window fetch, clamped to the replay cursor like the tick
+    // path. Windowed loads go to the composite's side-loads, never the
+    // chart's primary slot, so an LTF fetch never aborts the chart load.
+    const fetchLtf = (
+      job: { symbol: string; start: number; end: number; selection: LtfSelection },
+      signal: AbortSignal,
+    ): Promise<Candle[]> =>
+      fetchCandlesFn!({
+        symbol: job.symbol,
+        timeframe: job.selection.timeframe,
+        fromMs: job.start * 1000,
+        toMs: (job.end + 1) * 1000,
+        signal,
+      });
+    const toGridBars = (candlesIn: Candle[]): ProfileBar[] =>
+      candlesIn
+        .map((c) => ({
+          time: barTimeSec(c),
+          open: Number(c.open),
+          high: Number(c.high),
+          low: Number(c.low),
+          close: Number(c.close),
+          volume:
+            typeof c.volume === "number" && Number.isFinite(c.volume) && c.volume >= 0
+              ? c.volume
+              : undefined,
+        }))
+        .filter((b) => Number.isFinite(b.time) && b.time > 0)
+        .sort((a, b) => a.time - b.time);
+    const ltfProvenance = (job: LtfJob, barCount: number): LtfProvenance => ({
+      source: "ltf-candles",
+      provider: activeProvider ?? "deriv",
+      symbol: job.symbol,
+      granularitySec: job.selection.granularitySec,
+      timeframe: job.selection.timeframe,
+      chartTimeframe: timeframe,
+      rangeStart: job.start,
+      rangeEnd: job.end,
+      barCount,
+      estimatedBars: job.selection.estimatedBars,
+      capped: job.selection.capped,
+      fetchedAt: Date.now(),
+    });
+
     const jobs: Job[] = [];
+    const ltfJobs: LtfJob[] = [];
     for (const d of profiles) {
       const range = profileRange(d, lastBarTime);
-      if (!range || derivSymbol === null) {
+      if (!range) {
         setSnap(d.id, null);
+        setLtf(d.id, null);
         continue;
       }
       const rangeBars = effectiveTickRange(range, bars, timeframe);
       if (rangeBars.rangeBars.length === 0) {
         setSnap(d.id, null);
+        setLtf(d.id, null);
         continue;
       }
       // Replay clamp: nothing after the cursor is fetched, counted or kept.
       const clampedEnd = replayEnd != null ? Math.min(rangeBars.end, replayEnd) : rangeBars.end;
       if (replayEnd != null && rangeBars.start > replayEnd) {
         // Whole profile is beyond the cursor: show nothing, not the stale profile.
+        setSnap(d.id, null);
+        setLtf(d.id, null);
+        continue;
+      }
+      // Lower-timeframe selection (profile-depth P2): finer bars for the
+      // same range, from the ladder — shared by both paths below. A 1s
+      // selection never attempts a candle fetch: 1s candles are
+      // unfetchable through this stack (timeframeSeconds("1s") is 0),
+      // and the tick path already counts ticks at per-second resolution.
+      const ltfSelection = selectLtfGranularity({
+        tool: d.type as "frvp" | "avp",
+        rangeStartSec: range.start,
+        rangeEndSec: clampedEnd,
+        chartIntervalSec: timeframeSeconds(timeframe),
+      });
+      const ltfKey =
+        ltfSelection != null && ltfSelection.granularitySec > 1
+          ? `${activeProvider ?? "?"}:${selectedSymbol}:${range.start}:${clampedEnd}:${ltfSelection.granularitySec}`
+          : null;
+      // A stale LTF snapshot belongs to the previous range: clear it
+      // before any refetch, so the chart-bar profile shows meanwhile.
+      if (ltfKey == null || ltfKeysRef.current.get(d.id) !== ltfKey) {
+        setLtf(d.id, null);
+      }
+      if (ltfKey != null) ltfKeysRef.current.set(d.id, ltfKey);
+      else ltfKeysRef.current.delete(d.id);
+      if (rangeHasTradedVolume(rangeBars.rangeBars)) {
+        // Traded range: refine the profile from finer bars. No tick
+        // fetch ever runs for a range that already carries traded volume.
+        setSnap(d.id, null);
+        if (ltfKey != null && ltfSelection != null && fetchCandlesFn !== undefined) {
+          ltfJobs.push({
+            id: d.id,
+            symbol: selectedSymbol,
+            start: range.start,
+            end: clampedEnd,
+            selection: ltfSelection,
+            rows: d.profileRows,
+            valueArea: d.profileValueArea,
+            rowLayout: d.profileRowLayout,
+            rowSize: d.profileRowSize,
+          });
+        }
+        continue;
+      }
+      // Tick path: only Deriv quote ticks can fill a volumeless range.
+      if (derivSymbol === null) {
         setSnap(d.id, null);
         continue;
       }
@@ -194,12 +308,62 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         rangeBars: clamped.rangeBars,
         rows: d.profileRows,
         valueArea: d.profileValueArea,
+        rowLayout: d.profileRowLayout,
+        rowSize: d.profileRowSize,
+        ltf:
+          ltfKey != null && ltfSelection != null
+            ? { selection: ltfSelection, start: range.start, end: clampedEnd }
+            : null,
       });
     }
-    if (jobs.length === 0) return;
+    if (jobs.length === 0 && ltfJobs.length === 0) {
+      jobsRef.current.clear();
+      return;
+    }
+    for (const job of jobs) {
+      jobsRef.current.set(job.id, {
+        ...job,
+        key: [activeProvider ?? "deriv", job.derivSymbol, job.start, job.end],
+      });
+    }
+    for (const id of [...jobsRef.current.keys()]) {
+      if (!jobs.some((j) => j.id === id)) jobsRef.current.delete(id);
+    }
 
     const controllers = new Map<string, AbortController>();
     const timer = window.setTimeout(() => {
+      // LTF traded jobs: finer bars for a range that already carries
+      // traded volume. The fetch is bounded by the range itself and
+      // clamped to the replay cursor, like the tick path. A failed or
+      // empty fetch leaves the chart-bar profile in place with an honest
+      // label — never invented volume.
+      for (const ltfJob of ltfJobs) {
+        const controller = new AbortController();
+        controllers.set(`ltf:${ltfJob.id}`, controller);
+        void (async () => {
+          try {
+            const fetched = await fetchLtf(ltfJob, controller.signal);
+            if (controller.signal.aborted) return;
+            const gridBars = toGridBars(fetched);
+            if (gridBars.length === 0) {
+              setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: "no lower-timeframe bars returned" });
+              return;
+            }
+            const result = calculateVolumeProfile(gridBars, ltfJob.rows, ltfJob.valueArea, tickSize ?? 0.01, {
+              rowLayout: ltfJob.rowLayout,
+              rowSize: ltfJob.rowSize,
+            });
+            if (result.kind !== "profile") {
+              setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, gridBars.length), error: "lower-timeframe bars carry no volume" });
+              return;
+            }
+            setLtf(ltfJob.id, { status: "ready", result, provenance: ltfProvenance(ltfJob, gridBars.length) });
+          } catch (err) {
+            if (isAbortError(err) || controller.signal.aborted) return;
+            setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: (err as Error)?.message ?? "lower-timeframe fetch failed" });
+          }
+        })();
+      }
       for (const job of jobs) {
         const controller = new AbortController();
         controllers.set(job.id, controller);
@@ -212,6 +376,17 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         });
         void (async () => {
           try {
+            // LTF grid for the tick computation, fetched in parallel with
+            // the ticks: finer bars give the tick counts a finer per-bar
+            // grid (and the coverage report the LTF bar count). A failed
+            // LTF fetch falls back to the chart grid — the tick fetch
+            // still runs.
+            const ltfGridPromise =
+              job.ltf != null && fetchCandlesFn !== undefined
+                ? fetchLtf({ symbol: selectedSymbol, ...job.ltf }, controller.signal)
+                    .then(toGridBars)
+                    .catch(() => null)
+                : Promise.resolve(null);
             const backfill = await profileTickCache.read(
               [activeProvider ?? "deriv", job.derivSymbol, job.start, job.end],
               (signal) =>
@@ -222,12 +397,18 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               controller.signal,
             );
             if (controller.signal.aborted) return;
+            const ltfGrid = await ltfGridPromise;
+            const gridBars = ltfGrid != null && ltfGrid.length > 0 ? ltfGrid : job.rangeBars;
+            const gridTimeframe =
+              ltfGrid != null && ltfGrid.length > 0 && job.ltf != null ? job.ltf.selection.timeframe : timeframe;
             const { profile, provenance } = tickVolumeProfile({
               ticks: backfill.ticks,
-              bars: job.rangeBars,
-              timeframe,
+              bars: gridBars,
+              timeframe: gridTimeframe,
               rows: job.rows,
               valueArea: job.valueArea,
+              rowLayout: job.rowLayout,
+              rowSize: job.rowSize,
               tickSize,
               derivSymbol: job.derivSymbol,
               // The gate already ensures a fetch only runs when the active
@@ -265,5 +446,79 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       window.clearTimeout(timer);
       for (const controller of controllers.values()) controller.abort();
     };
-  }, [drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd]);
+  }, [drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd, setSnap, setLtf]);
+
+  // P4 — incremental AVP live updates: a live Deriv quote tick inside a
+  // tick-mode profile's range is appended to the cached page and the
+  // profile is recomputed from the cached ticks (rows only, no refetch).
+  // A new bar moves the range end, so the main effect still refetches
+  // then. Deriv live ticks carry a single quote price (bid === ask), so
+  // the appended price is exactly that quote — no mid approximation.
+  // Live-Deriv verification is impossible from this VM; see the report.
+  useEffect(() => {
+    if (!hasAdapter() || activeProvider !== "deriv") return;
+    const unsubscribe = getAdapter().marketData.subscribe((event) => {
+      if (event.type !== "tick" || event.symbol !== selectedSymbol) return;
+      const price = event.bid;
+      const time = Math.floor((event.timestamp ?? Date.now()) / 1000);
+      if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time)) return;
+      if (replayEnd != null && time > replayEnd) return;
+      for (const [id, job] of jobsRef.current) {
+        if (time < job.start || time > job.end) continue;
+        const snap = snapshotsRef.current.get(id);
+        if (!snap || snap.status !== "ready" || !snap.profile) continue;
+        const merged = profileTickCache.appendTicks(job.key, [{ time, price }]);
+        if (!merged) continue;
+        const { profile, provenance } = tickVolumeProfile({
+          ticks: merged.ticks,
+          bars: job.rangeBars,
+          timeframe,
+          rows: job.rows,
+          valueArea: job.valueArea,
+          rowLayout: job.rowLayout,
+          rowSize: job.rowSize,
+          tickSize,
+          derivSymbol: job.derivSymbol,
+          provider: activeProvider ?? "deriv",
+          rangeStart: job.start,
+          rangeEnd: job.end,
+          drawnRange: job.drawnRange,
+          cutoff: replayEnd ?? undefined,
+          requestsUsed: merged.requestsUsed,
+          truncated: merged.truncated,
+          uncertainBoundarySeconds: merged.uncertainBoundarySeconds,
+          fetchedAt: Date.now(),
+        });
+        setSnap(id, { status: "ready", profile, provenance });
+      }
+    });
+    return unsubscribe;
+  }, [selectedSymbol, activeProvider, replayEnd, timeframe, tickSize, setSnap]);
+}
+
+interface Job {
+  id: string;
+  derivSymbol: string;
+  start: number;
+  end: number;
+  drawnRange: { start: number; end: number };
+  rangeBars: readonly ProfileBar[];
+  rows: number | undefined;
+  valueArea: number | undefined;
+  rowLayout: "rows" | "ticksPerRow" | undefined;
+  rowSize: number | undefined;
+  /** The LTF grid for the tick computation, when one was selected (P2). */
+  ltf: { selection: LtfSelection; start: number; end: number } | null;
+}
+
+interface LtfJob {
+  id: string;
+  symbol: string;
+  start: number;
+  end: number;
+  selection: LtfSelection;
+  rows: number | undefined;
+  valueArea: number | undefined;
+  rowLayout: "rows" | "ticksPerRow" | undefined;
+  rowSize: number | undefined;
 }

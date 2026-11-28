@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { labelPlacement } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
+import { textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
+import { labelPlacement, renderDrawingLabel } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
 import { isDrawingVisibleOn } from "../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -48,8 +50,58 @@ describe("drawing label placement", () => {
     expect(at).toMatchObject({ h: "left", v: "top" });
   });
 
+  it("positions a rectangle's label inside the box by its Text-tab alignment (rectangle recon)", () => {
+    // Defaults (Inside, Center) stay at the box centre.
+    expect(labelPlacement(entry({ type: "rectangle" }), 800)).toMatchObject({ x: 200, y: 150, h: "center", v: "middle" });
+    // Top + Left: inset 4px from the top-left corner.
+    expect(labelPlacement(entry({ type: "rectangle", textAlignH: "left", textAlignV: "top" }), 800)).toMatchObject({
+      x: 104,
+      y: 104,
+      h: "left",
+      v: "top",
+    });
+    // Bottom + Right: inset 4px from the bottom-right corner.
+    expect(labelPlacement(entry({ type: "rectangle", textAlignH: "right", textAlignV: "bottom" }), 800)).toMatchObject({
+      x: 296,
+      y: 196,
+      h: "right",
+      v: "bottom",
+    });
+    // Drawn right-to-left: the edges are still the drawn box's edges.
+    expect(labelPlacement(entry({ type: "rectangle", textAlignH: "left", textAlignV: "top" }, 300, 200, 100, 100), 800)).toMatchObject({
+      x: 104,
+      y: 104,
+    });
+  });
+
+  it("puts an arrow label at the segment midpoint, angled with the line, Top + Center by default", () => {
+    // TradingView's Arrow help-page Text screenshot: the text sits along
+    // the line near its middle, angled with it, Top + Center.
+    const at = labelPlacement(entry({ type: "arrow" }), 800);
+    expect(at).toMatchObject({ x: 200, y: 150, angle: expect.closeTo(Math.atan2(100, 200), 5), h: "center", v: "top" });
+    // Drawn right-to-left: the midpoint is still the segment midpoint.
+    const flipped = labelPlacement(entry({ type: "arrow" }, 300, 200, 100, 100), 800);
+    expect(flipped).toMatchObject({ x: 200, y: 150, h: "center", v: "top" });
+    expect(flipped!.angle).toBeLessThanOrEqual(Math.PI / 2);
+  });
+
+  it("honours an arrow's own Text-tab alignment", () => {
+    const at = labelPlacement(entry({ type: "arrow", textAlignH: "left", textAlignV: "bottom" }), 800);
+    expect(at).toMatchObject({ h: "left", v: "bottom" });
+  });
+
+  it("anchors an extended arrow's label to the drawn segment's midpoint, clamped to the pane", () => {
+    const e = entry({ type: "arrow", extendRight: true }, 100, 100, 300, 200) as ResolvedEntry;
+    (e as unknown as { seg: { x1: number; y1: number; x2: number; y2: number } }).seg = { x1: 100, y1: 100, x2: 800, y2: 200 };
+    expect(labelPlacement(e, 800)).toMatchObject({ x: 450, y: 150 });
+    // A segment running far past the pane: the midpoint clamps to the pane.
+    (e as unknown as { seg: { x1: number; y1: number; x2: number; y2: number } }).seg = { x1: 100, y1: 100, x2: 2000, y2: 200 };
+    const at = labelPlacement(e, 800);
+    expect(at).toMatchObject({ x: 792 });
+    expect(at!.y).toBeCloseTo(136.4, 1);
+  });
+
   it("places no label for tools without text support", () => {
-    expect(labelPlacement(entry({ type: "arrow" }), 800)).toBeNull();
     expect(labelPlacement(entry({ type: "position" }), 800)).toBeNull();
   });
 });
@@ -82,5 +134,77 @@ describe("drawing visibility ranges", () => {
     const scoped = d({ visibility: "tf", createdTf: "15m", visibilityRanges: { minutes: [1, 59] } });
     expect(isDrawingVisibleOn(scoped, "15m")).toBe(true);
     expect(isDrawingVisibleOn(scoped, "5m")).toBe(false);
+  });
+});
+
+describe("trendline label anchoring (T4/T5)", () => {
+  it("anchors the label to the extended segment, clamped to the pane", () => {
+    const e = entry({ type: "trendline", extendRight: true }, 100, 100, 300, 200) as ResolvedEntry;
+    (e as unknown as { seg: { x1: number; y1: number; x2: number; y2: number } }).seg = { x1: 100, y1: 100, x2: 800, y2: 200 };
+    const at = labelPlacement(e, 800);
+    expect(at).toMatchObject({ x: 792 });
+  });
+});
+
+describe("inline text placeholder — rectangle and arrow, never the trendline", () => {
+  function mockScope() {
+    const fillText = vi.fn();
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillText,
+      measureText: () => ({ width: 10 }) as TextMetrics,
+    } as unknown as CanvasRenderingContext2D;
+    const scope = {
+      context: ctx,
+      horizontalPixelRatio: 1,
+      verticalPixelRatio: 1,
+      mediaSize: { width: 800, height: 600 },
+    } as unknown as BitmapCoordinatesRenderingScope;
+    return { fillText, scope };
+  }
+
+  beforeEach(() => textBoxes.clear());
+
+  it("shows '+ Add text' for a selected rectangle without text", () => {
+    const { fillText, scope } = mockScope();
+    renderDrawingLabel(scope, entry({ type: "rectangle" }));
+    expect(fillText).toHaveBeenCalledWith(expect.stringContaining("+ Add text"), expect.any(Number), expect.any(Number));
+    // The placeholder registers the click box that opens the inline editor.
+    expect(textBoxes.has("d1")).toBe(true);
+  });
+
+  it("shows no '+ Add text' for a selected trendline without text (live TV 28 Nov 2026)", () => {
+    const { fillText, scope } = mockScope();
+    renderDrawingLabel(scope, entry({ type: "trendline" }));
+    expect(fillText).not.toHaveBeenCalledWith(expect.stringContaining("+ Add text"), expect.any(Number), expect.any(Number));
+    expect(textBoxes.has("d1")).toBe(false);
+  });
+
+  it("still draws a trendline's real Text-tab text", () => {
+    const { fillText, scope } = mockScope();
+    renderDrawingLabel(scope, entry({ type: "trendline", text: "QM" }));
+    expect(fillText).toHaveBeenCalledWith("QM", expect.any(Number), expect.any(Number));
+  });
+
+  it("shows '+ Add text' for a selected arrow without text (TV's Arrow help page: edit text directly on the chart)", () => {
+    const { fillText, scope } = mockScope();
+    renderDrawingLabel(scope, entry({ type: "arrow" }));
+    expect(fillText).toHaveBeenCalledWith(expect.stringContaining("+ Add text"), expect.any(Number), expect.any(Number));
+    // The placeholder registers the click box that opens the inline editor.
+    expect(textBoxes.has("d1")).toBe(true);
+  });
+
+  it("still draws an arrow's real Text-tab text", () => {
+    const { fillText, scope } = mockScope();
+    renderDrawingLabel(scope, entry({ type: "arrow", text: "Hi" }));
+    expect(fillText).toHaveBeenCalledWith("Hi", expect.any(Number), expect.any(Number));
   });
 });

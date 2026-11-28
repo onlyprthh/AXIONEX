@@ -1,12 +1,14 @@
 import type { IChartApi, ISeriesApi, Logical, SeriesType } from "lightweight-charts";
-import type {
-  CursorMode,
-  DrawingLine,
-  DrawingTool,
-  DrawingType,
-  MagnetMode,
+import {
+  DEFAULT_FILL_OPACITY,
+  type CursorMode,
+  type DrawingLine,
+  type DrawingTool,
+  type DrawingType,
+  type MagnetMode,
 } from "../../../pages/trading/constants";
 import { DrawingsPrimitive } from "./drawings-primitive";
+import { clampPositionLevel } from "./position-math";
 import { dist, type Pt, snapAngle } from "./geometry";
 import { hitTest, drawingInteractionCursor, type DrawingInteractionCursor } from "./hit-test";
 import { type ResolveCtx, timeToX, xToTime } from "./resolve";
@@ -19,6 +21,7 @@ import { MeasurePrimitive, type MeasurePoint } from "./measure";
 import { regressionFit } from "./linetools";
 import { isVolumeProfile, profilePoints } from "./volume-profile";
 import type { TickProfileSnapshot } from "../../../market/tickVolume.ts";
+import type { LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
 import { firstPatternPrice, lastPatternPrice } from "./barspattern";
 import { generateGhostBars, ghostSegmentSizes } from "./ghostfeed";
 import { alignGannIndex, alignGannPrice } from "./gann";
@@ -45,6 +48,7 @@ const CURSOR_FOR_MODE: Record<CursorMode, string> = {
   demonstration: "default",
 };
 import { controlPoints } from "./shapetools";
+import { migrateCurveDrawing, validateDrawing } from "./validate.ts";
 import { fromChartTime, toChartTime } from "../../chart-time.ts";
 import { defaultLevelOffset, defaultWidthBars, POSITION_DEFAULTS } from "./position-math";
 
@@ -52,6 +56,17 @@ import { defaultLevelOffset, defaultWidthBars, POSITION_DEFAULTS } from "./posit
 // drawing in one press-drag-release gesture (otherwise we wait for a second
 // click), mirroring TradingView's dual placement modes.
 const DRAG_COMMIT_THRESHOLD_PX = 10;
+
+// A double-click this soon after a commit is the placement's own second
+// click, not a settings gesture: the browser fires dblclick right after
+// the committing mousedown (H1). 350ms is the usual double-click window.
+const DBLCLICK_AFTER_COMMIT_MS = 350;
+
+/** 2-point point-tools that also commit on a real drag, as on TradingView:
+ * FRVP and the three range tools — a drag is their primary gesture. A
+ * press-release without movement still waits for the second click, and
+ * click-click still commits via placementStart. */
+const DRAG_COMMIT_TOOLS = new Set(["frvp", "daterange", "pricerange", "datepricerange", "curve", "doublecurve"]);
 
 // Magnet mode: snap an anchor's price to the nearest O/H/L/C of the bar under
 // the cursor when within this many pixels (TradingView's "weak magnet").
@@ -207,10 +222,34 @@ export class DrawingToolsManager {
   private moveRaf = 0;
   private pendingMove: { pos: Pt; shiftKey: boolean } | null = null;
   private selectedIds: string[] = [];
+
+  /**
+   * Inline-text editor open deferred past the double-click window (see
+   * handleMouseDown): opening the editor on mousedown mounts a textarea
+   * over the label, and the second click of a double-click would land on
+   * it instead of the chart — the dblclick would then never reach the
+   * container and settings would not open. 300ms is the usual
+   * double-click interval; a double-click, a second mousedown, a tool
+   * change, a selection change or destroy all cancel the timer.
+   */
+  private pendingTextEdit: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  private cancelPendingTextEdit(): void {
+    if (this.pendingTextEdit) {
+      clearTimeout(this.pendingTextEdit.timer);
+      this.pendingTextEdit = null;
+    }
+  }
   private hoveredId: string | null = null;
   private magnetMode: MagnetMode = "none";
   private stayInMode = false;
   private longPress: { timer: number; id: string; startPos: Pt } | null = null;
+  /** When the last drawing was committed (Date.now) — a double-click
+   * inside the window after it is the placement's own second click (H1). */
+  private lastCommitAt = 0;
+  /** A setDrawings dropped mid-drag (M6): re-applied in endDrag when the
+   * drag never moved, so an external update is not silently lost. */
+  private pendingSetDrawings: DrawingLine[] | null = null;
   // Measure is the crosshair's, not a drawing: never committed, never in the object tree.
   private readonly measure = new MeasurePrimitive();
   private resetMeasureLater = false;
@@ -254,6 +293,7 @@ export class DrawingToolsManager {
 
   destroy(): void {
     if (DrawingToolsManager.focused === this) DrawingToolsManager.focused = null;
+    this.cancelPendingTextEdit();
     if (this.hoverRaf) cancelAnimationFrame(this.hoverRaf);
     this.hoverRaf = 0;
     this.hoverPosition = null;
@@ -288,6 +328,7 @@ export class DrawingToolsManager {
   setTool(tool: DrawingTool): void {
     if (this.tool === tool) return;
     this.tool = tool;
+    this.cancelPendingTextEdit();
     this.cancelPlacement();
     this.applyCursor(null);
   }
@@ -317,6 +358,16 @@ export class DrawingToolsManager {
   /** Drop every tick-volume snapshot (provider / instrument switch). */
   clearTickProfiles(): void {
     this.primitive.clearTickProfiles();
+  }
+
+  /** A profile drawing's lower-timeframe snapshot (profile-depth P2), or null to clear it. */
+  setLtfProfile(id: string, snapshot: LtfProfileSnapshot | null): void {
+    this.primitive.setLtfProfile(id, snapshot);
+  }
+
+  /** Drop every lower-timeframe snapshot (provider / instrument switch). */
+  clearLtfProfiles(): void {
+    this.primitive.clearLtfProfiles();
   }
 
   setStyleDefaults(defaults: Record<string, Partial<DrawingLine>>): void {
@@ -350,9 +401,16 @@ export class DrawingToolsManager {
 
   setDrawings(drawings: DrawingLine[]): void {
     // Mid-drag the local copy is authoritative; the post-onUpdate sync will
-    // deliver the final state once the drag ends.
-    if (this.drag) return;
-    this.drawings = drawings.map((d) => ({ ...d }));
+    // deliver the final state once the drag ends. Remember the dropped
+    // update (M6): if the drag never moves, the local copy was never
+    // authoritative, so endDrag re-applies it instead of losing it.
+    if (this.drag) {
+      this.pendingSetDrawings = drawings;
+      return;
+    }
+    // Validate + migrate on load (legacy curves split into anchors +
+    // controlPoints; bad numbers repaired) — stored data is untouched.
+    this.drawings = drawings.map((d) => validateDrawing({ ...d }));
     const pruned = this.selectedIds.filter((id) => this.drawings.some((d) => d.id === id));
     if (pruned.length !== this.selectedIds.length) this.select(pruned);
     this.primitive.setDrawings(this.drawings);
@@ -405,6 +463,12 @@ export class DrawingToolsManager {
   }
 
   private buildNew(tool: DrawingTool, p1: DataPoint, p2: DataPoint): DrawingLine {
+    // Eraser and Measure are gestures, not drawings: no drawing of their
+    // type may ever be constructed (H2 — touch used to persist phantom
+    // "eraser" / "measure" drawings through this default branch).
+    if (tool === "eraser" || tool === "measure" || tool === "none") {
+      throw new Error(`[drawings] ${tool} is not a drawable tool`);
+    }
     if (tool === "long-position" || tool === "short-position") {
       return this.makePosition(tool === "long-position" ? "long" : "short", p1);
     }
@@ -419,6 +483,12 @@ export class DrawingToolsManager {
     if (tool === "vertical") return { ...base, type: "vertical", price: p1.price, time: p1.time };
     const two = { ...base, price: p1.price, time: p1.time, price2: p2.price, time2: p2.time };
     if (tool === "ray") return { ...two, type: "trendline", extendRight: true };
+    // Fib retracement / extension: the Trend line (connector) is a thin
+    // dashed diagonal on TradingView (help-page screenshot) — 1px dashed,
+    // matching the fib schema defaults; the levels have their own style.
+    if (tool === "fibonacci" || tool === "fibextension") {
+      return { ...two, type: tool as DrawingType, width: 1, lineStyle: "dashed" };
+    }
     // TradingView's Info line: a trend line whose stats are always on.
     if (tool === "infoline") return { ...two, type: "trendline", showStats: true, alwaysShowStats: true };
     if (tool === "extended")
@@ -428,17 +498,22 @@ export class DrawingToolsManager {
       return { ...two, type: "channel", time3: p1.time, price3: 2 * p1.price - p2.price };
     }
     if (tool === "text") return { ...two, type: "text", text: "Text" };
-    // Shapes start in TradingView's colours, filled at 20 %.
+    // TradingView's Arrow starts in its teal (#07BCD4, sampled from TV's
+    // own Arrow help screenshot, 28 Nov 2026) with the head on its right
+    // end — that is what makes it an arrow, not a trendline.
+    if (tool === "arrow") return { ...two, type: "arrow", color: "#07BCD4", arrowEnd: true };
+    // Shapes start in TradingView's colours, filled at the single default
+    // opacity (DEFAULT_FILL_OPACITY — creation, dialog and renderer agree).
     const shapeColor: Partial<Record<DrawingTool, string>> = { rectangle: "#9c27b0", ellipse: "#f23645", triangle: "#089981" };
     const sc = shapeColor[tool];
-    if (sc) return { ...two, type: tool as DrawingType, color: sc, fillOpacity: 0.2 };
+    if (sc) return { ...two, type: tool as DrawingType, color: sc, fillOpacity: DEFAULT_FILL_OPACITY };
     return { ...two, type: tool as DrawingType };
   }
 
   private makePoints(type: DrawingType, points: DataPoint[]): DrawingLine {
     const first = points[0]!;
     const last = points[points.length - 1]!;
-    const d: DrawingLine = {
+    let d: DrawingLine = {
       id: "preview",
       type,
       width: 2,
@@ -450,7 +525,25 @@ export class DrawingToolsManager {
       price2: last.price,
       points: points.map((p) => ({ time: p.time, price: p.price })),
     };
+    // C1: curves store control points separately — points holds only the
+    // two anchors, so time2/price2 mirror anchor b, not a control point.
+    if ((type === "curve" || type === "doublecurve") && points.length > 2) {
+      const anchors = points.slice(0, 2);
+      d = {
+        ...d,
+        points: anchors.map((p) => ({ time: p.time, price: p.price })),
+        controlPoints: points.slice(2).map((p) => ({ time: p.time, price: p.price })),
+        time: anchors[0]!.time,
+        price: anchors[0]!.price,
+        time2: anchors[1]!.time,
+        price2: anchors[1]!.price,
+      };
+    }
     const def = this.styleDefaults[type];
+    // TradingView's Path ends in an arrow by default (TV blog, 2020); the
+    // stored per-type default still wins via the spread below, and the
+    // renderer treats a missing field as on for legacy drawings.
+    if (type === "path" && d.arrowEnd === undefined) d = { ...d, arrowEnd: true };
     return { ...(def ? { ...d, ...definedOnly(def) } : d), id: uid() };
   }
 
@@ -489,7 +582,12 @@ export class DrawingToolsManager {
       id: uid(),
       type: "position",
       side,
-      color: long ? "#089981" : "#f23645",
+      // TV's Lines row is grey solid (live-TV settings test, 29 Nov
+      // 2026): the entry line and level edges are grey, not the side
+      // colour — the zones carry the green/red. A position's saved
+      // default can still override this via styleDefaults.
+      color: "#787b86",
+      width: 1,
       createdTf: this.timeframe,
       price: entry,
       time: p1.time,
@@ -537,6 +635,10 @@ export class DrawingToolsManager {
     const pos = this.eventPos(e);
     if (!pos) return;
     DrawingToolsManager.focused = this;
+    // Any new mousedown supersedes a deferred inline-editor open (a click
+    // elsewhere, or the second click of a double-click — handleDblClick
+    // cancels it again below).
+    this.cancelPendingTextEdit();
     // TradingView's pane mouse-down: a finished measure is cleared; Shift with
     // the cursor arms Measure; then start a measure, or finish the open one.
     if (this.measure.startPoint() && this.measure.endPoint()) this.clearMeasure();
@@ -582,13 +684,31 @@ export class DrawingToolsManager {
       this.placementStart(pos, e);
       return;
     }
-    // A selected rectangle's text area edits inline (TradingView's "+ Add
-    // text"): the first click selects, a click on the text opens the editor
-    // instead of starting a move. Dragging still works from anywhere else.
+    // A selected rectangle's text area edits inline (TradingView's
+    // "+ Add text" for rectangles): the first click selects, a click on
+    // the text opens the editor instead of starting a move. Dragging
+    // still works from anywhere else. Double-click still opens settings.
+    // Trendlines have no inline text on real TradingView (verified live
+    // 28 Nov 2026) — their text is dialog-only, and no text box is
+    // registered for them, so this branch never fires for a trendline.
+    // The editor opens on a 300ms timer, not on the mousedown: opening
+    // it immediately mounts a textarea over the label, and the second
+    // click of a double-click would land on it instead of the chart —
+    // the dblclick would never reach the container and settings would
+    // not open (a real race: which path ran depended on whether React
+    // had flushed the editor mount before the second mousedown).
     if (this.tool === "none") {
       const hit = hitTest(this.resolveAll(), pos);
       if (hit && this.selectedIds.includes(hit.id) && this.inTextBox(hit.id, pos)) {
-        this.cb.onEditText?.(hit.id);
+        this.cancelPendingTextEdit();
+        const id = hit.id;
+        this.pendingTextEdit = {
+          id,
+          timer: setTimeout(() => {
+            this.pendingTextEdit = null;
+            this.cb.onEditText?.(id);
+          }, 300),
+        };
         return;
       }
     }
@@ -673,6 +793,24 @@ export class DrawingToolsManager {
     else if (this.placing) this.placingMove(pending.pos, pending.shiftKey);
   }
 
+  /**
+   * Drop a pending coalesced move without applying it. Placement ends
+   * (commit or cancel) already use the pointer-up position directly, so a
+   * move coalesced during placement must not survive it: in jsdom (and in
+   * a real browser, if the next mousedown lands within the same frame)
+   * the stale move would otherwise be applied to the NEXT drag —
+   * endDrag's flushPendingMove reads it as a drag move. Found by the
+   * rectangle-text-timer tests: a click on a freshly drawn rectangle
+   * moved it by the placement drag's last mousemove (+90,+40px).
+   */
+  private clearPendingMove(): void {
+    if (this.moveRaf) {
+      cancelAnimationFrame(this.moveRaf);
+      this.moveRaf = 0;
+    }
+    this.pendingMove = null;
+  }
+
   private handleMouseUp = (e: MouseEvent): void => {
     this.resetMeasureIfRequired();
     if (this.demo.isDrawing()) {
@@ -687,15 +825,28 @@ export class DrawingToolsManager {
   };
 
   private handleDblClick = (e: MouseEvent): void => {
+    // A double-click cancels any deferred inline-editor open from its
+    // first click — the editor must not mount over the settings gesture.
+    this.cancelPendingTextEdit();
     // A double-click ends an open-ended tool (path, polyline, ghost feed);
-    // its second click added a duplicate point, dropped here.
+    // its second click added a duplicate point, dropped here. Fixed-count
+    // tools finish by their own click count (H1): a double-click
+    // mid-placement must not truncate a 3-point tool to two points.
     if (this.multi) {
-      e.preventDefault();
-      e.stopPropagation();
-      this.finishOpenEnded();
+      if (pointToolSpec(this.multi.tool)?.points === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.finishOpenEnded();
+      }
       return;
     }
     if (this.tool !== "none") return;
+    // A double-click straight after a placement is the placement's own
+    // second click, not a settings gesture (H1): after a 2-point tool
+    // commits on its 2nd mousedown, the browser's dblclick fires and the
+    // hit test finds the just-placed drawing. Ignore it inside the
+    // double-click window after a commit.
+    if (Date.now() - this.lastCommitAt < DBLCLICK_AFTER_COMMIT_MS) return;
     const pos = this.eventPos(e);
     if (!pos) return;
     const hit = hitTest(this.resolveAll(), pos);
@@ -746,6 +897,32 @@ export class DrawingToolsManager {
     const pos = this.posFromClient(t.clientX, t.clientY);
     if (!pos) return;
     DrawingToolsManager.focused = this;
+    // A finished measure is cleared by the next touch, as on the mouse path.
+    if (this.measure.startPoint() && this.measure.endPoint()) this.clearMeasure();
+    // Measure (H2): the same transient gesture as the mouse path — start
+    // it, or finish the open one. It never becomes a drawing.
+    if (this.tool === "measure" && !this.measure.startPoint()) {
+      const p = this.measurePointAt(pos);
+      if (p) this.measure.startMeasuring(p);
+      return;
+    }
+    if (this.measure.startPoint() && !this.measure.endPoint()) {
+      const p = this.measurePointAt(pos);
+      if (p) this.measure.finishMeasure(p);
+      this.resetMeasureLater = true;
+      return;
+    }
+    // Eraser (H2): a tap on a drawing removes it; anywhere else the chart pans.
+    if (this.tool === "eraser") {
+      const hit = hitTest(this.resolveAll(), pos, TOUCH_HIT_SCALE);
+      if (!hit) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.hoverHit(null);
+      this.select(this.selectedIds.filter((id) => id !== hit.id));
+      this.cb.onRemove(hit.id);
+      return;
+    }
     if (this.tool !== "none") {
       this.placementStart(pos, evtFromTouch(e));
       return;
@@ -930,6 +1107,27 @@ export class DrawingToolsManager {
 
   private handleEscape(): void {
     this.clearMeasure();
+    // Escape mid-drag cancels the drag (M2): the drawing goes back to its
+    // pre-drag anchors, no update is emitted, and the selection is kept.
+    // (Esc used to fall through to select([]) and leave the drag live.)
+    if (this.drag) {
+      const drag = this.drag;
+      this.drag = null;
+      this.clearPendingMove();
+      const byId = new Map<string, DrawingLine>([
+        [drag.origin.id, drag.origin],
+        ...drag.group.map((g) => [g.origin.id, g.origin] as [string, DrawingLine]),
+      ]);
+      this.drawings = this.drawings.map((d) => byId.get(d.id) ?? d);
+      this.primitive.setDrawings(this.drawings);
+      this.applyCursor(null);
+      // A setDrawings dropped during the drag never took effect — the
+      // cancelled drag committed nothing, so the external state wins.
+      const pending = this.pendingSetDrawings;
+      this.pendingSetDrawings = null;
+      if (pending) this.setDrawings(pending);
+      return;
+    }
     if (this.multi && pointToolSpec(this.multi.tool)?.points === 0 && this.multi.pts.length >= 2) {
       this.finishOpenEnded();
       return;
@@ -947,6 +1145,10 @@ export class DrawingToolsManager {
   // ── Placement ──────────────────────────────────────────────────────
 
   private placementStart(pos: Pt, e: TakeoverEvt): void {
+    // Eraser and Measure are gestures, not drawings — the mouse/touch
+    // handlers branch them away first, and this refuses them too, so no
+    // unknown `type` can ever be constructed or committed (H2).
+    if (this.tool === "eraser" || this.tool === "measure" || this.tool === "none") return;
     const pt = this.pointFor(pos, e.shiftKey, this.placementAnchorPx());
     if (!pt) return;
     // Take the event over so the chart doesn't pan while drawing.
@@ -1088,7 +1290,32 @@ export class DrawingToolsManager {
   }
 
   private maybeCommitPlacement(pos: Pt | null, shiftKey: boolean): void {
-    if (this.multi) return; // placed by clicks, not drags
+    if (this.multi) {
+      // A 2-point point-tool drag only previews — the drawing never commits
+      // on mouse-up, and the next unrelated click commits it with a wrong
+      // end point. Commit on a real drag (beyond the threshold) with the
+      // drag end as point 2; a press-release without movement still waits
+      // for the second click, and click-click still commits via
+      // placementStart. Gated to DRAG_COMMIT_TOOLS: other 2-point tools
+      // keep their click-click behaviour.
+      if (this.multi.tool && DRAG_COMMIT_TOOLS.has(this.multi.tool) && this.placing && pos &&
+          dist(pos, { x: this.placing.startX, y: this.placing.startY }) >= DRAG_COMMIT_THRESHOLD_PX) {
+        const pt = this.pointFor(pos, shiftKey, this.placementAnchorPx());
+        if (pt) {
+          const pts = [...this.multi.pts, pt];
+          const tool = this.multi.tool;
+          this.multi = null;
+          // Curves store their control points with the drawing (the
+          // click-click path does the same via curveControls) — a
+          // drag-committed curve without them would only re-derive the
+          // defaults at resolve time and the Coordinates tab would show
+          // no control point rows.
+          const all = (tool === "curve" || tool === "doublecurve") ? [...pts, ...this.curveControls(tool, pts)] : pts;
+          this.commitDrawing(this.makePoints(tool, all));
+        }
+      }
+      return; // placed by clicks, not drags
+    }
     if (this.brush) {
       const { pts, kind } = this.brush;
       this.brush = null;
@@ -1114,8 +1341,10 @@ export class DrawingToolsManager {
     if (d.type === "gannsquare" && d.scaleRatio === undefined) d = { ...d, scaleRatio: this.chartScaleRatio() ?? undefined };
     if (d.type === "icon" && d.icon === undefined) d = { ...d, icon: iconSelection.icon, iconSize: DEFAULT_ICON_SIZE, angle: Math.PI / 2 };
     if (d.type === "emoji" && d.emoji === undefined) d = { ...d, emoji: iconSelection.emoji, iconSize: DEFAULT_ICON_SIZE, angle: Math.PI / 2 };
+    this.lastCommitAt = Date.now();
     this.placing = null;
     this.primitive.setPreview(null);
+    this.clearPendingMove();
     this.drawings = [...this.drawings, d];
     this.primitive.setDrawings(this.drawings);
     this.cb.onAdd({ ...d });
@@ -1125,8 +1354,10 @@ export class DrawingToolsManager {
       this.select([d.id]);
       this.cb.onEditText?.(d.id, d.type === "table" ? [0, 0] : undefined);
     }
-    if (this.stayInMode && this.tool !== "none") return; // keep tool armed
+    // The new drawing is selected even when the tool stays armed (M7) —
+    // stay-in-mode used to return before selecting it.
     this.select([d.id]);
+    if (this.stayInMode && this.tool !== "none") return; // keep tool armed
     this.tool = "none";
     this.applyCursor(null);
     this.cb.onToolFinished();
@@ -1330,6 +1561,7 @@ export class DrawingToolsManager {
     this.placing = null;
     this.brush = null;
     this.multi = null;
+    this.clearPendingMove();
     this.primitive.setPreview(null);
   }
 
@@ -1397,6 +1629,9 @@ export class DrawingToolsManager {
     const updates = this.computeDragUpdates(drag, pos, shiftKey);
     if (updates.length === 0) return;
     drag.moved = true;
+    // A drag that has moved is not a long-press (M1): cancel the timer,
+    // or it fires mid-drag, opens settings and drops the drag.
+    this.clearLongPress();
     const byId = new Map(updates.map((u) => [u.id, u]));
     this.drawings = this.drawings.map((d) => byId.get(d.id) ?? d);
     this.primitive.setDrawings(this.drawings);
@@ -1458,11 +1693,24 @@ export class DrawingToolsManager {
       const flipped = start.y >= c.y !== pos.y >= c.y || start.x <= c.x !== pos.x <= c.x;
       return { ...drag.origin, iconSize, angle: flipped ? angle0 + Math.PI : angle0 };
     }
+    if (drag.hit.region.kind === "controlPoint") {
+      // C2: dragging a curve's control point bends the curve; the anchors
+      // and the other control point stay put.
+      const raw = this.pointFor(pos, shiftKey, null);
+      if (!raw) return null;
+      const origin = migrateCurveDrawing(drag.origin);
+      const controls = [...(origin.controlPoints ?? [])];
+      controls[drag.hit.region.index] = { time: raw.time, price: raw.price };
+      return { ...origin, controlPoints: controls };
+    }
     if (drag.hit.region.kind === "vertex") {
       const raw = this.pointFor(pos, shiftKey, null);
       const pts = isVolumeProfile(drag.origin) ? [...profilePoints(drag.origin)] : drag.origin.points?.slice();
       if (!raw || !pts) return null;
       const index = drag.hit.region.index;
+      // L1: a stale or foreign vertex index must not write past the end
+      // of the point list (the same length guard shiftBrush applies).
+      if (index < 0 || index >= pts.length) return null;
       if (drag.origin.type === "gannbox" && pts.length === 2) {
         // Corners 2 and 3 are (first time, second price) and (second time, first price).
         const pt = this.shiftAligned("gannbox", raw, index % 2 === 0 ? pts[1]! : pts[0]!, shiftKey);
@@ -1520,7 +1768,45 @@ export class DrawingToolsManager {
     const { timeKey, priceKey } = drag.hit.region;
     if (timeKey) updated[timeKey] = pt.time;
     if (priceKey) updated[priceKey] = pt.price;
+    if (updated.type === "position" && priceKey && drag.origin.stopPrice != null && drag.origin.targetPrice != null) {
+      // P3: dragging a level must never invert the trade. Clamp the moved
+      // level to the nearest valid price (≥ 1 tick from the entry) instead
+      // of letting the sizing labels silently zero out.
+      const tick = this.tickSize();
+      const side = drag.origin.side === "short" ? ("short" as const) : ("long" as const);
+      const base = { side, entry: drag.origin.price, stop: drag.origin.stopPrice, target: drag.origin.targetPrice };
+      if (priceKey === "stopPrice" || priceKey === "targetPrice") {
+        updated[priceKey] = clampPositionLevel(base, priceKey, pt.price, tick);
+      } else if (priceKey === "price") {
+        // Entry drag: keep the entry strictly between stop and target.
+        const lo = side === "long" ? base.stop + tick : base.target + tick;
+        const hi = side === "long" ? base.target - tick : base.stop - tick;
+        updated.price = hi > lo ? Math.min(hi, Math.max(lo, pt.price)) : drag.origin.price;
+      }
+    }
     return updated;
+  }
+
+  /**
+   * Pixel position of a STORED anchor. Body-drag math must derive from
+   * stored anchors (H4), never from the resolved entry: resolveEntry
+   * rewrites entry coordinates for extended drawings (an extended
+   * rectangle's x1/x2 become the pane edges, an extended range tool's
+   * pts become the pane edges), so re-deriving from the entry corrupted
+   * the stored anchors on every drag and nudge. shiftProfile already
+   * worked this way; the shifters below now do too.
+   */
+  private storedPx(time: number | undefined, price: number | undefined): Pt | null {
+    if (time == null || price == null) return null;
+    const x = timeToX(this.ctx(), time);
+    const y = this.series.priceToCoordinate(price);
+    return x === null || y === null ? null : { x, y };
+  }
+
+  /** Shift a STORED anchor by a pixel delta. */
+  private shiftStored(time: number | undefined, price: number | undefined, dx: number, dy: number): DataPoint | null {
+    const px = this.storedPx(time, price);
+    return px ? this.shiftPoint(px.x, px.y, dx, dy) : null;
   }
 
   /** Move a whole drawing by a pixel delta (body / group drag). */
@@ -1531,39 +1817,94 @@ export class DrawingToolsManager {
     dy: number,
   ): DrawingLine | null {
     if (origin.type === "horizontal") {
-      if (entry.y1 === null) return null;
-      const price = this.series.coordinateToPrice(entry.y1 + dy);
+      const y = this.series.priceToCoordinate(origin.price);
+      if (y === null) return null;
+      const price = this.series.coordinateToPrice(y + dy);
       return price === null ? null : { ...origin, price };
     }
     if (origin.type === "vertical") {
-      const p = this.shiftPoint(entry.x1, entry.y1, dx, 0);
+      const p = this.shiftStored(origin.time, origin.price, dx, 0);
       return p ? { ...origin, time: p.time } : null;
     }
-    if (origin.type === "position") return this.shiftPosition(origin, entry, dx, dy);
-    if (isVolumeProfile(origin)) return this.shiftBrush({ ...origin, points: [...profilePoints(origin)] }, entry, dx, 0);
+    if (origin.type === "position") return this.shiftPosition(origin, dx, dy);
+    if (isVolumeProfile(origin)) return this.shiftProfile(origin, dx);
     if (origin.points) return this.shiftBrush(origin, entry, dx, dy);
-    if (origin.type === "channel") return this.shiftChannel(origin, entry, dx, dy);
-    const p1 = this.shiftPoint(entry.x1, entry.y1, dx, dy);
-    const p2 = this.shiftPoint(entry.x2, entry.y2, dx, dy);
+    if (origin.type === "channel") return this.shiftChannel(origin, dx, dy);
+    const p1 = this.shiftStored(origin.time, origin.price, dx, dy);
+    const p2 = this.shiftStored(origin.time2, origin.price2, dx, dy);
     if (!p1 || !p2) return null;
     return { ...origin, time: p1.time, price: p1.price, time2: p2.time, price2: p2.price };
   }
 
   // Body-drag a brush stroke: every point moves by the same pixels.
+  // The pixel positions come from the STORED points (H4), not entry.pts:
+  // entry.pts are the resolved (possibly extended / derived) positions.
   private shiftBrush(origin: DrawingLine, entry: ResolvedEntry, dx: number, dy: number): DrawingLine | null {
     const pts = entry.pts;
     if (!pts || !origin.points || pts.length !== origin.points.length) return null;
     const moved: DataPoint[] = [];
-    for (const p of pts) {
-      const m = this.shiftPoint(p.x, p.y, dx, dy);
+    for (const p of origin.points) {
+      const px = this.storedPx(p.time, p.price);
+      const m = px ? this.shiftPoint(px.x, px.y, dx, dy) : null;
       if (!m) return null;
       moved.push(m);
     }
     const first = moved[0]!;
     const last = moved[moved.length - 1]!;
+    // Curves ride their control points along on a body drag.
+    let controlPoints: DataPoint[] | undefined;
+    if (origin.controlPoints && entry.controlPts) {
+      controlPoints = [];
+      for (const p of origin.controlPoints) {
+        const px = this.storedPx(p.time, p.price);
+        const m = px ? this.shiftPoint(px.x, px.y, dx, dy) : null;
+        if (!m) return null;
+        controlPoints.push(m);
+      }
+    }
     return {
       ...origin,
       points: moved.map((p) => ({ time: p.time, price: p.price })),
+      ...(controlPoints ? { controlPoints } : {}),
+      time: first.time,
+      price: first.price,
+      time2: last.time,
+      price2: last.price,
+    };
+  }
+
+  /**
+   * Body-drag a volume profile: slide the time range sideways. Only the
+   * time anchors are authoritative (drawings-primitive derives the price
+   * extent from the bars in range), so the stored price anchors ride along
+   * unchanged — a horizontal drag must never rewrite them.
+   *
+   * The generic shiftBrush is wrong here: it re-derives the points from
+   * the resolved entry, whose corners are the computed hi/lo, so any body
+   * drag silently replaced the stored prices with hi/lo (frvp recon 09).
+   * The pixel positions come from the STORED anchors, not the entry.
+   */
+  private shiftProfile(origin: DrawingLine, dx: number): DrawingLine | null {
+    const ctx = this.ctx();
+    const pts = profilePoints(origin);
+    const moved: DataPoint[] = [];
+    for (const p of pts) {
+      const x = timeToX(ctx, p.time);
+      const y = this.series.priceToCoordinate(p.price);
+      const m = this.shiftPoint(x, y, dx, 0);
+      if (!m) return null;
+      moved.push(m);
+    }
+    if (moved.length === 0) return null;
+    const first = moved[0]!;
+    const last = moved[moved.length - 1]!;
+    // An anchored profile has a single anchor: never invent a second one.
+    if (moved.length === 1) {
+      return { ...origin, points: moved, time: first.time, price: first.price };
+    }
+    return {
+      ...origin,
+      points: moved,
       time: first.time,
       price: first.price,
       time2: last.time,
@@ -1572,15 +1913,18 @@ export class DrawingToolsManager {
   }
 
   // Body-drag a parallel channel: move all three anchors together.
+  // The offset anchor comes from the STORED time3/price3 (H4 + M4):
+  // the old code read entry.x1 for it, so a horizontal body drag never
+  // moved the offset line's stored x at all. A legacy channel without
+  // time3 falls back to the main line's time, as the renderer does.
   private shiftChannel(
     origin: DrawingLine,
-    entry: ResolvedEntry,
     dx: number,
     dy: number,
   ): DrawingLine | null {
-    const p1 = this.shiftPoint(entry.x1, entry.y1, dx, dy);
-    const p2 = this.shiftPoint(entry.x2, entry.y2, dx, dy);
-    const p3 = this.shiftPoint(entry.x1, entry.y3 ?? entry.y1, dx, dy);
+    const p1 = this.shiftStored(origin.time, origin.price, dx, dy);
+    const p2 = this.shiftStored(origin.time2, origin.price2, dx, dy);
+    const p3 = this.shiftStored(origin.time3 ?? origin.time, origin.price3, dx, dy);
     if (!p1 || !p2 || !p3) return null;
     return {
       ...origin,
@@ -1596,17 +1940,16 @@ export class DrawingToolsManager {
   // Body-drag a position: shift the box in time and every price row together.
   private shiftPosition(
     origin: DrawingLine,
-    entry: ResolvedEntry,
     dx: number,
     dy: number,
   ): DrawingLine | null {
-    const p = this.shiftPoint(entry.x1, entry.y1, dx, dy);
+    const p = this.shiftStored(origin.time, origin.price, dx, dy);
     if (!p) return null;
     const dPrice = p.price - origin.price;
     // Each edge moves by the same number of *bars*, through its own pixel
     // position. Shifting the right edge by seconds instead lands it inside a
     // session gap on stock charts, where it sticks while the left side moves.
-    const right = this.shiftPoint(entry.x2, entry.y1, dx, dy);
+    const right = this.shiftStored(origin.time2, origin.price, dx, dy);
     return {
       ...origin,
       time: p.time,
@@ -1634,7 +1977,15 @@ export class DrawingToolsManager {
       const hit = hitTest(entries, this.hoverPosition);
       this.hoverHit(hit, entries.find(entry => entry.d.id === hit?.id));
     } else this.applyCursor(null);
-    if (!drag.moved) return;
+    if (!drag.moved) {
+      // The drag committed nothing: a setDrawings dropped mid-drag (M6)
+      // is re-applied now instead of being silently lost.
+      const pending = this.pendingSetDrawings;
+      this.pendingSetDrawings = null;
+      if (pending) this.setDrawings(pending);
+      return;
+    }
+    this.pendingSetDrawings = null;
     const ids = [drag.hit.id, ...drag.group.map((g) => g.origin.id)];
     for (const id of ids) {
       const d = this.drawings.find((x) => x.id === id);
@@ -1673,6 +2024,19 @@ export class DrawingToolsManager {
   private anchorPoints(e: ResolvedEntry): Array<{ x: number; y: number } & DataPoint> {
     const d = e.d;
     const out: Array<{ x: number; y: number } & DataPoint> = [];
+    // Point-list tools: snap from the RESOLVED points (L3), so derived
+    // anchors snap to where they are actually drawn — the trend angle's
+    // second point (re-derived from its stored angle/distance) and the
+    // sector's projected third point — not to the stale stored raw anchor.
+    // The pixel is converted back to data space, so no index mapping
+    // between resolved and stored points is needed.
+    if (e.pts && e.pts.length > 0) {
+      for (const p of e.pts) {
+        const data = this.toPoint(p);
+        if (data) out.push({ x: p.x, y: p.y, time: data.time, price: data.price });
+      }
+      return out;
+    }
     if (e.x1 != null && e.y1 != null && d.time != null) {
       out.push({ x: e.x1, y: e.y1, time: d.time, price: d.price });
     }
@@ -1685,9 +2049,13 @@ export class DrawingToolsManager {
     return out;
   }
 
-  /** Pixel position of the first anchor while placing a trendline. */
+  /** Pixel position of the first anchor while placing a line. Gated on
+   * the DRAWN type (L2), not the tool name: ray / extended / info line
+   * all store as a trendline, and the arrow is its sibling — Shift must
+   * 45°-snap while placing any of them. */
   private placementAnchorPx(): Pt | null {
-    if (!this.placing || this.tool !== "trendline") return null;
+    if (!this.placing) return null;
+    if (!["trendline", "ray", "extended", "infoline", "arrow"].includes(this.tool)) return null;
     const x = timeToX(this.ctx(), this.placing.p1.time);
     const y = this.series.priceToCoordinate(this.placing.p1.price);
     return x !== null && y !== null ? { x, y } : null;
@@ -1695,7 +2063,8 @@ export class DrawingToolsManager {
 
   /** Pixel position of the anchor opposite the one being dragged. */
   private dragAnchorPx(drag: DragState): Pt | null {
-    if (drag.origin.type !== "trendline" || drag.hit.region.kind !== "point") return null;
+    // The arrow is the trendline's sibling: its anchor drags snap too (L2).
+    if ((drag.origin.type !== "trendline" && drag.origin.type !== "arrow") || drag.hit.region.kind !== "point") return null;
     const en = drag.originEntry;
     const movingP1 = drag.hit.region.timeKey === "time";
     const x = movingP1 ? en.x2 : en.x1;
@@ -1751,6 +2120,7 @@ export class DrawingToolsManager {
     const same =
       ids.length === this.selectedIds.length && ids.every((id, i) => id === this.selectedIds[i]);
     if (same) return;
+    this.cancelPendingTextEdit();
     this.selectedIds = ids;
     this.primitive.setSelected(ids);
     this.cb.onSelectionChange?.([...ids]);

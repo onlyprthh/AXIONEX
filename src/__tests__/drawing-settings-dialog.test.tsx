@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DrawingSettingsDialog } from "../pages/trading/DrawingToolsOverlay.tsx";
+import { getTemplatesFor, saveTemplate } from "../pages/trading/drawingStyles.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 const trendline: DrawingLine = {
@@ -14,13 +15,21 @@ const trendline: DrawingLine = {
   color: "#2962ff",
 };
 
-function renderDialog(drawing: DrawingLine = trendline, onUpdate = vi.fn()) {
+function renderDialog(
+  drawing: DrawingLine = trendline,
+  onUpdate = vi.fn(),
+  tickSize?: number,
+  bars?: { barIndexOf: (time: number) => number | null; barTimeAt: (index: number) => number | null },
+) {
   const onRemove = vi.fn();
   const onClose = vi.fn();
   render(
     <DrawingSettingsDialog
       drawing={drawing}
       currentTf="15m"
+      tickSize={tickSize}
+      barIndexOf={bars?.barIndexOf}
+      barTimeAt={bars?.barTimeAt}
       onUpdate={onUpdate}
       onRemove={onRemove}
       onClose={onClose}
@@ -40,7 +49,10 @@ describe("drawing settings dialog", () => {
   });
 
   it("has no Text tab for tools without text support", () => {
-    renderDialog({ ...trendline, type: "arrow" });
+    // The arrow USED to be the example here — it has a Text tab on
+    // TradingView (its own help page, read 28 Nov 2026), so the curve
+    // is the no-text example now.
+    renderDialog({ ...trendline, type: "curve" });
     expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
     expect(screen.getByRole("tab", { name: "Style" })).toBeInTheDocument();
   });
@@ -98,7 +110,7 @@ describe("tool-specific drawing settings", () => {
     const { onUpdate } = renderDialog({ ...trendline, type: "position", side: "long", stopPrice: 99, targetPrice: 102 });
     expect(screen.getByRole("tab", { name: "Inputs" })).toHaveAttribute("aria-selected", "true");
     fireEvent.change(screen.getByRole("spinbutton", { name: "Account size" }), { target: { value: "5000" } });
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Risk %" }), { target: { value: "1" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Risk" }), { target: { value: "1" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ accountSize: 5000, riskPct: 1 });
   });
@@ -110,5 +122,1174 @@ describe("tool-specific drawing settings", () => {
     fireEvent.change(screen.getByRole("spinbutton", { name: "Price 2" }), { target: { value: "105" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ price2: 105, points: [{ time: 1000, price: 100 }, { time: 2000, price: 105 }] });
+  });
+});
+
+describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
+  it("trendline Style tab has all seven Statistics rows, in TradingView order (T1)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog();
+    await user.click(screen.getByRole("checkbox", { name: "Show statistics" }));
+    for (const label of [
+      "Price range",
+      "Percent change",
+      "Change in pips",
+      "Bars range",
+      "Date/time range",
+      "Distance",
+      "Angle",
+    ]) {
+      expect(screen.getByRole("checkbox", { name: label })).toBeInTheDocument();
+    }
+    expect(screen.getByLabelText("Stats position")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Auto" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    // statsPosition stays absent (= "end" default) until the user changes it.
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ showStats: true });
+    expect(onUpdate.mock.calls[0]![0].statsPosition).toBeUndefined();
+  });
+
+  it("trendline Text tab has NO Background or Border rows — live TV has neither (T6)", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    expect(screen.queryByLabelText("Background")).toBeNull();
+    expect(screen.queryByLabelText("Border")).toBeNull();
+  });
+
+  it("rectangle Text tab keeps its Background and Border rows", async () => {
+    const user = userEvent.setup();
+    renderDialog({ ...trendline, type: "rectangle" });
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    expect(screen.getByLabelText("Background")).toBeInTheDocument();
+    expect(screen.getByLabelText("Border")).toBeInTheDocument();
+  });
+
+  it("trendline Style tab has end markers, middle point, price labels and line opacity (T7)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog();
+    expect(screen.getByLabelText("Left end")).toBeInTheDocument();
+    expect(screen.getByLabelText("Right end")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Middle point" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Price labels" })).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Middle point" }));
+    await user.click(screen.getByRole("checkbox", { name: "Price labels" }));
+    fireEvent.change(screen.getByLabelText("Line opacity"), { target: { value: "0.5" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({
+      middlePoint: true,
+      showPriceLabels: true,
+      color: "#2962ff80",
+    });
+  });
+
+  it("trendline Visibility tab defaults Ticks and Seconds off, Seconds range disabled (T8)", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("tab", { name: "Visibility" }));
+    expect(screen.getByRole("checkbox", { name: "Ticks" })).not.toBeChecked();
+    const seconds = screen.getByRole("checkbox", { name: "Seconds" });
+    expect(seconds).not.toBeChecked();
+    // The Seconds range inputs are disabled until Seconds is enabled.
+    const secondsRow = seconds.closest("div")!;
+    expect(secondsRow.querySelectorAll("input[type='number']")[0]).toBeDisabled();
+    // Minutes has no toggle on live TV — it is always on, [1, 59].
+    expect(screen.getByLabelText("Minutes from")).not.toBeDisabled();
+    expect(screen.getByLabelText("Minutes from")).toHaveValue(1);
+    expect(screen.getByLabelText("Minutes to")).toHaveValue(59);
+    await user.click(seconds);
+    expect(secondsRow.querySelectorAll("input[type='number']")[0]).not.toBeDisabled();
+  });
+
+  it("Template menu offers Apply defaults, which resets the style without wiping text (T9)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...trendline, text: "QM", width: 4, color: "#ff0000" });
+    await user.selectOptions(screen.getByLabelText("Template"), "__defaults__");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({
+      width: 2,
+      color: "#2962ff",
+      text: "QM",
+    });
+  });
+
+  it("Coordinates tab shows editable Bar rows when resolvers are provided (T10)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(trendline, vi.fn(), undefined, {
+      barIndexOf: (t) => (t === 1000 ? 76 : t === 2000 ? 161 : null),
+      barTimeAt: (i) => (i === 76 ? 1000 : i === 161 ? 2000 : null),
+    });
+    await user.click(screen.getByRole("tab", { name: "Coordinates" }));
+    expect(screen.getByLabelText("Bar 1")).toHaveValue(76);
+    expect(screen.getByLabelText("Bar 2")).toHaveValue(161);
+    fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "161" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ time: 2000 });
+  });
+
+  it("rectangle Fill controls round-trip through Ok (R1)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...trendline, type: "rectangle", fillColor: "#9c27b0", fillOpacity: 0.14 });
+    const slider = screen.getByLabelText("Fill opacity");
+    fireEvent.change(slider, { target: { value: "0.5" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ fillOpacity: 0.5 });
+  });
+
+  it("rectangle Style tab has Extend, Middle line and Background in TV order (R2)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...trendline, type: "rectangle" });
+    // Extend: Left / Right checkboxes (TV "Don't extend" by default).
+    expect(screen.getByRole("checkbox", { name: "Left" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Right" })).not.toBeChecked();
+    // Middle line: off, and its colour control is disabled until it is on.
+    const middle = screen.getByRole("checkbox", { name: "Middle line" });
+    expect(middle).not.toBeChecked();
+    expect(screen.getByLabelText("Middle line color")).toBeDisabled();
+    // Background: on by default.
+    expect(screen.getByRole("checkbox", { name: "Background" })).toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "Left" }));
+    await user.click(middle);
+    await user.click(screen.getByRole("checkbox", { name: "Background" }));
+    expect(screen.getByLabelText("Middle line color")).not.toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({
+      extendLeft: true,
+      showMiddleLine: true,
+      showBackground: false,
+    });
+  });
+
+  it("rectangle Text tab calls the middle vertical alignment Inside (R3)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...trendline, type: "rectangle" });
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    expect(screen.getByRole("option", { name: "Inside" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Middle" })).toBeNull();
+    await user.selectOptions(screen.getByTitle("Vertical alignment"), "middle");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ textAlignV: "middle" });
+  });
+
+  it("curve dialog has no Text tab, is titled Curve, and labels its control point Price 3 (C2/C4)", async () => {
+    renderDialog({
+      ...trendline,
+      type: "curve",
+      points: [
+        { time: 1000, price: 100 },
+        { time: 2000, price: 101 },
+      ],
+      controlPoints: [{ time: 1500, price: 102 }],
+    });
+    expect(screen.getByRole("dialog", { name: "Curve settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reset control point" })).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Coordinates" }));
+    expect(screen.getByLabelText("Price 1")).toBeInTheDocument();
+    expect(screen.getAllByText("Price 3").length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Price 3")).toBeInTheDocument();
+  });
+
+  it("curve Style tab has TV's markers, Extend and Background rows; Fill unlocks with Background", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({
+      ...trendline,
+      type: "curve",
+      points: [
+        { time: 1000, price: 100 },
+        { time: 2000, price: 101 },
+      ],
+      controlPoints: [{ time: 1500, price: 102 }],
+    });
+    // Style is the default tab: Normal ends, no Extend, Background off.
+    expect(screen.getByLabelText("Left end")).toHaveValue("normal");
+    expect(screen.getByLabelText("Right end")).toHaveValue("normal");
+    expect(screen.getByRole("checkbox", { name: "Left" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Right" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Background" })).not.toBeChecked();
+    expect(screen.getByLabelText("Fill color")).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: "Background" }));
+    expect(screen.getByLabelText("Fill color")).not.toBeDisabled();
+    await user.selectOptions(screen.getByLabelText("Left end"), "arrow");
+    await user.click(screen.getByRole("checkbox", { name: "Left" }));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ arrowStart: true, extendLeft: true, showBackground: true });
+  });
+
+  it("curve Coordinates has Bar rows for anchors and control points; editing a control Bar moves it", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(
+      {
+        ...trendline,
+        type: "curve",
+        points: [
+          { time: 1000, price: 100 },
+          { time: 2000, price: 101 },
+        ],
+        controlPoints: [{ time: 1500, price: 102 }],
+      },
+      vi.fn(),
+      undefined,
+      {
+        barIndexOf: (t) => Math.floor((t - 1000) / 1000),
+        barTimeAt: (i) => 1000 + i * 1000,
+      },
+    );
+    await user.click(screen.getByRole("tab", { name: "Coordinates" }));
+    expect(screen.getByLabelText("Bar 1")).toHaveValue(0);
+    expect(screen.getByLabelText("Bar 2")).toHaveValue(1);
+    // Control point at time 1500 is bar 0; moving it to bar 2 sets time 3000.
+    expect(screen.getByLabelText("Bar 3")).toHaveValue(0);
+    fireEvent.change(screen.getByLabelText("Bar 3"), { target: { value: "2" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ controlPoints: [{ time: 3000, price: 102 }] });
+  });
+
+  it("curve Reset control point clears the stored bend on Ok", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({
+      ...trendline,
+      type: "curve",
+      points: [
+        { time: 1000, price: 100 },
+        { time: 2000, price: 101 },
+      ],
+      controlPoints: [{ time: 1500, price: 102 }],
+    });
+    await user.click(screen.getByRole("button", { name: "Reset control point" }));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0].controlPoints).toBeUndefined();
+  });
+
+  it("double-curve dialog is titled Double curve", () => {
+    renderDialog({ ...trendline, type: "doublecurve" });
+    expect(screen.getByRole("dialog", { name: "Double curve settings" })).toBeInTheDocument();
+  });
+
+  it("path dialog has no Text tab, is titled Path, and the right end is Arrow by default", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({
+      ...trendline,
+      type: "path",
+      points: [
+        { time: 1000, price: 100 },
+        { time: 2000, price: 101 },
+        { time: 3000, price: 102 },
+      ],
+    });
+    expect(screen.getByRole("dialog", { name: "Path settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Style" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Coordinates" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Visibility" })).toBeInTheDocument();
+    // TradingView's Path ends in an arrow by default; the start is Normal.
+    expect(screen.getByLabelText("Left end")).toHaveValue("normal");
+    expect(screen.getByLabelText("Right end")).toHaveValue("arrow");
+    await user.selectOptions(screen.getByLabelText("Left end"), "arrow");
+    await user.selectOptions(screen.getByLabelText("Right end"), "normal");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ arrowStart: true, arrowEnd: false });
+  });
+
+  it("path Coordinates lists every pivot point with Bar rows; editing a Bar moves it", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(
+      {
+        ...trendline,
+        type: "path",
+        points: [
+          { time: 1000, price: 100 },
+          { time: 2000, price: 101 },
+          { time: 3000, price: 102 },
+        ],
+      },
+      vi.fn(),
+      undefined,
+      {
+        barIndexOf: (t) => Math.floor((t - 1000) / 1000),
+        barTimeAt: (i) => 1000 + i * 1000,
+      },
+    );
+    await user.click(screen.getByRole("tab", { name: "Coordinates" }));
+    expect(screen.getByLabelText("Bar 1")).toHaveValue(0);
+    expect(screen.getByLabelText("Bar 2")).toHaveValue(1);
+    expect(screen.getByLabelText("Bar 3")).toHaveValue(2);
+    expect(screen.getByLabelText("Price 3")).toHaveValue(102);
+    fireEvent.change(screen.getByLabelText("Bar 3"), { target: { value: "3" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({
+      points: [
+        { time: 1000, price: 100 },
+        { time: 2000, price: 101 },
+        { time: 4000, price: 102 },
+      ],
+    });
+  });
+
+  it("live-previews the draft and reverts on Cancel (T10)", async () => {
+    const user = userEvent.setup();
+    const onPreview = vi.fn();
+    const onUpdate = vi.fn();
+    render(
+      <DrawingSettingsDialog
+        drawing={trendline}
+        currentTf="15m"
+        onUpdate={onUpdate}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={onPreview}
+      />,
+    );
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    await user.type(screen.getByPlaceholderText("Add text"), "QM");
+    expect(onPreview).toHaveBeenCalledWith(expect.objectContaining({ text: "QM" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onPreview).toHaveBeenLastCalledWith(null);
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("Coordinates shows a human date next to Unix seconds (T11)", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("tab", { name: "Coordinates" }));
+    expect(screen.getByLabelText("Date 1")).toBeInTheDocument();
+  });
+});
+
+describe("arrow dialog (drawings-recon 11)", () => {
+  const arrow: DrawingLine = { ...trendline, type: "arrow" };
+
+  it("has Style / Text / Coordinates / Visibility and is titled Arrow", () => {
+    renderDialog(arrow);
+    expect(screen.getByRole("dialog", { name: "Arrow settings" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Style" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Text" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Coordinates" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Visibility" })).toBeInTheDocument();
+  });
+
+  it("arrow Text tab has NO Background or Border rows — TV's Arrow Text tab has neither", async () => {
+    const user = userEvent.setup();
+    renderDialog(arrow);
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    expect(screen.queryByLabelText("Background")).toBeNull();
+    expect(screen.queryByLabelText("Border")).toBeNull();
+  });
+
+  it("arrow Text tab defaults to Top + Center alignment (TV's Arrow Text screenshot)", async () => {
+    const user = userEvent.setup();
+    renderDialog(arrow);
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    expect(screen.getByTitle("Vertical alignment")).toHaveValue("top");
+    expect(screen.getByTitle("Horizontal alignment")).toHaveValue("center");
+  });
+
+  it("arrow Style tab has end markers with the right end Arrow by default, middle point and price labels", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(arrow);
+    // A legacy arrow without arrowEnd stored still shows Arrow on the
+    // right end — that is what makes it an arrow, not a trendline.
+    expect(screen.getByLabelText("Left end")).toHaveValue("normal");
+    expect(screen.getByLabelText("Right end")).toHaveValue("arrow");
+    expect(screen.getByRole("checkbox", { name: "Middle point" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Price labels" })).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Middle point" }));
+    await user.click(screen.getByRole("checkbox", { name: "Price labels" }));
+    await user.selectOptions(screen.getByLabelText("Right end"), "normal");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({
+      middlePoint: true,
+      showPriceLabels: true,
+      arrowEnd: false,
+    });
+  });
+
+  it("arrow Style tab has all seven Statistics rows, in TradingView order", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(arrow);
+    await user.click(screen.getByRole("checkbox", { name: "Show statistics" }));
+    for (const label of [
+      "Price range",
+      "Percent change",
+      "Change in pips",
+      "Bars range",
+      "Date/time range",
+      "Distance",
+      "Angle",
+    ]) {
+      expect(screen.getByRole("checkbox", { name: label })).toBeInTheDocument();
+    }
+    expect(screen.getByLabelText("Stats position")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ showStats: true });
+  });
+
+  it("Template menu Apply defaults resets to TV's teal without wiping text", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...arrow, text: "Hi", width: 4, color: "#ff0000" });
+    await user.selectOptions(screen.getByLabelText("Template"), "__defaults__");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({
+      width: 2,
+      color: "#07BCD4",
+      text: "Hi",
+    });
+  });
+
+  it("Coordinates tab shows editable Bar rows (like the trendline)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(arrow, vi.fn(), undefined, {
+      barIndexOf: (t) => (t === 1000 ? 76 : t === 2000 ? 161 : null),
+      barTimeAt: (i) => (i === 76 ? 1000 : i === 161 ? 2000 : null),
+    });
+    await user.click(screen.getByRole("tab", { name: "Coordinates" }));
+    expect(screen.getByLabelText("Bar 1")).toHaveValue(76);
+    expect(screen.getByLabelText("Bar 2")).toHaveValue(161);
+    fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "161" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ time: 2000 });
+  });
+});
+
+describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
+  const fib: DrawingLine = {
+    id: "f1",
+    type: "fibonacci",
+    time: 1000,
+    price: 100,
+    time2: 2000,
+    price2: 50,
+    color: "#2962ff",
+  };
+
+  it("shows the full tool name and per-level width/style controls", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(fib);
+    expect(screen.getByRole("dialog", { name: "Fib retracement settings" })).toBeInTheDocument();
+    // The 0.618 row carries its own width + line-style buttons.
+    const row = screen.getByLabelText("Ratio 0.618").parentElement!.parentElement as HTMLElement;
+    await user.click(row.querySelector('[title="1px"]') as HTMLElement);
+    await user.click(row.querySelector('[title="dashed"]') as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ fibLevelStyles: { "0.618": { width: 1, lineStyle: "dashed" } } }),
+    );
+  });
+
+  it("shows a custom-added hidden level in its SDK colour", () => {
+    renderDialog({ ...fib, fibLevels: [0, 0.5, 1.272] });
+    expect(screen.getByLabelText("Color level 1.272")).toHaveValue("#ff9800");
+  });
+
+  it("removes a custom level for good and toggles the background off", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({ ...fib, fibLevels: [0, 0.5, 0.75] });
+    await user.click(screen.getByRole("button", { name: "Remove level 0.75" }));
+    await user.click(screen.getByLabelText("Background"));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ fibLevels: [0, 0.5], fibShowBackground: false }),
+    );
+    expect(onUpdate.mock.calls[0]![0].fibLevels).not.toContain(0.75);
+  });
+
+  it("lists all 24 TV levels, hidden ones off by default (F7)", () => {
+    renderDialog(fib);
+    // Factory-visible levels are on …
+    expect(screen.getByRole("checkbox", { name: "Show level 0.618" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Show level 4.236" })).toBeChecked();
+    // … hidden ones (FIB_LEVELS_TV) are listed but off.
+    expect(screen.getByRole("checkbox", { name: "Show level 1.272" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Show level 4.764" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Show level 2" })).not.toBeChecked();
+  });
+
+  it("sets a per-level opacity and custom text (F7)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(fib);
+    const opacity = screen.getByLabelText("Opacity level 0.618");
+    await user.clear(opacity);
+    await user.type(opacity, "50");
+    await user.tab();
+    await user.type(screen.getByLabelText("Text level 0.618"), "Golden pocket");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fibLevelOpacities: { "0.618": 0.5 },
+        fibLevelTexts: { "0.618": "Golden pocket" },
+      }),
+    );
+  });
+
+  it("switches Levels to Percents and applies one color to all levels (F7)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(fib);
+    await user.selectOptions(screen.getByLabelText("Levels display"), "percents");
+    fireEvent.change(screen.getByLabelText("Use one color"), { target: { value: "#123456" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    const saved = onUpdate.mock.calls[0]![0] as DrawingLine;
+    expect(saved.fibLevelsMode).toBe("percents");
+    expect(saved.fibLevelColors?.["0"]).toBe("#123456");
+    expect(saved.fibLevelColors?.["0.618"]).toBe("#123456");
+    expect(saved.fibLevelColors?.["4.236"]).toBe("#123456");
+  });
+
+  it("sets the shared Levels line width/style (F7)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(fib);
+    const row = screen.getByText("Levels line").closest("div") as HTMLElement;
+    await user.click(row.querySelector('[title="1px"]') as HTMLElement);
+    await user.click(row.querySelector('[title="dashed"]') as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ fibLevelsWidth: 1, fibLevelsLineStyle: "dashed" }),
+    );
+  });
+});
+
+describe("position dialog (drawings-recon 03 P4/P5/P1)", () => {
+  const longPos: DrawingLine = {
+    id: "p1",
+    type: "position",
+    side: "long",
+    time: 1000,
+    price: 100,
+    time2: 2000,
+    price2: 90,
+    stopPrice: 90,
+    targetPrice: 110,
+    color: "#089981",
+  };
+
+  it("shows an inline error and does not patch an invalid profit level", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos);
+    expect(screen.getByRole("dialog", { name: "Long position settings" })).toBeInTheDocument();
+    const profit = screen.getByLabelText("Profit level price");
+    await user.clear(profit);
+    await user.type(profit, "90");
+    await user.tab();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ targetPrice: 110 }));
+  });
+
+  it("snaps a typed price to whole ticks", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos, vi.fn(), 0.01);
+    const profit = screen.getByLabelText("Profit level price");
+    await user.clear(profit);
+    await user.type(profit, "110.005");
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    // 110.005 is not a whole 0.01 tick: it snaps to 110.01.
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ targetPrice: 110.01 }));
+  });
+
+  it("edits the point value", async () => {
+    const { onUpdate } = renderDialog(longPos);
+    fireEvent.change(screen.getByLabelText("Point value"), { target: { value: "0.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ pointValue: 0.5 }));
+  });
+
+  it("typing a new entry shifts stop and target by the delta", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos);
+    const entry = screen.getByLabelText("Entry price");
+    await user.clear(entry);
+    await user.type(entry, "105");
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ price: 105, stopPrice: 95, targetPrice: 115 }),
+    );
+  });
+});
+
+describe("position dialog tabs and Inputs (long position, drawings-recon 04)", () => {
+  const longPos: DrawingLine = {
+    id: "p1",
+    type: "position",
+    side: "long",
+    time: 1000,
+    price: 100,
+    time2: 2000,
+    price2: 90,
+    stopPrice: 90,
+    targetPrice: 110,
+    color: "#089981",
+  };
+
+  it("has only Inputs, Style and Visibility tabs — no Coordinates tab (TV has none for position)", () => {
+    renderDialog(longPos);
+    expect(screen.getByRole("tab", { name: "Inputs" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Style" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Visibility" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Coordinates" })).toBeNull();
+  });
+
+  it("enters risk as an absolute amount with the % / $ mode switch", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos);
+    fireEvent.change(screen.getByLabelText("Risk mode"), { target: { value: "amount" } });
+    const risk = screen.getByLabelText("Risk");
+    await user.clear(risk);
+    await user.type(risk, "100");
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ riskMode: "amount", riskAmount: 100 }));
+  });
+
+  it("sets a level from its Ticks row (entry ± ticks × tick size)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos, vi.fn(), 0.01);
+    const ticks = screen.getByLabelText("Profit level ticks");
+    await user.clear(ticks);
+    await user.type(ticks, "1500");
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ targetPrice: 115 }));
+  });
+
+  it("shows the current tick distance on the Ticks rows", () => {
+    renderDialog(longPos, vi.fn(), 0.01);
+    expect(screen.getByLabelText("Profit level ticks")).toHaveValue(1000);
+    expect(screen.getByLabelText("Stop level ticks")).toHaveValue(1000);
+  });
+
+  it("sets the QTY precision", () => {
+    const { onUpdate } = renderDialog(longPos);
+    fireEvent.change(screen.getByLabelText("QTY precision"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ qtyPrecision: 2 }));
+  });
+});
+
+describe("position dialog Style tab (long position, drawings-recon 04)", () => {
+  const longPos: DrawingLine = {
+    id: "p1",
+    type: "position",
+    side: "long",
+    time: 1000,
+    price: 100,
+    time2: 2000,
+    price2: 90,
+    stopPrice: 90,
+    targetPrice: 110,
+    color: "#089981",
+  };
+
+  it("shows Text, Price labels and the INFO Stats section — and no text-alignment controls", async () => {
+    const user = userEvent.setup();
+    renderDialog(longPos);
+    await user.click(screen.getByRole("tab", { name: "Style" }));
+    expect(screen.getByLabelText("Text color")).toBeInTheDocument();
+    expect(screen.getByLabelText("Text font size")).toBeInTheDocument();
+    expect(screen.getByLabelText("Price labels")).toBeInTheDocument();
+    expect(screen.getByLabelText("Stats")).toBeInTheDocument();
+    expect(screen.getByLabelText("Compact stats mode")).toBeInTheDocument();
+    expect(screen.getByLabelText("Always show statistics")).toBeInTheDocument();
+    // Position labels are fixed-placement performance tags on TV: there is
+    // no alignment to choose, so none is offered (standing alignment rule).
+    expect(screen.queryByLabelText("Vertical alignment")).toBeNull();
+    expect(screen.queryByLabelText("Horizontal alignment")).toBeNull();
+  });
+
+  it("turns the price labels off", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos);
+    await user.click(screen.getByRole("tab", { name: "Style" }));
+    await user.click(screen.getByLabelText("Price labels"));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ showPriceLabels: false }));
+  });
+
+  it("unchecks one stat in the Stats dropdown", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos);
+    await user.click(screen.getByRole("tab", { name: "Style" }));
+    await user.click(screen.getByRole("button", { name: "Stats" }));
+    await user.click(screen.getByLabelText("Qty"));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    const patch = onUpdate.mock.calls[0]![0] as { positionStats?: string[] };
+    expect(patch.positionStats).toHaveLength(12);
+    expect(patch.positionStats).not.toContain("qty");
+    expect(patch.positionStats).toContain("rr");
+  });
+
+  it("enables compact stats mode", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos);
+    await user.click(screen.getByRole("tab", { name: "Style" }));
+    await user.click(screen.getByLabelText("Compact stats mode"));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ compactStats: true }));
+  });
+});
+
+describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
+  const frvp: DrawingLine = {
+    id: "v1",
+    type: "frvp",
+    time: 1000,
+    price: 100,
+    time2: 2000,
+    price2: 50,
+    color: "#57b7a5",
+  };
+
+  it("uses the full tool name, has an Inputs tab in TV order, and edits rows", async () => {
+    const { onUpdate } = renderDialog(frvp);
+    expect(screen.getByRole("dialog", { name: "Fixed range volume profile settings" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Inputs" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Row size"), { target: { value: "48" } });
+    fireEvent.change(screen.getByLabelText("Value area volume"), { target: { value: "80" } });
+    fireEvent.change(screen.getByLabelText("Volume"), { target: { value: "delta" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ profileRows: 48, profileValueArea: 80, profileVolumeMode: "delta" }),
+    );
+  });
+
+  it("shows Row size in ticks in ticks-per-row mode, converting through the tick size", async () => {
+    const { onUpdate } = renderDialog(frvp, undefined, 0.01);
+    fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "ticksPerRow" } });
+    expect(screen.getByLabelText("Row size (ticks)")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Row size (ticks)"), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ profileRowLayout: "ticksPerRow", profileRowSize: 0.25 }),
+    );
+  });
+
+  it("keeps rows-layout values independent (profile-depth P7): switching to ticks-per-row defaults to 1 tick, never the row count", async () => {
+    const { onUpdate } = renderDialog(frvp, undefined, 0.01);
+    expect((screen.getByLabelText("Row size") as HTMLInputElement).value).toBe("24");
+    fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "ticksPerRow" } });
+    // Fresh switch: no ticks-per-row value was ever set, so 1 tick — not
+    // the 24 rows carried across (the old quirk made a much sparser profile).
+    expect((screen.getByLabelText("Row size (ticks)") as HTMLInputElement).value).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ profileRowLayout: "ticksPerRow", profileRowSize: 0.01 }),
+    );
+  });
+
+  it("remembers the last-used ticks-per-row value when switching back and forth", async () => {
+    const { onUpdate } = renderDialog({ ...frvp, profileRowSize: 0.25 }, undefined, 0.01);
+    fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "ticksPerRow" } });
+    expect((screen.getByLabelText("Row size (ticks)") as HTMLInputElement).value).toBe("25");
+    fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "rows" } });
+    expect((screen.getByLabelText("Row size") as HTMLInputElement).value).toBe("24");
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ profileRowLayout: "rows", profileRowSize: 0.25 }),
+    );
+  });
+
+  it("has the TV Style tab in order and no dead line controls", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(frvp);
+    await user.click(screen.getByRole("tab", { name: "Style" }));
+    for (const label of ["Volume profile", "Values", "Width (% of the box)", "Placement", "Up volume", "Down volume", "Value area up", "Value area down", "VAH", "VAL", "POC", "Histogram box"]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Line style")).toBeNull();
+    expect(screen.queryByText("Background opacity")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Width (% of the box)"), { target: { value: "50" } });
+    fireEvent.change(screen.getByLabelText("Placement"), { target: { value: "right" } });
+    await user.click(screen.getByLabelText("VAH"));
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ profileWidth: 0.5, profilePlacement: "right", profileShowVah: false }),
+    );
+  });
+
+  it("names the anchored profile in full", () => {
+    renderDialog({ ...frvp, type: "avp" });
+    expect(screen.getByRole("dialog", { name: "Anchored volume profile settings" })).toBeInTheDocument();
+  });
+});
+
+describe("range dialog (drawings-recon 03)", () => {
+  it("round-trips Border and one checklist row", async () => {
+    const user = userEvent.setup();
+    const range: DrawingLine = {
+      id: "r1",
+      type: "datepricerange",
+      time: 1000,
+      price: 100,
+      time2: 2000,
+      price2: 90,
+      color: "#2962ff",
+    };
+    const { onUpdate } = renderDialog(range);
+    await user.click(screen.getByLabelText("Border"));
+    await user.click(screen.getByLabelText("Volume"));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ rangeShowBorder: true, statsFields: expect.objectContaining({ volume: false }) }),
+    );
+  });
+
+  it("datepricerange has Style / Text / Coordinates / Visibility, titled Date and price range (D1)", () => {
+    renderDialog({
+      id: "r1",
+      type: "datepricerange",
+      time: 1000,
+      price: 100,
+      time2: 2000,
+      price2: 90,
+      color: "#2962ff",
+    });
+    expect(screen.getByRole("dialog", { name: "Date and price range settings" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Style" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Text" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Coordinates" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Visibility" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Inputs" })).toBeNull();
+  });
+
+  it("Style tab shows every range control, in order (D2)", () => {
+    renderDialog({
+      id: "r1",
+      type: "datepricerange",
+      time: 1000,
+      price: 100,
+      time2: 2000,
+      price2: 90,
+      color: "#2962ff",
+    });
+    // Line controls the renderer consumes for the mid arrows / border…
+    expect(screen.getByLabelText("Line color")).toBeInTheDocument();
+    expect(screen.getByTitle("2px")).toBeInTheDocument();
+    expect(screen.getByTitle("solid")).toBeInTheDocument();
+    // …then the range section: Background + opacity, Border, the INFO
+    // Stats checklist (TV's 6 rows), then TV's Label rows.
+    expect(screen.getByLabelText("Background")).toBeInTheDocument();
+    expect(screen.getByLabelText("Background opacity")).toBeInTheDocument();
+    expect(screen.getByLabelText("Border")).toBeInTheDocument();
+    for (const label of ["Price range", "Percent change", "Change in pips", "Bars range", "Date/time range", "Volume"]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
+    expect(screen.queryByLabelText("Show statistics")).toBeNull();
+    expect(screen.getByLabelText("Label", { exact: true })).toBeInTheDocument();
+    expect(screen.getByLabelText("Label opacity")).toBeInTheDocument();
+    expect(screen.getByLabelText("Label font size")).toBeInTheDocument();
+    expect(screen.getByLabelText("Label background")).toBeInTheDocument();
+    expect(screen.getByLabelText("Label background color")).toBeInTheDocument();
+    expect(screen.getByLabelText("Label background opacity")).toBeInTheDocument();
+  });
+
+  it("pricerange Style tab has the checklist and Extend horizontally, not vertically (D3)", () => {
+    renderDialog({
+      id: "r1",
+      type: "pricerange",
+      time: 1000,
+      price: 100,
+      time2: 2000,
+      price2: 90,
+      color: "#2962ff",
+    });
+    expect(screen.getByLabelText("Volume")).toBeInTheDocument();
+    expect(screen.getByLabelText("Border")).toBeInTheDocument();
+    expect(screen.getByLabelText("Extend horizontally")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Extend vertically")).toBeNull();
+  });
+
+  it("Coordinates tab shows Bar rows for point-list ranges when resolvers are provided (D4)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(
+      {
+        id: "r1",
+        type: "datepricerange",
+        price: 100,
+        price2: 101,
+        color: "#2962ff",
+        points: [
+          { time: 1000, price: 100 },
+          { time: 2000, price: 101 },
+        ],
+      },
+      vi.fn(),
+      undefined,
+      {
+        barIndexOf: (t) => (t === 1000 ? 76 : t === 2000 ? 161 : null),
+        barTimeAt: (i) => (i === 76 ? 1000 : i === 161 ? 2000 : null),
+      },
+    );
+    await user.click(screen.getByRole("tab", { name: "Coordinates" }));
+    expect(screen.getByLabelText("Bar 1")).toHaveValue(76);
+    expect(screen.getByLabelText("Bar 2")).toHaveValue(161);
+    // Editing Bar 2 moves the second anchor (and its mirrored time2).
+    fireEvent.change(screen.getByLabelText("Bar 2"), { target: { value: "76" } });
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({
+      points: [
+        { time: 1000, price: 100 },
+        { time: 1000, price: 101 },
+      ],
+      time2: 1000,
+    });
+  });
+
+  it("Label font size round-trips through Ok (D5)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog({
+      id: "r1",
+      type: "datepricerange",
+      time: 1000,
+      price: 100,
+      time2: 2000,
+      price2: 90,
+      color: "#2962ff",
+    });
+    await user.selectOptions(screen.getByLabelText("Label font size"), "24");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]![0]).toMatchObject({ rangeLabelFontSize: 24 });
+  });
+});
+
+describe("position dialog (short position, drawings-recon 05)", () => {
+  const shortPos: DrawingLine = {
+    id: "p1",
+    type: "position",
+    side: "short",
+    time: 1000,
+    price: 100,
+    time2: 2000,
+    price2: 110,
+    stopPrice: 110,
+    targetPrice: 90,
+    color: "#f23645",
+  };
+
+  it("titles the dialog 'Short position' with only Inputs, Style and Visibility tabs", () => {
+    renderDialog(shortPos);
+    expect(screen.getByRole("dialog", { name: "Short position settings" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Inputs" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Style" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Visibility" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Coordinates" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Text" })).toBeNull();
+  });
+
+  it("explains the mirrored level order in the Inputs hint", () => {
+    renderDialog(shortPos);
+    expect(screen.getByText("Short — stop must sit above the entry, target below it. Prices snap to whole ticks.")).toBeInTheDocument();
+  });
+
+  it("sets the target DOWN from the entry via its Ticks row", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(shortPos, vi.fn(), 0.01);
+    const ticks = screen.getByLabelText("Profit level ticks");
+    await user.clear(ticks);
+    await user.type(ticks, "1500");
+    await user.tab();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ targetPrice: 85 }));
+  });
+
+  it("shows an inline error and does not patch a target above the entry", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(shortPos);
+    expect(screen.getByRole("dialog", { name: "Short position settings" })).toBeInTheDocument();
+    const profit = screen.getByLabelText("Profit level price");
+    await user.clear(profit);
+    await user.type(profit, "110");
+    await user.tab();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ targetPrice: 90 }));
+  });
+
+  it("shows Text, Price labels and Stats on the Style tab — and no text-alignment controls", async () => {
+    const user = userEvent.setup();
+    renderDialog(shortPos);
+    await user.click(screen.getByRole("tab", { name: "Style" }));
+    expect(screen.getByLabelText("Text color")).toBeInTheDocument();
+    expect(screen.getByLabelText("Text font size")).toBeInTheDocument();
+    expect(screen.getByLabelText("Price labels")).toBeInTheDocument();
+    expect(screen.getByLabelText("Stats")).toBeInTheDocument();
+    // Position labels are fixed-placement performance tags on TV: there is
+    // no alignment to choose, so none is offered (standing alignment rule).
+    expect(screen.queryByLabelText("Vertical alignment")).toBeNull();
+    expect(screen.queryByLabelText("Horizontal alignment")).toBeNull();
+  });
+});
+
+describe("dialog draft sync, staged templates, preview cleanup (H5/M5/M6)", () => {
+  function renderFull(drawing: DrawingLine, onUpdate = vi.fn(), tickSize = 0.01) {
+    return render(
+      <DrawingSettingsDialog
+        drawing={drawing}
+        currentTf="15m"
+        tickSize={tickSize}
+        onUpdate={onUpdate}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    );
+  }
+
+  it("H5: an external change syncs untouched fields but never overwrites a field the user touched", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    const base: DrawingLine = { ...trendline, color: "#2962ff", width: 2 };
+    const { rerender } = renderFull(base, onUpdate);
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    await user.type(screen.getByPlaceholderText("Add text"), "QM");
+    // The drawing changes underneath the open dialog (undo / remote merge).
+    rerender(
+      <DrawingSettingsDialog
+        drawing={{ ...base, color: "#00ff00", width: 3 }}
+        currentTf="15m"
+        tickSize={0.01}
+        onUpdate={onUpdate}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    );
+    // Touched text kept, untouched colour/width synced from the new drawing.
+    expect(screen.getByPlaceholderText("Add text")).toHaveValue("QM");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 3 });
+  });
+
+  it("H5: a touched field wins over an external change to the same field", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    const { rerender } = renderFull(trendline, onUpdate);
+    await user.click(screen.getByRole("tab", { name: "Text" }));
+    await user.type(screen.getByPlaceholderText("Add text"), "QM");
+    rerender(
+      <DrawingSettingsDialog
+        drawing={{ ...trendline, text: "EXT" }}
+        currentTf="15m"
+        tickSize={0.01}
+        onUpdate={onUpdate}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    );
+    expect(screen.getByPlaceholderText("Add text")).toHaveValue("QM");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM" });
+  });
+
+  it("M5: deleting a template is staged — Cancel keeps it, Ok removes it", async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    const trend: DrawingLine = { id: "t1", type: "trendline", color: "#111111", price: 100 };
+    saveTemplate("My trend", trend);
+    expect(getTemplatesFor("trendline").map((t) => t.name)).toEqual(["My trend"]);
+    const first = renderFull(trend);
+    await user.selectOptions(screen.getByLabelText("Template") as HTMLSelectElement, "My trend");
+    await user.click(screen.getByRole("button", { name: "Delete template" }));
+    expect(getTemplatesFor("trendline").map((t) => t.name)).toEqual(["My trend"]);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(getTemplatesFor("trendline").map((t) => t.name)).toEqual(["My trend"]);
+    first.unmount();
+    renderFull(trend);
+    await user.selectOptions(screen.getByLabelText("Template") as HTMLSelectElement, "My trend");
+    await user.click(screen.getByRole("button", { name: "Delete template" }));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(getTemplatesFor("trendline")).toEqual([]);
+  });
+
+  it("M6: an abnormal unmount clears the live preview", () => {
+    const onPreview = vi.fn();
+    const { unmount } = render(
+      <DrawingSettingsDialog
+        drawing={trendline}
+        currentTf="15m"
+        tickSize={0.01}
+        onUpdate={vi.fn()}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={onPreview}
+      />,
+    );
+    expect(onPreview).toHaveBeenCalled();
+    unmount();
+    expect(onPreview).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe("stale row state (L1/L2)", () => {
+  function renderFull(drawing: DrawingLine, onUpdate = vi.fn(), tickSize = 0.01) {
+    return render(
+      <DrawingSettingsDialog
+        drawing={drawing}
+        currentTf="15m"
+        tickSize={tickSize}
+        onUpdate={onUpdate}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    );
+  }
+
+  it("L1: position tick inputs recompute when the entry price changes", () => {
+    const position: DrawingLine = {
+      id: "p1", type: "position", side: "long", price: 100,
+      targetPrice: 101, stopPrice: 99, color: "#089981",
+    } as DrawingLine;
+    const { rerender } = renderFull(position);
+    expect(screen.getByLabelText("Profit level ticks")).toHaveValue(100);
+    expect(screen.getByLabelText("Stop level ticks")).toHaveValue(100);
+    rerender(
+      <DrawingSettingsDialog
+        drawing={{ ...position, price: 100.5 }}
+        currentTf="15m"
+        tickSize={0.01}
+        onUpdate={vi.fn()}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("Profit level ticks")).toHaveValue(50);
+    expect(screen.getByLabelText("Stop level ticks")).toHaveValue(150);
+  });
+
+  it("L2: adding a custom fib level shows it in the list", async () => {
+    const user = userEvent.setup();
+    const fib: DrawingLine = {
+      id: "f1", type: "fibonacci", price: 100, time: 1000, price2: 90, time2: 2000, color: "#2962ff",
+    };
+    renderFull(fib);
+    expect(screen.queryByLabelText("Show level 0.75")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Custom Fibonacci level"), "0.75");
+    await user.click(screen.getByRole("button", { name: "Add level" }));
+    expect(screen.getByLabelText("Show level 0.75")).toBeInTheDocument();
+  });
+
+  it("L2: removing a custom fib level externally drops it from the list", () => {
+    const fib: DrawingLine = {
+      id: "f1", type: "fibonacci", price: 100, time: 1000, price2: 90, time2: 2000, color: "#2962ff",
+      fibLevels: [0, 0.236, 0.382, 0.5, 0.618, 0.75, 0.786, 1],
+    };
+    const { rerender } = renderFull(fib);
+    expect(screen.getByLabelText("Show level 0.75")).toBeInTheDocument();
+    rerender(
+      <DrawingSettingsDialog
+        drawing={{ ...fib, fibLevels: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] }}
+        currentTf="15m"
+        tickSize={0.01}
+        onUpdate={vi.fn()}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText("Show level 0.75")).not.toBeInTheDocument();
   });
 });

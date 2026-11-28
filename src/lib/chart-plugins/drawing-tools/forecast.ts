@@ -34,6 +34,7 @@ export function tvTimeSpan(seconds: number): string {
   if (h) out += `${h}h `;
   if (m) out += `${m}m `;
   if (e) out += `${Math.round(e)}s `;
+  if (!out) out = "0s ";
   if (neg) out = `-${out}`;
   return out.trim();
 }

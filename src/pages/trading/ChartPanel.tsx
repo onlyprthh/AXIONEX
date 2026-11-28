@@ -93,11 +93,11 @@ import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from 
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
 import { InlineTextEditor } from "./InlineTextEditor.tsx";
-import { MarketStatusPill } from "./MarketStatusPill.tsx";
+import { MarketStatusPill, StatusIcon } from "./MarketStatusPill.tsx";
+import { TONE } from "./market-status-style.ts";
 import { useSymbolSessions } from "../../market/index.ts";
 import { useActiveProvider } from "../../market/hooks.ts";
-import { diagnostics as marketDiagnostics } from "../../market/diagnostics.ts";
-import { activeCandleRemainingSeconds, quoteAgeMs, resolveMarketClosure, scheduledClosure } from "../../lib/workspace-health.ts";
+import { useMarketClosure } from "../../hooks/useMarketClosure.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
@@ -326,7 +326,7 @@ export interface ChartPanelProps {
   orders: Order[];
   draftExits?: DraftExits;
   onDraftExitDrag?: (field: "takeProfit" | "stopLoss", value: number) => void;
-  tick?: { bid: number; ask: number; timestamp: number; source?: string };
+  tick?: { bid: number; ask: number; timestamp: number };
   liveCandle?: {
     open: number;
     high: number;
@@ -370,7 +370,6 @@ export interface ChartPanelProps {
    * staleness watchdog must not treat the old last-bar as a data gap.
    */
   isReplaying?: boolean;
-  replayMarkPrice?: number;
   /**
    * Bar replay is choosing its start: a blue line follows the cursor and the
    * bars right of it fade; a click hands the bar's time to `onReplayPick`.
@@ -1384,6 +1383,7 @@ export function ChartLegendHeader({
   onMarketOrder,
   tradingConnected,
   availableWidth,
+  symbolCategory,
   children,
 }: {
   /** The legend's available width (px), which picks its layout as TradingView's does. */
@@ -1402,11 +1402,20 @@ export function ChartLegendHeader({
   replayPrice?: number;
   onMarketOrder?: (side: "BUY" | "SELL") => void;
   tradingConnected?: boolean;
+  /** Instrument category ("forex", "commodity", …) for the closure fallback when sessions are unavailable. */
+  symbolCategory?: string;
   children?: React.ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   // The market status pill needs the symbol's sessions (TradingView's symbol info).
   const sessions = useSymbolSessions(selectedSymbol);
+  // Sessions are unavailable in cloud mode (TradingView/Yahoo disabled), so
+  // the null-sessions fallback must not claim "Live data" during a closure:
+  // the same useMarketClosure the removed banner used decides it instead —
+  // closed → the grey-ring pill with the closure detail; otherwise the
+  // green dot, and only with a fresh quote behind it.
+  const closureProvider = useActiveProvider(selectedSymbol);
+  const { closure } = useMarketClosure(selectedSymbol, closureProvider, symbolCategory, tick?.timestamp);
   const colon = selectedSymbol.indexOf(":");
   const exchange = colon > 0 ? selectedSymbol.slice(0, colon) : null;
   const ticker = displayTicker(selectedSymbol);
@@ -1463,7 +1472,20 @@ export function ChartLegendHeader({
           </span>
           )}
           {prefs.showMarketStatus && !isReplaying && sessions && <MarketStatusPill sessions={sessions} />}
-          {prefs.showMarketStatus && !isReplaying && !sessions && (
+          {prefs.showMarketStatus && !isReplaying && !sessions && closure && (
+            <span
+              title={`Market closed · ${closure}`}
+              aria-label="Market closed"
+              className={cn(
+                "relative flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-[9px]",
+                "bg-[var(--pill)]",
+                TONE.close,
+              )}
+            >
+              <StatusIcon status="close" />
+            </span>
+          )}
+          {prefs.showMarketStatus && !isReplaying && !sessions && !closure && (
             <span
               title="Live data"
               className="flex h-[20px] shrink-0 items-center rounded-[10px] bg-[#089981]/15 px-[7px]"
@@ -1547,20 +1569,29 @@ function DrawingOverlays({
   drawing,
   showSettings,
   currentTf,
+  tickSize,
+  barIndexOf,
+  barTimeAt,
   onUpdate,
   onClone,
   onRemove,
   onOpenSettings,
   onCloseSettings,
+  onPreview,
 }: {
   drawing: DrawingLine | null;
   showSettings: boolean;
   currentTf: string;
+  tickSize?: number;
+  barIndexOf?: (time: number) => number | null;
+  barTimeAt?: (index: number) => number | null;
   onUpdate: (d: DrawingLine) => void;
   onClone: () => void;
   onRemove: () => void;
   onOpenSettings: () => void;
   onCloseSettings: () => void;
+  /** Live-preview the settings draft on the chart (never persists). */
+  onPreview?: (d: DrawingLine | null) => void;
 }) {
   if (!drawing) return null;
   if (showSettings) {
@@ -1569,9 +1600,13 @@ function DrawingOverlays({
         key={drawing.id}
         drawing={drawing}
         currentTf={currentTf}
+        tickSize={tickSize}
+        barIndexOf={barIndexOf}
+        barTimeAt={barTimeAt}
         onUpdate={onUpdate}
         onRemove={onRemove}
         onClose={onCloseSettings}
+        onPreview={onPreview}
       /></Suspense>
     );
   }
@@ -1630,7 +1665,6 @@ export function ChartPanel({
   onClearDrawings,
   onClearIndicators,
   isReplaying = false,
-  replayMarkPrice,
   replayPicking = false,
   onReplayPick,
   historicalExtra: historicalExtraProp,
@@ -2059,15 +2093,40 @@ export function ChartPanel({
   // Merge scroll-loaded historical extension (older) with the live data (newer).
   // useChartData deduplicates by timestamp, so overlap is safe.
   const allCandles = useMemo(() => {
-    // Replay already merges and slices its own scrollback. Adding the
-    // unsliced live-chart extension here can reveal future historical bars.
-    if (isReplaying) return candles;
     // Bars loaded for a different symbol/timeframe are discarded during render,
     // so a view switch can never mix stale out-of-range candles into the chart.
     const extra =
       historicalExtra.view === `${selectedSymbol}:${timeframe}` ? historicalExtra.bars : [];
     return extra.length === 0 ? candles : [...extra, ...candles];
-  }, [historicalExtra, candles, isReplaying, selectedSymbol, timeframe]);
+  }, [historicalExtra, candles, selectedSymbol, timeframe]);
+  // Bar-index resolvers for the drawing Coordinates tab — TradingView
+  // shows price + bar per anchor. Bar 0 is the oldest loaded bar; the
+  // index shifts as more history loads, exactly as on TradingView.
+  const barIndexOf = useCallback(
+    (time: number): number | null => {
+      if (allCandles.length === 0) return null;
+      let lo = 0;
+      let hi = allCandles.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (allCandles[mid]!.time < time) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo >= allCandles.length) return allCandles.length - 1;
+      if (lo === 0) return 0;
+      const prev = allCandles[lo - 1]!;
+      const next = allCandles[lo]!;
+      return time - prev.time <= next.time - time ? lo - 1 : lo;
+    },
+    [allCandles],
+  );
+  const barTimeAt = useCallback(
+    (index: number): number | null => {
+      const bar = allCandles[Math.round(index)];
+      return bar ? bar.time : null;
+    },
+    [allCandles],
+  );
   const { chartData, volumeData, lastVolume } = useChartData(
     allCandles,
     colors,
@@ -2087,13 +2146,11 @@ export function ChartPanel({
   // (panels.tsx passes replayCandles as `candles`), so this is the cursor
   // bar's calendar close — never a later bar. Null when not replaying.
   const replayCursorEnd = useMemo(() => {
-    if (!isReplaying) return null;
-    if (allCandles.length === 0) return 0;
+    if (!isReplaying || allCandles.length === 0) return null;
     const last = allCandles[allCandles.length - 1]!;
     const lastTime = typeof last.time === "number" && last.time > 1e11 ? Math.floor(last.time / 1000) : last.time;
     return barEndSec(lastTime, timeframe) - 1;
   }, [isReplaying, allCandles, timeframe]);
-  const activeProvider = useActiveProvider(selectedSymbol);
   useProfileTickBackfill({
     drawings,
     candles: allCandles,
@@ -2101,7 +2158,7 @@ export function ChartPanel({
     timeframe,
     tickSize: symbolInfo?.tickSize,
     managerRef: drawingManagerRef,
-    activeProvider,
+    activeProvider: useActiveProvider(selectedSymbol),
     replayEnd: replayCursorEnd,
   });
 
@@ -2256,19 +2313,19 @@ export function ChartPanel({
 
   // Report the bar under the crosshair (the last bar when it leaves) for the
   // Data window.
+  const onCrosshairBarRef = useRef(onCrosshairBar);
+  useEffect(() => {
+    onCrosshairBarRef.current = onCrosshairBar;
+  });
   const chartDataRef = useRef<{ data: CandlestickData<Time>[]; volume: HistogramData<Time>[] }>({ data: [], volume: [] });
   useEffect(() => {
     chartDataRef.current = { data: chartData, volume: volumeData };
-    if (!onCrosshairBar) return;
-    const last = chartData.at(-1);
-    const live = lastCandleRef.current;
-    onCrosshairBar(!last ? null : live && Number(live.time) > Number(last.time)
-      ? liveBarAt(live, last.close, legendVolRef.current)
-      : barAt(chartData, volumeData, chartData.length - 1));
-  }, [chartData, volumeData, onCrosshairBar]);
+    const last = chartData.length - 1;
+    if (last >= 0) onCrosshairBarRef.current?.(barAt(chartData, volumeData, last));
+  }, [chartData, volumeData]);
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || !onCrosshairBar) return;
+    if (!chart) return;
     const onMove = (param: MouseEventParams<Time>) => {
       const { data, volume } = chartDataRef.current;
       if (data.length === 0) return;
@@ -2282,7 +2339,7 @@ export function ChartPanel({
       if (live && Number(live.time) > Number(lastHist.time)) {
         const t = param.time != null ? Number(param.time) : Number(live.time);
         if (t >= Number(live.time)) {
-          onCrosshairBar(liveBarAt(live, lastHist.close, legendVolRef.current));
+          onCrosshairBarRef.current?.(liveBarAt(live, lastHist.close, legendVolRef.current));
           return;
         }
       }
@@ -2292,11 +2349,11 @@ export function ChartPanel({
         const i = lowerBoundTime(data, t);
         if (i < data.length && Number(data[i]!.time) === t) idx = i;
       }
-      onCrosshairBar(barAt(data, volume, idx));
+      onCrosshairBarRef.current?.(barAt(data, volume, idx));
     };
     chart.subscribeCrosshairMove(onMove);
     return () => chart.unsubscribeCrosshairMove(onMove);
-  }, [chartEpoch, onCrosshairBar]);
+  }, [chartEpoch]);
 
   // Alt + R from anywhere on the page resets the view (see TradingPage).
   useEffect(() => {
@@ -2358,14 +2415,32 @@ export function ChartPanel({
   // TradingView's default; shown while the current bar is still open, so a
   // closed market shows none.
   const showBarCountdown = chartPrefs.showCountdown && showSeriesLast && !isReplaying;
-  const countdownSessions = useSymbolSessions(selectedSymbol);
-  const countdownCategory = symbolInfo?.category;
-  // Keep the latest matching quote without restarting the one-second timer on every tick.
-  const countdownQuoteTime = useRef<number | undefined>(undefined);
   useEffect(() => {
-    countdownQuoteTime.current = !tick?.source || tick.source === activeProvider ? tick?.timestamp : undefined;
-  }, [selectedSymbol, activeProvider, tick?.source, tick?.timestamp]);
-
+    const label = countdownRef.current;
+    if (!label) return;
+    const intervalSec = timeframeSeconds(timeframe);
+    if (!showBarCountdown || !intervalSec) {
+      label.setState(null);
+      return;
+    }
+    const tick = () => {
+      if (countdownRef.current !== label) return;
+      const last = lastCandleRef.current;
+      if (!last) return label.setState(null);
+      // Monthly bars close at the calendar month end (barEndSec), not after
+      // a nominal 30 days — otherwise the countdown is days off. The guard
+      // uses the bar's true length, since a 31-day month is longer than the
+      // nominal 30-day interval.
+      const start = fromChartTime(last.time as number);
+      const barLen = barEndSec(start, timeframe) - start;
+      const left = barEndSec(start, timeframe) - Date.now() / 1000;
+      if (left <= 0 || left > barLen) return label.setState(null);
+      label.setState({ text: countdownText(left) });
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [timeframe, showBarCountdown, chartEpoch]);
 
   // After the Change interval dialog confirms, hand keyboard focus back to
   // the chart so typing another interval (or any shortcut) works at once.
@@ -3531,46 +3606,6 @@ export function ChartPanel({
     applyTick(tick, makeRtCtx(series));
   }, [tick, makeRtCtx]);
 
-  useEffect(() => {
-    const label = countdownRef.current;
-    if (!label) return;
-    const intervalSec = timeframeSeconds(timeframe);
-    if (!showBarCountdown || !intervalSec) {
-      label.setState(null);
-      return;
-    }
-    let scheduleMinute = -1;
-    let schedule: string | null = null;
-    const tick = () => {
-      if (countdownRef.current !== label) return;
-      const now = Date.now();
-      const minute = Math.floor(now / 60_000);
-      if (minute !== scheduleMinute) {
-        scheduleMinute = minute;
-        schedule = scheduledClosure(countdownSessions, countdownCategory, minute * 60_000);
-      }
-      const notice = marketDiagnostics.getMarketClosed(selectedSymbol, activeProvider, now);
-      const timestamp = countdownQuoteTime.current;
-      const closure = resolveMarketClosure(notice, schedule, quoteAgeMs(timestamp, now));
-      const last = lastCandleRef.current;
-      const left = last && lastLoadKeyRef.current === `${selectedSymbol}:${timeframe}`
-        ? activeCandleRemainingSeconds({
-            barStart: fromChartTime(last.time as number), timeframe, timestamp,
-            now, closure, online: navigator.onLine,
-          })
-        : null;
-      if (left === null) {
-        if (label.state !== null) label.setState(null);
-        return;
-      }
-      const text = countdownText(left);
-      if (label.state?.text !== text) label.setState({ text });
-    };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [timeframe, showBarCountdown, chartEpoch, selectedSymbol, activeProvider, countdownSessions, countdownCategory]);
-
   // ── Line-cross price alerts (client-side, in-session) ──────────
   // Fire a toast + beep when the live mid price crosses an alert-enabled
   // horizontal line or trendline. Drawings are read from a ref so this runs
@@ -3802,8 +3837,9 @@ export function ChartPanel({
       <ChartLegendHeader
         selectedSymbol={selectedSymbol}
         description={symbolInfo?.displayName}
+        symbolCategory={symbolInfo?.category}
         isReplaying={isReplaying}
-        replayPrice={isReplaying ? replayMarkPrice ?? chartData[chartData.length - 1]?.close : undefined}
+        replayPrice={isReplaying ? chartData[chartData.length - 1]?.close : undefined}
         tradingConnected={tradingConnected}
         onMarketOrder={onMarketOrder}
         timeframe={timeframe}
@@ -3977,11 +4013,23 @@ export function ChartPanel({
         drawing={selectedDrawing}
         showSettings={showDrawingSettings}
         currentTf={timeframe}
+        tickSize={symbolInfo?.tickSize}
+        barIndexOf={barIndexOf}
+        barTimeAt={barTimeAt}
         onUpdate={(d) => onUpdateDrawing?.(d)}
         onClone={handleCloneDrawing}
         onRemove={() => selectedDrawing && onRemoveDrawing?.(selectedDrawing.id)}
         onOpenSettings={() => setShowDrawingSettings(true)}
         onCloseSettings={() => setShowDrawingSettings(false)}
+        onPreview={(d) => {
+          // Live preview only: swap the draft into the manager's local
+          // copy so the chart renders it; nothing is persisted, and
+          // null restores the committed drawings. (Ok commits via
+          // onUpdateDrawing, which re-syncs through visibleDrawings.)
+          const mgr = drawingManagerRef.current;
+          if (!mgr) return;
+          mgr.setDrawings(d ? drawingsRef.current.map((x) => (x.id === d.id ? d : x)) : drawingsRef.current);
+        }}
       />
 
       {contextMenu && selectedDrawing && (
@@ -4104,8 +4152,20 @@ export function ChartPanel({
           cell={textEdit.cell}
           onChange={(d) => onUpdateDrawing?.(d)}
           onRepaint={() => drawingManagerRef.current?.setDrawings(drawingsRef.current)}
-          onClose={() => {
-            const d = drawings.find((x) => x.id === textEdit.id);
+          onDoubleClick={() => {
+            // Same as the manager's onRequestSettings: a double-click is a
+            // settings gesture even on the text area. The editor's textarea
+            // stole the second click, so this is the only path that opens
+            // settings from the label.
+            setTextEdit(null);
+            setSelectedDrawingIds([textEdit.id]);
+            setShowDrawingSettings(true);
+          }}
+          onClose={(final) => {
+            // The editor commits before closing, so `final` carries the
+            // just-typed text — the `drawings` prop here is still the
+            // stale pre-commit render.
+            const d = final ?? drawings.find((x) => x.id === textEdit.id);
             // A Comment left empty goes (TradingView's shouldBeRemovedOnDeselect).
             if (d?.type === "comment" && !(d.text ?? "").trim()) onRemoveDrawing?.(d.id);
             setTextEdit(null);

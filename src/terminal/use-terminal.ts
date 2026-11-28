@@ -38,7 +38,6 @@ export interface TerminalContextValue {
   // Instrument
   selectedSymbol: string;
   setSelectedSymbol: (symbol: string) => void;
-  prefetchSymbol: (symbol: string) => void;
   symbols: Symbol[];
   symbolInfo: Symbol | undefined;
   pipDigits: number;
@@ -64,6 +63,10 @@ export interface TerminalContextValue {
    * when the window is complete. The chart shows this honestly.
    */
   historyShortfall: HistoryShortfall | null;
+  /** A history load for the current symbol/timeframe is in flight right now. */
+  historyLoading: boolean;
+  /** Milliseconds until the shortfall's provider may be tried again, 0 / null when not cooling. */
+  historyCooldownMs: number | null;
   /** Bars up to the replay cursor while a replay runs, else null. */
   replayCandles: Candle[] | null;
   /** Entry/exit markers for the replay's paper trades. */

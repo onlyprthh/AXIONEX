@@ -1,4 +1,4 @@
-import type { CandleRequest, Quote, QuoteStats, SymbolSearchResult } from "../adapter/types.ts";
+import type { CandleRequest, HistoryWalkInfo, Quote, QuoteStats, SymbolSearchResult } from "../adapter/types.ts";
 import type { FeedSymbol } from "./feeds/manifest.ts";
 import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 
@@ -26,6 +26,13 @@ export interface MarketProvider {
    */
   listSymbols?(): Promise<FeedSymbol[]>;
   getCandles(request: CandleRequest): Promise<Candle[]>;
+  /**
+   * The outcome of this provider's most recent history walk (stop reason,
+   * pages tried), so the composite can report *why* a load came back short
+   * instead of only how many bars arrived. Null before any history load.
+   * Omitted by providers that do not track their walks.
+   */
+  lastHistoryWalk?(): HistoryWalkInfo | null;
   getStats(id: string): Promise<QuoteStats | null>;
   /**
    * One page of historical quote ticks for a volume profile (issue #20).

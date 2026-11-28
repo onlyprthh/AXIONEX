@@ -11,22 +11,50 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
-import { FIB_COLORS, FIB_EXT_LEVELS, FIB_LEVELS } from "../../lib/chart-plugins/drawing-tools/resolve.ts";
-import { POSITION_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/position-math.ts";
+import { drawingsEqual } from "../../lib/drawing-equals.ts";
+import { FIB_EXT_LEVELS, FIB_LEVELS } from "../../lib/chart-plugins/drawing-tools/resolve.ts";
+import { FIB_LEVELS_TV, fibLevelColor } from "../../lib/chart-plugins/drawing-tools/fibtools.ts";
+import { POSITION_DEFAULTS, POSITION_STATS, levelFromTicks, levelTicks, validatePosition } from "../../lib/chart-plugins/drawing-tools/position-math.ts";
 import { cn } from "../../lib/utils.ts";
 import {
-  DRAWING_WIDTHS,
-  TEXT_TOOLS,
+  DEFAULT_FILL_OPACITY,
   type DrawingLine,
-  type DrawingLineStyle,
   type VisibilityRanges,
 } from "./constants.ts";
+import {
+  FONT_SIZES,
+  SCHEMA_VERSION,
+  getToolSchema,
+  schemaDefaultsFor,
+  type SettingsTab,
+} from "./drawing-settings-schema.ts";
+import { FILLABLE_TYPES } from "./drawing-settings-schema.ts";
+import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
+import { resolveRangeStatsFields } from "../../lib/chart-plugins/drawing-tools/range-stats.ts";
+import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
+import {
+  ColorRow,
+  ExtendToggles,
+  FillControls,
+  LineStyleButtons,
+  NumRow,
+  OpacityRow,
+  OpacitySlider,
+  RangeRow,
+  SettingsRow,
+  TextFormatBar,
+  TextToggleRow,
+  ToggleRow,
+  WidthButtons,
+} from "./drawing-settings-widgets.tsx";
 import { VISIBILITY_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import {
   type DrawingTemplate,
-  getTemplates,
+  deleteTemplate,
+  getStyleDefaults,
+  getTemplatesFor,
   saveTemplate,
   setTypeDefault,
 } from "./drawingStyles.ts";
@@ -41,197 +69,60 @@ export interface DrawingToolbarProps {
   onOpenSettings: () => void;
 }
 
-const LINE_STYLES: Array<{ style: DrawingLineStyle; dash: string }> = [
-  { style: "solid", dash: "" },
-  { style: "dashed", dash: "6 4" },
-  { style: "dotted", dash: "2 3" },
-];
-
-function WidthButtons({ current, onPick }: { current: number; onPick: (w: number) => void }) {
-  return (
-    <div className="flex items-center gap-0.5">
-      {DRAWING_WIDTHS.map((w) => (
-        <button
-          key={w}
-          type="button"
-          title={`${w}px`}
-          onClick={() => onPick(w)}
-          className={cn(
-            "px-1.5 py-1.5 rounded hover:bg-secondary",
-            current === w ? "bg-primary/15 text-primary" : "text-muted-foreground",
-          )}
-        >
-          <span className="block w-4 rounded-full bg-current" style={{ height: w }} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function LineStyleButtons({
-  current,
-  onPick,
-}: {
-  current: DrawingLineStyle;
-  onPick: (s: DrawingLineStyle) => void;
-}) {
-  return (
-    <div className="flex items-center gap-0.5">
-      {LINE_STYLES.map(({ style, dash }) => (
-        <button
-          key={style}
-          type="button"
-          title={style}
-          onClick={() => onPick(style)}
-          className={cn(
-            "px-1 py-1.5 rounded hover:bg-secondary",
-            current === style ? "bg-primary/15 text-primary" : "text-muted-foreground",
-          )}
-        >
-          <svg width="20" height="4" viewBox="0 0 20 4" aria-hidden="true">
-            <line
-              x1="1"
-              y1="2"
-              x2="19"
-              y2="2"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeDasharray={dash || undefined}
-            />
-          </svg>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-// ── Settings dialog (double-click a drawing or gear button) ──────────────────
-
 export interface DrawingSettingsProps {
   drawing: DrawingLine;
   /** Current chart timeframe — stamped as createdTf when scoping visibility. */
   currentTf: string;
+  /** One tick of the charted instrument (position prices snap to it). */
+  tickSize?: number;
+  /** Bar-index resolvers for the Coordinates tab — TradingView shows price
+   * + bar per anchor. Absent when the chart's candles are not available. */
+  barIndexOf?: (time: number) => number | null;
+  barTimeAt?: (index: number) => number | null;
   onUpdate: (d: DrawingLine) => void;
   onRemove: () => void;
   onClose: () => void;
-}
-
-function SettingsRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      {children}
-    </div>
-  );
-}
-
-function ExtendToggles({
-  drawing,
-  patch,
-}: {
-  drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
-}) {
-  return (
-    <SettingsRow label="Extend">
-      <div className="flex items-center gap-3 text-xs">
-        <label className="flex items-center gap-1.5 cursor-default">
-          <input
-            type="checkbox"
-            checked={drawing.extendLeft ?? false}
-            onChange={(e) => patch({ extendLeft: e.target.checked })}
-          />
-          Left
-        </label>
-        <label className="flex items-center gap-1.5 cursor-default">
-          <input
-            type="checkbox"
-            checked={drawing.extendRight ?? false}
-            onChange={(e) => patch({ extendRight: e.target.checked })}
-          />
-          Right
-        </label>
-      </div>
-    </SettingsRow>
-  );
-}
-
-const FILLABLE = new Set(["rectangle", "ellipse", "triangle", "channel"]);
-
-function FillControls({
-  drawing,
-  patch,
-}: {
-  drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
-}) {
-  return (
-    <SettingsRow label="Fill">
-      <div className="flex items-center gap-2">
-        <input
-          type="color"
-          value={drawing.fillColor ?? drawing.color}
-          onChange={(e) => patch({ fillColor: e.target.value })}
-          className="h-6 w-8 cursor-default bg-transparent border-0 p-0"
-        />
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.05}
-          value={drawing.fillOpacity ?? 0.14}
-          onChange={(e) => patch({ fillOpacity: Number.parseFloat(e.target.value) })}
-          className="w-20"
-        />
-      </div>
-    </SettingsRow>
-  );
-}
-
-function ArrowheadToggles({
-  drawing,
-  patch,
-}: {
-  drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
-}) {
-  return (
-    <SettingsRow label="Arrows">
-      <div className="flex items-center gap-3 text-xs">
-        <label className="flex items-center gap-1.5 cursor-default">
-          <input
-            type="checkbox"
-            checked={drawing.arrowStart ?? false}
-            onChange={(e) => patch({ arrowStart: e.target.checked })}
-          />
-          Start
-        </label>
-        <label className="flex items-center gap-1.5 cursor-default">
-          <input
-            type="checkbox"
-            checked={drawing.arrowEnd ?? false}
-            onChange={(e) => patch({ arrowEnd: e.target.checked })}
-          />
-          End
-        </label>
-      </div>
-    </SettingsRow>
-  );
+  /**
+   * Live preview: called with the draft on every edit (the chart renders
+   * the draft while the dialog is open) and with null when the dialog
+   * closes without committing, so Cancel / Escape / X reverts the chart
+   * to the original drawing. Ok commits via onUpdate instead.
+   */
+  onPreview?: (d: DrawingLine | null) => void;
 }
 
 // Tool-specific settings: only expose controls the renderer consumes.
-type DrawingEditorProps = { drawing: DrawingLine; patch: (p: Partial<DrawingLine>) => void };
+type DrawingEditorProps = {
+  drawing: DrawingLine;
+  patch: (p: Partial<DrawingLine>) => void;
+  tickSize?: number;
+  barIndexOf?: (time: number) => number | null;
+  barTimeAt?: (index: number) => number | null;
+};
 
-function ToggleRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />{label}</label>;
-}
-
-function ColorRow({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  return <SettingsRow label={label}><input aria-label={label} type="color" value={value} onChange={(e) => onChange(e.target.value)} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>;
-}
-
-function OpacityRow({ drawing, patch }: DrawingEditorProps) {
-  return <SettingsRow label="Background opacity"><div className="flex items-center gap-2"><input aria-label="Background opacity" type="range" min={0} max={1} step={0.05} value={drawing.fillOpacity ?? 0.2} onChange={(e) => patch({ fillOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.fillOpacity ?? 0.2) * 100)}%</span></div></SettingsRow>;
+// TradingView's line-end control: Normal or Arrow, one select per end.
+function EndMarkerRow({
+  label,
+  arrow,
+  onChange,
+}: {
+  label: string;
+  arrow: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <SettingsRow label={label}>
+      <select
+        aria-label={label}
+        className="rounded border border-border bg-background px-2 py-1 text-xs"
+        value={arrow ? "arrow" : "normal"}
+        onChange={(e) => onChange(e.target.value === "arrow")}
+      >
+        <option value="normal">Normal</option>
+        <option value="arrow">Arrow</option>
+      </select>
+    </SettingsRow>
+  );
 }
 
 function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
@@ -239,7 +130,20 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
   const active = drawing.fibLevels ?? [...defaults];
   const [custom, setCustom] = useState("");
   const [extra, setExtra] = useState<number[]>(() => active.filter((n) => !defaults.includes(n)));
-  const levels = [...new Set([...defaults, ...extra, ...active])].sort((a, b) => a - b);
+  // L2: `extra` is derived from the drawing's level set — when the set
+  // changes underneath the dialog (undo, template, remote merge), the
+  // extra levels re-derive instead of resurrecting a removed custom
+  // level. Adjusted during render (React's documented pattern for
+  // prop-driven state), not in an effect.
+  const [prevFibLevels, setPrevFibLevels] = useState(drawing.fibLevels);
+  if (prevFibLevels !== drawing.fibLevels) {
+    setPrevFibLevels(drawing.fibLevels);
+    setExtra(active.filter((n) => !defaults.includes(n)));
+  }
+  // TradingView lists all 24 levels (FIB_LEVELS_TV) with a checkbox each —
+  // the 11 factory-visible ones on, the 13 hidden ones off. Custom levels
+  // (not in the table) join the list and can be removed for good.
+  const levels = [...new Set([...FIB_LEVELS_TV.map(([c]) => c), ...extra, ...active])].sort((a, b) => a - b);
   const setActive = (next: number[]) => patch({ fibLevels: [...new Set(next)].sort((a, b) => a - b) });
   const changeRatio = (old: number, raw: string) => {
     if (!raw.trim()) return;
@@ -247,92 +151,515 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
     if (!Number.isFinite(ratio) || ratio === old) return;
     setExtra((prev) => [...new Set([...prev.filter((v) => v !== old), ratio])]);
     const colors = { ...drawing.fibLevelColors };
-    colors[String(ratio)] = colors[String(old)] ?? FIB_COLORS[FIB_LEVELS.findIndex((v) => v === old)] ?? "#2962ff";
-    patch({ fibLevelColors: colors, fibLevels: active.includes(old) ? [...new Set(active.map((v) => v === old ? ratio : v))].sort((a, b) => a - b) : active });
+    colors[String(ratio)] = colors[String(old)] ?? fibLevelColor(old) ?? "#2962ff";
+    const styles = { ...drawing.fibLevelStyles };
+    if (styles[String(old)]) { styles[String(ratio)] = styles[String(old)]!; delete styles[String(old)]; }
+    const opacities = { ...drawing.fibLevelOpacities };
+    if (opacities[String(old)] !== undefined) { opacities[String(ratio)] = opacities[String(old)]!; delete opacities[String(old)]; }
+    const texts = { ...drawing.fibLevelTexts };
+    if (texts[String(old)] !== undefined) { texts[String(ratio)] = texts[String(old)]!; delete texts[String(old)]; }
+    patch({ fibLevelColors: colors, fibLevelStyles: styles, fibLevelOpacities: opacities, fibLevelTexts: texts, fibLevels: active.includes(old) ? [...new Set(active.map((v) => v === old ? ratio : v))].sort((a, b) => a - b) : active });
+  };
+  // F3: a custom level can be removed for good — prune it from `extra`
+  // and from the active set, so reopening the dialog does not resurrect it.
+  const removeLevel = (level: number) => {
+    setExtra((prev) => prev.filter((v) => v !== level));
+    const colors = { ...drawing.fibLevelColors };
+    delete colors[String(level)];
+    const styles = { ...drawing.fibLevelStyles };
+    delete styles[String(level)];
+    const opacities = { ...drawing.fibLevelOpacities };
+    delete opacities[String(level)];
+    const texts = { ...drawing.fibLevelTexts };
+    delete texts[String(level)];
+    patch({ fibLevels: active.filter((n) => n !== level), fibLevelColors: colors, fibLevelStyles: styles, fibLevelOpacities: opacities, fibLevelTexts: texts });
+  };
+  const setLevelStyle = (level: number, style: Partial<{ width: number; lineStyle: DrawingLine["lineStyle"] }>) => {
+    const prev = drawing.fibLevelStyles?.[String(level)] ?? {};
+    patch({ fibLevelStyles: { ...drawing.fibLevelStyles, [String(level)]: { ...prev, ...style } } });
+  };
+  const setLevelOpacity = (level: number, pct: number) => {
+    const opacities = { ...drawing.fibLevelOpacities };
+    if (pct >= 100) delete opacities[String(level)];
+    else opacities[String(level)] = Math.max(0, Math.min(100, pct)) / 100;
+    patch({ fibLevelOpacities: opacities });
   };
   return <div className="space-y-3">
-    <div className="grid grid-cols-2 gap-2">
-      <ToggleRow label="Trend line" checked={drawing.fibShowConnector !== false} onChange={(fibShowConnector) => patch({ fibShowConnector })} />
-      <ToggleRow label="Reverse" checked={drawing.reverse ?? false} onChange={(reverse) => patch({ reverse })} />
-      <ToggleRow label="Levels" checked={drawing.fibShowLevels !== false} onChange={(fibShowLevels) => patch({ fibShowLevels })} />
-      <ToggleRow label="Prices" checked={drawing.fibShowPrices !== false} onChange={(fibShowPrices) => patch({ fibShowPrices })} />
-    </div>
-    <ExtendToggles drawing={drawing} patch={patch} />
-    <SettingsRow label="Label position"><select aria-label="Label position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelSide ?? "left"} onChange={(e) => patch({ fibLabelSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
-    <OpacityRow drawing={drawing} patch={patch} />
-    <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border pt-3">
-      {levels.map((level) => <div key={level} className="flex min-w-0 items-center gap-2">
-        <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))} />
-        <input aria-label={`Ratio ${level}`} type="number" step="any" defaultValue={level} onBlur={(e) => changeRatio(level, e.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs tabular-nums" />
-        <input aria-label={`Color level ${level}`} type="color" value={drawing.fibLevelColors?.[String(level)] ?? FIB_COLORS[FIB_LEVELS.findIndex((v) => v === level)] ?? "#2962ff"} onChange={(e) => patch({ fibLevelColors: { ...drawing.fibLevelColors, [String(level)]: e.target.value } })} className="h-6 w-7 shrink-0 cursor-pointer bg-transparent border-0 p-0" />
-      </div>)}
+    <div className="space-y-2 border-t border-border pt-3">
+      {levels.map((level) => {
+        const style = drawing.fibLevelStyles?.[String(level)];
+        const isCustom = !FIB_LEVELS_TV.some(([c]) => c === level);
+        return <div key={level} className="space-y-1.5 border-b border-border/50 pb-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))} />
+            <RatioInput key={level} level={level} onCommit={(raw) => changeRatio(level, raw)} />
+            <input aria-label={`Color level ${level}`} type="color" value={drawing.fibLevelColors?.[String(level)] ?? fibLevelColor(level) ?? "#2962ff"} onChange={(e) => patch({ fibLevelColors: { ...drawing.fibLevelColors, [String(level)]: e.target.value } })} className="h-6 w-7 shrink-0 cursor-pointer bg-transparent border-0 p-0" />
+            <OpacityInput level={level} value={Math.round((drawing.fibLevelOpacities?.[String(level)] ?? 1) * 100)} onCommit={(pct) => setLevelOpacity(level, pct)} />
+            {isCustom && <button type="button" aria-label={`Remove level ${level}`} title="Remove this custom level" onClick={() => removeLevel(level)} className="shrink-0 rounded px-1.5 py-0.5 text-xs text-[#f23645] hover:bg-[#f23645]/10">×</button>}
+          </div>
+          <div className="flex items-center gap-3 pl-6">
+            <span className="text-[11px] text-muted-foreground">Line</span>
+            <WidthButtons current={style?.width ?? drawing.fibLevelsWidth ?? 2} onPick={(width) => setLevelStyle(level, { width })} />
+            <LineStyleButtons current={style?.lineStyle ?? drawing.fibLevelsLineStyle ?? "solid"} onPick={(lineStyle) => setLevelStyle(level, { lineStyle })} />
+          </div>
+          <div className="flex items-center gap-2 pl-6">
+            <span className="text-[11px] text-muted-foreground">Text</span>
+            <input aria-label={`Text level ${level}`} type="text" placeholder="Text" value={drawing.fibLevelTexts?.[String(level)] ?? ""} onChange={(e) => patch({ fibLevelTexts: { ...drawing.fibLevelTexts, [String(level)]: e.target.value } })} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs" />
+          </div>
+        </div>;
+      })}
     </div>
     <div className="flex gap-2"><input aria-label="Custom Fibonacci level" type="number" step="any" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Custom level" className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs" /><button type="button" className="rounded border border-border px-3 py-1 text-xs hover:bg-secondary disabled:opacity-40" disabled={!custom.trim() || !Number.isFinite(Number(custom))} onClick={() => { const ratio = Number(custom); setExtra((prev) => [...new Set([...prev, ratio])]); setActive([...active, ratio]); setCustom(""); }}>Add level</button></div>
   </div>;
 }
 
-function PositionInputs({ drawing, patch }: DrawingEditorProps) {
+// TV "Use one color": one colour for all the lines and the background
+// of the fib retracement — applying it writes the colour into every
+// active level (the bands take the levels' colours, so they follow).
+function UseOneColorRow({ drawing, patch }: DrawingEditorProps) {
+  const defaults: readonly number[] = drawing.type === "fibextension" ? FIB_EXT_LEVELS : FIB_LEVELS;
+  const active = drawing.fibLevels ?? [...defaults];
+  const first = active[0] ?? 0.618;
+  const value = drawing.fibLevelColors?.[String(first)] ?? fibLevelColor(first) ?? "#2962ff";
+  return (
+    <SettingsRow label="Use one color">
+      <input
+        type="color"
+        aria-label="Use one color"
+        value={value}
+        onChange={(e) => {
+          const colors = { ...drawing.fibLevelColors };
+          for (const l of active) colors[String(l)] = e.target.value;
+          patch({ fibLevelColors: colors });
+        }}
+        title="One color for all the lines and the background"
+        className="h-6 w-10 cursor-default bg-transparent border-0 p-0"
+      />
+    </SettingsRow>
+  );
+}
+
+// F7: a controlled opacity input (percent) — the shown value follows the
+// drawing, committed on blur like RatioInput.
+function OpacityInput({ level, value, onCommit }: { level: number; value: number; onCommit: (pct: number) => void }) {
+  const [text, setText] = useState(String(value));
+  return (
+    <span className="flex shrink-0 items-center gap-0.5" title="Level opacity">
+      <input
+        aria-label={`Opacity level ${level}`}
+        type="number"
+        min={0}
+        max={100}
+        step={5}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => { const n = Number(text); if (Number.isFinite(n)) onCommit(Math.max(0, Math.min(100, n))); else setText(String(value)); }}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+        className="w-12 rounded border border-border bg-background px-1 py-1 text-right text-xs tabular-nums"
+      />
+      <span className="text-[11px] text-muted-foreground">%</span>
+    </span>
+  );
+}
+
+// F4: a controlled ratio input — the shown value follows the drawing
+// (edits elsewhere, or a reopened dialog, refresh it), committed on blur.
+function RatioInput({ level, onCommit }: { level: number; onCommit: (raw: string) => void }) {
+  const [text, setText] = useState(String(level));
+  return (
+    <input
+      aria-label={`Ratio ${level}`}
+      type="number"
+      step="any"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => onCommit(text)}
+      onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+      className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs tabular-nums"
+    />
+  );
+}
+
+// P4/P5: price rows commit on blur, snap to whole ticks, and reject
+// invalid levels inline (with a message) instead of silently swallowing
+// them. NumRow fires per keystroke, so it is the wrong widget here.
+function PositionPriceRow({
+  label, value, tickSize, onCommit, ariaLabel,
+}: {
+  label: string;
+  value: number | undefined;
+  tickSize?: number;
+  onCommit: (v: number) => string | null;
+  /** Accessible name when several rows share the visible label. */
+  ariaLabel?: string;
+}) {
+  const [text, setText] = useState(value != null && Number.isFinite(value) ? String(value) : "");
+  const [error, setError] = useState<string | null>(null);
+  const commit = () => {
+    const raw = Number(text);
+    if (!Number.isFinite(raw)) {
+      setError("Enter a number.");
+      setText(value != null && Number.isFinite(value) ? String(value) : "");
+      return;
+    }
+    const snapped = tickSize && tickSize > 0 ? Math.round(raw / tickSize) * tickSize : raw;
+    const err = onCommit(snapped);
+    if (err) {
+      setError(err);
+      setText(value != null && Number.isFinite(value) ? String(value) : "");
+    } else {
+      setError(null);
+      setText(String(snapped));
+    }
+  };
+  return (
+    <div>
+      <SettingsRow label={label}>
+        <input
+          type="number"
+          aria-label={ariaLabel ?? label}
+          step="any"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+          className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right"
+        />
+      </SettingsRow>
+      {error && <p role="alert" className="pt-1 text-right text-[11px] text-[#f23645]">{error}</p>}
+    </div>
+  );
+}
+
+/** Stats dropdown for the position Style tab (INFO): TradingView's thirteen
+ * stats, all on by default. `positionStats` undefined means all; toggling
+ * one off writes the enabled subset, toggling the last one back on clears
+ * it to undefined. */
+function PositionStatsSection({ drawing, patch }: { drawing: DrawingLine; patch: (p: Partial<DrawingLine>) => void }) {
+  const [open, setOpen] = useState(false);
+  const enabled = drawing.positionStats; // undefined = all on
+  const count = enabled == null ? POSITION_STATS.length : enabled.length;
+  const summary = enabled == null
+    ? POSITION_STATS.map((s) => s.label).join(", ")
+    : enabled.length === 0 ? "None" : POSITION_STATS.filter((s) => enabled.includes(s.key)).map((s) => s.label).join(", ");
+  const toggle = (key: string) => {
+    const current = enabled ?? POSITION_STATS.map((s) => s.key);
+    const next = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
+    patch({ positionStats: next.length === POSITION_STATS.length ? undefined : next });
+  };
+  return (
+    <div>
+      <SettingsRow label="Stats">
+        <button
+          type="button"
+          aria-label="Stats"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="rounded border border-border bg-background px-2 py-1 text-xs max-w-[220px] truncate"
+          title={summary}
+        >
+          {count === POSITION_STATS.length ? "All stats" : `${count} of ${POSITION_STATS.length}`}
+        </button>
+      </SettingsRow>
+      {open && (
+        <div className="grid grid-cols-2 gap-2 pl-1 pt-2">
+          {POSITION_STATS.map((s) => (
+            <ToggleRow key={s.key} label={s.label} checked={enabled == null || enabled.includes(s.key)} onChange={() => toggle(s.key)} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Ticks row for a profit/stop level: shows the distance from the entry in
+ * ticks; committing moves the level to entry ± ticks × tickSize (TV's
+ * Inputs-tab Ticks rows — changing ticks moves the price, changing the
+ * price recomputes the ticks). */
+function PositionTicksRow({
+  label, level, entry, side, which, tickSize, onCommit, ariaLabel,
+}: {
+  label: string;
+  level: number | undefined;
+  entry: number;
+  side: "long" | "short";
+  which: "target" | "stop";
+  tickSize?: number;
+  onCommit: (price: number) => string | null;
+  /** Accessible name when several rows share the visible label. */
+  ariaLabel?: string;
+}) {
+  const ticks = level == null ? "" : String(levelTicks(level, entry, tickSize));
+  const [text, setText] = useState(ticks);
+  const [error, setError] = useState<string | null>(null);
+  const commit = () => {
+    const raw = Number(text);
+    if (!Number.isFinite(raw) || raw < 0) {
+      setError("Enter a number of ticks (0 or more).");
+      setText(ticks);
+      return;
+    }
+    const price = levelFromTicks(entry, raw, tickSize, side, which);
+    const err = onCommit(price);
+    if (err) {
+      setError(err);
+      setText(ticks);
+    } else {
+      setError(null);
+      setText(String(levelTicks(price, entry, tickSize)));
+    }
+  };
+  return (
+    <div>
+      <SettingsRow label={label}>
+        <input
+          type="number"
+          aria-label={ariaLabel ?? label}
+          step="any"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+          className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right"
+        />
+      </SettingsRow>
+      {error && <p role="alert" className="pt-1 text-right text-[11px] text-[#f23645]">{error}</p>}
+    </div>
+  );
+}
+
+function PositionInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
   const long = drawing.side !== "short";
+  const side = long ? ("long" as const) : ("short" as const);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const check = (next: Partial<DrawingLine>) => {
+    const merged = { ...drawing, ...next };
+    return validatePosition({
+      side: merged.side === "short" ? "short" : "long",
+      entry: merged.price,
+      stop: merged.stopPrice ?? NaN,
+      target: merged.targetPrice ?? NaN,
+    });
+  };
   const updateEntry = (price: number) => {
     const delta = price - drawing.price;
-    patch({ price, stopPrice: drawing.stopPrice === undefined ? undefined : drawing.stopPrice + delta, targetPrice: drawing.targetPrice === undefined ? undefined : drawing.targetPrice + delta });
+    const next = { price, stopPrice: drawing.stopPrice === undefined ? undefined : drawing.stopPrice + delta, targetPrice: drawing.targetPrice === undefined ? undefined : drawing.targetPrice + delta };
+    const err = check(next);
+    if (err) return err;
+    patch(next);
+    return null;
   };
+  const riskMode = drawing.riskMode ?? "percent";
+  const riskValue = riskMode === "amount" ? (drawing.riskAmount ?? "") : (drawing.riskPct ?? POSITION_DEFAULTS.riskPct);
+  // TradingView's Inputs-tab order (help pages, 28 Nov 2026): Account size,
+  // Lot size, Risk, Entry price, Leverage, then PROFIT LEVEL / STOP LEVEL
+  // (Ticks + Price each), then QTY precision. Point value stays after
+  // Leverage — TV's screenshot omits it, but the sizing needs it and the
+  // formulas document it.
   return <div className="space-y-3">
     <NumRow label="Account size" value={drawing.accountSize ?? POSITION_DEFAULTS.accountSize} onChange={(v) => { if (v > 0) patch({ accountSize: v }); }} />
     <NumRow label="Lot size" value={drawing.lotSize ?? POSITION_DEFAULTS.lotSize} onChange={(v) => { if (v > 0) patch({ lotSize: v }); }} />
-    <NumRow label="Risk %" value={drawing.riskPct ?? POSITION_DEFAULTS.riskPct} onChange={(v) => { if (v >= 0 && v <= 100) patch({ riskPct: v }); }} />
+    <SettingsRow label="Risk">
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          aria-label="Risk"
+          step="any"
+          value={riskValue}
+          onChange={(e) => {
+            const v = Number.parseFloat(e.target.value);
+            if (!Number.isFinite(v)) return;
+            if (riskMode === "amount") { if (v > 0) patch({ riskAmount: v }); }
+            else if (v >= 0 && v <= 100) patch({ riskPct: v });
+          }}
+          className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right"
+        />
+        <select
+          aria-label="Risk mode"
+          value={riskMode}
+          onChange={(e) => patch({ riskMode: e.target.value as "percent" | "amount" })}
+          className="rounded border border-border bg-background px-2 py-1 text-xs"
+        >
+          <option value="percent">%</option>
+          <option value="amount">$</option>
+        </select>
+      </div>
+    </SettingsRow>
+    <PositionPriceRow key={`entry-${drawing.price}`} label="Entry price" value={drawing.price} tickSize={tickSize} onCommit={updateEntry} />
     <NumRow label="Leverage" value={drawing.leverage ?? POSITION_DEFAULTS.leverage} onChange={(v) => { if (v > 0) patch({ leverage: v }); }} />
-    <div className="border-t border-border pt-3 space-y-3">
-      <NumRow label="Entry price" value={drawing.price} onChange={updateEntry} />
-      <NumRow label="Profit level" value={drawing.targetPrice} onChange={(v) => { if (long ? v > drawing.price : v < drawing.price) patch({ targetPrice: v }); }} />
-      <NumRow label="Stop level" value={drawing.stopPrice} onChange={(v) => { if (long ? v < drawing.price : v > drawing.price) patch({ stopPrice: v }); }} />
+    <div>
+      <NumRow label="Point value" value={drawing.pointValue ?? 1} onChange={(v) => {
+        if (v > 0) { patch({ pointValue: v }); setAccountError(null); }
+        else setAccountError("Point value must be greater than 0.");
+      }} />
+      {accountError && <p role="alert" className="pt-1 text-right text-[11px] text-[#f23645]">{accountError}</p>}
+      <p className="pt-1 text-[11px] text-muted-foreground">Currency value of one price unit per lot. Default 1; set it for instruments where a point is not worth 1 currency unit.</p>
     </div>
+    <div className="space-y-3 border-t border-border pt-3">
+      <div className="text-[11px] font-medium text-muted-foreground">PROFIT LEVEL</div>
+      <PositionTicksRow key={`target:${drawing.targetPrice}:${drawing.price}`} label="Ticks" ariaLabel="Profit level ticks" level={drawing.targetPrice} entry={drawing.price} side={side} which="target" tickSize={tickSize} onCommit={(v) => {
+        const err = check({ targetPrice: v });
+        if (err) return err;
+        patch({ targetPrice: v });
+        return null;
+      }} />
+      <PositionPriceRow key={`target-${drawing.targetPrice}`} label="Price" ariaLabel="Profit level price" value={drawing.targetPrice} tickSize={tickSize} onCommit={(v) => {
+        const err = check({ targetPrice: v });
+        if (err) return err;
+        patch({ targetPrice: v });
+        return null;
+      }} />
+    </div>
+    <div className="space-y-3 border-t border-border pt-3">
+      <div className="text-[11px] font-medium text-muted-foreground">STOP LEVEL</div>
+      <PositionTicksRow key={`stop:${drawing.stopPrice}:${drawing.price}`} label="Ticks" ariaLabel="Stop level ticks" level={drawing.stopPrice} entry={drawing.price} side={side} which="stop" tickSize={tickSize} onCommit={(v) => {
+        const err = check({ stopPrice: v });
+        if (err) return err;
+        patch({ stopPrice: v });
+        return null;
+      }} />
+      <PositionPriceRow key={`stop-${drawing.stopPrice}`} label="Price" ariaLabel="Stop level price" value={drawing.stopPrice} tickSize={tickSize} onCommit={(v) => {
+        const err = check({ stopPrice: v });
+        if (err) return err;
+        patch({ stopPrice: v });
+        return null;
+      }} />
+      <p className="text-[11px] text-muted-foreground">{long ? "Long" : "Short"} — stop must sit {long ? "below" : "above"} the entry, target {long ? "above" : "below"} it. Prices snap to whole ticks.</p>
+    </div>
+    <SettingsRow label="QTY precision">
+      <select
+        aria-label="QTY precision"
+        value={drawing.qtyPrecision == null ? "default" : String(drawing.qtyPrecision)}
+        onChange={(e) => patch({ qtyPrecision: e.target.value === "default" ? undefined : Number(e.target.value) })}
+        className="rounded border border-border bg-background px-2 py-1 text-xs"
+      >
+        <option value="default">Default</option>
+        {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+      </select>
+    </SettingsRow>
+  </div>;
+}
+
+// D3: the profile Inputs tab — Rows / Value area move in from the
+// legend-gear modal (which keeps working too), plus the display modes.
+function ProfileInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
+  const ticksPerRow = drawing.profileRowLayout === "ticksPerRow";
+  const tick = tickSize != null && Number.isFinite(tickSize) && tickSize > 0 ? tickSize : 0.01;
+  // TradingView's Inputs order (FRVP help page): Rows Layout / Row Size,
+  // Volume, Value Area Volume, Extend Right. "Row size" is ONE field: the
+  // row count in rows mode, ticks per row in ticks mode. Storage keeps the
+  // price-based profileRowSize, so the dialog converts through the tick
+  // size. The two layouts keep independent values (TV behaviour):
+  // switching to Ticks per row keeps the last-used ticks-per-row value,
+  // or 1 tick when none was set — it never carries the row count across
+  // (24 rows used to become 24 ticks per row, a much sparser profile).
+  const rowSizeValue = ticksPerRow
+    ? (drawing.profileRowSize != null
+        ? Math.max(1, Math.round(drawing.profileRowSize / tick))
+        : 1)
+    : (drawing.profileRows ?? 24);
+  return <div className="space-y-3">
+    <SettingsRow label="Rows layout"><select aria-label="Rows layout" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profileRowLayout ?? "rows"} onChange={(e) => {
+      const layout = e.target.value as "rows" | "ticksPerRow";
+      if (layout === "ticksPerRow") patch({ profileRowLayout: layout, profileRowSize: drawing.profileRowSize ?? tick });
+      else patch({ profileRowLayout: layout });
+    }}><option value="rows">Number of rows</option><option value="ticksPerRow">Ticks per row</option></select></SettingsRow>
+    <NumRow label={ticksPerRow ? "Row size (ticks)" : "Row size"} value={rowSizeValue} min={1} max={ticksPerRow ? 1000000 : 500} onChange={(v) => {
+      if (ticksPerRow) patch({ profileRowSize: Math.max(1, Math.round(v)) * tick });
+      else patch({ profileRows: Math.round(v) });
+    }} />
+    <SettingsRow label="Volume"><select aria-label="Volume" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profileVolumeMode ?? "upDown"} onChange={(e) => patch({ profileVolumeMode: e.target.value as "upDown" | "total" | "delta" })}><option value="upDown">Up/Down</option><option value="total">Total</option><option value="delta">Delta</option></select></SettingsRow>
+    <NumRow label="Value area volume" value={drawing.profileValueArea ?? 70} min={1} max={100} onChange={(v) => patch({ profileValueArea: v })} />
+    {/* TV's AVP help page lists no Extend Right input (an anchored profile
+        always grows to the last bar) — the toggle is FRVP-only. */}
+    {drawing.type !== "avp" && <ToggleRow label="Extend right" checked={drawing.profileExtendRight ?? false} onChange={(profileExtendRight) => patch({ profileExtendRight })} />}
   </div>;
 }
 
 const RANGE_TYPES = new Set(["daterange", "pricerange", "datepricerange"]);
 
 function RangeSettings({ drawing, patch }: DrawingEditorProps) {
+  // TV's 6-row Stats checklist (live-TV settings test, 29 Nov 2026):
+  // the resolved fields honour the checklist, falling back to the two
+  // legacy toggles for drawings saved before it existed.
+  const fields = resolveRangeStatsFields(drawing);
+  const setField = (key: "price" | "pct" | "pips" | "bars" | "datetime" | "volume", v: boolean) =>
+    patch({ statsFields: { ...drawing.statsFields, [key]: v } });
   return <div className="space-y-3">
     <ColorRow label="Background" value={drawing.fillColor ?? drawing.color} onChange={(fillColor) => patch({ fillColor })} />
     <OpacityRow drawing={drawing} patch={patch} />
     <ToggleRow label="Border" checked={drawing.rangeShowBorder ?? false} onChange={(rangeShowBorder) => patch({ rangeShowBorder })} />
-    <ToggleRow label="Show statistics" checked={drawing.rangeShowStats !== false} onChange={(rangeShowStats) => patch({ rangeShowStats })} />
-    {drawing.type !== "pricerange" && <ToggleRow label="Volume" checked={drawing.rangeShowVolume !== false} onChange={(rangeShowVolume) => patch({ rangeShowVolume })} />}
-    <ColorRow label="Statistics background" value={drawing.rangeLabelColor ?? "#252a34"} onChange={(rangeLabelColor) => patch({ rangeLabelColor })} />
-    <ColorRow label="Statistics text" value={drawing.rangeTextColor ?? "#e4e7ed"} onChange={(rangeTextColor) => patch({ rangeTextColor })} />
+    {/* TV's "Extend — Date / Price range only": the Date range extends
+        vertically, the Price range horizontally; the combined tool has
+        no Extend row on TV. */}
+    {drawing.type === "daterange" && <ToggleRow label="Extend vertically" checked={drawing.rangeExtendVertical ?? false} onChange={(rangeExtendVertical) => patch({ rangeExtendVertical })} />}
+    {drawing.type === "pricerange" && <ToggleRow label="Extend horizontally" checked={drawing.rangeExtendHorizontal ?? false} onChange={(rangeExtendHorizontal) => patch({ rangeExtendHorizontal })} />}
+    <div className="space-y-2 border-t border-border/60 pt-3">
+      <div className="text-[11px] font-medium text-muted-foreground">INFO</div>
+      <ToggleRow label="Price range" checked={fields.price !== false} onChange={(v) => setField("price", v)} />
+      <ToggleRow label="Percent change" checked={fields.pct !== false} onChange={(v) => setField("pct", v)} />
+      <ToggleRow label="Change in pips" checked={fields.pips !== false} onChange={(v) => setField("pips", v)} />
+      <ToggleRow label="Bars range" checked={fields.bars !== false} onChange={(v) => setField("bars", v)} />
+      <ToggleRow label="Date/time range" checked={fields.datetime !== false} onChange={(v) => setField("datetime", v)} />
+      <ToggleRow label="Volume" checked={fields.volume !== false} onChange={(v) => setField("volume", v)} />
+    </div>
+    {/* TV's Label rows: "Label (text colour, opacity, font size)" and
+        "Label background (toggle + colour/opacity)". */}
+    <SettingsRow label="Label">
+      <div className="flex items-center gap-2">
+        <input type="color" aria-label="Label" value={baseHex(drawing.rangeTextColor ?? "#e4e7ed")} onChange={(e) => patch({ rangeTextColor: e.target.value })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" />
+        <OpacitySlider label="Label opacity" value={drawing.rangeTextOpacity ?? 1} onChange={(rangeTextOpacity) => patch({ rangeTextOpacity })} />
+      </div>
+    </SettingsRow>
+    <SettingsRow label="Label font size"><select aria-label="Label font size" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.rangeLabelFontSize ?? 12} onChange={(e) => patch({ rangeLabelFontSize: Number(e.target.value) })}>{FONT_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}</select></SettingsRow>
+    <ToggleRow label="Label background" checked={drawing.rangeShowLabelBackground !== false} onChange={(rangeShowLabelBackground) => patch({ rangeShowLabelBackground })} />
+    <SettingsRow label="Label background color">
+      <div className="flex items-center gap-2">
+        <input type="color" aria-label="Label background color" value={baseHex(drawing.rangeLabelColor ?? "#252a34")} disabled={drawing.rangeShowLabelBackground === false} onChange={(e) => patch({ rangeLabelColor: e.target.value })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0 disabled:opacity-40" />
+        <span className={cn(drawing.rangeShowLabelBackground === false && "pointer-events-none opacity-40")}>
+          <OpacitySlider label="Label background opacity" value={drawing.rangeLabelBackgroundOpacity ?? 1} onChange={(rangeLabelBackgroundOpacity) => patch({ rangeLabelBackgroundOpacity })} />
+        </span>
+      </div>
+    </SettingsRow>
   </div>;
 }
 
-function NumRow({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: number | undefined;
-  onChange: (v: number) => void;
-}) {
+// Point-list tools must update their real geometry, not just legacy mirrors.
+// Human date/time inputs sit next to the Unix-second fields (T11): the
+// Unix value stays the stored one, the date/time is the human view of it.
+function DateTimeInput({ label, time, onChange }: { label: string; time: number; onChange: (t: number) => void }) {
+  const toLocal = (sec: number) => {
+    const d = new Date(sec * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
   return (
-    <SettingsRow label={label}>
-      <input
-        type="number"
-        aria-label={label}
-        step="any"
-        value={value != null && Number.isFinite(value) ? value : ""}
-        onChange={(e) => {
-          const v = Number.parseFloat(e.target.value);
-          if (Number.isFinite(v)) onChange(v);
-        }}
-        className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right"
-      />
-    </SettingsRow>
+    <div className="flex items-center justify-between gap-4">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <div className="flex flex-col items-end gap-0.5">
+        <input
+          type="datetime-local"
+          aria-label={label}
+          value={toLocal(time)}
+          onChange={(e) => {
+            const ms = new Date(e.target.value).getTime();
+            if (Number.isFinite(ms)) onChange(Math.round(ms / 1000));
+          }}
+          className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-44"
+        />
+        <span className="text-[10px] text-muted-foreground">{formatAxisTime(time, true)}</span>
+      </div>
+    </div>
   );
 }
 
-// Point-list tools must update their real geometry, not just legacy mirrors.
-function CoordinateInputs({ drawing, patch }: DrawingEditorProps) {
+function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEditorProps) {
   const isPos = drawing.type === "position";
+  const isCurve = drawing.type === "curve" || drawing.type === "doublecurve";
+  // Live-TV settings test (29 Nov 2026): TV's Coordinates tab for the
+  // volume profiles shows ONLY "#1 (bar)" and "#2 (bar)" for FRVP and
+  // only "#1 (bar)" for AVP — bar borders, no Price/Time/Date rows.
+  const isProfile = drawing.type === "frvp" || drawing.type === "avp";
   const setPoint = (index: number, p: Partial<{ time: number; price: number }>) => {
     if (!drawing.points?.length) return;
     const points = drawing.points.map((point, i) => i === index ? { ...point, ...p } : point);
@@ -340,110 +667,72 @@ function CoordinateInputs({ drawing, patch }: DrawingEditorProps) {
     const last = points[points.length - 1]!;
     patch({ points, time: first.time, price: first.price, time2: last.time, price2: last.price });
   };
+  const setControlPoint = (index: number, p: Partial<{ time: number; price: number }>) => {
+    const controls = [...(drawing.controlPoints ?? [])];
+    const current = controls[index] ?? drawing.points?.[2 + index];
+    if (!current) return;
+    controls[index] = { ...current, ...p };
+    patch({ controlPoints: controls });
+  };
   if (drawing.points?.length) return <div className="space-y-3">
     {drawing.points.map((point, index) => <div key={index} className="space-y-2 border-b border-border/50 pb-2">
-      <div className="text-xs font-medium">Point {index + 1}</div>
-      <NumRow label={`Price ${index + 1}`} value={point.price} onChange={(price) => setPoint(index, { price })} />
-      <NumRow label={`Time ${index + 1} (Unix seconds)`} value={point.time} onChange={(time) => setPoint(index, { time: Math.round(time) })} />
+      {isProfile ? (
+        // TV shows only the bar border for profiles: "#1 (bar)" / "#2 (bar)".
+        barIndexOf && barTimeAt && <NumRow label={`#${index + 1} (bar)`} value={barIndexOf(point.time) ?? undefined} onChange={(bar) => { const t = barTimeAt(Math.round(bar)); if (t != null) setPoint(index, { time: t }); }} />
+      ) : (
+        <>
+          <div className="text-xs font-medium">{isCurve ? `Price ${index + 1}` : `Point ${index + 1}`}</div>
+          <NumRow label={`Price ${index + 1}`} value={point.price} onChange={(price) => setPoint(index, { price })} />
+          <NumRow label={`Time ${index + 1} (Unix seconds)`} value={point.time} onChange={(time) => setPoint(index, { time: Math.round(time) })} />
+          <DateTimeInput label={`Date ${index + 1}`} time={point.time} onChange={(time) => setPoint(index, { time })} />
+          {/* TradingView shows price + bar per anchor; the resolvers are the
+            same ones the legacy branch uses, so the index is in the same
+            domain as the stored (UTC) anchor time. */}
+          {barIndexOf && barTimeAt && <NumRow label={`Bar ${index + 1}`} value={barIndexOf(point.time) ?? undefined} onChange={(bar) => { const t = barTimeAt(Math.round(bar)); if (t != null) setPoint(index, { time: t }); }} />}
+        </>
+      )}
     </div>)}
+    {isCurve && (drawing.controlPoints ?? []).map((cp, index) => <div key={`cp-${index}`} className="space-y-2 border-b border-border/50 pb-2">
+      {/* TradingView's Coordinates tab names the control points Price 3
+        (Price 4 for the double curve's second one), each set by price and
+        bar number like the anchors. */}
+      <div className="text-xs font-medium">Price {index + 3}</div>
+      <NumRow label={`Price ${index + 3}`} value={cp.price} onChange={(price) => setControlPoint(index, { price })} />
+      <NumRow label={`Time ${index + 3} (Unix seconds)`} value={cp.time} onChange={(time) => setControlPoint(index, { time: Math.round(time) })} />
+      <DateTimeInput label={`Date ${index + 3}`} time={cp.time} onChange={(time) => setControlPoint(index, { time })} />
+      {barIndexOf && barTimeAt && <NumRow label={`Bar ${index + 3}`} value={barIndexOf(cp.time) ?? undefined} onChange={(bar) => { const t = barTimeAt(Math.round(bar)); if (t != null) setControlPoint(index, { time: t }); }} />}
+    </div>)}
+    {isCurve && !(drawing.controlPoints ?? []).length && (
+      <p className="text-[11px] text-muted-foreground">Control point uses the default curvature — drag the square handle on the chart to bend the curve.</p>
+    )}
   </div>;
   return <div className="space-y-3">
-    <NumRow label={isPos ? "Entry" : "Price 1"} value={drawing.price} onChange={(price) => {
-      if (isPos) {
-        const delta = price - drawing.price;
-        patch({ price, stopPrice: drawing.stopPrice === undefined ? undefined : drawing.stopPrice + delta, targetPrice: drawing.targetPrice === undefined ? undefined : drawing.targetPrice + delta });
-      } else patch({ price });
-    }} />
-    {drawing.time != null && <NumRow label="Time 1 (Unix seconds)" value={drawing.time} onChange={(time) => patch({ time: Math.round(time) })} />}
-    {drawing.price2 != null && !isPos && <NumRow label="Price 2" value={drawing.price2} onChange={(price2) => patch({ price2 })} />}
-    {drawing.time2 != null && <NumRow label="Time 2 (Unix seconds)" value={drawing.time2} onChange={(time2) => patch({ time2: Math.round(time2) })} />}
-    {drawing.price3 != null && <NumRow label="Price 3" value={drawing.price3} onChange={(price3) => patch({ price3 })} />}
-    {drawing.time3 != null && <NumRow label="Time 3 (Unix seconds)" value={drawing.time3} onChange={(time3) => patch({ time3: Math.round(time3) })} />}
+    {isProfile ? (
+      // TV shows only the bar border(s) for profiles — no Price/Time/Date.
+      <>
+        {barIndexOf && barTimeAt && drawing.time != null && <NumRow label="#1 (bar)" value={barIndexOf(drawing.time) ?? undefined} onChange={(bar) => { const t = barTimeAt(Math.round(bar)); if (t != null) patch({ time: t }); }} />}
+        {barIndexOf && barTimeAt && drawing.time2 != null && <NumRow label="#2 (bar)" value={barIndexOf(drawing.time2) ?? undefined} onChange={(bar) => { const t = barTimeAt(Math.round(bar)); if (t != null) patch({ time2: t }); }} />}
+      </>
+    ) : (
+      <>
+        <NumRow label={isPos ? "Entry" : "Price 1"} value={drawing.price} onChange={(price) => {
+          if (isPos) {
+            const delta = price - drawing.price;
+            patch({ price, stopPrice: drawing.stopPrice === undefined ? undefined : drawing.stopPrice + delta, targetPrice: drawing.targetPrice === undefined ? undefined : drawing.targetPrice + delta });
+          } else patch({ price });
+        }} />
+        {drawing.time != null && <NumRow label="Time 1 (Unix seconds)" value={drawing.time} onChange={(time) => patch({ time: Math.round(time) })} />}
+        {drawing.time != null && <DateTimeInput label="Date 1" time={drawing.time} onChange={(time) => patch({ time })} />}
+        {barIndexOf && barTimeAt && drawing.time != null && <NumRow label="Bar 1" value={barIndexOf(drawing.time) ?? undefined} onChange={(bar) => { const t = barTimeAt(Math.round(bar)); if (t != null) patch({ time: t }); }} />}
+        {drawing.price2 != null && !isPos && <NumRow label="Price 2" value={drawing.price2} onChange={(price2) => patch({ price2 })} />}
+        {drawing.time2 != null && <NumRow label="Time 2 (Unix seconds)" value={drawing.time2} onChange={(time2) => patch({ time2: Math.round(time2) })} />}
+        {drawing.time2 != null && <DateTimeInput label="Date 2" time={drawing.time2} onChange={(time2) => patch({ time2 })} />}
+        {barIndexOf && barTimeAt && drawing.time2 != null && <NumRow label="Bar 2" value={barIndexOf(drawing.time2) ?? undefined} onChange={(bar) => { const t = barTimeAt(Math.round(bar)); if (t != null) patch({ time2: t }); }} />}
+        {drawing.price3 != null && <NumRow label="Price 3" value={drawing.price3} onChange={(price3) => patch({ price3 })} />}
+        {drawing.time3 != null && <NumRow label="Time 3 (Unix seconds)" value={drawing.time3} onChange={(time3) => patch({ time3: Math.round(time3) })} />}
+      </>
+    )}
   </div>;
-}
-
-const FONT_SIZES = [8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
-
-function TextFormatBar({
-  drawing,
-  patch,
-}: {
-  drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
-}) {
-  const toggle =
-    "h-7 w-7 rounded border border-border flex items-center justify-center text-sm hover:bg-secondary";
-  const on = "bg-primary/20 text-primary border-primary/40";
-  return (
-    <div className="flex items-center gap-1.5">
-      <input
-        type="color"
-        value={drawing.color}
-        onChange={(e) => patch({ color: e.target.value })}
-        title="Text color"
-        className="h-7 w-9 cursor-default rounded bg-transparent border border-border p-0.5"
-      />
-      <select
-        value={drawing.fontSize ?? 14}
-        onChange={(e) => patch({ fontSize: Number.parseInt(e.target.value, 10) })}
-        className="h-7 rounded border border-border bg-secondary px-1.5 text-xs"
-        title="Font size"
-      >
-        {FONT_SIZES.map((s) => (
-          <option key={s} value={s}>
-            {s}
-          </option>
-        ))}
-      </select>
-      <button
-        type="button"
-        title="Bold"
-        onClick={() => patch({ bold: !drawing.bold })}
-        className={cn(toggle, "font-bold", drawing.bold && on)}
-      >
-        B
-      </button>
-      <button
-        type="button"
-        title="Italic"
-        onClick={() => patch({ italic: !drawing.italic })}
-        className={cn(toggle, "italic font-serif", drawing.italic && on)}
-      >
-        I
-      </button>
-    </div>
-  );
-}
-
-function TextToggleRow({
-  label,
-  enabled,
-  color,
-  fallback,
-  onToggle,
-  onColor,
-}: {
-  label: string;
-  enabled: boolean;
-  color: string;
-  fallback: string;
-  onToggle: (v: boolean) => void;
-  onColor: (c: string) => void;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <label className="flex flex-1 items-center gap-2 text-xs cursor-default">
-        <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
-        {label}
-      </label>
-      <input
-        type="color"
-        value={color || fallback}
-        onChange={(e) => onColor(e.target.value)}
-        className="h-6 w-8 cursor-default rounded bg-transparent border border-border p-0.5"
-      />
-    </div>
-  );
 }
 
 // TradingView-style text editor: large multi-line input plus rich styling.
@@ -489,6 +778,8 @@ function TextSettings({
 }
 
 // Line/shape style controls (everything except text drawings).
+// Per-tool composition: trendline adds its INFO statistics section,
+// curve adds its control-point reset; shared rows stay shared.
 function LineStyleSection({
   drawing,
   patch,
@@ -496,15 +787,58 @@ function LineStyleSection({
   drawing: DrawingLine;
   patch: (p: Partial<DrawingLine>) => void;
 }) {
+  // D4: the generic Color / Width / Style controls are dead for profiles
+  // (the renderer hardcodes its colours) — profiles get their real style
+  // settings instead. Do not ship a control the renderer ignores.
+  // TradingView's Style order ("Volume Profile Indicators: basic
+  // concepts", help center): Volume Profile, Values, Width (% of the
+  // box), Placement, Up volume, Down volume, Value area up, Value area
+  // down, VAH, VAL, POC, Histogram Box. Width is stored as a fraction
+  // and shown as % here. The old "Background opacity" row patched
+  // fillOpacity, which the profile renderer never reads — removed.
+  // Toggle + colour share a TV row; this layout uses distinct labels
+  // ("VAH" toggle, "VAH color") so each control stays addressable.
+  if (drawing.type === "frvp" || drawing.type === "avp") {
+    const widthPct = Math.round((drawing.profileWidth ?? (drawing.type === "avp" ? 0.96 : 0.3)) * 100);
+    return (
+      <>
+        <ToggleRow label="Volume profile" checked={drawing.profileShowHistogram !== false} onChange={(profileShowHistogram) => patch({ profileShowHistogram })} />
+        <ToggleRow label="Values" checked={drawing.profileShowValues !== false} onChange={(profileShowValues) => patch({ profileShowValues })} />
+        <ColorRow label="Values color" value={drawing.profileValuesColor ?? "#d1d4dc"} onChange={(profileValuesColor) => patch({ profileValuesColor })} />
+        <NumRow label="Width (% of the box)" value={widthPct} min={5} max={100} onChange={(v) => patch({ profileWidth: v / 100 })} />
+        <SettingsRow label="Placement"><select aria-label="Placement" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profilePlacement ?? "left"} onChange={(e) => patch({ profilePlacement: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
+        <ColorRow label="Up volume" value={drawing.profileUpColor ?? "#57b7a5"} onChange={(profileUpColor) => patch({ profileUpColor })} />
+        <ColorRow label="Down volume" value={drawing.profileDownColor ?? "#ce7a82"} onChange={(profileDownColor) => patch({ profileDownColor })} />
+        <ColorRow label="Value area up" value={drawing.profileVaUpColor ?? drawing.profileUpColor ?? "#57b7a5"} onChange={(profileVaUpColor) => patch({ profileVaUpColor })} />
+        <ColorRow label="Value area down" value={drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82"} onChange={(profileVaDownColor) => patch({ profileVaDownColor })} />
+        <ToggleRow label="VAH" checked={drawing.profileShowVah !== false} onChange={(profileShowVah) => patch({ profileShowVah })} />
+        <ColorRow label="VAH color" value={drawing.profileVahColor ?? "#089981"} onChange={(profileVahColor) => patch({ profileVahColor })} />
+        <ToggleRow label="VAL" checked={drawing.profileShowVal !== false} onChange={(profileShowVal) => patch({ profileShowVal })} />
+        <ColorRow label="VAL color" value={drawing.profileValColor ?? "#f23645"} onChange={(profileValColor) => patch({ profileValColor })} />
+        <ToggleRow label="POC" checked={drawing.profileShowPoc !== false} onChange={(profileShowPoc) => patch({ profileShowPoc })} />
+        <ColorRow label="POC color" value={drawing.profilePocColor ?? "#000000"} onChange={(profilePocColor) => patch({ profilePocColor })} />
+        <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#37a6ef"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
+        <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.06} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.06) * 100)}%</span></div></SettingsRow>
+      </>
+    );
+  }
   return (
     <>
+      {/* Live TV Style-tab order for the rectangle (28 Nov 2026): Extend
+        first, then the Border colour/width/style, then Middle line, then
+        Background. */}
+      {drawing.type === "rectangle" && <ExtendToggles drawing={drawing} patch={patch} />}
       <SettingsRow label="Color">
-        <input
-          type="color"
-          value={drawing.color}
-          onChange={(e) => patch({ color: e.target.value })}
-          className="h-6 w-10 cursor-default bg-transparent border-0 p-0"
-        />
+        <div className="flex items-center gap-2">
+          <input
+            type="color"
+            aria-label="Line color"
+            value={baseHex(drawing.color)}
+            onChange={(e) => patch({ color: withOpacity(e.target.value, hexAlpha(drawing.color)) })}
+            className="h-6 w-10 cursor-default bg-transparent border-0 p-0"
+          />
+          <OpacitySlider label="Line opacity" value={hexAlpha(drawing.color)} onChange={(o) => patch({ color: withOpacity(drawing.color, o) })} />
+        </div>
       </SettingsRow>
       <SettingsRow label="Width">
         <WidthButtons current={drawing.width ?? 2} onPick={(width) => patch({ width })} />
@@ -515,7 +849,71 @@ function LineStyleSection({
           onPick={(lineStyle) => patch({ lineStyle })}
         />
       </SettingsRow>
-      {drawing.type === "trendline" && <ExtendToggles drawing={drawing} patch={patch} />}
+      {drawing.type === "rectangle" && (
+        <div className="space-y-2">
+          <ToggleRow label="Middle line" checked={drawing.showMiddleLine ?? false} onChange={(showMiddleLine) => patch({ showMiddleLine })} />
+          <SettingsRow label="">
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                aria-label="Middle line color"
+                value={baseHex(drawing.middleLineColor ?? "#9c27b0")}
+                disabled={!drawing.showMiddleLine}
+                onChange={(e) => patch({ middleLineColor: e.target.value })}
+                className="h-6 w-10 cursor-default bg-transparent border-0 p-0 disabled:opacity-40"
+              />
+              <span className={cn(!drawing.showMiddleLine && "pointer-events-none opacity-40")}>
+                <LineStyleButtons current={drawing.middleLineStyle ?? "dashed"} onPick={(middleLineStyle) => patch({ middleLineStyle })} />
+              </span>
+            </div>
+          </SettingsRow>
+        </div>
+      )}
+      {/* TradingView's Arrow is a trendline sibling (its own help page,
+        read 28 Nov 2026): same Style rows — Line end markers, Extend,
+        Middle point, Price labels, INFO Stats. The right end defaults to
+        Arrow for arrows: a legacy arrow without the field renders the
+        head, like the Path's. */}
+      {(drawing.type === "trendline" || drawing.type === "arrow") && <EndMarkerRow label="Left end" arrow={drawing.arrowStart ?? false} onChange={(arrowStart) => patch({ arrowStart })} />}
+      {(drawing.type === "trendline" || drawing.type === "arrow") && <EndMarkerRow label="Right end" arrow={drawing.arrowEnd ?? drawing.type === "arrow"} onChange={(arrowEnd) => patch({ arrowEnd })} />}
+      {(drawing.type === "trendline" || drawing.type === "arrow") && <ExtendToggles drawing={drawing} patch={patch} />}
+      {(drawing.type === "trendline" || drawing.type === "arrow") && <ToggleRow label="Middle point" checked={drawing.middlePoint ?? false} onChange={(middlePoint) => patch({ middlePoint })} />}
+      {(drawing.type === "trendline" || drawing.type === "arrow") && <ToggleRow label="Price labels" checked={drawing.showPriceLabels ?? false} onChange={(showPriceLabels) => patch({ showPriceLabels })} />}
+      {(drawing.type === "curve" || drawing.type === "doublecurve") && (
+        <>
+          {/* TradingView's Curve help page, Style-tab order: Line markers,
+            Extend, Background. No Text tab on TV, so no text rows here. */}
+          <EndMarkerRow label="Left end" arrow={drawing.arrowStart ?? false} onChange={(arrowStart) => patch({ arrowStart })} />
+          <EndMarkerRow label="Right end" arrow={drawing.arrowEnd ?? false} onChange={(arrowEnd) => patch({ arrowEnd })} />
+          <ExtendToggles drawing={drawing} patch={patch} />
+          <ToggleRow label="Background" checked={drawing.showBackground ?? false} onChange={(showBackground) => patch({ showBackground })} />
+          <SettingsRow label="Fill">
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                aria-label="Fill color"
+                value={baseHex(drawing.fillColor ?? drawing.color)}
+                disabled={!drawing.showBackground}
+                onChange={(e) => patch({ fillColor: e.target.value })}
+                className="h-6 w-10 cursor-default bg-transparent border-0 p-0 disabled:opacity-40"
+              />
+              <span className={cn(!drawing.showBackground && "pointer-events-none opacity-40")}>
+                <OpacitySlider label="Fill opacity" value={drawing.fillOpacity ?? DEFAULT_FILL_OPACITY} onChange={(fillOpacity) => patch({ fillOpacity })} />
+              </span>
+            </div>
+          </SettingsRow>
+        </>
+      )}
+      {drawing.type === "path" && (
+        <>
+          {/* TradingView's Path: the arrow can mark the beginning as well as
+            the end (TV blog, 2020). Right end defaults to Arrow — a path
+            without the field (legacy drawings) renders the arrow, so the
+            dialog must show Arrow, not Normal. */}
+          <EndMarkerRow label="Left end" arrow={drawing.arrowStart ?? false} onChange={(arrowStart) => patch({ arrowStart })} />
+          <EndMarkerRow label="Right end" arrow={drawing.arrowEnd ?? true} onChange={(arrowEnd) => patch({ arrowEnd })} />
+        </>
+      )}
       {(drawing.type === "gannbox" || drawing.type === "fibspeedfan" || drawing.type === "gannsquare") && (
         <SettingsRow label="">
           <label className="flex items-center gap-1.5 text-xs cursor-default">
@@ -566,13 +964,131 @@ function LineStyleSection({
         </SettingsRow>
       )}
       {(drawing.type === "trendline" || drawing.type === "arrow") && (
-        <ArrowheadToggles drawing={drawing} patch={patch} />
+        <div className="space-y-2 border-t border-border/60 pt-3">
+          <div className="text-[11px] font-medium text-muted-foreground">INFO</div>
+          <ToggleRow label="Show statistics" checked={drawing.showStats ?? false} onChange={(showStats) => patch({ showStats })} />
+          {drawing.showStats && (
+            <>
+              <div className="grid grid-cols-2 gap-2 pl-1">
+                <ToggleRow label="Price range" checked={drawing.statsFields?.price !== false} onChange={(v) => patch({ statsFields: { ...drawing.statsFields, price: v } })} />
+                <ToggleRow label="Percent change" checked={drawing.statsFields?.pct !== false} onChange={(v) => patch({ statsFields: { ...drawing.statsFields, pct: v } })} />
+                <ToggleRow label="Change in pips" checked={drawing.statsFields?.pips !== false} onChange={(v) => patch({ statsFields: { ...drawing.statsFields, pips: v } })} />
+                <ToggleRow label="Bars range" checked={drawing.statsFields?.bars !== false} onChange={(v) => patch({ statsFields: { ...drawing.statsFields, bars: v } })} />
+                <ToggleRow label="Date/time range" checked={drawing.statsFields?.datetime !== false} onChange={(v) => patch({ statsFields: { ...drawing.statsFields, datetime: v } })} />
+                <ToggleRow label="Distance" checked={drawing.statsFields?.distance !== false} onChange={(v) => patch({ statsFields: { ...drawing.statsFields, distance: v } })} />
+                <ToggleRow label="Angle" checked={drawing.statsFields?.angle !== false} onChange={(v) => patch({ statsFields: { ...drawing.statsFields, angle: v } })} />
+              </div>
+              <SettingsRow label="Stats position">
+                <select aria-label="Stats position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.statsPosition ?? "end"} onChange={(e) => patch({ statsPosition: e.target.value as NonNullable<DrawingLine["statsPosition"]> })}>
+                  <option value="start">Left</option>
+                  <option value="middle">Center</option>
+                  <option value="end">Right</option>
+                  <option value="auto">Auto</option>
+                </select>
+              </SettingsRow>
+            </>
+          )}
+          <ToggleRow label="Always show stats" checked={drawing.alwaysShowStats ?? false} onChange={(alwaysShowStats) => patch({ alwaysShowStats })} />
+        </div>
       )}
-      {FILLABLE.has(drawing.type) && <FillControls drawing={drawing} patch={patch} />}
-      {drawing.type === "position" && <><ColorRow label="Profit zone" value={drawing.positionProfitColor ?? "#089981"} onChange={(positionProfitColor) => patch({ positionProfitColor })} /><ColorRow label="Stop zone" value={drawing.positionStopColor ?? "#f23645"} onChange={(positionStopColor) => patch({ positionStopColor })} /><OpacityRow drawing={drawing} patch={patch} /><ToggleRow label="Always show statistics" checked={drawing.alwaysShowStats ?? false} onChange={(alwaysShowStats) => patch({ alwaysShowStats })} /></>}
+      {(drawing.type === "curve" || drawing.type === "doublecurve") && (
+        <div className="space-y-2 border-t border-border/60 pt-3">
+          <SettingsRow label="Control point">
+            <button
+              type="button"
+              className="px-2 py-1 rounded text-xs bg-secondary hover:bg-secondary/70"
+              onClick={() => patch({ controlPoints: undefined })}
+              title="Recompute the default curvature from the anchors"
+            >
+              Reset control point
+            </button>
+          </SettingsRow>
+          <p className="text-[11px] text-muted-foreground">
+            The square handle bends the curve; the circles are its anchors. Reset recomputes the default curvature from the anchors.
+          </p>
+        </div>
+      )}
+      {drawing.type === "rectangle" && <ToggleRow label="Background" checked={drawing.showBackground !== false} onChange={(showBackground) => patch({ showBackground })} />}
+      {FILLABLE_TYPES.has(drawing.type) && <FillControls drawing={drawing} patch={patch} />}
+      {drawing.type === "position" && <div className="space-y-3">
+        {/* TradingView's Style-tab order (help pages, 28 Nov 2026): Lines
+            (above, from LineStyleSection), Stop color, Target color, Text,
+            Price labels, then the INFO Stats section. TV's Stop Color and
+            Target Color rows each carry their own opacity (live-TV
+            settings test, 29 Nov 2026) — the old single "Background
+            opacity" row had no TV counterpart and is removed; a saved
+            position carrying fillOpacity but no per-zone opacity keeps
+            rendering identically (fillOpacity is the fallback for both
+            zones). Position has NO text-alignment controls on TV: its
+            labels are fixed-placement performance tags (target/stop
+            lines + the entry-line summary), so no alignment dropdowns
+            are offered here, per the owner's standing alignment rule. */}
+        <SettingsRow label="Stop zone">
+          <div className="flex items-center gap-2">
+            <input type="color" aria-label="Stop zone" value={drawing.positionStopColor ?? "#f23645"} onChange={(e) => patch({ positionStopColor: e.target.value })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" />
+            <OpacitySlider label="Stop zone opacity" value={drawing.positionStopOpacity ?? drawing.fillOpacity ?? 0.2} onChange={(positionStopOpacity) => patch({ positionStopOpacity })} />
+          </div>
+        </SettingsRow>
+        <SettingsRow label="Profit zone">
+          <div className="flex items-center gap-2">
+            <input type="color" aria-label="Profit zone" value={drawing.positionProfitColor ?? "#089981"} onChange={(e) => patch({ positionProfitColor: e.target.value })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" />
+            <OpacitySlider label="Profit zone opacity" value={drawing.positionProfitOpacity ?? drawing.fillOpacity ?? 0.2} onChange={(positionProfitOpacity) => patch({ positionProfitOpacity })} />
+          </div>
+        </SettingsRow>
+        <ColorRow label="Text color" value={drawing.positionTextColor ?? "#ffffff"} onChange={(positionTextColor) => patch({ positionTextColor })} />
+        <SettingsRow label="Text font size"><select aria-label="Text font size" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.positionFontSize ?? 12} onChange={(e) => patch({ positionFontSize: Number(e.target.value) })}>{FONT_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}</select></SettingsRow>
+        <ToggleRow label="Price labels" checked={drawing.showPriceLabels ?? true} onChange={(showPriceLabels) => patch({ showPriceLabels })} />
+        <div className="space-y-2 border-t border-border/60 pt-3">
+          <div className="text-[11px] font-medium text-muted-foreground">INFO</div>
+          <PositionStatsSection drawing={drawing} patch={patch} />
+          <ToggleRow label="Compact stats mode" checked={drawing.compactStats ?? false} onChange={(compactStats) => patch({ compactStats })} />
+          <ToggleRow label="Always show statistics" checked={drawing.alwaysShowStats ?? false} onChange={(alwaysShowStats) => patch({ alwaysShowStats })} />
+        </div>
+      </div>}
       {RANGE_TYPES.has(drawing.type) && <RangeSettings drawing={drawing} patch={patch} />}
       {(drawing.type === "fibonacci" || drawing.type === "fibextension") && (
-        <FibLevelsRow drawing={drawing} patch={patch} />
+        <div className="space-y-3">
+          {/* TradingView's Fib Retracement help page, Style-tab order:
+              Trend line, Levels line, Extend, Additional levels, Use one
+              color, Background, Reverse, Prices, Levels, Labels, Text,
+              Font size. The generic Color / Width / Style rows above are
+              the Trend line's own line (the dashed diagonal connector);
+              the levels have their own shared style in the Levels line
+              row below. No Text tab on TV for fib — per-level text lives
+              in the Style tab, so there are no text-alignment controls
+              to match (value labels and text sit at their chosen side). */}
+          <ToggleRow label="Trend line" checked={drawing.fibShowConnector !== false} onChange={(fibShowConnector) => patch({ fibShowConnector })} />
+          <SettingsRow label="Levels line">
+            <div className="flex items-center gap-3">
+              <WidthButtons current={drawing.fibLevelsWidth ?? 2} onPick={(fibLevelsWidth) => patch({ fibLevelsWidth })} />
+              <LineStyleButtons current={drawing.fibLevelsLineStyle ?? "solid"} onPick={(fibLevelsLineStyle) => patch({ fibLevelsLineStyle })} />
+            </div>
+          </SettingsRow>
+          <ExtendToggles drawing={drawing} patch={patch} />
+          <FibLevelsRow drawing={drawing} patch={patch} />
+          <UseOneColorRow drawing={drawing} patch={patch} />
+          <ToggleRow label="Background" checked={drawing.fibShowBackground !== false} onChange={(fibShowBackground) => patch({ fibShowBackground })} />
+          <OpacityRow drawing={drawing} patch={patch} />
+          <ToggleRow label="Reverse" checked={drawing.reverse ?? false} onChange={(reverse) => patch({ reverse })} />
+          <ToggleRow label="Prices" checked={drawing.fibShowPrices !== false} onChange={(fibShowPrices) => patch({ fibShowPrices })} />
+          <SettingsRow label="Levels">
+            <div className="flex items-center gap-2">
+              <input type="checkbox" aria-label="Levels" checked={drawing.fibShowLevels !== false} onChange={(e) => patch({ fibShowLevels: e.target.checked })} />
+              <select aria-label="Levels display" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLevelsMode ?? "values"} onChange={(e) => patch({ fibLevelsMode: e.target.value as "values" | "percents" })}>
+                <option value="values">Values</option>
+                <option value="percents">Percents</option>
+              </select>
+            </div>
+          </SettingsRow>
+          <SettingsRow label="Labels"><select aria-label="Label position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelSide ?? "left"} onChange={(e) => patch({ fibLabelSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
+          <SettingsRow label="Text">
+            <div className="flex items-center gap-2">
+              <input type="checkbox" aria-label="Text" checked={drawing.fibShowText !== false} onChange={(e) => patch({ fibShowText: e.target.checked })} />
+              <select aria-label="Text position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibTextSide ?? "left"} onChange={(e) => patch({ fibTextSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select>
+            </div>
+          </SettingsRow>
+          <SettingsRow label="Label font size"><select aria-label="Label font size" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelFontSize ?? 12} onChange={(e) => patch({ fibLabelFontSize: Number(e.target.value) })}>{FONT_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}</select></SettingsRow>
+        </div>
       )}
     </>
   );
@@ -580,34 +1096,43 @@ function LineStyleSection({
 
 // Save the drawing's look as the per-type default (new drawings inherit it) or
 // as a named template (applied from the dialog footer's Template dropdown).
+// Staged, not persisted: the parent dialog writes them only when Ok is
+// pressed, so Cancel discards them along with the draft (previously they
+// persisted at click time even on Cancel).
 function StyleTools({
   drawing,
-  onTemplatesChanged,
+  pendingDefault,
+  pendingTemplateName,
+  onStageDefault,
+  onStageTemplate,
 }: {
   drawing: DrawingLine;
-  onTemplatesChanged: () => void;
+  pendingDefault: boolean;
+  pendingTemplateName: string | null;
+  onStageDefault: (d: DrawingLine) => void;
+  onStageTemplate: (name: string) => void;
 }) {
   const btn = "px-2 py-1 rounded text-xs bg-secondary hover:bg-secondary/70";
   return (
     <div className="space-y-2 pt-1 border-t border-border/60">
       <div className="flex items-center gap-2">
-        <button type="button" className={btn} onClick={() => setTypeDefault(drawing.type, drawing)}>
-          Set as default
+        <button type="button" className={btn} onClick={() => onStageDefault(drawing)}>
+          Set as default{pendingDefault ? " \u2713" : ""}
         </button>
         <button
           type="button"
           className={btn}
           onClick={() => {
             const name = window.prompt("Template name")?.trim();
-            if (name) {
-              saveTemplate(name, drawing);
-              onTemplatesChanged();
-            }
+            if (name) onStageTemplate(name);
           }}
         >
-          Save template
+          Save template{pendingTemplateName ? ` \u2713 ${pendingTemplateName}` : ""}
         </button>
       </div>
+      {(pendingDefault || pendingTemplateName) && (
+        <p className="text-[11px] text-muted-foreground">Saved when you press Ok; Cancel discards them.</p>
+      )}
     </div>
   );
 }
@@ -635,16 +1160,18 @@ function TextTab({
       <div className="flex items-center gap-2">
         <input
           type="color"
-          value={drawing.textColor ?? drawing.color}
-          onChange={(e) => patch({ textColor: e.target.value })}
+          value={baseHex(drawing.textColor ?? drawing.color)}
+          onChange={(e) => patch({ textColor: withOpacity(e.target.value, hexAlpha(drawing.textColor ?? drawing.color)) })}
           title="Text color"
           className="h-7 w-9 cursor-default rounded bg-transparent border border-border p-0.5"
         />
+        <OpacitySlider label="Text opacity" value={hexAlpha(drawing.textColor ?? drawing.color)} onChange={(o) => patch({ textColor: withOpacity(drawing.textColor ?? drawing.color, o) })} />
         <select
           value={drawing.fontSize ?? 12}
           onChange={(e) => patch({ fontSize: Number.parseInt(e.target.value, 10) })}
           className="h-7 rounded border border-border bg-secondary px-1.5 text-xs"
           title="Font size"
+          aria-label="Font size"
         >
           {FONT_SIZES.map((s) => (
             <option key={s} value={s}>
@@ -680,17 +1207,49 @@ function TextTab({
         }}
         className="min-h-[120px] w-full resize-y rounded-md border border-border bg-secondary px-2.5 py-2 text-sm leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary/40"
       />
+      {/* TradingView's trendline and arrow Text tabs have no Background /
+        Border rows (trendline verified live 28 Nov 2026; arrow per its own
+        help-page Text screenshot) — and neither does the Date / Price
+        range Text tab (live-TV settings test, 29 Nov 2026). They stay
+        for tools whose Text tab offers them. */}
+      {drawing.type !== "trendline" && drawing.type !== "arrow" && !RANGE_TYPES.has(drawing.type) && (
+        <>
+          <TextToggleRow
+            label="Background"
+            enabled={Boolean(drawing.textBg)}
+            color={drawing.textBgColor ?? ""}
+            fallback="#1e222d"
+            onToggle={(textBg) => patch({ textBg })}
+            onColor={(textBgColor) => patch({ textBgColor, textBg: true })}
+          />
+          <TextToggleRow
+            label="Border"
+            enabled={Boolean(drawing.textBorder)}
+            color={drawing.textBorderColor ?? ""}
+            fallback={drawing.color}
+            onToggle={(textBorder) => patch({ textBorder })}
+            onColor={(textBorderColor) => patch({ textBorderColor, textBorder: true })}
+          />
+        </>
+      )}
+      {/* TV's Date / Price range Text tab has no alignment controls (the
+        help screenshot shows none) — the alignment dropdowns stay for
+        tools whose Text tab offers them. */}
+      {!RANGE_TYPES.has(drawing.type) && (
       <div className="space-y-1.5">
         <span className="text-xs text-muted-foreground">Text alignment</span>
         <div className="flex gap-2">
           <select
-            value={drawing.textAlignV ?? "middle"}
+            value={drawing.textAlignV ?? (drawing.type === "arrow" ? "top" : "middle")}
             onChange={(e) => patch({ textAlignV: e.target.value as NonNullable<DrawingLine["textAlignV"]> })}
             className="h-7 rounded border border-border bg-secondary px-1.5 text-xs"
             title="Vertical alignment"
           >
             <option value="top">Top</option>
-            <option value="middle">Middle</option>
+            {/* Live TV calls the rectangle's middle position "Inside"
+              (28 Nov 2026); every other tool calls it "Middle". The
+              stored value stays "middle" either way. */}
+            <option value="middle">{drawing.type === "rectangle" ? "Inside" : "Middle"}</option>
             <option value="bottom">Bottom</option>
           </select>
           <select
@@ -705,45 +1264,8 @@ function TextTab({
           </select>
         </div>
       </div>
+      )}
     </div>
-  );
-}
-
-// One min–max interval row of the Visibility tab.
-function RangeRow({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: [number, number];
-  onChange: (v: [number, number]) => void;
-}) {
-  const num = "w-16 rounded border border-border bg-secondary px-1.5 py-1 text-xs text-right";
-  return (
-    <SettingsRow label={label}>
-      <div className="flex items-center gap-1.5">
-        <input
-          type="number"
-          value={value[0]}
-          onChange={(e) => {
-            const v = Number.parseInt(e.target.value, 10);
-            if (Number.isFinite(v)) onChange([Math.min(v, value[1]), value[1]]);
-          }}
-          className={num}
-        />
-        <span className="text-xs text-muted-foreground">–</span>
-        <input
-          type="number"
-          value={value[1]}
-          onChange={(e) => {
-            const v = Number.parseInt(e.target.value, 10);
-            if (Number.isFinite(v)) onChange([value[0], Math.max(v, value[0])]);
-          }}
-          className={num}
-        />
-      </div>
-    </SettingsRow>
   );
 }
 
@@ -802,11 +1324,18 @@ function VisibilityTab({
       <SettingsRow label="Ticks">
         <input
           type="checkbox"
-          checked={ranges.ticks ?? true}
+          aria-label="Ticks"
+          checked={ranges.ticks ?? false}
           onChange={(e) => setRange("ticks", e.target.checked)}
         />
       </SettingsRow>
-      <RangeRow label="Seconds" value={ranges.seconds ?? [0, 59]} onChange={(v) => setRange("seconds", v)} />
+      <RangeRow
+        label="Seconds"
+        value={ranges.seconds ?? [1, 59]}
+        onChange={(v) => setRange("seconds", v)}
+        disabled={!(ranges.secondsOn ?? false)}
+        toggle={{ checked: ranges.secondsOn ?? false, onToggle: (v) => setRange("secondsOn", v) }}
+      />
       <RangeRow label="Minutes" value={ranges.minutes ?? [1, 59]} onChange={(v) => setRange("minutes", v)} />
       <RangeRow label="Hours" value={ranges.hours ?? [1, 24]} onChange={(v) => setRange("hours", v)} />
       <RangeRow label="Days" value={ranges.days ?? [1, 366]} onChange={(v) => setRange("days", v)} />
@@ -815,6 +1344,7 @@ function VisibilityTab({
       <SettingsRow label="Ranges">
         <input
           type="checkbox"
+          aria-label="Ranges"
           checked={ranges.ranges ?? true}
           onChange={(e) => setRange("ranges", e.target.checked)}
         />
@@ -827,56 +1357,79 @@ function VisibilityTab({
   );
 }
 
-const DRAWING_DISPLAY_NAMES: Partial<Record<DrawingLine["type"], string>> = {
-  trendline: "Trendline",
-  horizontal: "Horizontal line",
-  horzray: "Horizontal ray",
-  vertical: "Vertical line",
-  crossline: "Cross line",
-  rectangle: "Rectangle",
-  rotatedrect: "Rotated rectangle",
-  ellipse: "Ellipse",
-  triangle: "Triangle",
-  channel: "Parallel channel",
-  flatbottom: "Flat top/bottom",
-  disjointchannel: "Disjoint channel",
-  text: "Text",
-  fibonacci: "Fib retracement",
-  fibextension: "Fib extension",
-  daterange: "Date range",
-  pricerange: "Price range",
-  datepricerange: "Date and price range",
-};
-
 export function DrawingSettingsDialog({
   drawing,
   currentTf,
+  tickSize,
+  barIndexOf,
+  barTimeAt,
   onUpdate,
   onRemove,
   onClose,
+  onPreview,
 }: DrawingSettingsProps) {
   const drag = useDragOffset();
   const isText = drawing.type === "text";
-  const hasTextTab = isText || TEXT_TOOLS.has(drawing.type);
+  // Tab set + default tab + title come from the per-tool schema (01 §6.3),
+  // not from hand-written type branches.
+  const schema = getToolSchema(drawing.type);
   const isPosition = drawing.type === "position";
-  type SettingsTab = "inputs" | "style" | "text" | "coordinates" | "visibility";
-  const tabs: { id: SettingsTab; label: string }[] = [
-    ...(isPosition ? [{ id: "inputs" as const, label: "Inputs" }] : []),
-    ...(!isText ? [{ id: "style" as const, label: "Style" }] : []),
-    ...(hasTextTab ? [{ id: "text" as const, label: "Text" }] : []),
-    { id: "coordinates" as const, label: "Coordinates" },
-    { id: "visibility" as const, label: "Visibility" },
-  ];
+  const isProfile = drawing.type === "frvp" || drawing.type === "avp";
+  const TAB_LABELS: Record<SettingsTab, string> = {
+    inputs: "Inputs",
+    style: "Style",
+    text: "Text",
+    coordinates: "Coordinates",
+    visibility: "Visibility",
+  };
+  const tabs: { id: SettingsTab; label: string }[] = schema.tabs.map((id) => ({ id, label: TAB_LABELS[id] }));
   // Edits are a draft until Ok — Cancel (or Escape, or the X) reverts, as on
-  // TradingView. The old docked side panel did not match TradingView's
-  // centred tabbed dialog, so it is replaced by this one.
+  // TradingView. The chart live-previews the draft via onPreview while the
+  // dialog is open; closing without Ok sends onPreview(null) to revert.
   const [draft, setDraft] = useState(drawing);
-  const [tab, setTab] = useState<SettingsTab>(isPosition ? "inputs" : isText ? "text" : "style");
-  const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplates());
-  const patch = (p: Partial<DrawingLine>) => setDraft((prev) => ({ ...prev, ...p }));
-  const title =
-    (isPosition ? drawing.side === "short" ? "Short position" : "Long position" : DRAWING_DISPLAY_NAMES[drawing.type]) ??
-    drawing.type.charAt(0).toUpperCase() + drawing.type.slice(1);
+  const [tab, setTab] = useState<SettingsTab>(schema.defaultTab);
+  const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplatesFor(drawing.type, drawing.side));
+  const [selectedTemplate, setSelectedTemplate] = useState("");
+  const [pendingDefault, setPendingDefault] = useState(false);
+  const [pendingTemplateName, setPendingTemplateName] = useState<string | null>(null);
+  // M5: a template deletion is staged like the other staged items and
+  // applied on Ok — Cancel must not leave it deleted.
+  const [pendingTemplateDelete, setPendingTemplateDelete] = useState<string | null>(null);
+  // H5: fields the user actually touched. When the drawing changes
+  // underneath the open dialog (undo, remote merge, object-tree toggle,
+  // profile modal), the draft picks up the new values for every field
+  // the user has NOT touched — their in-progress edits survive, and Ok
+  // no longer overwrites the newer state wholesale.
+  const touchedRef = useRef(new Set<string>());
+  const patch = (p: Partial<DrawingLine>) => {
+    for (const k of Object.keys(p)) touchedRef.current.add(k);
+    setDraft((prev) => ({ ...prev, ...p }));
+  };
+  useEffect(() => {
+    setDraft((prev) => {
+      if (drawingsEqual(prev, drawing)) return prev;
+      const next = { ...drawing } as DrawingLine;
+      const rec = next as unknown as Record<string, unknown>;
+      const prevRec = prev as unknown as Record<string, unknown>;
+      for (const k of touchedRef.current) rec[k] = prevRec[k];
+      return drawingsEqual(prev, next) ? prev : next;
+    });
+  }, [drawing]);
+  const previewRef = useRef(onPreview);
+  useEffect(() => {
+    previewRef.current = onPreview;
+  });
+  useEffect(() => {
+    previewRef.current?.(draft);
+  }, [draft]);
+  // M6: an abnormal unmount (parent drops the dialog without Ok/Cancel)
+  // must still revert the live preview.
+  useEffect(() => () => previewRef.current?.(null), []);
+  const closeDialog = () => {
+    previewRef.current?.(null);
+    onClose();
+  };
+  const title = schema.title(drawing);
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
       <div
@@ -886,7 +1439,7 @@ export function DrawingSettingsDialog({
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
-            onClose();
+            closeDialog();
           }
         }}
         className="tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] w-[440px] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl"
@@ -895,7 +1448,7 @@ export function DrawingSettingsDialog({
           <span className="text-sm font-semibold">{title}</span>
           <button
             type="button"
-            onClick={onClose}
+            onClick={closeDialog}
             aria-label="Close settings"
             className="p-1 rounded hover:bg-secondary text-muted-foreground"
           >
@@ -924,11 +1477,18 @@ export function DrawingSettingsDialog({
         </div>
 
         <div className="min-h-0 overflow-y-auto py-3 pr-1">
-          {tab === "inputs" && <PositionInputs drawing={draft} patch={patch} />}
+          {tab === "inputs" && isPosition && <PositionInputs drawing={draft} patch={patch} tickSize={tickSize} />}
+          {tab === "inputs" && isProfile && <ProfileInputs drawing={draft} patch={patch} tickSize={tickSize} />}
           {tab === "style" && (
             <div className="space-y-3">
               <LineStyleSection drawing={draft} patch={patch} />
-              <StyleTools drawing={draft} onTemplatesChanged={() => setTemplates(getTemplates())} />
+              <StyleTools
+                drawing={draft}
+                pendingDefault={pendingDefault}
+                pendingTemplateName={pendingTemplateName}
+                onStageDefault={() => setPendingDefault(true)}
+                onStageTemplate={(name) => setPendingTemplateName(name)}
+              />
             </div>
           )}
           {tab === "text" &&
@@ -937,7 +1497,7 @@ export function DrawingSettingsDialog({
             ) : (
               <TextTab drawing={draft} patch={patch} />
             ))}
-          {tab === "coordinates" && <CoordinateInputs drawing={draft} patch={patch} />}
+          {tab === "coordinates" && <CoordinateInputs drawing={draft} patch={patch} barIndexOf={barIndexOf} barTimeAt={barTimeAt} />}
           {tab === "visibility" && (
             <VisibilityTab drawing={draft} currentTf={currentTf} patch={patch} />
           )}
@@ -949,36 +1509,66 @@ export function DrawingSettingsDialog({
               type="button"
               onClick={() => {
                 onRemove();
-                onClose();
+                closeDialog();
               }}
               className="flex items-center gap-1.5 px-2 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10"
             >
               <Trash2 className="h-3 w-3" />
               Delete
             </button>
-            {templates.length > 0 && (
-              <select
-                value=""
-                onChange={(e) => {
-                  const t = templates.find((x) => x.name === e.target.value);
-                  if (t) patch(t.style);
+            {/* TradingView's Template menu: "Save as…" lives in the Style
+              tab (StyleTools), "Apply defaults" and the saved templates
+              live here. Applying defaults never wipes the text content. */}
+            <select
+              value={selectedTemplate}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "__defaults__") {
+                  setSelectedTemplate("");
+                  const { text: _text, ...defaults } = {
+                    ...schemaDefaultsFor(drawing.type),
+                    ...getStyleDefaults()[drawing.type],
+                  };
+                  patch(defaults as Partial<DrawingLine>);
+                  return;
+                }
+                setSelectedTemplate(v);
+                const t = templates.find((x) => x.name === v);
+                if (t) patch(t.style);
+              }}
+              aria-label="Template"
+              className="bg-secondary text-xs rounded px-1.5 py-1 border border-border max-w-28"
+            >
+              <option value="">Template…</option>
+              <option value="__defaults__">Apply defaults</option>
+              {templates.map((t) => (
+                <option key={t.name} value={t.name}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            {selectedTemplate && (
+              <button
+                type="button"
+                aria-label="Delete template"
+                title={`Delete template ${selectedTemplate} (applies on Ok — Cancel keeps it)`}
+                onClick={() => {
+                  // M5: staged, not persisted — Cancel discards it along
+                  // with the draft, like the other staged items.
+                  setPendingTemplateDelete(selectedTemplate);
+                  setTemplates((ts) => ts.filter((t) => t.name !== selectedTemplate));
+                  setSelectedTemplate("");
                 }}
-                aria-label="Template"
-                className="bg-secondary text-xs rounded px-1.5 py-1 border border-border max-w-28"
+                className="px-1.5 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10"
               >
-                <option value="">Template…</option>
-                {templates.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                Delete
+              </button>
             )}
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={closeDialog}
               className="px-3 py-1 rounded text-xs border border-border hover:bg-secondary"
             >
               Cancel
@@ -986,7 +1576,12 @@ export function DrawingSettingsDialog({
             <button
               type="button"
               onClick={() => {
-                onUpdate(draft);
+                // Staged defaults/templates commit only on Ok.
+                if (pendingTemplateDelete) deleteTemplate(pendingTemplateDelete, drawing.type);
+                if (pendingDefault) setTypeDefault(drawing.type, draft);
+                if (pendingTemplateName) saveTemplate(pendingTemplateName, draft);
+                previewRef.current?.(null);
+                onUpdate({ ...draft, schemaVersion: SCHEMA_VERSION });
                 onClose();
               }}
               className="nexus-drawing-apply px-4 py-1.5 rounded-md text-xs font-medium"

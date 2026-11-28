@@ -19,6 +19,12 @@ const TEXT_COLOR: Record<string, string> = {
  * drawn. The canvas leaves the drawing's text out while this transparent
  * text area sits exactly over the box the renderer last drew, in the same
  * font, and follows it as the chart moves. Esc or clicking away finishes.
+ *
+ * Keystrokes stay LOCAL (draft state): committing on every keystroke used
+ * to push one undo op + one local + cloud write per character, so typing
+ * "Hello" cost 5 history ops, 5 rewrites and 5 upserts. The drawing is
+ * updated exactly once, on close, with the pre-edit text as the undo
+ * `before`.
  */
 export function InlineTextEditor({
   drawing,
@@ -26,13 +32,20 @@ export function InlineTextEditor({
   onChange,
   onClose,
   onRepaint,
+  onDoubleClick,
 }: {
   drawing: DrawingLine;
   cell?: [number, number];
   onChange: (d: DrawingLine) => void;
-  onClose: () => void;
+  /** Called with the committed drawing (or the unchanged one) on close. */
+  onClose: (final?: DrawingLine) => void;
   /** Ask the chart to redraw (the canvas must drop / restore the text). */
   onRepaint: () => void;
+  /** Double-click is a settings gesture even on the text area
+   * (TradingView): the editor's textarea sits over the label and steals
+   * the second click, so the manager's container never sees that
+   * dblclick — the editor forwards it instead. */
+  onDoubleClick?: () => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   // The click that placed the drawing ends after the editor opens; its
@@ -41,6 +54,31 @@ export function InlineTextEditor({
   const [box, setBox] = useState(() => textBoxes.get(drawing.id) ?? null);
   const id = drawing.id;
   const [row, col] = cell ?? [-1, -1];
+
+  const cells = drawing.cells ?? [["", "", ""], ["", "", ""], ["", "", ""]];
+  const initialValue = row >= 0 ? (cells[row]?.[col] ?? "") : (drawing.text ?? "");
+  const [draft, setDraft] = useState(initialValue);
+  // Committed at most once: blur, Escape and double-click all funnel
+  // through `finish`, and the parent unmounts the editor on close.
+  const committedRef = useRef(false);
+  const finish = () => {
+    if (committedRef.current) return;
+    committedRef.current = true;
+    if (draft !== initialValue) {
+      let final: DrawingLine;
+      if (row >= 0) {
+        const next = cells.map((r) => [...r]);
+        next[row]![col] = draft;
+        final = { ...drawing, cells: next };
+      } else {
+        final = { ...drawing, text: draft };
+      }
+      onChange(final);
+      onClose(final);
+    } else {
+      onClose(drawing);
+    }
+  };
 
   useEffect(() => {
     editingText.add(id);
@@ -63,17 +101,8 @@ export function InlineTextEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, row, col]);
 
-  const cells = drawing.cells ?? [["", "", ""], ["", "", ""], ["", "", ""]];
-  const value = row >= 0 ? (cells[row]?.[col] ?? "") : (drawing.text ?? "");
-  const setValue = (text: string) => {
-    if (row >= 0) {
-      const next = cells.map((r) => [...r]);
-      next[row]![col] = text;
-      onChange({ ...drawing, cells: next });
-    } else {
-      onChange({ ...drawing, text });
-    }
-  };
+  const value = draft;
+  const setValue = (text: string) => setDraft(text);
   // The box is known only once the canvas has drawn the new text drawing.
   if (!box) return null;
   const size = box.fontSize;
@@ -86,7 +115,12 @@ export function InlineTextEditor({
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape") onClose();
+        if (e.key === "Escape") finish();
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        finish();
+        onDoubleClick?.();
       }}
       onBlur={(e) => {
         if (performance.now() - openedAt < 400) {
@@ -94,7 +128,7 @@ export function InlineTextEditor({
           requestAnimationFrame(() => el.focus());
           return;
         }
-        onClose();
+        finish();
       }}
       spellCheck={false}
       className="absolute z-20 resize-none overflow-hidden border-0 bg-transparent p-0 outline-none"
@@ -105,8 +139,11 @@ export function InlineTextEditor({
         height: Math.max(box.h, lines * size),
         font: `${drawing.italic ? "italic " : ""}${drawing.bold ? "bold " : ""}${size}px ${FONT}`,
         lineHeight: `${size}px`,
-        color: drawing.textColor ?? TEXT_COLOR[drawing.type] ?? "#000000",
-        caretColor: drawing.textColor ?? TEXT_COLOR[drawing.type] ?? "#000000",
+        // R5: fall back to the drawing's own colour (the renderer's
+        // `textColor ?? color`) — a rectangle used to edit in black while
+        // its canvas label rendered purple.
+        color: drawing.textColor ?? TEXT_COLOR[drawing.type] ?? drawing.color ?? "#000000",
+        caretColor: drawing.textColor ?? TEXT_COLOR[drawing.type] ?? drawing.color ?? "#000000",
       }}
     />
   );

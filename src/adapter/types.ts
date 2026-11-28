@@ -46,6 +46,33 @@ export interface CandleRequest {
 }
 
 /**
+ * Why a Deriv history walk stopped before the requested count. Recorded per
+ * walk so a short load can be diagnosed instead of guessed at: an empty page
+ * means the provider returned no older bars (end of history); a deadline,
+ * error, rate-limit or malformed page means retrying may load more.
+ */
+export type HistoryStopReason =
+  | "completed"
+  | "ended-empty-page"
+  | "ended-error"
+  | "ended-deadline"
+  | "ended-rate-limit"
+  | "ended-malformed-page"
+  | "ended-budget"
+  | "unknown";
+
+/** The outcome of one provider history walk (one `getCandles` call). */
+export interface HistoryWalkInfo {
+  stopReason: HistoryStopReason;
+  /** `ticks_history` requests sent during the walk. */
+  pagesTried: number;
+  /** Provider error text, when the walk stopped on an error. */
+  errorMessage?: string;
+  /** The walk's total time budget in ms (9.5 s, or 23 s for deep loads). */
+  budgetMs?: number;
+}
+
+/**
  * A history load that came back shorter than asked for.
  *
  * Custom intervals are built by merging finer bars: a 67m chart needs
@@ -68,6 +95,20 @@ export interface HistoryShortfall {
   baseLoaded: number;
   /** The application's per-load base-bar budget for the provider, when known. */
   baseLimit: number | null;
+  /** Why the walk stopped (see HistoryStopReason); "unknown" when the provider does not report it. */
+  stopReason: HistoryStopReason;
+  /** Provider error text, when the walk stopped on an error. */
+  errorMessage?: string;
+  /** The walk's total time budget in ms, when the provider reports it. */
+  budgetMs?: number;
+  /** Oldest loaded bar, epoch ms — the start of the coverage actually held. */
+  oldestLoaded?: number;
+  /** Newest loaded bar, epoch ms. */
+  newestLoaded?: number;
+  /** `ticks_history` requests the walk sent. */
+  pagesTried?: number;
+  /** Whether a retry could plausibly load more (deadline / error / rate-limit / budget), as opposed to an upstream end of history. */
+  retryPossible?: boolean;
 }
 
 export type PriceBasis = "bid-ask" | "indicative" | "last";
@@ -156,6 +197,13 @@ export interface MarketDataSource {
    * that do not report truncation (demo).
    */
   getHistoryShortfall?(symbol: string, timeframe: string, limit?: number): HistoryShortfall | null;
+  /**
+   * Milliseconds until a rate-limited provider may be tried again for new
+   * history, 0 when it is not cooling down. Omitted by sources that do not
+   * cool providers down. The history diagnostic shows this honestly instead
+   * of a spinner while the engine waits out a cooldown.
+   */
+  getProviderCooldownRemainingMs?(provider: string): number;
   /**
    * Start TradeX-style per-feed health checks (live composite only): every
    * provider's selftest is probed independently of the current symbol, so

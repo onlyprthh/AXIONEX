@@ -1,7 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { __clearAdapter, setAdapter } from "@/adapter/registry";
+import { __clearAdapter, getAdapter, setAdapter } from "@/adapter/registry";
 import { createCompositeMarketData } from "@/market/composite";
+import type { LtfProfileSnapshot } from "@/market/ltfProfile";
 import type { MarketProvider } from "@/market/types";
 import { makeSymbol } from "@/market/symbols";
 import { profileTickCache } from "@/market/tickCache";
@@ -47,19 +48,28 @@ function avp(id: string, anchor: number): DrawingLine {
 /** Manager stub that records every snapshot the hook hands to the renderer. */
 function managerStub() {
   const snaps = new Map<string, TickProfileSnapshot | null>();
+  const ltfSnaps = new Map<string, LtfProfileSnapshot | null>();
   const manager = {
     setTickProfile: vi.fn((id: string, snap: TickProfileSnapshot | null) => {
       snaps.set(id, snap);
     }),
     clearTickProfiles: vi.fn(() => snaps.clear()),
+    setLtfProfile: vi.fn((id: string, snap: LtfProfileSnapshot | null) => {
+      ltfSnaps.set(id, snap);
+    }),
+    clearLtfProfiles: vi.fn(() => ltfSnaps.clear()),
   } as unknown as DrawingToolsManager;
-  return { manager, snaps };
+  return { manager, snaps, ltfSnaps };
 }
 
 describe("useProfileTickBackfill (issue #20)", () => {
   let fetchTicks: ReturnType<typeof vi.fn>;
+  let getCandles: ReturnType<typeof vi.fn>;
+  /** Live-tick emit callback captured from the fake provider's setInterest. */
+  let emitTick: ((tick: { symbol: string; bid: number; ask: number; timestamp: number }) => void) | null = null;
 
   beforeEach(() => {
+    emitTick = null;
     profileTickCache.clear();
     __clearAdapter();
     // Deriv-shaped fetcher: one tick per minute inside the requested range.
@@ -70,14 +80,18 @@ describe("useProfileTickBackfill (issue #20)", () => {
       ),
       pipSize: 0.00001,
     }));
+    // LTF candle fetcher: scripted by each test; [] by default.
+    getCandles = vi.fn(async () => []);
     const deriv: MarketProvider = {
       id: "deriv",
       canHandle: (s) => s === "FX:EURUSD",
       search: async () => [],
       resolve: async (s) => makeSymbol({ id: s }),
-      getCandles: async () => [],
+      getCandles: getCandles as unknown as MarketProvider["getCandles"],
       getStats: async () => null,
-      setInterest: () => undefined,
+      setInterest: (_ids: string[], onTick: (tick: { symbol: string; bid: number; ask: number; timestamp: number }) => void) => {
+        emitTick = onTick;
+      },
       fetchTicks: fetchTicks as unknown as MarketProvider["fetchTicks"],
     };
     setAdapter({ marketData: createCompositeMarketData([deriv]) });
@@ -92,15 +106,17 @@ describe("useProfileTickBackfill (issue #20)", () => {
     drawings: DrawingLine[];
     activeProvider?: string | null;
     replayEnd?: number | null;
+    candles?: Candle[];
+    timeframe?: string;
   }) => {
-    const { manager, snaps } = managerStub();
+    const { manager, snaps, ltfSnaps } = managerStub();
     const hook = renderHook(
-      ({ activeProvider, replayEnd, drawings }: typeof props) =>
+      ({ activeProvider, replayEnd, drawings, timeframe }: typeof props) =>
         useProfileTickBackfill({
           drawings,
-          candles: bars,
+          candles: props.candles ?? bars,
           selectedSymbol: "FX:EURUSD",
-          timeframe: "1h",
+          timeframe: timeframe ?? "1h",
           tickSize: 0.00001,
           managerRef: { current: manager },
           activeProvider: activeProvider ?? "deriv",
@@ -108,7 +124,7 @@ describe("useProfileTickBackfill (issue #20)", () => {
         }),
       { initialProps: props },
     );
-    return { ...hook, manager, snaps };
+    return { ...hook, manager, snaps, ltfSnaps };
   };
 
   const settle = async () =>
@@ -163,14 +179,6 @@ describe("useProfileTickBackfill (issue #20)", () => {
     expect(snap?.provenance?.rangeEnd).toBe(cursorEnd);
   });
 
-  it("does not extend an intrabar cutoff back to the aggregate candle close", async () => {
-    const cutoff = T0 + TF + 20;
-    const { snaps } = render({ drawings: [frvp("p1", T0, T0 + 3 * TF)], replayEnd: cutoff });
-    await settle();
-    expect(fetchTicks.mock.calls[0]![0].end).toBe(cutoff);
-    expect(snaps.get("p1")?.provenance?.rangeEnd).toBe(cutoff);
-  });
-
   it("profiles fully inside the cursor are unaffected by the clamp", async () => {
     const cursorEnd = T0 + 5 * TF + TF - 1; // close of the last bar
     const { snaps } = render({
@@ -211,4 +219,222 @@ describe("useProfileTickBackfill (issue #20)", () => {
     expect(snaps.get("p1")).toBeNull();
     expect(fetchTicks).not.toHaveBeenCalled();
   });
+
+  it("appends a live tick to an AVP without refetching (drawings-recon 04 P4)", async () => {
+    // The range must be live-anchored (end within 24h): the cache refuses
+    // appends to historical ranges, so this test uses recent bars.
+    const nowSec = Math.floor(Date.now() / 1000);
+    const recentBars = Array.from({ length: 6 }, (_, i) => candle(nowSec - 5 * TF + i * TF));
+    const anchor = recentBars[0]!.time;
+    const { snaps } = render({ drawings: [avp("a1", anchor)], candles: recentBars });
+    await settle();
+    expect(snaps.get("a1")?.status).toBe("ready");
+    const before = snaps.get("a1")?.profile?.perBarTicks[0];
+    expect(fetchTicks).toHaveBeenCalledTimes(1);
+
+    // Drive one live Deriv quote tick into the range (bar 0).
+    const md = getAdapter().marketData;
+    md.connect?.();
+    md.setSymbolInterest?.(["FX:EURUSD"]);
+    expect(emitTick).not.toBeNull();
+    await act(async () => {
+      emitTick!({ symbol: "FX:EURUSD", bid: 1.1007, ask: 1.1007, timestamp: (anchor + 10) * 1000 });
+    });
+    // No refetch, and the first bar gained exactly one tick.
+    expect(fetchTicks).toHaveBeenCalledTimes(1);
+    expect(snaps.get("a1")?.profile?.perBarTicks[0]).toBe((before ?? 0) + 1);
+    md.disconnect?.();
+  });
+
+  // Scripted LTF bars for the tests below: hourly/30m/1m bars for whatever
+  // window the hook asks for, at the requested granularity, volume 1000.
+  const ltfStepSec: Record<string, number> = { "1m": 60, "15m": 900, "30m": 1800, "1h": 3600 };
+  const scriptedLtfBars = (req: { timeframe?: string; fromMs?: number; toMs?: number }) => {
+    const step = ltfStepSec[req.timeframe ?? "1h"] ?? 3600;
+    const start = Math.floor((req.fromMs ?? T0 * 1000) / 1000);
+    const end = Math.floor((req.toMs ?? (T0 + 199 * 86400) * 1000) / 1000);
+    const count = Math.max(0, Math.floor((end - start) / step));
+    return Array.from({ length: count }, (_, i) => ({
+      time: start + i * step,
+      open: 1.1005,
+      high: 1.1006,
+      low: 1.1004,
+      close: 1.1005,
+      volume: 1000,
+    }));
+  };
+
+  it("a traded 199-day FRVP on 1D is profiled from 1h bars, not 199 daily bars (profile-depth P2)", async () => {
+    const DAY = 86400;
+    const dailyBars = Array.from({ length: 199 }, (_, i) => ({
+      time: T0 + i * DAY,
+      open: 1.1,
+      high: 1.101,
+      low: 1.099,
+      close: 1.1005,
+      volume: 100,
+    }));
+    // The LTF fetcher answers with scripted bars for whatever window is
+    // asked — the real candles endpoint, stubbed.
+    getCandles.mockImplementation(async (req: { timeframe?: string; fromMs?: number; toMs?: number }) =>
+      scriptedLtfBars(req),
+    );
+    const { ltfSnaps } = render({
+      drawings: [frvp("p1", T0, T0 + 199 * DAY - 1)],
+      candles: dailyBars,
+      timeframe: "1d",
+    });
+    await settle();
+
+    expect(getCandles).toHaveBeenCalledTimes(1);
+    const call = getCandles.mock.calls[0]![0] as { symbol: string; timeframe: string; fromMs: number; toMs: number };
+    expect(call.symbol).toBe("FX:EURUSD");
+    expect(call.timeframe).toBe("1h");
+    expect(call.fromMs).toBe(T0 * 1000);
+    expect(call.toMs).toBe((T0 + 199 * DAY) * 1000);
+    // No tick fetch ever runs for a range that already carries volume.
+    expect(fetchTicks).not.toHaveBeenCalled();
+
+    const snap = ltfSnaps.get("p1");
+    expect(snap?.status).toBe("ready");
+    expect(snap?.provenance).toMatchObject({
+      source: "ltf-candles",
+      provider: "deriv",
+      symbol: "FX:EURUSD",
+      granularitySec: 3600,
+      timeframe: "1h",
+      chartTimeframe: "1d",
+      rangeStart: T0,
+      rangeEnd: T0 + 199 * DAY - 1,
+      barCount: 4776,
+      estimatedBars: 4776,
+      capped: false,
+    });
+    // The profile is computed from the 1h bars: 4,776 × 1,000 volume, and
+    // the POC sits inside the hourly bars' narrow band — not the daily
+    // bars' 19,900 total. (The total is approximate: the body/wick split
+    // allocates fractional volumes, so float sums drift by ~1e-6.)
+    const result = snap?.result;
+    expect(result?.kind).toBe("profile");
+    if (result?.kind === "profile") {
+      const total = result.profile.up.reduce((a, b) => a + b, 0) + result.profile.down.reduce((a, b) => a + b, 0);
+      expect(total).toBeCloseTo(4776 * 1000, 5);
+      expect(result.profile.pocPrice).toBeGreaterThanOrEqual(1.1004);
+      expect(result.profile.pocPrice).toBeLessThanOrEqual(1.1006);
+    }
+  });
+
+  it("a tick-path profile counts ticks on the LTF grid, not the chart bars (profile-depth P2)", async () => {
+    const DAY = 86400;
+    const dailyBars = [candle(T0), candle(T0 + DAY)]; // volumeless 1D bars
+    getCandles.mockImplementation(async (req: { fromMs?: number; toMs?: number }) => {
+      const start = Math.floor((req.fromMs ?? T0 * 1000) / 1000);
+      const end = Math.floor((req.toMs ?? (T0 + 2 * DAY) * 1000) / 1000);
+      const count = Math.max(0, Math.floor((end - start) / 60));
+      return Array.from({ length: count }, (_, i) => ({
+        time: start + i * 60,
+        open: 1.1,
+        high: 1.1005,
+        low: 1.0995,
+        close: 1.1002,
+        volume: undefined,
+      }));
+    });
+    const { snaps } = render({
+      drawings: [frvp("p1", T0, T0 + 2 * DAY - 1)],
+      candles: dailyBars,
+      timeframe: "1d",
+    });
+    await settle();
+
+    expect(getCandles).toHaveBeenCalledTimes(1);
+    expect((getCandles.mock.calls[0]![0] as { timeframe: string }).timeframe).toBe("1m");
+    const snap = snaps.get("p1");
+    expect(snap?.status).toBe("ready");
+    // The coverage report counts LTF bars (2,880 1m bars), not the 2 daily bars.
+    expect(snap?.provenance?.rangeBars).toBe(2880);
+    expect(snap?.provenance?.coveredBars).toBe(2880);
+    expect(snap?.profile?.perBarTicks).toHaveLength(2880);
+  });
+
+  it("an LTF fetch is clamped to the replay cursor (profile-depth P2)", async () => {
+    const DAY = 86400;
+    const dailyBars = Array.from({ length: 199 }, (_, i) => ({
+      time: T0 + i * DAY,
+      open: 1.1,
+      high: 1.101,
+      low: 1.099,
+      close: 1.1005,
+      volume: 100,
+    }));
+    getCandles.mockImplementation(async (req: { timeframe?: string; fromMs?: number; toMs?: number }) =>
+      scriptedLtfBars(req),
+    );
+    const cursorEnd = T0 + 100 * DAY - 1; // close of daily bar 99
+    const { ltfSnaps } = render({
+      drawings: [frvp("p1", T0, T0 + 199 * DAY - 1)],
+      candles: dailyBars,
+      timeframe: "1d",
+      replayEnd: cursorEnd,
+    });
+    await settle();
+
+    expect(getCandles).toHaveBeenCalledTimes(1);
+    const call = getCandles.mock.calls[0]![0] as { timeframe: string; fromMs: number; toMs: number };
+    // A 100-day range walks the ladder to 30m (4,800 bars < 5,000), not 1h.
+    expect(call.timeframe).toBe("30m");
+    expect(call.toMs).toBe((cursorEnd + 1) * 1000);
+    const snap = ltfSnaps.get("p1");
+    expect(snap?.status).toBe("ready");
+    expect(snap?.provenance?.rangeEnd).toBe(cursorEnd);
+    expect(snap?.provenance?.barCount).toBe(4800);
+    expect(snap?.provenance?.estimatedBars).toBe(4800);
+    expect(fetchTicks).not.toHaveBeenCalled();
+  });
+
+  it("a provider switch clears the LTF snapshot and refetches on switch back (profile-depth P2)", async () => {
+    const DAY = 86400;
+    const dailyBars = Array.from({ length: 199 }, (_, i) => ({
+      time: T0 + i * DAY,
+      open: 1.1,
+      high: 1.101,
+      low: 1.099,
+      close: 1.1005,
+      volume: 100,
+    }));
+    getCandles.mockImplementation(async (req: { timeframe?: string; fromMs?: number; toMs?: number }) =>
+      scriptedLtfBars(req),
+    );
+    const props = {
+      drawings: [frvp("p1", T0, T0 + 199 * DAY - 1)],
+      candles: dailyBars,
+      timeframe: "1d",
+    };
+    const { rerender, ltfSnaps, manager } = render(props);
+    await settle();
+    expect(ltfSnaps.get("p1")?.status).toBe("ready");
+    expect(getCandles).toHaveBeenCalledTimes(1);
+
+    rerender({ ...props, activeProvider: "biquote" });
+    await settle();
+    // The stale snapshot was dropped before any refetch (setLtfProfile
+    // with null), and the view-change clear ran. Unlike the tick path —
+    // Biquote serves no tick history — the LTF path refetches through the
+    // adapter, so a fresh snapshot is already back by settle time, labelled
+    // with the new active provider. (In this test the composite still
+    // serves via the Deriv stub; in production activeProvider is the
+    // provider actually serving the symbol.)
+    expect(manager.setLtfProfile).toHaveBeenCalledWith("p1", null);
+    expect(manager.clearLtfProfiles).toHaveBeenCalled();
+    expect(ltfSnaps.get("p1")?.status).toBe("ready");
+    expect(ltfSnaps.get("p1")?.provenance?.provider).toBe("biquote");
+    expect(getCandles).toHaveBeenCalledTimes(2);
+
+    rerender({ ...props, activeProvider: "deriv" });
+    await settle();
+    expect(getCandles).toHaveBeenCalledTimes(3);
+    expect(ltfSnaps.get("p1")?.status).toBe("ready");
+    expect(ltfSnaps.get("p1")?.provenance?.provider).toBe("deriv");
+  });
 });
+

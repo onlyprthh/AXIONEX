@@ -1,0 +1,199 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import {
+  isOutboxFull,
+  listDeadLetters,
+  pendingSupabaseWrites,
+  resetRetryState,
+  retrySupabaseWrites,
+  supabaseDrawings,
+} from "../services/supabase.ts";
+import { bumpRevision, currentRevision, drawingScope, getPending, getWritten } from "../services/revisions.ts";
+import { getConflicts, recordConflict } from "../services/persistence.ts";
+import { useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
+import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
+import { installLocksMock } from "./locks-mock.ts";
+import type { DrawingLine } from "../pages/trading/constants.ts";
+
+const REF = "sgnnvnvejarygpzydaqk";
+
+function fakeJwt(sub: string): string {
+  const payload = btoa(JSON.stringify({ sub })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `header.${payload}.signature`;
+}
+
+function signIn(userId = "user-123") {
+  vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+  vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+  localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(userId) }));
+}
+
+afterEach(async () => {
+  // Let any in-flight drain chain settle (it schedules backoff timers on
+  // failure), then clear the retry state so no timer fires into the next
+  // test with a different fetch stub.
+  await new Promise((r) => setTimeout(r, 0));
+  resetRetryState();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.clearAllTimers();
+});
+
+const d1: DrawingLine = { id: "d1", type: "trendline", price: 100, time: 1000, price2: 101, time2: 2000, color: "#2962ff" } as DrawingLine;
+const SCOPE = drawingScope("FX:EURUSD", "d1");
+
+describe("drain-ack baselines (M6-sync)", () => {
+  it("a DB-acked write stamps the written baseline; a failed write stamps nothing", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(true);
+    expect(getWritten(SCOPE)).toMatchObject({ revision: 1, hash: JSON.stringify(d1) });
+    expect(getPending(SCOPE)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+
+  it("a failed write leaves no written baseline; the retry loop's ack stamps it", async () => {
+    installLocksMock();
+    signIn();
+    let fail = true;
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      (fail
+        ? { ok: false, status: 500, json: async () => ({}) }
+        : { ok: true, status: 200, json: async () => [] }),
+    ));
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
+    expect(getWritten(SCOPE)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(1);
+    fail = false;
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(getWritten(SCOPE)).toMatchObject({ revision: 1, hash: JSON.stringify(d1) });
+    expect(getPending(SCOPE)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+});
+
+describe("409 rebase (M9)", () => {
+  function fetch409(getRows: () => unknown[]) {
+    return vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "GET") return { ok: true, json: async () => getRows() };
+      return { ok: false, status: 409, json: async () => ({}) };
+    });
+  }
+
+  it("cloud already holds the queued content: the entry is acked, never dead-lettered", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", fetch409(() => [{ drawing_id: "d1", drawing: d1, revision: 7, deleted_at: null }]));
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(true);
+    expect(listDeadLetters()).toEqual([]);
+    expect(pendingSupabaseWrites()).toBe(0);
+    expect(getWritten(SCOPE)).toMatchObject({ revision: 1, hash: JSON.stringify(d1) });
+  });
+
+  it("cloud holds different content: the write rebases with a bumped revision and retries", async () => {
+    installLocksMock();
+    signIn();
+    const rev = bumpRevision(SCOPE);
+    const posts: Array<Record<string, unknown>> = [];
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "GET") {
+        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: { ...d1, color: "#0000ff" }, revision: 9, deleted_at: null }] };
+      }
+      calls += 1;
+      posts.push(JSON.parse(init?.body as string)[0] as Record<string, unknown>);
+      if (calls === 1) return { ok: false, status: 409, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => [] };
+    }));
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, rev)).toBe(true);
+    expect(calls).toBe(2);
+    expect(posts[0]?.revision).toBe(rev);
+    expect(posts[1]?.revision).toBe(rev + 1);
+    expect(currentRevision(SCOPE)).toBe(rev + 1);
+    expect(listDeadLetters()).toEqual([]);
+    expect(pendingSupabaseWrites()).toBe(0);
+    expect(getWritten(SCOPE)?.revision).toBe(rev + 1);
+  });
+
+  it("a persistent 409 backs off after 3 rebases and never dead-letters", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", fetch409(() => [{ drawing_id: "d1", drawing: { ...d1, color: "#0000ff" }, revision: 9, deleted_at: null }]));
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
+    expect(listDeadLetters()).toEqual([]);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(isOutboxFull()).toBe(false);
+  });
+});
+
+describe("outbox-full compaction (M8)", () => {
+  it("a full outbox compacts superseded rows instead of silently dropping the write", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }));
+    for (let i = 0; i < 256; i++) {
+      const d = { id: `d${i}`, type: "trendline", price: 100 + i } as DrawingLine;
+      expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d, revision: 1 }])).toBe(true);
+    }
+    expect(pendingSupabaseWrites()).toBe(256);
+    const extra = { id: "d-extra", type: "trendline", price: 1 } as DrawingLine;
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: extra, revision: 1 }])).toBe(false);
+    expect(isOutboxFull()).toBe(true);
+    // Re-saving an already-queued drawing evicts its older entry, so the
+    // write lands even while the outbox is full.
+    const d0 = { id: "d0", type: "trendline", price: 999 } as DrawingLine;
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d0, revision: 2 }])).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(256);
+    // The flag stays until the queue actually drains (a later test's
+    // afterEach clears storage); it is not cleared by the compaction.
+    expect(isOutboxFull()).toBe(true);
+  });
+});
+
+describe("conflict registry (L11)", () => {
+  it("re-recording a conflict keeps the earliest preserved local and refreshes the remote", () => {
+    recordConflict("drawings", "d1", { id: "d1", color: "red" }, { id: "d1", color: "blue" }, 1, 2, { symbol: "FX:EURUSD" });
+    recordConflict("drawings", "d1", { id: "d1", color: "green" }, { id: "d1", color: "yellow" }, 1, 3, { symbol: "FX:EURUSD" });
+    const conflicts = getConflicts().filter((c) => c.table === "drawings" && c.key === "d1");
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.local).toEqual({ id: "d1", color: "red" });
+    expect(conflicts[0]?.remote).toEqual({ id: "d1", color: "yellow" });
+    expect(conflicts[0]?.remoteRevision).toBe(3);
+  });
+});
+
+describe("prefs restore retry (L6)", () => {
+  it("a local change mid-load retries the merge once instead of aborting", async () => {
+    installLocksMock();
+    signIn();
+    const remoteRow = [{ prefs: { stayInDrawingMode: false, cursorMode: "dot" }, revision: 5, deleted_at: null }];
+    let resolveLoad!: (value: unknown) => void;
+    const loadGate = new Promise<unknown>((resolve) => { resolveLoad = resolve; });
+    let loadCalls = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && url.includes("/chart_preferences?")) {
+        loadCalls += 1;
+        if (loadCalls === 1) return loadGate;
+        return { ok: true, json: async () => remoteRow };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = renderHook(() => useSupabasePrefsSync());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    // Local prefs change while the first load is still in flight.
+    act(() => updateChartPreferences({ stayInDrawingMode: true }));
+    expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(true);
+    resolveLoad({ ok: true, json: async () => remoteRow });
+    // The retry (500 ms after the stale attempt) re-loads and applies the
+    // remote values instead of leaving the local edit unmerged.
+    await waitFor(() => expect(loadCalls).toBe(2), { timeout: 5000 });
+    await waitFor(() => expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(false), { timeout: 5000 });
+    expect(getChartPreferencesFromStorage().cursorMode).toBe("dot");
+    expect(getConflicts()).toEqual([]);
+    hook.unmount();
+  });
+});

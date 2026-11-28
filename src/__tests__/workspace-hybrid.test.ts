@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout } from "../lib/workspace-layout.ts";
-import { classifyQuote, quoteAgeMs, scheduledClosure } from "../lib/workspace-health.ts";
+import { classifyQuote, quoteAgeMs, resolveMarketClosure, scheduledClosure } from "../lib/workspace-health.ts";
 import { readWorkspaceFile } from "../lib/workspace-transfer.ts";
 describe("hybrid workspace layout", () => {
   it("rejects corrupt or impossible stored layout values", () => {
@@ -75,5 +75,18 @@ describe("market closure", () => {
     const sessions = { timezone: "America/New_York", session: "0930-1600", holidays: "20261126" };
     expect(scheduledClosure(sessions, "stock", Date.parse("2026-11-26T16:00:00Z"))).toBe("Exchange holiday");
     expect(scheduledClosure(sessions, "stock", Date.parse("2026-11-27T16:00:00Z"))).toBeNull();
+  });
+
+  it("resolveMarketClosure: a provider notice wins, a fresh quote outweighs the calendar", () => {
+    // Part B: the one closure policy shared by health, banners and the
+    // candle lifecycle (ported from main). Unknown is not confirmed open.
+    const schedule = "Standard FX weekend hours (New York time)";
+    const notice = "Market closed — last traded bars";
+    expect(resolveMarketClosure(notice, schedule, 120_000)).toBe(notice);
+    expect(resolveMarketClosure(notice, schedule, 1_000)).toBe(notice);
+    expect(resolveMarketClosure(null, schedule, 1_000)).toBeNull();
+    expect(resolveMarketClosure(null, schedule, 61_000)).toBe(schedule);
+    expect(resolveMarketClosure(null, schedule, null)).toBe(schedule);
+    expect(resolveMarketClosure(null, null, null)).toBeNull();
   });
 });

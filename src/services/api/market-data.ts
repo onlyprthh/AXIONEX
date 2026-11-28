@@ -47,6 +47,13 @@ export interface MarketDataCandleMetadata {
    * not trigger the 3 s partial-data refetch.
    */
   historyShortfall?: HistoryShortfall | null;
+  /**
+   * Milliseconds until the shortfall's provider may be tried again for new
+   * history (a rate-limit cooldown), 0 / null when it is not cooling down.
+   * The diagnostic shows this honestly instead of a spinner while the
+   * engine waits. Absent when the source does not cool providers down.
+   */
+  historyCooldownMs?: number | null;
 }
 
 export interface MarketDataCandlesPayload {

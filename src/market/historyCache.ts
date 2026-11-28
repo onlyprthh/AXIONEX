@@ -63,7 +63,13 @@ export class HistoryCache {
   private put(key: string, req: CandleRequest, page: HistoryPage): void {
     if (!page.candles.length || page.candles.length > this.maxBars) return;
     this.delete(key);
-    const ttl = req.toMs != null && req.toMs < this.now() - 86_400_000 ? this.historicalTtl : this.latestTtl;
+    // Deep loads (limit ≥ 500) and short loads keep the historical TTL
+    // (60 s), not the 1.5 s latest TTL: a 2,000-bar deep load is otherwise
+    // effectively uncached after 1.5 s and every refetch re-pays the full
+    // walk. A cached short page keeps travelling with its shortfall, so a
+    // refetch never presents the partial window as complete.
+    const deep = (req.limit ?? 0) >= 500 || page.shortfall != null;
+    const ttl = deep || (req.toMs != null && req.toMs < this.now() - 86_400_000) ? this.historicalTtl : this.latestTtl;
     this.entries.set(key, { page: copyPage(page), expires: this.now() + ttl });
     this.bars += page.candles.length;
     while (this.entries.size > this.maxEntries || this.bars > this.maxBars) {

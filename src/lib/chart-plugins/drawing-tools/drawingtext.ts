@@ -40,12 +40,37 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
   switch (d.type) {
     case "trendline": {
       if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
+      // T4: when the line is extended, anchor the label to the drawn
+      // segment (clamped to the pane), not the raw anchor — an anchor that
+      // scrolled off-pane used to take the label with it.
+      if ((d.extendLeft || d.extendRight) && e.seg) {
+        const ax = Math.min(e.seg.x2, paneW - 8);
+        const t = e.seg.x2 !== e.seg.x1 ? (ax - e.seg.x1) / (e.seg.x2 - e.seg.x1) : 1;
+        const ay = e.seg.y1 + (e.seg.y2 - e.seg.y1) * Math.min(1, Math.max(0, t));
+        return { x: ax, y: ay, angle: readableAngle(e.seg.x2 - e.seg.x1, e.seg.y2 - e.seg.y1), h: h("right"), v: v("middle") };
+      }
       const rightFirst = e.x2 >= e.x1;
-      const ax = rightFirst ? e.x2 : e.x1;
+      const ax = Math.min(rightFirst ? e.x2 : e.x1, paneW - 8);
       const ay = rightFirst ? e.y2 : e.y1;
       const bx = rightFirst ? e.x1 : e.x2;
       const by = rightFirst ? e.y1 : e.y2;
-      return { x: ax, y: ay, angle: readableAngle(ax - bx, ay - by), h: h("right"), v: v("middle") };
+      return { x: Math.max(8, ax), y: ay, angle: readableAngle(ax - bx, ay - by), h: h("right"), v: v("middle") };
+    }
+    case "arrow": {
+      if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
+      // TradingView's Arrow help-page Text screenshot: the text sits along
+      // the line near its middle, angled with it (defaults Top + Center).
+      // When extended, anchor to the drawn segment's midpoint, clamped to
+      // the pane — an anchor that scrolled off-pane must not take the
+      // label with it (same rule as the trendline's right-end anchor).
+      const sx1 = (d.extendLeft || d.extendRight) && e.seg ? e.seg.x1 : e.x1;
+      const sy1 = (d.extendLeft || d.extendRight) && e.seg ? e.seg.y1 : e.y1;
+      const sx2 = (d.extendLeft || d.extendRight) && e.seg ? e.seg.x2 : e.x2;
+      const sy2 = (d.extendLeft || d.extendRight) && e.seg ? e.seg.y2 : e.y2;
+      const mx = Math.min(Math.max((sx1 + sx2) / 2, 8), paneW - 8);
+      const t = sx2 !== sx1 ? (mx - sx1) / (sx2 - sx1) : 0.5;
+      const my = sy1 + (sy2 - sy1) * Math.min(1, Math.max(0, t));
+      return { x: mx, y: my, angle: readableAngle(sx2 - sx1, sy2 - sy1), h: h("center"), v: v("top") };
     }
     case "horizontal":
     case "horzray": {
@@ -60,7 +85,27 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
       if (e.x1 === null || e.y1 === null) return null;
       return { x: e.x1 + 8, y: e.y1, angle: 0, h: h("left"), v: v("middle") };
     }
-    case "rectangle":
+    case "rectangle": {
+      if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
+      // TradingView's Text-tab alignment positions the text INSIDE the
+      // box: Top / Inside / Bottom vertically, Left / Center / Right
+      // horizontally (live TV 28 Nov 2026). The default (Inside, Center)
+      // is the box centre, as before; the anchor is inset 4px from the
+      // edge it sits against so the label's padding clears the border.
+      const left = Math.min(e.x1, e.x2);
+      const right = Math.max(e.x1, e.x2);
+      const top = Math.min(e.y1, e.y2);
+      const bottom = Math.max(e.y1, e.y2);
+      const hh = h("center");
+      const vv = v("middle");
+      return {
+        x: hh === "left" ? left + 4 : hh === "right" ? right - 4 : (left + right) / 2,
+        y: vv === "top" ? top + 4 : vv === "bottom" ? bottom - 4 : (top + bottom) / 2,
+        angle: 0,
+        h: hh,
+        v: vv,
+      };
+    }
     case "ellipse": {
       if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
       return { x: (e.x1 + e.x2) / 2, y: (e.y1 + e.y2) / 2, angle: 0, h: h("center"), v: v("middle") };
@@ -120,25 +165,80 @@ const PLACEHOLDER_COLOR = "#787b86";
  * the label sits on top). Nothing is drawn while the label is being edited
  * in place — the editor sits over that spot instead. A selected rectangle
  * with no text shows TradingView's grey "+ Add text" in its centre, and
- * its box is registered so a click on it opens the inline editor.
+ * its box is registered so a click on it opens the inline editor. An
+ * arrow behaves the same (its own help page: "You can edit the text of
+ * an arrow directly on the chart"), with the placeholder at the label's
+ * mid-line anchor. A trendline shows no "+ Add text" and registers no
+ * box: real TradingView has no inline trendline text (verified live
+ * 28 Nov 2026) — its text lives only in the Text tab.
  */
 export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   const d: DrawingLine = e.d;
   if (!TEXT_TOOLS.has(d.type)) return;
   if (editingText.has(d.id)) return;
   const paneW = scope.mediaSize.width;
-  const at = labelPlacement(e, paneW);
-  if (!at) return;
+  const placed = labelPlacement(e, paneW);
+  if (!placed) return;
   const ctx = scope.context;
   const size = d.fontSize ?? 12;
   const color = d.textColor ?? d.color;
+  // T5/R4: clamp the label into the pane. Measure the text first so a
+  // right-aligned trendline label or a long rectangle label cannot run
+  // off the right edge (or a centred one off the left).
+  const text = d.text ?? "";
+  const measureW = (s: string) => {
+    ctx.save();
+    ctx.font = `${d.italic ? "italic " : ""}${d.bold ? "bold " : ""}${size}px -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif`;
+    const w = Math.max(...s.split("\n").map((l) => ctx.measureText(l).width)) + 8;
+    ctx.restore();
+    return w;
+  };
+  let at = placed;
+  if (text) {
+    const w = measureW(text);
+    if (d.type === "trendline" && placed.h === "right") {
+      at = { ...placed, x: Math.min(placed.x, paneW - 4), y: placed.y };
+      if (at.x - w < 4) at = { ...at, x: Math.min(paneW - 4, w + 4) };
+    } else if (d.type === "rectangle") {
+      // Keep the whole label in the pane, honouring its alignment: a
+      // left-aligned label's box starts at the anchor, a right-aligned
+      // one's ends there, a centred one's straddles it.
+      const lo = placed.h === "left" ? 4 : placed.h === "right" ? w + 4 : w / 2 + 4;
+      const hi = placed.h === "left" ? paneW - w - 4 : placed.h === "right" ? paneW - 4 : paneW - w / 2 - 4;
+      at = { ...placed, x: Math.min(Math.max(placed.x, lo), Math.max(lo, hi)) };
+    } else {
+      at = { ...placed, x: Math.min(Math.max(placed.x, 4), paneW - 4) };
+    }
+  } else if (d.type === "rectangle") {
+    // The "+ Add text" placeholder stays centred in the box on TV,
+    // whatever the Text-tab alignment says for real text.
+    at = { ...placed, x: (e.x1! + e.x2!) / 2, y: (e.y1! + e.y2!) / 2, h: "center", v: "middle" };
+  }
   ctx.save();
   ctx.scale(scope.horizontalPixelRatio, scope.verticalPixelRatio);
   ctx.translate(at.x, at.y);
   if (at.angle) ctx.rotate(at.angle);
   // Offset line labels from the stroke, without moving shape-centred labels.
-  const lineLabel = ["trendline", "horizontal", "horzray", "vertical", "crossline", "channel", "flatbottom", "disjointchannel"].includes(d.type);
-  if (lineLabel) ctx.translate(0, at.v === "top" ? 5 : -5);
+  const lineLabel = ["trendline", "arrow", "horizontal", "horzray", "vertical", "crossline", "channel", "flatbottom", "disjointchannel"].includes(d.type);
+  const yOff = lineLabel ? (at.v === "top" ? 5 : -5) : 0;
+  if (lineLabel) ctx.translate(0, yOff);
+  // Register the label's pane-space box (axis-aligned bounding box of the
+  // rotated label) so a click on it opens the inline editor.
+  const registerBox = (box: { x: number; y: number; w: number; h: number }) => {
+    const cos = Math.cos(at.angle);
+    const sin = Math.sin(at.angle);
+    const corners = [
+      { x: box.x, y: box.y + yOff },
+      { x: box.x + box.w, y: box.y + yOff },
+      { x: box.x, y: box.y + box.h + yOff },
+      { x: box.x + box.w, y: box.y + box.h + yOff },
+    ].map((p) => ({ x: at.x + p.x * cos - p.y * sin, y: at.y + p.x * sin + p.y * cos }));
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    textBoxes.set(d.id, { x: minX, y: minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY, fontSize: size });
+  };
   if (d.text) {
     const box = textLabel(ctx, { x: 0, y: 0 }, d.text, {
       size,
@@ -153,12 +253,11 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       bold: d.bold,
       italic: d.italic,
     });
-    if (d.type === "rectangle") {
-      // Box in pane coordinates (the label was drawn rotated by 0 for a
-      // rectangle, so the returned box is already in pane space).
-      textBoxes.set(d.id, { x: at.x + box.x, y: at.y + box.y, w: box.w, h: box.h, fontSize: size });
-    }
-  } else if (d.type === "rectangle" && (e.state === "selected" || e.state === "hovered")) {
+    if (d.type === "rectangle" || d.type === "arrow") registerBox(box);
+  } else if ((d.type === "rectangle" || d.type === "arrow") && (e.state === "selected" || e.state === "hovered")) {
+    // The placeholder sits at the label's own anchor (the rectangle's box
+    // centre, the arrow's mid-line anchor) and keeps the label's vertical
+    // alignment, so it lands where the real text will.
     const box = textLabel(ctx, { x: 0, y: 0 }, "+ Add text", {
       size,
       color: PLACEHOLDER_COLOR,
@@ -166,9 +265,9 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       padY: 2,
       radius: 2,
       h: "center",
-      v: "middle",
+      v: lineLabel && at.v === "middle" ? "bottom" : at.v,
     });
-    textBoxes.set(d.id, { x: at.x + box.x, y: at.y + box.y, w: box.w, h: box.h, fontSize: size });
+    registerBox(box);
   }
   ctx.restore();
 }

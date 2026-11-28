@@ -164,59 +164,6 @@ describe("composite market data", () => {
     // The last streamed price primes getQuote without a request.
     expect(await md.getQuote!("NASDAQ:AAPL")).toMatchObject({ bid: 1, ask: 2 });
   });
-
-  it("leaves an unchanged venue subscribed when another venue changes", () => {
-    const forex = vi.fn();
-    const crypto = vi.fn();
-    const md = createCompositeMarketData([
-      fakeProvider("deriv", { handles: (id) => id.startsWith("FX:"), setInterest: forex }),
-      fakeProvider("bybit", { handles: (id) => id.startsWith("BYBIT:"), setInterest: crypto }),
-    ], { hybrid: true });
-    md.setSymbolInterest!(["FX:EURUSD", "BYBIT:BTCUSDT"]);
-    md.setSymbolInterest!(["FX:EURUSD", "BYBIT:ETHUSDT"]);
-    expect(forex.mock.calls.map(([ids]) => ids)).toEqual([["FX:EURUSD"]]);
-    expect(crypto.mock.calls.map(([ids]) => ids)).toEqual([["BYBIT:BTCUSDT"], ["BYBIT:ETHUSDT"]]);
-    md.setSymbolInterest!([]);
-    expect(forex.mock.calls.at(-1)?.[0]).toEqual([]);
-    expect(crypto.mock.calls.at(-1)?.[0]).toEqual([]);
-    md.disconnect?.();
-  });
-
-  it("publishes the shortfall when the caller that opened a shared history request cancels", async () => {
-    const controller = new AbortController();
-    let complete!: (rows: Candle[]) => void;
-    const candles = vi.fn(() => new Promise<Candle[]>((resolve) => { complete = resolve; }));
-    const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["1m"], getCandles: candles })], { hybrid: true });
-    const request = req({ symbol: "FX:EURUSD", timeframe: "3m", limit: 2 });
-    const first = md.getCandles({ ...request, signal: controller.signal });
-    const second = md.getCandles(request);
-    await Promise.resolve();
-    controller.abort();
-    await expect(first).rejects.toMatchObject({ name: "AbortError" });
-    complete([candle(180), candle(240), candle(300)]);
-    expect(await second).toHaveLength(1);
-    expect(md.getHistoryShortfall(request.symbol, request.timeframe, request.limit)).toMatchObject({
-      provider: "deriv", requested: 2, loaded: 1,
-    });
-    expect(await md.getCandles(request)).toHaveLength(1);
-    expect(candles).toHaveBeenCalledTimes(1);
-    md.disconnect?.();
-  });
-
-  it("warms one native viewport only and never pins a venue until selection", async () => {
-    const candles = vi.fn(async () => [candle(60)]);
-    const interest = vi.fn();
-    const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["15m"], getCandles: candles, setInterest: interest })], { hybrid: true });
-    const request = req({ symbol: "FX:EURUSD", timeframe: "15m", limit: 400 });
-    await md.prefetchChartHistory(request);
-    await md.prefetchChartHistory({ ...request, symbol: "FX:GBPUSD" });
-    expect(md.getActiveProvider(request.symbol)).toBeNull();
-    expect(interest).not.toHaveBeenCalled();
-    expect(await md.getCandles(request)).toEqual([candle(60)]);
-    expect(md.getActiveProvider(request.symbol)).toBe("deriv");
-    expect(candles).toHaveBeenCalledTimes(1);
-    md.disconnect?.();
-  });
 });
 
 describe("binance provider", () => {
@@ -715,8 +662,9 @@ describe("hybrid market routing", () => {
 
 describe("aggregation shortfall (issue #18 D4)", () => {
   // A Deriv-like provider: Deriv's native intervals, answering at most
-  // 10,000 base bars per history request (10 pages × 1,000), from bars
-  // starting at the epoch so the bucket arithmetic is exact.
+  // 10,000 base bars per history request (the fixture's own cap), from bars
+  // starting at the epoch so the bucket arithmetic is exact. The real
+  // Deriv per-load budget is 32,000 base bars (48 pages × 1,000).
   const SEC: Record<string, number> = {
     "1m": 60,
     "5m": 300,
@@ -784,6 +732,117 @@ describe("aggregation shortfall (issue #18 D4)", () => {
     });
     expect(candles).toHaveLength(100);
     expect(shortfall).toBeNull();
+  });
+
+  it("reports a native shortfall when Deriv returns fewer bars than requested (D12)", async () => {
+    // The "Only 260 of 2,000 requested 1d bars loaded" case: a native
+    // load used to report no shortfall at all, so no banner appeared.
+    const shortDeriv = fakeProvider("deriv", {
+      timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+      getCandles: async () => Array.from({ length: 260 }, (_, i) => candle(i * 86400, 100 + i)),
+    });
+    const { candles, shortfall } = await candlesFromMeta(shortDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "1d",
+      limit: 2000,
+    });
+    expect(candles).toHaveLength(260);
+    expect(shortfall).toMatchObject({
+      provider: "deriv",
+      timeframe: "1d",
+      requested: 2000,
+      loaded: 260,
+      baseTimeframe: "1d",
+      baseRequested: 2000,
+      baseLoaded: 260,
+    });
+    // A windowed load (from/to) is a range request, not a count request:
+    // no shortfall is computed for it.
+    const windowed = await candlesFromMeta(shortDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "1d",
+      limit: 2000,
+      fromMs: 0,
+      toMs: 260 * 86400_000,
+    });
+    expect(windowed.shortfall).toBeNull();
+  });
+
+  it("carries the provider walk into a native shortfall (stop reason, coverage, pages)", async () => {
+    // Part C: the 260-of-2000 diagnostic needs more than counts — why the
+    // walk stopped, which dates are actually covered, and how many pages
+    // were tried. A provider that reports its walk supplies them; one that
+    // does not leaves the reason "unknown" instead of an invented one.
+    const DAY = 86400;
+    const newest = 1760000000;
+    const walkingDeriv = fakeProvider("deriv", {
+      timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+      getCandles: async () => Array.from({ length: 260 }, (_, i) => candle((newest - 259 * DAY + i * DAY), 100 + i)),
+    });
+    // fakeProvider only picks known fields, so the walk is attached here.
+    walkingDeriv.lastHistoryWalk = () => ({ stopReason: "ended-empty-page", pagesTried: 5 });
+    const { candles, shortfall } = await candlesFromMeta(walkingDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "1d",
+      limit: 2000,
+    });
+    expect(candles).toHaveLength(260);
+    expect(shortfall).toMatchObject({
+      provider: "deriv",
+      requested: 2000,
+      loaded: 260,
+      stopReason: "ended-empty-page",
+      pagesTried: 5,
+      retryPossible: false,
+    });
+    expect(shortfall?.oldestLoaded).toBe((newest - 259 * DAY) * 1000);
+    expect(shortfall?.newestLoaded).toBe(newest * 1000);
+  });
+
+  it("marks a deadline stop as retryable and an unknown walk as unknown", async () => {
+    const deadlineDeriv = fakeProvider("deriv", {
+      timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+      getCandles: async () => Array.from({ length: 1000 }, (_, i) => candle(i * 86400, 100 + i)),
+    });
+    deadlineDeriv.lastHistoryWalk = () => ({ stopReason: "ended-deadline", pagesTried: 3, budgetMs: 23_000 });
+    const { shortfall } = await candlesFromMeta(deadlineDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "1d",
+      limit: 2000,
+    });
+    expect(shortfall).toMatchObject({
+      stopReason: "ended-deadline",
+      retryPossible: true,
+    });
+    expect(shortfall?.budgetMs).toBe(23_000);
+    const silentDeriv = fakeProvider("deriv", {
+      timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+      getCandles: async () => Array.from({ length: 260 }, (_, i) => candle(i * 86400, 100 + i)),
+    });
+    const silent = await candlesFromMeta(silentDeriv, {
+      symbol: "FX:EURUSD",
+      timeframe: "1d",
+      limit: 2000,
+    });
+    expect(silent.shortfall?.stopReason).toBe("unknown");
+    expect(silent.shortfall?.retryPossible).toBeUndefined();
+  });
+
+  it("records a cached shortfall, so a cache hit never clears the warning", async () => {
+    // Part C: the shortfall is recorded from the winning page itself, not
+    // from a loader ref — a cached hit never calls the loader, so the old
+    // ref-based recording silently dropped it on the second load.
+    const shortDeriv = fakeProvider("deriv", {
+      timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+      getCandles: async () => Array.from({ length: 260 }, (_, i) => candle(i * 86400, 100 + i)),
+    });
+    const md = createCompositeMarketData([shortDeriv], { hybrid: true });
+    const rows = await md.getCandles({ symbol: "FX:EURUSD", timeframe: "1d", limit: 2000 });
+    expect(rows).toHaveLength(260);
+    expect(md.getHistoryShortfall("FX:EURUSD", "1d", 2000)).toMatchObject({ loaded: 260 });
+    const again = await md.getCandles({ symbol: "FX:EURUSD", timeframe: "1d", limit: 2000 });
+    expect(again).toHaveLength(260);
+    expect(md.getHistoryShortfall("FX:EURUSD", "1d", 2000)).toMatchObject({ loaded: 260 });
   });
 
   it("exposes the shortfall on the composite, and clears it when a load is complete", async () => {

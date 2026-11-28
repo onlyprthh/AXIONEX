@@ -10,11 +10,13 @@ import type { DrawingLine } from "../../../pages/trading/constants";
 import { PluginBase } from "../plugin-base";
 import { parseTimeframe } from "../../../market/timeframes.ts";
 import { fromChartTime, toChartTime } from "../../chart-time.ts";
+import { pruneTextBox, pruneTextBoxes } from "./annotationtools.ts";
 import { renderEntry } from "./renderers";
 import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
 import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, type TimedVolumeBar } from "./volume-profile";
 import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
+import { ltfCappedLine, ltfTitle, type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
 
 class DrawingsPaneRenderer implements ISeriesPrimitivePaneRenderer {
   private readonly _entries: ResolvedEntry[];
@@ -238,10 +240,31 @@ function appendAxisViews(
     views.push(new PriceAxisLabelView(source, d.price, d.color));
     return;
   }
+  // Trendline / Arrow "Price labels" (Style tab, verified live 28 Nov
+  // 2026 for the trendline; the arrow's own help page lists the same
+  // toggle): the anchor prices stay labelled on the price axis whether
+  // the line is selected or not, in the line's own colour. Without it, a
+  // trendline labels its anchors only while selected, like every other
+  // line tool.
+  // Price-axis pills, gated by the Style-tab "Price labels" toggle:
+  // trendline / arrow label their two anchors in the line colour
+  // (default off); a position labels target / entry / stop in profit /
+  // grey / stop colours (default on, per TV's doc screenshot). The
+  // selected-position branch below still shows the same pills when the
+  // toggle is off.
+  if ((d.type === "trendline" || d.type === "arrow") && d.showPriceLabels) {
+    spanPrices(d).forEach((p) => views.push(new PriceAxisLabelView(source, p, d.color)));
+    return;
+  }
+  if (d.type === "position" && (d.showPriceLabels ?? true)) {
+    const colors = [d.positionProfitColor ?? "#089981", "#787b86", d.positionStopColor ?? "#f23645"];
+    spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_LABEL_BLUE)));
+    return;
+  }
   if (!selectedIds.has(d.id)) return;
   // Line tools label in TradingView's axisLabelBackgroundColor (tv-blue-500);
   // the position labels each level in its own colour.
-  const colors = d.type === "position" ? ["#089981", "#787b86", "#f23645"] : [];
+  const colors = d.type === "position" ? [d.positionProfitColor ?? "#089981", "#787b86", d.positionStopColor ?? "#f23645"] : [];
   spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_LABEL_BLUE)));
 }
 
@@ -250,6 +273,12 @@ const AXIS_LABEL_BLUE = "#2962ff";
 /** The prices a selected drawing marks on the price scale. */
 function spanPrices(d: DrawingLine): number[] {
   if (d.type === "vertical" || d.type === "text") return [];
+  // Curves: anchors only — a control point's price is not an anchor price
+  // (C1: a selected curve used to show three pills, one for the control).
+  if (d.type === "curve" || d.type === "doublecurve") {
+    const anchors = (d.points ?? []).slice(0, 2);
+    return [...new Set(anchors.map((p) => p.price))];
+  }
   if (d.points) return [...new Set(d.points.map((p) => p.price))];
   if (d.type === "position") {
     return d.targetPrice != null && d.stopPrice != null ? [d.targetPrice, d.price, d.stopPrice] : [d.price];
@@ -260,6 +289,9 @@ function spanPrices(d: DrawingLine): number[] {
 /** The times a selected drawing marks on the time scale. */
 function spanTimes(d: DrawingLine): number[] {
   if (d.type === "horizontal" || d.type === "horzray") return [];
+  if (d.type === "curve" || d.type === "doublecurve") {
+    return [...new Set((d.points ?? []).slice(0, 2).map((p) => p.time))];
+  }
   if (d.points) return [...new Set(d.points.map((p) => p.time))];
   return [d.time, d.time2].filter((v): v is number => v != null);
 }
@@ -282,6 +314,7 @@ export class DrawingsPrimitive extends PluginBase {
   private readonly _priceBand = [new AxisBandView(this, "price")];
   private readonly _timeBand = [new AxisBandView(this, "time")];
   private _axisViews: PriceAxisLabelView[] = [];
+  private _profileAxisKey = "";
   private _timeAxisViews: TimeAxisLabelView[] = [];
 
   get intervalSec(): number {
@@ -316,6 +349,8 @@ export class DrawingsPrimitive extends PluginBase {
 
   setDrawings(drawings: DrawingLine[]): void {
     this._drawings = drawings;
+    // R6: drop text boxes for drawings that are gone (deleted / hidden).
+    pruneTextBoxes(new Set(drawings.map((d) => d.id)));
     if (this._profiles.size) {
       const ids = new Set(drawings.map(drawing => drawing.id));
       for (const id of this._profiles.keys()) if (!ids.has(id)) this._profiles.delete(id);
@@ -325,7 +360,13 @@ export class DrawingsPrimitive extends PluginBase {
   }
 
   setPreview(d: DrawingLine | null): void {
-    if (this._preview) this._profiles.delete(this._preview.id);
+    if (this._preview) {
+      this._profiles.delete(this._preview.id);
+      // The preview is rebuilt on every mousemove with a fresh id, and a
+      // rectangle/arrow preview registers a text box on each draw (L4) —
+      // drop the old preview's box so they cannot accumulate.
+      pruneTextBox(this._preview.id);
+    }
     this._preview = d;
     this.requestUpdate();
   }
@@ -371,17 +412,50 @@ export class DrawingsPrimitive extends PluginBase {
   private _profiles = new Map<string, {
     start: number;
     end: number | undefined;
+    extendRight: boolean | undefined;
     rows: number | undefined;
     valueArea: number | undefined;
+    rowLayout: string | undefined;
+    rowSize: number | undefined;
     tickSize: number;
     partialHistory: boolean;
     result: ReturnType<typeof calculateVolumeProfile>;
     /** Exact "Tick volume · N ticks" lines when the profile is tick-derived (issue #20). */
     tickLines?: string[];
+    /** "Lower timeframe · 1h · 4,770 bars" lines when the profile is LTF-derived (profile-depth P2). */
+    ltfLines?: string[];
   }>();
 
   /** Tick-volume snapshots per profile drawing (issue #20). */
   private _tickProfiles = new Map<string, TickProfileSnapshot>();
+
+  /** Lower-timeframe snapshots per profile drawing (profile-depth P2). */
+  private _ltfProfiles = new Map<string, LtfProfileSnapshot>();
+
+  /**
+   * Store (or clear, with null) a drawing's lower-timeframe snapshot and
+   * repaint. Snapshots are render state only: the persisted drawing keeps
+   * just its points/settings, and a provider/instrument switch clears
+   * them (see clearLtfProfiles) so LTF bars are never reused across
+   * instruments.
+   */
+  setLtfProfile(id: string, snapshot: LtfProfileSnapshot | null): void {
+    if (snapshot === null) {
+      if (!this._ltfProfiles.has(id)) return;
+      this._ltfProfiles.delete(id);
+    } else {
+      this._ltfProfiles.set(id, snapshot);
+    }
+    this._profiles.delete(id);
+    this.requestUpdate();
+  }
+
+  clearLtfProfiles(): void {
+    if (this._ltfProfiles.size === 0) return;
+    this._ltfProfiles.clear();
+    this._profiles.clear();
+    this.requestUpdate();
+  }
 
   /**
    * Store (or clear, with null) a drawing's tick-volume snapshot and
@@ -469,13 +543,25 @@ export class DrawingsPrimitive extends PluginBase {
     const [start, end] = profilePoints(drawing);
     if (!start) return resolveEntry(drawing, ctx, state);
     const anchored = drawing.type === "avp";
-    const to = anchored ? undefined : (end?.time ?? start.time);
+    // TradingView's Extend Right keeps building the profile with every
+    // candle to the right of the second coordinate: the data range runs
+    // open to the last loaded bar (like an anchored profile), and the box
+    // stretches to the pane edge. Without it the range is frozen at the
+    // second anchor — only the POC/VAH/VAL lines used to stretch, which
+    // was not TV's Extend Right at all.
+    const extendRight = !anchored && drawing.profileExtendRight === true;
+    const to = anchored || extendRight ? undefined : (end?.time ?? start.time);
     const tickSize = this.tickSize();
     let cached = this._profiles.get(drawing.id);
     if (!cached || cached.start !== start.time || cached.end !== to ||
-        cached.rows !== drawing.profileRows || cached.valueArea !== drawing.profileValueArea || cached.tickSize !== tickSize) {
+        cached.extendRight !== extendRight ||
+        cached.rows !== drawing.profileRows || cached.valueArea !== drawing.profileValueArea ||
+        cached.rowLayout !== drawing.profileRowLayout || cached.rowSize !== drawing.profileRowSize ||
+        cached.tickSize !== tickSize) {
       const range = profileRange(this.bars(), start.time, to, ctx.intervalSec, this._profileMonths);
-      let result = calculateVolumeProfile(range.bars, drawing.profileRows, drawing.profileValueArea, tickSize);
+      let result = calculateVolumeProfile(range.bars, drawing.profileRows, drawing.profileValueArea, tickSize, {
+        rowLayout: drawing.profileRowLayout, rowSize: drawing.profileRowSize,
+      });
       // A tick-count profile, counted from Deriv quote ticks (issue #20) —
       // never traded volume, never mixed with it in one profile or label.
       // Traded volume wins when both exist (the backfill never runs for a
@@ -491,6 +577,7 @@ export class DrawingsPrimitive extends PluginBase {
             hi: tp.hi, lo: tp.lo, rowH: tp.rowH, up: tp.up, down: tp.down,
             maxRowVolume, poc: tp.poc, pocPrice: tp.pocPrice,
             vaLow: tp.vaLow, vaHigh: tp.vaHigh,
+            vaHighPrice: tp.vaHighPrice, vaLowPrice: tp.vaLowPrice,
             coveredBars: tp.coveredBars, rangeBars: tp.rangeBars,
           },
         };
@@ -509,18 +596,39 @@ export class DrawingsPrimitive extends PluginBase {
         else if (tickSnap.status === "error") tickLines = ["Tick volume unavailable", (tickSnap.error ?? "fetch failed").slice(0, 60)];
         else tickLines = ["No ticks observed in range", TICK_VOLUME_TOOLTIP];
       }
+      // A lower-timeframe profile (profile-depth P2): when the range
+      // carries traded volume, the hook may have fetched finer bars and
+      // computed the profile from them. It refines the same instrument
+      // and range — never replaces either — and only applies over a
+      // chart-bar profile (a tick snapshot, when present, already won
+      // above). A stale snapshot is cleared by the hook on every range
+      // change before the refetch, so the chart-bar profile shows meanwhile.
+      let ltfLines: string[] | undefined;
+      const ltfSnap = this._ltfProfiles.get(drawing.id) ?? null;
+      if (result.kind === "profile" && ltfSnap?.result?.kind === "profile") {
+        result = ltfSnap.result;
+        if (ltfSnap.provenance) {
+          ltfLines = [ltfTitle(ltfSnap.provenance)];
+          const capped = ltfCappedLine(ltfSnap.provenance);
+          if (capped) ltfLines.push(capped);
+        }
+      } else if (result.kind === "profile" && ltfSnap?.status === "error") {
+        ltfLines = ["Lower timeframe unavailable — using chart bars", (ltfSnap.error ?? "fetch failed").slice(0, 60)];
+      }
       cached = {
-        start: start.time, end: to, rows: drawing.profileRows, valueArea: drawing.profileValueArea, tickSize,
+        start: start.time, end: to, extendRight, rows: drawing.profileRows, valueArea: drawing.profileValueArea,
+        rowLayout: drawing.profileRowLayout, rowSize: drawing.profileRowSize, tickSize,
         partialHistory: range.partialHistory,
         result,
         tickLines,
+        ltfLines,
       };
       this._profiles.set(drawing.id, cached);
     }
 
     // Only time anchors are authoritative. Derive their prices from the
     // currently displayed candles, including after replay and interval changes.
-    const { result, partialHistory, tickLines } = cached;
+    const { result, partialHistory, tickLines, ltfLines } = cached;
     const profile = result.kind === "profile" ? result.profile : null;
     const first = { ...start, price: profile ? (anchored ? profile.pocPrice : profile.hi) : start.price };
     const second = end && { ...end, price: profile?.lo ?? end.price };
@@ -533,7 +641,7 @@ export class DrawingsPrimitive extends PluginBase {
     const { width, height } = ctx.chart.paneSize();
     const otherX = entry.x2 ?? entry.x1;
     const left = anchored ? Math.max(0, width - Math.min(170, width * 0.28)) : Math.min(entry.x1, otherX);
-    const right = anchored ? width : Math.max(left + 12, entry.x1, otherX);
+    const right = anchored || extendRight ? width : Math.max(left + 12, entry.x1, otherX);
     const highY = profile ? ctx.series.priceToCoordinate(profile.hi) : null;
     const lowY = profile ? ctx.series.priceToCoordinate(profile.lo) : null;
     const label = {
@@ -542,7 +650,16 @@ export class DrawingsPrimitive extends PluginBase {
     };
     const top = highY === null || lowY === null ? label.y - 14 : Math.min(highY, lowY);
     const bottom = highY === null || lowY === null ? label.y + 14 : Math.max(highY, lowY);
-    entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory, tickLines };
+    entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory, tickLines, ltfLines };
+    // POC/VAH/VAL axis labels only exist once the profile is resolved,
+    // which happens after selection — rebuild them when the levels move.
+    if (profile && this._selectedIds.has(drawing.id)) {
+      const key = `${drawing.id}:${profile.pocPrice}:${profile.vaHighPrice}:${profile.vaLowPrice}`;
+      if (key !== this._profileAxisKey) {
+        this._profileAxisKey = key;
+        this._rebuildAxisViews();
+      }
+    }
     return entry;
   }
 
@@ -604,8 +721,21 @@ export class DrawingsPrimitive extends PluginBase {
   private _rebuildAxisViews(): void {
     const views: PriceAxisLabelView[] = [];
     for (const d of this._drawings) appendAxisViews(views, d, this._selectedIds, this);
-    this._axisViews = views;
+    // Selected volume profile: POC / VAH / VAL axis labels (P3 step 11),
+    // in the profile's own colours.
     const one = this._selectedOne();
+    if (one && isVolumeProfile(one)) {
+      const cached = this._profiles.get(one.id);
+      const profile = cached?.result.kind === "profile" ? cached.result.profile : null;
+      if (profile) {
+        views.push(
+          new PriceAxisLabelView(this, profile.vaHighPrice, one.profileVahColor ?? "#089981"),
+          new PriceAxisLabelView(this, profile.pocPrice, one.profilePocColor ?? "#000000"),
+          new PriceAxisLabelView(this, profile.vaLowPrice, one.profileValColor ?? "#f23645"),
+        );
+      }
+    }
+    this._axisViews = views;
     const selectedTimes = one ? spanTimes(one).map((t) => new TimeAxisLabelView(this, t, AXIS_LABEL_BLUE)) : [];
     // A crossline labels its time whether selected or not (showTime).
     const crossTimes = this._drawings

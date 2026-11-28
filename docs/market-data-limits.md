@@ -1,21 +1,19 @@
 # Market-data limits on the hosted build
 
-What the cloud (Vercel) build can show and where verification is still open.
-Local dev and preview retain a Vite bridge for explicitly configured legacy
-providers. The default configuration uses direct providers. Yahoo and
-TradingView require independently authorized use of their data.
+What the cloud (Vercel) build can and cannot show, and why. The local
+dev/preview build is different: it has the Vite market bridge, so the
+Yahoo and TradingView fallbacks work there.
 
 ## What is live on the hosted build
 
 | Instruments | Source |
 | --- | --- |
 | EURUSD, GBPUSD, USDJPY + other FX pairs, XAUUSD/XAGUSD and other metals, BTCUSD/ETHUSD and other crypto | **Deriv** (primary, browser WebSocket) with **Biquote** as failover |
-| Crypto spot (BTCUSDT, ETHUSDT, …) | Bybit and Binance (browser REST and streams), Coinbase Exchange, Kraken and OKX (browser REST with exchange-timestamped recent trade polling) |
+| Crypto spot (BTCUSDT, ETHUSDT, …) | Bybit / Binance / Coinbase / Kraken / OKX (browser REST + streams) |
 
-With the default provider order, FX, metals and supported crypto try
-Deriv first. Biquote can serve an initial request when Deriv throws or
-answers empty. The explicit Biquote-only configuration opens EURUSD and
-seeds the four principal FX and metals pairs.
+Biquote is a Deriv **failover, never the primary**: Deriv is tried first
+for every FX/metals/crypto symbol, and the composite only reaches
+Biquote when Deriv throws or answers empty.
 
 ## Biquote provenance — read before trusting a price
 
@@ -55,9 +53,6 @@ seeds the four principal FX and metals pairs.
   reachable by a REST probe reads **Cached** — it is answering, but no
   live stream is behind the price. The health runner never overwrites
   a stream-owned state (see `src/market/feeds/health.ts`).
-- During SignalR recovery, Biquote polls in batches while continuing
-  to retry the hub. The adapter keeps retained symbols subscribed and
-  releases dropped symbols.
 - Failover is **first-load-only**: once Deriv has served a symbol,
   the composite pins that venue so histories are never spliced across
   venues. If Deriv drops mid-session the chart keeps Deriv's last
@@ -71,11 +66,41 @@ seeds the four principal FX and metals pairs.
   were not quoting on Biquote at the last live check (27 Nov 2026) —
   those fail over cleanly with a 404 instead of returning junk.
 
+## Deriv daily-history depth — under investigation (28 Nov 2026)
+
+A 1d load of 2,000 requested bars has been observed returning only 260
+bars. The history walker used to stop at the first short page, so a 260
+could have been an internal defect; the walker now continues past short
+pages, uses parallel exact windows for deep loads, and records a stop
+reason per walk (`ended-empty-page` = the provider returned no older
+bars). Whether Deriv itself retains only ~260 daily bars (~1 year of
+trading days) for FX underlyings is **not yet proven live** — Deriv
+documents that a "license limit" can truncate history but publishes no
+number, and Deriv is unreachable from the test VM. The opt-in live probe
+(`src/__tests__/deriv-live.test.ts`, `NEXUS_DERIV_LIVE=1`, Prtha's
+machine) records count / oldest / newest / elapsed per instrument; until
+it runs, treat 260 as "observed, cause under investigation", not as a
+confirmed Deriv limit. Biquote cannot rescue a 1d shortfall: its 1d
+rolling window is 500 bars and failover is first-load-only with venue
+pinning, so a Deriv 260 stays a 260 — never splice venues to fill it.
+
+### DerivHistoryPool — not adopted in this cycle
+
+Branch `fix/market-history-recovery` adds a `DerivHistoryPool` (3
+independent history sockets) plus a resume cache. It was **not** adopted
+here: the branch is unmerged, and the pool depends on that branch's
+socket-layer and catalogue-staleness changes, which are not in this
+tree. Deep history instead runs as 3 concurrent RPCs on the existing
+multiplexed socket (main's design), with per-page deadlines so a slow
+history page cannot stall live ticks — covered by a unit test in
+`src/__tests__/deriv-history-short-page.test.ts`. Adopting the pool
+needs its own merge review.
+
 ## What has no authorized free browser path on the hosted build
 
 **US stocks, indices and futures have no authorized free browser path
-on the hosted build.** The local Yahoo and TradingView bridge adapters
-remain opt-in for independently authorized users. On the hosted build the
+on the hosted build.** They only work in local dev/preview via the Vite
+bridge (Yahoo / TradingView fallbacks). On the hosted build the
 watchlist shows no INDICES / STOCKS / FUTURES sections, and that gap is
 deliberate — not a bug to paper over.
 
@@ -86,25 +111,7 @@ Why each candidate failed (verified, not assumed):
   does not exist on Vercel. Stays excluded in cloud mode.
 - **TradingView** — the unofficial client needs a websocket `Origin`
   header a browser cannot set; only reachable through the local Vite
-  bridge. TradingView restricts automated access to its undocumented
-  endpoints without written authorization. Stays excluded in cloud mode.
-
-The previous open-session Chromium test streamed the three FX
-instruments and recovered after a forced reconnect from loopback.
-A new production-origin probe verified discovery and historical candles
-and ticks for EURUSD, GBPUSD, USDJPY and XAUUSD. Both connections reported
-closed markets. Keep `VITE_DERIV_TRANSPORT=public` an explicit choice
-until live streaming from the deployed origin is verified during an
-open session, including gold.
-
-Coinbase Exchange, Kraken and OKX mark recent-trade REST polling as
-**Cached** and use the exchange's actual event time. Candles are used
-for chart history. Stale and out-of-order trades never enter the quote
-path. The Coinbase Exchange and Kraken endpoints responded from the
-production origin. OKX reachability is open after a timeout.
-[Coinbase Exchange ticker](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker) · [Kraken recent trades](https://docs.kraken.com/api-reference/market-data/get-recent-trades) · [OKX recent trades](https://www.okx.com/docs-v5/en/#rest-api-market-data-get-trades)
-
-Other reviewed sources
+  bridge. Stays excluded in cloud mode.
 - **Twelve Data** — free tier is "internal non-display usage" only,
   800 credits/day, websocket is paid. Cannot be displayed.
 - **Tiingo** — no CORS; needs a server.

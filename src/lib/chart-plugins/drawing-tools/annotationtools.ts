@@ -69,8 +69,20 @@ export const editingText = new Set<string>();
 /** The table cell being edited, per table. */
 export const tableEdit = new Map<string, [number, number]>();
 
-/** Where each drawing's editable text box was last drawn (pane media px). */
+/** Where each drawing's editable text box was last drawn (pane CSS px —
+ * label placement is computed from CSS-px anchors; InlineTextEditor and
+ * inTextBox both consume CSS px). */
 export const textBoxes = new Map<string, { x: number; y: number; w: number; h: number; fontSize: number }>();
+
+/** Drop one drawing's stale text box (on remove / hide). */
+export function pruneTextBox(id: string): void {
+  textBoxes.delete(id);
+}
+
+/** Drop text boxes for drawings no longer in the set. */
+export function pruneTextBoxes(ids: ReadonlySet<string>): void {
+  for (const id of [...textBoxes.keys()]) if (!ids.has(id)) textBoxes.delete(id);
+}
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 type P = { x: number; y: number };

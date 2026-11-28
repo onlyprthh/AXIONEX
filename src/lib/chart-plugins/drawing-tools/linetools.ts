@@ -71,6 +71,135 @@ function rayEnd(a: P, b: P): P {
   return add(a, scale(d, FAR / len));
 }
 
+/** One drawn segment, in pane pixels. */
+export interface LineSeg {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** The far end of the ray from `a` through `b`, clamped to the pane rect
+ * (the renderer's FAR rays are canvas-clipped to the same rect, so the
+ * visible geometry ends here). Null when the ray never enters the pane. */
+function clampRayToPane(a: P, b: P, paneW: number, paneH: number): P | null {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (dx === 0 && dy === 0) return null;
+  let t = Infinity;
+  if (dx > 0) t = Math.min(t, (paneW - a.x) / dx);
+  else if (dx < 0) t = Math.min(t, -a.x / dx);
+  if (dy > 0) t = Math.min(t, (paneH - a.y) / dy);
+  else if (dy < 0) t = Math.min(t, -a.y / dy);
+  if (!Number.isFinite(t) || t <= 0) return null;
+  return { x: a.x + dx * t, y: a.y + dy * t };
+}
+
+/**
+ * The pitchfork's drawn segments (M3): the median ray, the p0→p1 / p1→p2
+ * lines and the visible level rays, pane-clamped. Mirrors renderPitchfork's
+ * line calls exactly (same base/median/level math) so the hit test tests
+ * the geometry the renderer draws — the median ray runs to the pane edge,
+ * far past the anchors, and the old anchor-polyline hit test missed it.
+ */
+export function pitchforkSegments(type: LineToolType, pts: P[], paneW: number, paneH: number): LineSeg[] {
+  const [p0, p1, p2] = pts;
+  if (!p0 || !p1) return [];
+  const segs: LineSeg[] = [];
+  const seg = (a: P, b: P) => segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+  const ray = (a: P, b: P) => {
+    const end = clampRayToPane(a, b, paneW, paneH);
+    if (end) seg(a, end);
+  };
+  const m = p2 ? mid(p1, p2) : p1;
+  let base = p0;
+  if (type === "modschiffpitchfork" || type === "insidepitchfork") base = mid(p0, p1);
+  if (type === "schiffpitchfork") base = { x: p0.x, y: (p0.y + p1.y) / 2 };
+  if (type !== "pitchfork") seg(p0, p1);
+  if (type === "insidepitchfork") {
+    if (p2) seg(base, p2);
+  } else {
+    ray(base, m);
+  }
+  if (!p2) return segs;
+  seg(p1, p2);
+  const half = scale(sub(p2, p1), 0.5);
+  const dir = type === "insidepitchfork" ? sub(p2, base) : sub(m, base);
+  if (type === "insidepitchfork") ray(m, add(m, dir));
+  const far = (p: P) => clampRayToPane(p, add(p, dir), paneW, paneH);
+  // The visible levels (PITCH_LEVELS): 0.5 and 1. The fill quads need
+  // the previous coefficient; the lines do not.
+  for (const coeff of [0.5, 1]) {
+    const up = add(m, scale(half, coeff));
+    const down = add(m, scale(half, -coeff));
+    const fu = far(up);
+    if (fu) seg(up, fu);
+    const fd = far(down);
+    if (fd) seg(down, fd);
+  }
+  return segs;
+}
+
+/** X positions of the cyclic lines' verticals across the pane (M3 —
+ * mirrors renderLineTool's loop, so the hit test sees every vertical the
+ * renderer draws, not just the a→b diagonal). */
+export function cyclicLineXs(a: P, b: P, paneW: number): number[] {
+  const step = b.x - a.x;
+  const xs: number[] = [];
+  if (Math.abs(step) < 1) return xs;
+  for (let x = a.x; step > 0 ? x <= paneW : x >= 0; x += step) xs.push(x);
+  return xs;
+}
+
+/**
+ * Sampled chords of the time cycles' half-circle arcs across the pane
+ * (M3 — mirrors renderLineTool: arc centre (x+1+w/2, a.y), radius w/2,
+ * upper half; the filled half-disc's diameter is a visible edge too).
+ */
+export function timeCycleSegments(a: P, b: P, paneW: number): LineSeg[] {
+  const w = Math.abs(a.x - b.x);
+  const segs: LineSeg[] = [];
+  if (w < 1) return segs;
+  const left = Math.min(a.x, b.x);
+  let start = left;
+  while (start > -w) start -= w;
+  for (let x = start; x < paneW; x += w) {
+    const cx = x + 1 + w / 2;
+    const cy = a.y;
+    const r = w / 2;
+    const steps = 12;
+    let prev: P = { x: cx - r, y: cy };
+    for (let i = 1; i <= steps; i++) {
+      const th = Math.PI + (i / steps) * Math.PI;
+      const pt: P = { x: cx + r * Math.cos(th), y: cy + r * Math.sin(th) };
+      segs.push({ x1: prev.x, y1: prev.y, x2: pt.x, y2: pt.y });
+      prev = pt;
+    }
+    segs.push({ x1: x + 1, y1: cy, x2: x + 1 + w, y2: cy });
+  }
+  return segs;
+}
+
+/** Sampled chords of the sine line's wave across the pane (M3 — mirrors
+ * renderLineTool's sampling, step max(1, w/30)). */
+export function sineLineSegments(a: P, b: P, paneW: number): LineSeg[] {
+  const w = Math.abs(a.x - b.x);
+  const h = b.y - a.y;
+  const segs: LineSeg[] = [];
+  if (w < 1) return segs;
+  const period = 2 * w;
+  const x0 = a.x > 0 ? a.x - Math.ceil(a.x / period) * period : a.x + Math.floor(-a.x / period) * period;
+  const stepX = Math.max(1, w / 30);
+  const yAt = (k: number) => a.y + (Math.sin((k * Math.PI) / w - Math.PI / 2) * h) / 2 + h / 2;
+  let prev: P = { x: x0, y: yAt(0) };
+  for (let k = stepX; k <= paneW - x0 + stepX; k += stepX) {
+    const pt: P = { x: x0 + k, y: yAt(k) };
+    segs.push({ x1: prev.x, y1: prev.y, x2: pt.x, y2: pt.y });
+    prev = pt;
+  }
+  return segs;
+}
+
 function rgba(hex: string, alpha: number): string {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:[0-9a-f]{2})?$/i.exec(hex);
   return m ? `rgba(${parseInt(m[1]!, 16)}, ${parseInt(m[2]!, 16)}, ${parseInt(m[3]!, 16)}, ${alpha})` : hex;

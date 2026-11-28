@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
-import { labelCenterY, measureText, tvVolume } from "../lib/chart-plugins/drawing-tools/measure";
-import { renderMeasureTool } from "../lib/chart-plugins/drawing-tools/measuretools";
+import { labelCenterY, MeasurePrimitive, measureText, tvVolume } from "../lib/chart-plugins/drawing-tools/measure";
+import { rangeLabelBoxes, renderMeasureTool } from "../lib/chart-plugins/drawing-tools/measuretools";
 import type { ISeriesApi, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
 import { DrawingsPrimitive } from "../lib/chart-plugins/drawing-tools/drawings-primitive";
 import { hitTest } from "../lib/chart-plugins/drawing-tools/hit-test";
@@ -20,6 +20,33 @@ describe("Measure", () => {
     });
     expect(lines).toEqual(["542.37 (0.68%) 54,237", "51 bars, 12h 45m", "Vol 10.07 K"]);
   });
+  it("drops the volume line when every bar's volume is explicitly zero", () => {
+    // MeasurePrimitive.volume() returns NaN for an all-zero volume series,
+    // so measureText omits the Vol line instead of printing "Vol 0".
+    const primitive = new MeasurePrimitive();
+    const bars = [{ time: 1 }, { time: 2 }];
+    const volumeSeries = { data: () => [{ time: 1, value: 0 }, { time: 2, value: 0 }] };
+    (primitive as unknown as { setVolumeSeries: (s: unknown) => void }).setVolumeSeries(volumeSeries);
+    (primitive as unknown as { series: unknown }).series = { data: () => bars };
+    const volume = (primitive as unknown as { volume: (a: number, b: number) => number }).volume(0, 1);
+    expect(volume).toBeNaN();
+    const lines = measureText({
+      from: { index: 0, price: 100 },
+      to: { index: 1, price: 101 },
+      seconds: 60,
+      volume,
+      formatPrice: (p) => p.toFixed(2),
+      minMove: 0.01,
+    });
+    expect(lines).toEqual(["1.00 (1.00%) 100", "1 bars, 1m"]);
+    const mixed = new MeasurePrimitive();
+    (mixed as unknown as { setVolumeSeries: (s: unknown) => void }).setVolumeSeries({
+      data: () => [{ time: 1, value: 0 }, { time: 2, value: 5 }],
+    });
+    (mixed as unknown as { series: unknown }).series = { data: () => bars };
+    expect((mixed as unknown as { volume: (a: number, b: number) => number }).volume(0, 1)).toBe(5);
+  });
+
   it("signs a fall with the minus sign and drops volume when there is none", () => {
     const lines = measureText({
       from: { index: 5, price: 100 },
@@ -43,6 +70,220 @@ describe("Measure", () => {
   });
 });
 
+describe("date and price range label (drawings-recon 04)", () => {
+  const T0 = 1_700_000_000;
+  const HOUR = 3600;
+  const barsWithVolume = Array.from({ length: 5 }, (_, i) => ({ time: T0 + i * HOUR, volume: 100 }));
+  const barsNoVolume = Array.from({ length: 5 }, (_, i) => ({ time: T0 + i * HOUR }));
+
+  function renderRange(drawing: DrawingLine, bars: { time: number; volume?: number }[]) {
+    const texts: string[] = [];
+    const context = {
+      fillStyle: "",
+      fillRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      setLineDash: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      fillText: vi.fn((t: string) => texts.push(t)),
+      fill: vi.fn(),
+      roundRect: vi.fn(),
+      measureText: (t: string) => ({ width: t.length * 6 }),
+    };
+    const scope = {
+      context,
+      horizontalPixelRatio: 1,
+      verticalPixelRatio: 1,
+      mediaSize: { width: 640, height: 480 },
+    } as unknown as BitmapCoordinatesRenderingScope;
+    const entry = {
+      d: drawing,
+      x1: 100,
+      y1: 100,
+      x2: 300,
+      y2: 200,
+      pts: [
+        { x: 100, y: 100 },
+        { x: 300, y: 200 },
+      ],
+      state: "normal",
+    } as const;
+    const info = {
+      accountEquity: 0,
+      priceFormat: (p: number) => p.toFixed(2),
+      tickSize: 0.01,
+      bars: () => bars,
+      timeToX: () => null,
+    };
+    renderMeasureTool(scope, entry as never, info as never);
+    return { texts, context };
+  }
+
+  it("grows the label box with the statistics font size instead of clipping", () => {
+    const base: DrawingLine = {
+      id: "r-h12",
+      type: "datepricerange",
+      price: 100,
+      price2: 101,
+      color: "#2962ff",
+      points: [
+        { time: T0, price: 100 },
+        { time: T0 + 4 * HOUR, price: 101 },
+      ],
+    };
+    renderRange(base, barsWithVolume);
+    const h12 = rangeLabelBoxes.get("r-h12")![0]!.h;
+    renderRange({ ...base, id: "r-h24", rangeLabelFontSize: 24 }, barsWithVolume);
+    const h24 = rangeLabelBoxes.get("r-h24")![0]!.h;
+    expect(h12).toBe(3 * 16 + 10);
+    expect(h24).toBe(3 * 28 + 10);
+    expect(h24).toBeGreaterThan(h12);
+  });
+
+  it("draws Vol N/A on the label when the bars carry no volume", () => {
+    const { texts } = renderRange(
+      {
+        id: "r-na",
+        type: "datepricerange",
+        price: 100,
+        price2: 101,
+        color: "#2962ff",
+        points: [
+          { time: T0, price: 100 },
+          { time: T0 + 4 * HOUR, price: 101 },
+        ],
+      },
+      barsNoVolume,
+    );
+    expect(texts).toContain("Vol N/A");
+    expect(texts.join(" ")).not.toMatch(/Vol 0\b/);
+  });
+
+  it("hides the Vol line when the legacy Volume toggle is off", () => {
+    const { texts } = renderRange(
+      {
+        id: "r-nov",
+        type: "datepricerange",
+        price: 100,
+        price2: 101,
+        color: "#2962ff",
+        rangeShowVolume: false,
+        points: [
+          { time: T0, price: 100 },
+          { time: T0 + 4 * HOUR, price: 101 },
+        ],
+      },
+      barsWithVolume,
+    );
+    expect(texts.some((t) => t.startsWith("Vol"))).toBe(false);
+  });
+
+  it("draws no label at all when the legacy Show statistics is off", () => {
+    const { texts } = renderRange(
+      {
+        id: "r-nos",
+        type: "datepricerange",
+        price: 100,
+        price2: 101,
+        color: "#2962ff",
+        rangeShowStats: false,
+        points: [
+          { time: T0, price: 100 },
+          { time: T0 + 4 * HOUR, price: 101 },
+        ],
+      },
+      barsWithVolume,
+    );
+    expect(texts).toEqual([]);
+  });
+
+  it("hides unchecked checklist rows from the label (live-TV settings test, 29 Nov 2026)", () => {
+    const { texts } = renderRange(
+      {
+        id: "r-check",
+        type: "datepricerange",
+        price: 100,
+        price2: 101,
+        color: "#2962ff",
+        statsFields: { pct: false, volume: false },
+        points: [
+          { time: T0, price: 100 },
+          { time: T0 + 4 * HOUR, price: 101 },
+        ],
+      },
+      barsWithVolume,
+    );
+    expect(texts).toEqual(["1.00 100", "4 bars, 4h"]);
+  });
+
+  it("draws the Text-tab text as a second line under the stats label", () => {
+    const { texts } = renderRange(
+      {
+        id: "r-text",
+        type: "datepricerange",
+        price: 100,
+        price2: 101,
+        color: "#2962ff",
+        text: "QM",
+        points: [
+          { time: T0, price: 100 },
+          { time: T0 + 4 * HOUR, price: 101 },
+        ],
+      },
+      barsWithVolume,
+    );
+    expect(texts).toEqual(["1.00 (1.00%) 100", "4 bars, 4h", "Vol 500", "QM"]);
+    // Both the stats box and the text line are hit-testable.
+    expect(rangeLabelBoxes.get("r-text")).toHaveLength(2);
+  });
+
+  it("draws the custom text at the label position when every stats row is off", () => {
+    const { texts } = renderRange(
+      {
+        id: "r-textonly",
+        type: "datepricerange",
+        price: 100,
+        price2: 101,
+        color: "#2962ff",
+        text: "QM",
+        statsFields: { price: false, pct: false, pips: false, bars: false, datetime: false, volume: false },
+        points: [
+          { time: T0, price: 100 },
+          { time: T0 + 4 * HOUR, price: 101 },
+        ],
+      },
+      barsWithVolume,
+    );
+    expect(texts).toEqual(["QM"]);
+    expect(rangeLabelBoxes.get("r-textonly")).toHaveLength(1);
+  });
+
+  it("draws no background box when Label background is off, and applies the label text opacity", () => {
+    const base: DrawingLine = {
+      id: "r-bg",
+      type: "datepricerange",
+      price: 100,
+      price2: 101,
+      color: "#2962ff",
+      points: [
+        { time: T0, price: 100 },
+        { time: T0 + 4 * HOUR, price: 101 },
+      ],
+    };
+    const on = renderRange(base, barsWithVolume);
+    expect(on.context.roundRect).toHaveBeenCalled();
+    const off = renderRange({ ...base, id: "r-bg-off", rangeShowLabelBackground: false }, barsWithVolume);
+    expect(off.context.roundRect).not.toHaveBeenCalled();
+    expect(off.texts).toEqual(["1.00 (1.00%) 100", "4 bars, 4h", "Vol 500"]);
+    const dim = renderRange({ ...base, id: "r-bg-dim", rangeTextOpacity: 0.5 }, barsWithVolume);
+    expect(dim.context.fillStyle).toBe("rgba(228, 231, 237, 0.5)");
+  });
+});
+
 describe("volume profile drawing settings", () => {
   it.each(["frvp", "avp"] as const)("uses the row count and value area for %s", (type) => {
     const bars = [
@@ -60,6 +301,7 @@ describe("volume profile drawing settings", () => {
       data: () => bars.map(bar => ({ ...bar, time: toChartTime(bar.time) })),
       options: () => ({ priceFormat: { minMove: 1 } }),
       priceToCoordinate: getPriceY,
+      priceFormatter: () => ({ format: (v: number) => String(v) }),
     };
     const primitive = new DrawingsPrimitive();
     primitive.attached({ chart, series, requestUpdate: vi.fn() } as unknown as SeriesAttachedParameter<Time>);
@@ -80,6 +322,10 @@ describe("volume profile drawing settings", () => {
       moveTo: vi.fn(),
       lineTo: vi.fn(),
       stroke: vi.fn(),
+      fillText: vi.fn(),
+      fill: vi.fn(),
+      roundRect: vi.fn(),
+      measureText: (t: string) => ({ width: t.length * 6 }),
     };
     const scope = {
       context,
@@ -103,7 +349,11 @@ describe("volume profile drawing settings", () => {
     expect(fills.slice(1).every((color) => color.endsWith("0.75)"))).toBe(true);
     fills.length = 0;
     renderMeasureTool(scope, primitive.resolveDrawing({ ...drawing, profileRows: 8, profileValueArea: 1 }, ctx, "normal"), info);
-    expect(fills).toHaveLength(17);
+    // Profile-depth P5 (TradingView's Number-of-Rows tick-rounding): this
+    // range is only 10 ticks at the test context's tick size of 1, so 8
+    // requested rows round to 1 tick/row and add remainder rows → 10 rows
+    // (1 box tint + 10 rows × up/down = 21 fills), not the old exact 8.
+    expect(fills).toHaveLength(21);
     expect(fills.slice(1).filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
   });
 });

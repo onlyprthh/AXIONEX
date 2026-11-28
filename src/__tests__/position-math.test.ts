@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  POSITION_STATS,
+  clampPositionLevel,
   defaultLevelOffset,
   defaultWidthBars,
   formatQty,
+  levelFromTicks,
+  levelTicks,
   positionOutcome,
   positionSizing,
+  positionStatEnabled,
   trimNumber,
+  validatePosition,
 } from "@/lib/chart-plugins/drawing-tools/position-math";
 
 const bar = (time: number, open: number, high: number, low: number, close: number) => ({ time, open, high, low, close });
@@ -82,8 +88,125 @@ describe("position tool outcome", () => {
     expect(o).toMatchObject({ kind: "open", closeTime: 60, pnl: 3 });
   });
 
-  it("marks a box in the future at the last price", () => {
+  it("marks a box in the future at the last price, at the box end time", () => {
     const o = positionOutcome(long, 5000, 6000, [bar(0, 100, 101, 99, 100)], 104);
-    expect(o).toMatchObject({ kind: "open", entryBar: null, pnl: 4 });
+    expect(o).toMatchObject({ kind: "open", entryBar: null, closeTime: 6000, pnl: 4 });
+  });
+});
+
+describe("position tool point value (P1)", () => {
+  it("scales quantity by the point value while keeping the risk-sized amounts", () => {
+    // TV example with PointValue 0.5: qty halves to 57.47, amounts stay 1250/750.
+    const s = positionSizing({ side: "long", entry: 268.06, stop: 259.36, target: 276.76, leverage: 10_000, pointValue: 0.5 });
+    expect(s.qty).toBeCloseTo(57.471, 3);
+    expect(formatQty(s.qty)).toBe("57");
+    expect(trimNumber(s.amountTarget)).toBe("1250");
+    expect(trimNumber(s.amountStop)).toBe("750");
+    expect(trimNumber(s.rr)).toBe("1");
+  });
+
+  it("divides the leverage cap by the point value (TV's QtyLvg)", () => {
+    // TradingView's how-to article (Long §1 and Short §1): QtyLvg =
+    // (AccountSize × Leverage) / (Entry × PointValue) / LotSize. One unit at
+    // price P is worth P × PointValue, so the affordable quantity divides
+    // by PointValue. The old code multiplied by it and this test asserted
+    // the wrong value (20); the correct cap here is 5 (qtyRisk is 12500).
+    const capped = positionSizing({ side: "long", entry: 100, stop: 99.99, target: 100.01, leverage: 1, pointValue: 2 });
+    expect(capped.qty).toBe(5);
+  });
+
+  it("divides the leverage cap by the point value for a futures contract", () => {
+    // $10,000 account, 10× leverage, entry 5000, point value $50: the
+    // leverage cap is (10000 × 10) / (5000 × 50) = 0.4 contracts — the
+    // multiply form would give an absurd 1000 contracts.
+    const s = positionSizing({ side: "long", entry: 5000, stop: 4990, target: 5020, accountSize: 10000, leverage: 10, pointValue: 50, lotSize: 1, riskPct: 25 });
+    expect(s).toEqual({ qty: 0.4, riskSize: 2500, rr: 2, amountTarget: 10400, amountStop: 9800 });
+  });
+
+  it("sizes from an absolute risk amount when Risk is entered in $", () => {
+    const s = positionSizing({ side: "long", entry: 100, stop: 90, target: 110, accountSize: 1000, leverage: 10000, pointValue: 1, lotSize: 1, riskMode: "amount", riskAmount: 100 });
+    expect(s).toEqual({ qty: 10, riskSize: 100, rr: 1, amountTarget: 1100, amountStop: 900 });
+  });
+
+  it("rejects a non-positive absolute risk amount", () => {
+    const base = { side: "long" as const, entry: 100, stop: 90, target: 110, riskMode: "amount" as const };
+    for (const riskAmount of [0, -5, NaN, Infinity]) {
+      expect(positionSizing({ ...base, riskAmount })).toEqual({ qty: 0, riskSize: 0, rr: 0, amountTarget: 1000, amountStop: 1000 });
+    }
+  });
+
+  it("rejects a non-positive or non-finite point value", () => {
+    const long = { side: "long" as const, entry: 100, stop: 99, target: 102 };
+    for (const pointValue of [0, -1, NaN, Infinity]) {
+      expect(positionSizing({ ...long, pointValue })).toEqual({ qty: 0, riskSize: 0, rr: 0, amountTarget: 1000, amountStop: 1000 });
+    }
+  });
+
+  it("matches the live-demo numbers (BTCUSD 1h long)", () => {
+    const s = positionSizing({ side: "long", entry: 64118.49, stop: 62471.31, target: 65765.67 });
+    expect(s.qty).toBeCloseTo(0.15177, 4);
+    expect(formatQty(s.qty)).toBe("0.1518");
+    expect(trimNumber(s.rr)).toBe("1");
+    expect(trimNumber(s.amountTarget)).toBe("1250");
+    expect(trimNumber(s.amountStop)).toBe("750");
+  });
+});
+
+describe("position validation and drag clamping (P3)", () => {
+  it("rejects inverted levels per side", () => {
+    expect(validatePosition({ side: "long", entry: 100, stop: 101, target: 110 })).toMatch(/below the entry/);
+    expect(validatePosition({ side: "long", entry: 100, stop: 99, target: 90 })).toMatch(/above the entry/);
+    expect(validatePosition({ side: "short", entry: 100, stop: 99, target: 80 })).toMatch(/above the entry/);
+    expect(validatePosition({ side: "short", entry: 100, stop: 110, target: 120 })).toMatch(/below the entry/);
+    expect(validatePosition({ side: "long", entry: 100, stop: 100, target: 110 })).not.toBeNull();
+    expect(validatePosition({ side: "long", entry: 100, stop: 99, target: 110 })).toBeNull();
+    expect(validatePosition({ side: "short", entry: 100, stop: 110, target: 80 })).toBeNull();
+  });
+
+  it("clamps a dragged level to one tick from the entry", () => {
+    const long = { side: "long" as const, entry: 100, stop: 99, target: 110 };
+    expect(clampPositionLevel(long, "stopPrice", 105, 0.01)).toBeCloseTo(99.99, 9);
+    expect(clampPositionLevel(long, "targetPrice", 90, 0.01)).toBeCloseTo(100.01, 9);
+    expect(clampPositionLevel(long, "stopPrice", 95, 0.01)).toBe(95);
+    const short = { side: "short" as const, entry: 100, stop: 110, target: 80 };
+    expect(clampPositionLevel(short, "stopPrice", 95, 0.01)).toBeCloseTo(100.01, 9);
+    expect(clampPositionLevel(short, "targetPrice", 105, 0.01)).toBeCloseTo(99.99, 9);
+  });
+});
+
+describe("position ticks and quantity precision (long position, drawings-recon 04)", () => {
+  it("converts level distances to ticks and back, on the correct side", () => {
+    expect(levelTicks(110, 100, 0.01)).toBe(1000);
+    expect(levelTicks(90, 100, 0.01)).toBe(1000);
+    expect(levelTicks(100, 100, 0.01)).toBe(0);
+    expect(levelFromTicks(100, 1000, 0.01, "long", "target")).toBeCloseTo(110, 9);
+    expect(levelFromTicks(100, 1000, 0.01, "long", "stop")).toBeCloseTo(90, 9);
+    expect(levelFromTicks(100, 664, 0.01, "short", "target")).toBeCloseTo(93.36, 9);
+    expect(levelFromTicks(100, 664, 0.01, "short", "stop")).toBeCloseTo(106.64, 9);
+    // Round trip: the Ticks row and the Price row agree.
+    expect(levelTicks(levelFromTicks(100, 664, 0.01, "short", "target"), 100, 0.01)).toBe(664);
+    expect(levelFromTicks(100, -5, 0.01, "long", "target")).toBeCloseTo(100, 9);
+  });
+
+  it("formats the quantity at the QTY precision, defaulting to whole units", () => {
+    expect(formatQty(37.65)).toBe("37");
+    expect(formatQty(37.65, 2)).toBe("37.65");
+    expect(formatQty(37.65, 0)).toBe("38");
+    expect(formatQty(0.15177)).toBe("0.1518");
+    expect(formatQty(0.15177, 4)).toBe("0.1518");
+    expect(formatQty(0.4, 2)).toBe("0.40");
+  });
+
+  it("lists TradingView's thirteen stats, all on by default", () => {
+    expect(POSITION_STATS).toHaveLength(13);
+    expect(POSITION_STATS.map((s) => s.key)).toEqual([
+      "tpPrice", "tpPct", "tpTicks", "tpAmount", "tpPl",
+      "openClosedPl", "qty", "rr",
+      "slPrice", "slPct", "slTicks", "slAmount", "slPl",
+    ]);
+    expect(positionStatEnabled(undefined, "qty")).toBe(true);
+    expect(positionStatEnabled(["qty"], "qty")).toBe(true);
+    expect(positionStatEnabled(["qty"], "rr")).toBe(false);
+    expect(positionStatEnabled([], "tpPl")).toBe(false);
   });
 });

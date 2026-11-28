@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { drawingInteractionCursor, hitTest } from "../lib/chart-plugins/drawing-tools/hit-test.ts";
+import { rectHandlePositions, renderRectangle } from "../lib/chart-plugins/drawing-tools/renderers.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 
 // A rectangle from (100,100) to (300,200) in pane pixels: anchor 1 is the
@@ -145,5 +146,163 @@ describe("rectangle resize cursors", () => {
     const locked = {...entry,d:{...entry.d,locked:true}};
     const corner = hitTest([locked],{x:100,y:100})!;
     expect(drawingInteractionCursor(corner,locked)).toBe("pointer");
+  });
+});
+
+describe("rectangle handle positions (rectangle recon)", () => {
+  it("shows all eight handles on a wide, tall rectangle", () => {
+    const pts = rectHandlePositions(100, 100, 300, 200);
+    expect(pts).toHaveLength(8);
+    expect(pts.filter((p) => p.kind === "corner")).toHaveLength(4);
+    expect(pts.filter((p) => p.kind === "edge")).toHaveLength(4);
+    expect(pts).toContainEqual({ x: 200, y: 100, kind: "edge" });
+    expect(pts).toContainEqual({ x: 100, y: 150, kind: "edge" });
+  });
+
+  it("hides the top/bottom midpoints on a narrow rectangle — the live-TV six-handle sighting (28 Nov 2026)", () => {
+    const pts = rectHandlePositions(100, 100, 110, 200);
+    expect(pts).toHaveLength(6);
+    expect(pts.filter((p) => p.kind === "corner")).toHaveLength(4);
+    expect(pts.filter((p) => p.kind === "edge")).toEqual([
+      { x: 100, y: 150, kind: "edge" },
+      { x: 110, y: 150, kind: "edge" },
+    ]);
+  });
+
+  it("hides the side midpoints on a short rectangle", () => {
+    const pts = rectHandlePositions(100, 100, 300, 110);
+    expect(pts).toHaveLength(6);
+    expect(pts.filter((p) => p.kind === "edge")).toEqual([
+      { x: 200, y: 100, kind: "edge" },
+      { x: 200, y: 110, kind: "edge" },
+    ]);
+  });
+
+  it("shows only the four corners on a tiny rectangle, and the full eight at exactly the threshold", () => {
+    expect(rectHandlePositions(100, 100, 110, 110)).toHaveLength(4);
+    expect(rectHandlePositions(100, 100, 120, 120)).toHaveLength(8);
+    expect(rectHandlePositions(100, 100, 119, 200)).toHaveLength(6);
+  });
+
+  it("a hidden top midpoint is not hit-testable — the point falls through to the body", () => {
+    // 19px wide: just under the 20px threshold, so the top midpoint is
+    // hidden — but still 9.5px from either corner, outside the 8px
+    // corner tolerance, so the click is genuinely the midpoint's, not a
+    // corner grab in disguise.
+    const narrow = rect(100, 100, 119, 200);
+    expect(hitTest([narrow], { x: 109.5, y: 100 })?.region).toEqual({ kind: "body" });
+    // The side midpoints are still single-key edge handles.
+    expect(hitTest([narrow], { x: 100, y: 150 })?.region).toEqual({
+      kind: "point",
+      timeKey: "time",
+      priceKey: null,
+    });
+  });
+});
+
+describe("rectangle background and middle line rendering (rectangle recon)", () => {
+  function mockScope() {
+    const calls: { fillRect: number; setLineDash: unknown[][]; segments: [number, number, number, number][] } = {
+      fillRect: 0,
+      setLineDash: [],
+      segments: [],
+    };
+    let move: [number, number] | null = null;
+    const ctx = {
+      save: () => undefined,
+      restore: () => undefined,
+      beginPath: () => undefined,
+      fillRect: () => {
+        calls.fillRect += 1;
+      },
+      strokeRect: () => undefined,
+      setLineDash: (d: readonly number[]) => {
+        calls.setLineDash.push([...d]);
+      },
+      moveTo: (x: number, y: number) => {
+        move = [x, y];
+      },
+      lineTo: (x: number, y: number) => {
+        if (move) calls.segments.push([move[0], move[1], x, y]);
+        move = null;
+      },
+      arc: () => undefined,
+      fill: () => undefined,
+      stroke: () => undefined,
+      roundRect: () => undefined,
+    } as unknown as CanvasRenderingContext2D;
+    const scope = {
+      context: ctx,
+      horizontalPixelRatio: 1,
+      verticalPixelRatio: 1,
+      bitmapSize: { width: 800, height: 600 },
+      mediaSize: { width: 800, height: 600 },
+    } as unknown as Parameters<typeof renderRectangle>[0];
+    return { calls, scope };
+  }
+
+  it("draws no fill when Background is off, and still draws the border", async () => {
+    const { renderRectangle } = await import("../lib/chart-plugins/drawing-tools/renderers.ts");
+    const { calls, scope } = mockScope();
+    const e = rect();
+    e.d.showBackground = false;
+    renderRectangle(scope, e);
+    expect(calls.fillRect).toBe(0);
+  });
+
+  it("draws the middle line dashed across the box at the mid price when on", async () => {
+    const { renderRectangle } = await import("../lib/chart-plugins/drawing-tools/renderers.ts");
+    const { calls, scope } = mockScope();
+    const e = rect();
+    e.d.showMiddleLine = true;
+    renderRectangle(scope, e);
+    // One dashed segment, horizontal at the mid price (y=150), spanning the box.
+    expect(calls.segments).toEqual([[100, 150, 300, 150]]);
+    expect(calls.setLineDash.some((d) => d.length > 0)).toBe(true);
+  });
+
+  it("draws no middle line by default", async () => {
+    const { renderRectangle } = await import("../lib/chart-plugins/drawing-tools/renderers.ts");
+    const { calls, scope } = mockScope();
+    renderRectangle(scope, rect());
+    expect(calls.segments).toEqual([]);
+  });
+});
+
+describe("rectangle fill rendering (R1)", () => {
+  it("honours fillColor and fillOpacity (was hardcoded to the line colour at 0.14)", async () => {
+    const { renderRectangle } = await import("../lib/chart-plugins/drawing-tools/renderers.ts");
+    const seen: string[] = [];
+    const ctx = {
+      save: () => undefined,
+      restore: () => undefined,
+      beginPath: () => undefined,
+      fillRect: () => undefined,
+      strokeRect: () => undefined,
+      setLineDash: () => undefined,
+      arc: () => undefined,
+      fill: () => undefined,
+      stroke: () => undefined,
+      roundRect: () => undefined,
+    } as unknown as CanvasRenderingContext2D;
+    const scope = {
+      context: ctx,
+      horizontalPixelRatio: 1,
+      verticalPixelRatio: 1,
+      bitmapSize: { width: 800, height: 600 },
+      mediaSize: { width: 800, height: 600 },
+    } as unknown as Parameters<typeof renderRectangle>[0];
+    const e = rect();
+    e.d.fillColor = "#00ff00";
+    e.d.fillOpacity = 0.5;
+    Object.defineProperty(ctx, "fillStyle", {
+      set(v: string) {
+        seen.push(v);
+      },
+      get: () => seen[seen.length - 1] as string,
+    });
+    renderRectangle(scope, e);
+    // The first fillStyle is the rectangle fill; handles re-set it after.
+    expect(seen[0]).toBe("rgba(0, 255, 0, 0.5)");
   });
 });

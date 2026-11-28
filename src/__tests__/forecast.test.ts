@@ -6,6 +6,7 @@ describe("Position forecast", () => {
     expect(tvTimeSpan(8 * 3600 + 30 * 60)).toBe("8h 30m");
     expect(tvTimeSpan(86400 + 2 * 3600 + 5 * 60)).toBe("1d 2h 5m");
     expect(tvTimeSpan(-90)).toBe("-1m 30s");
+    expect(tvTimeSpan(0)).toBe("0s"); // never "" (a dangling comma in range labels)
   });
   it("judges success / failure on the target bar only", () => {
     const bars = [

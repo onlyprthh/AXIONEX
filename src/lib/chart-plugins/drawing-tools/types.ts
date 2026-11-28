@@ -16,6 +16,13 @@ export interface ResolvedFibLevel {
   y: number | null;
   color: string;
   label: string;
+  /** Per-level opacity 0..1 (TV: color + opacity per level); absent = 1. */
+  opacity?: number;
+  /** Per-level custom text (TV: editable on the chart, per level). */
+  text?: string;
+  /** Per-level line width / style (drawing.fibLevelStyles), else the shared Levels line style. */
+  width?: number;
+  lineStyle?: import("../../../pages/trading/constants").DrawingLineStyle;
 }
 
 /** A drawing with its anchor points resolved to pane pixel coordinates. */
@@ -30,6 +37,15 @@ export interface ResolvedEntry {
    * when extendLeft/extendRight stretch the line to the pane edges.
    */
   seg?: { x1: number; y1: number; x2: number; y2: number };
+  /**
+   * The segments actually drawn for extended line tools (M3) — the
+   * pitchfork's median/level rays, the regression channel's three lines,
+   * the cyclic lines' verticals, the time cycles' arcs, the sine line's
+   * wave — resolved to pane pixels and clamped to the pane, like
+   * trendlineSegment. The hit test consumes these, so a click on visible
+   * geometry selects the drawing and a click off it does not.
+   */
+  extendedSegs?: Array<{ x1: number; y1: number; x2: number; y2: number }>;
   fibLevels?: ResolvedFibLevel[];
   /** Trendline Δprice/%/bars readout, present while selected or previewing. */
   stats?: string[];
@@ -41,6 +57,16 @@ export interface ResolvedEntry {
   y3?: number | null;
   /** Brush stroke in pixels. */
   pts?: { x: number; y: number }[];
+  /** Curve / double curve control points in pixels (separate from `pts`). */
+  controlPts?: { x: number; y: number }[];
+  /**
+   * Curve / double curve: the drawn path as sampled pixels, extended past
+   * the anchors to the pane edges when Extend is on. The renderer strokes
+   * this list and the hit test consumes it, so visible curve and hit
+   * geometry are the same list. Absent when Extend is off (the renderer
+   * traces the true Bézier instead).
+   */
+  extendedCurve?: { x: number; y: number }[];
   volumeProfile?: {
     left: number; right: number; top: number; bottom: number;
     label: { x: number; y: number };
@@ -48,6 +74,8 @@ export interface ResolvedEntry {
     result: VolumeProfileResult;
     /** Exact "Tick volume · N ticks" lines when the profile is tick-derived (issue #20). */
     tickLines?: string[];
+    /** "Lower timeframe · 1h · 4,770 bars" lines when the profile is LTF-derived (profile-depth P2). */
+    ltfLines?: string[];
   };
   state: EntryState;
 }
@@ -84,6 +112,8 @@ export type HitRegion =
   | { kind: "body" }
   /** One anchor of a drawing kept as a point list (patterns, waves). */
   | { kind: "vertex"; index: number }
+  /** A curve's control point (bends the curve; not an anchor). */
+  | { kind: "controlPoint"; index: number }
   /** Icon / emoji: a corner resizes (index 0–3), just outside one rotates. */
   | { kind: "iconCorner"; index: number }
   | { kind: "iconRotate"; index: number }

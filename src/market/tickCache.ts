@@ -135,6 +135,29 @@ export class TickCache {
     }
   }
 
+  /**
+   * Incremental live-tick append (P4): add newly observed quote ticks to
+   * a cached live-anchored entry and return the merged page, or null when
+   * there is no usable entry (no entry, expired, wrong provider, or a
+   * historical range — historical ticks are immutable and never appended
+   * to). Ticks already present (same second + price) are not duplicated.
+   * The caller recomputes the profile from the merged ticks; no refetch.
+   */
+  appendTicks(key: TickCacheKey, ticks: readonly { time: number; price: number }[]): BackfillResult | null {
+    if (!ticks.length) return null;
+    const k = keyOf(key);
+    const entry = this.entries.get(k);
+    if (!entry || entry.provider !== key[0] || entry.expires <= this.now()) return null;
+    const rangeEndSec = key[3];
+    if (rangeEndSec * 1000 < this.now() - 86_400_000) return null; // historical: immutable
+    const seen = new Set(entry.value.ticks.map((t) => `${t.time}:${t.price}`));
+    const fresh = ticks.filter((t) => Number.isFinite(t.time) && Number.isFinite(t.price) && t.price > 0 && !seen.has(`${t.time}:${t.price}`));
+    if (!fresh.length) return null;
+    const merged = [...entry.value.ticks, ...fresh].sort((a, b) => a.time - b.time);
+    entry.value = { ...entry.value, ticks: merged };
+    return entry.value;
+  }
+
   invalidate(key: TickCacheKey): void {
     this.entries.delete(keyOf(key));
   }
