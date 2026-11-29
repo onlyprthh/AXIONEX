@@ -37,7 +37,7 @@ import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
  */
 
 import type { DrawingLine } from "../pages/trading/constants.ts";
-import { safeStorage } from "../lib/safe-storage.ts";
+import { safeStorage, strictLocalStorage } from "../lib/safe-storage.ts";
 import { isUuid } from "../lib/uid.ts";
 import { raceWithSignal } from "../market/abort.ts";
 
@@ -529,27 +529,29 @@ export function isValidOutboxEntry(row: unknown): row is PendingWrite {
  * interrupted migration appear only once in this view.
  */
 function listOutboxEntries(userId: string): PendingWrite[] | null {
-  const prefix = outboxEntryPrefix(userId);
-  const legacy = readLegacyOutbox(safeStorage.getItem(outboxKey(userId)));
-  if (!legacy) return null;
-  const entries = new Map(legacy.map((entry) => [outboxEntryKey(userId, entry), entry]));
-  for (const key of safeStorage.keys()) {
-    if (!key.startsWith(prefix)) continue;
-    try {
-      const raw = safeStorage.getItem(key);
-      if (raw === null) continue;
-      const parsed: unknown = JSON.parse(raw);
-      if (!isValidOutboxEntry(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string") return null;
-      if (outboxEntryKey(userId, parsed) !== key) return null;
-      entries.set(key, parsed);
-    } catch {
-      return null;
+  try {
+    const prefix = outboxEntryPrefix(userId);
+    const legacy = readLegacyOutbox(strictLocalStorage.getItem(outboxKey(userId)));
+    if (!legacy) return null;
+    const entries = new Map(legacy.map((entry) => [outboxEntryKey(userId, entry), entry]));
+    for (const key of strictLocalStorage.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      try {
+        const raw = strictLocalStorage.getItem(key);
+        if (raw === null) continue;
+        const parsed: unknown = JSON.parse(raw);
+        if (!isValidOutboxEntry(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string") return null;
+        if (outboxEntryKey(userId, parsed) !== key) return null;
+        entries.set(key, parsed);
+      } catch {
+        return null;
+      }
     }
-  }
-  return [...entries.values()].sort(
-    (a, b) =>
-      (a.seq - b.seq) || (a.tab < b.tab ? -1 : a.tab > b.tab ? 1 : 0) || (a.id < b.id ? -1 : 1),
-  );
+    return [...entries.values()].sort(
+      (a, b) =>
+        (a.seq - b.seq) || (a.tab < b.tab ? -1 : a.tab > b.tab ? 1 : 0) || (a.id < b.id ? -1 : 1),
+    );
+  } catch { return null; }
 }
 
 function readLegacyOutbox(raw: string | null): PendingWrite[] | null {
@@ -572,16 +574,18 @@ function readLegacyOutbox(raw: string | null): PendingWrite[] | null {
 
 // Only the drain migrates, while holding the same lock as queue delivery.
 function migrateLegacyOutbox(userId: string): boolean {
-  const key = outboxKey(userId);
-  const raw = safeStorage.getItem(key);
-  if (raw === null) return true;
-  const entries = readLegacyOutbox(raw);
-  if (!entries) return false;
-  for (const entry of entries) {
-    const entryKey = outboxEntryKey(userId, entry);
-    if (safeStorage.getItem(entryKey) === null && !persistOutboxEntry(userId, entry)) return false;
-  }
-  return safeStorage.getItem(key) === raw && safeStorage.removeItem(key);
+  try {
+    const key = outboxKey(userId);
+    const raw = strictLocalStorage.getItem(key);
+    if (raw === null) return true;
+    const entries = readLegacyOutbox(raw);
+    if (!entries) return false;
+    for (const entry of entries) {
+      const entryKey = outboxEntryKey(userId, entry);
+      if (strictLocalStorage.getItem(entryKey) === null && !persistOutboxEntry(userId, entry)) return false;
+    }
+    return strictLocalStorage.getItem(key) === raw && safeStorage.removeItem(key);
+  } catch { return false; }
 }
 
 /** Browser storage capacity, not an arbitrary operation count or serialized length,
@@ -647,29 +651,24 @@ function isValidDeadLetter(e: unknown): e is DeadLetterEntry {
   return !!e && typeof (e as DeadLetterEntry).id === "string" && typeof (e as DeadLetterEntry).path === "string";
 }
 
-function readDeadLetters(userId: string): DeadLetterEntry[] {
+function readDeadLettersChecked(userId: string): DeadLetterEntry[] | null {
   const prefix = deadLetterPrefix(userId);
   const out: DeadLetterEntry[] = [];
   try {
-    for (const key of safeStorage.keys()) {
+    for (const key of strictLocalStorage.keys()) {
       if (!key.startsWith(prefix)) continue;
-      try {
-        const parsed: unknown = JSON.parse(safeStorage.getItem(key) ?? "");
-        // A legacy single-array value under a per-entry key (or a value
-        // written by an older build) is still read, not dropped.
-        if (Array.isArray(parsed)) {
-          for (const e of parsed) if (isValidDeadLetter(e)) out.push(e);
-        } else if (isValidDeadLetter(parsed)) {
-          out.push(parsed);
-        }
-      } catch {
-        // One corrupt dead letter must not hide the rest.
-      }
+      const raw = strictLocalStorage.getItem(key);
+      if (raw === null) continue;
+      const parsed: unknown = JSON.parse(raw);
+      const entries = Array.isArray(parsed) ? parsed : [parsed];
+      if (!entries.every(isValidDeadLetter)) return null;
+      out.push(...entries);
     }
-  } catch {
-    return [];
-  }
+  } catch { return null; }
   return out;
+}
+function readDeadLetters(userId: string): DeadLetterEntry[] {
+  return readDeadLettersChecked(userId) ?? [];
 }
 
 /** Dead-lettered writes for the signed-in owner, newest first. */
@@ -1014,8 +1013,8 @@ async function drainOutbox(userId: string): Promise<boolean> {
     }
     let op = rows[0];
     if (!op) {
-      if (deadLettered) {
-        notifyDrainResult(false, "a write was permanently rejected — see dead letters in the sync panel");
+      if (deadLettered || readDeadLettersChecked(userId) === null) {
+        notifyDrainResult(false, "a write was permanently rejected or recovery storage is unreadable — inspect the sync panel");
         return false;
       }
       notifyDrainResult(true);
@@ -1254,7 +1253,8 @@ export function paperOutboxState(): "clear" | "pending" | "blocked" {
   const owner = getStoredSupabaseUserId();
   if (!owner) return "blocked";
   const rows = listOutboxEntries(owner);
-  if (!rows || readDeadLetters(owner).some(op => tablesOfWrite(op).some(t => PAPER_TABLES.has(t)))) return "blocked";
+  const dead = readDeadLettersChecked(owner);
+  if (!rows || !dead || dead.some(op => tablesOfWrite(op).some(t => PAPER_TABLES.has(t)))) return "blocked";
   return rows.some(op => tablesOfWrite(op).some(t => PAPER_TABLES.has(t))) ? "pending" : "clear";
 }
 

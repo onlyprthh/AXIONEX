@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { queueAtomicMutations, pendingSupabaseWrites, pendingWritesByTable, retrySupabaseWrites, resetRetryState, type AtomicMutation } from "../services/supabase.ts";
+import { queueAtomicMutations, pendingSupabaseWrites, pendingWritesByTable, retrySupabaseWrites, resetRetryState, paperOutboxState, deadLetterKeyFor, type AtomicMutation } from "../services/supabase.ts";
 import { getWritten, drawingScope } from "../services/revisions.ts";
+import { getOutboxHealth, quarantineOutbox } from "../services/syncRecovery.ts";
 import { installLocksMock } from "./locks-mock.ts";
 
 const REF = "atomic-fixture";
@@ -61,6 +62,21 @@ describe("atomic outbox transport", () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[0]).toBe(bodies[1]);
     expect(getWritten(drawingScope(row.symbol,row.drawing_id))).toBeNull();
+  });
+
+  it("fails closed when the queue cannot be enumerated",async()=>{
+    setup();
+    vi.spyOn(Storage.prototype,"key").mockImplementation(()=>{throw new DOMException("denied","SecurityError");});
+    expect(paperOutboxState()).toBe("blocked");
+    expect(getOutboxHealth().status).toBe("corrupt");
+    expect(quarantineOutbox().quarantined).toBe(false);
+    expect(await retrySupabaseWrites()).toBe(false);
+  });
+
+  it("blocks paper trading when recovery entries cannot be decoded",()=>{
+    setup();
+    localStorage.setItem(deadLetterKeyFor(owner)+"unreadable","{");
+    expect(paperOutboxState()).toBe("blocked");
   });
 
   it("rejects invalid bases and cross-owner input before enqueueing", async () => {

@@ -10,7 +10,7 @@
  * the diagnostics panel opens — it is not needed on first load.
  */
 
-import { safeStorage } from "../lib/safe-storage.ts";
+import { safeStorage, strictLocalStorage } from "../lib/safe-storage.ts";
 import {
   getStoredSupabaseUserId,
   isValidOutboxEntry,
@@ -50,9 +50,9 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
   let bytes = 0;
   const preview: string[] = [];
   try {
-    for (const key of safeStorage.keys()) {
+    for (const key of strictLocalStorage.keys()) {
       if (key.startsWith(prefix)) {
-        const raw = safeStorage.getItem(key);
+        const raw = strictLocalStorage.getItem(key);
         if (raw == null) continue;
         bytes += raw.length;
         let parsed: unknown;
@@ -71,8 +71,8 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
     }
     // Legacy single-array key, if present: valid arrays migrate on the
     // next drain listing; only corrupt ones are a health issue.
-    const legacyRaw = safeStorage.getItem(legacyKey);
-    if (legacyRaw) {
+    const legacyRaw = strictLocalStorage.getItem(legacyKey);
+    if (legacyRaw !== null) {
       bytes += legacyRaw.length;
       let parsed: unknown;
       try {
@@ -135,9 +135,9 @@ export function quarantineOutbox(): QuarantineResult {
   try {
     // Preserve every per-entry key under its own quarantine key, plus the
     // legacy single-array key when present — nothing is silently dropped.
-    for (const key of safeStorage.keys()) {
+    for (const key of strictLocalStorage.keys()) {
       if (!key.startsWith(prefix) && key !== legacyKey) continue;
-      const raw = safeStorage.getItem(key);
+      const raw = strictLocalStorage.getItem(key);
       if (raw != null) {
         // The legacy single-array queue keeps the old contract: its raw
         // bytes live at the quarantine key itself. Per-entry keys are
@@ -148,7 +148,7 @@ export function quarantineOutbox(): QuarantineResult {
       }
     }
     for (const [key, raw] of backedUp) {
-      const current = safeStorage.getItem(key);
+      const current = strictLocalStorage.getItem(key);
       if (current !== null && (current !== raw || !safeStorage.removeItem(key))) {
         return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey, reason: "live queue changed or could not be cleared; backup kept" };
       }
@@ -156,6 +156,7 @@ export function quarantineOutbox(): QuarantineResult {
   } catch {
     return { quarantined: false, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey: null, reason: "quarantine could not be stored" };
   }
+  if (!backedUp.size) return { quarantined:false,count:health.count,bytes:health.bytes,preview:health.preview,quarantineKey:null,reason:"No readable queue entries could be backed up" };
   resetRetryState();
   return { quarantined: true, count: health.count, bytes: health.bytes, preview: health.preview, quarantineKey, reason: health.reason };
 }

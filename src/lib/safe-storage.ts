@@ -108,3 +108,20 @@ function makeStore(kind: StorageKind): SafeStorage {
 
 export const safeStorage: SafeStorage = makeStore("local");
 export const safeSession: SafeStorage = makeStore("session");
+
+/** Critical persistence reads must distinguish absence from denied access.
+ * Use only in transaction/recovery paths which can explicitly fail closed. */
+export const strictLocalStorage = {
+  getItem(key: string): string | null {
+    return window.localStorage.getItem(key);
+  },
+  keys(): string[] {
+    const store = window.localStorage;
+    const keys: string[] = [];
+    for (let i=0;i<store.length;i++) {
+      const key=store.key(i);
+      if(key!==null)keys.push(key);
+    }
+    return keys;
+  },
+};
