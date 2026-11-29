@@ -151,6 +151,12 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       link.searchParams.delete("error");
       link.searchParams.delete("error_description");
       link.hash = "";
+      // The hosted owner login must use one exact allowlisted callback.
+      // Local development and fixture builds retain their own callback origin.
+      if (link.hostname === "axionex-terminal.vercel.app") {
+        link.pathname = "/chart";
+        link.search = "";
+      }
       const { error } = await auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: link.toString(), queryParams: { login_hint: OWNER_EMAIL, prompt: "select_account" } },
