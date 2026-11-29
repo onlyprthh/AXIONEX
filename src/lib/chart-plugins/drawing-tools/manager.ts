@@ -1581,7 +1581,7 @@ export class DrawingToolsManager {
     }
     if (!this.selectedIds.includes(hit.id)) this.select([hit.id]);
     const selectedEntry = entries.find(entry => entry.d.id === hit.id);
-    if (selectedEntry?.d.type === "trendline" && !selectedEntry.d.text && hit.region.kind === "body") {
+    if (selectedEntry && !selectedEntry.d.text && (selectedEntry.d.type === "horizontal" || ((selectedEntry.d.type === "trendline" || selectedEntry.d.type === "horzray") && hit.region.kind === "body"))) {
       rememberTrendlineTextClick(selectedEntry, pos, this.container.clientWidth);
       this.primitive.setSelected(this.selectedIds);
     }

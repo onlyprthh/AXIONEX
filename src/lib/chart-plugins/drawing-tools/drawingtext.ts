@@ -160,20 +160,28 @@ function fitHorizontalLabel(at: LabelPlacement, width: number, left: number, rig
   const hi = right - 4 - (at.h === "left" ? width : at.h === "center" ? width / 2 : 0);
   return { ...at, x: lo <= hi ? Math.max(lo, Math.min(hi, at.x)) : (lo + hi) / 2 };
 }
+function horizontalTextLayout(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number) {
+  const placed = labelPlacement(e, paneW);
+  const placeholder = !e.d.text && e.state === "selected";
+  if (!placed || (!e.d.text && !placeholder)) return null;
+  const left = Math.max(0, e.d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0);
+  const width = labelWidth(ctx, placeholder ? { ...e.d, text: "+ Add text" } : e.d);
+  const click = placeholder ? trendlineTextClicks.get(e.d.id) : undefined;
+  const anchor: LabelPlacement = click === undefined ? placed : { ...placed, x: left + click * (paneW - left), h: "center" };
+  return { at: fitHorizontalLabel(anchor, width, left, paneW), width };
+}
+
 /** Split the actual line around an inside label, not an opaque background
  * rectangle: candles remain visible beneath transparent text. */
 export function horizontalTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number): { left: number; right: number } | null {
-  if (!e.d.text || (e.d.textAlignV ?? "middle") !== "middle") return null;
-  const placed = labelPlacement(e, paneW);
-  if (!placed) return null;
-  const start = e.d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0;
-  const width = labelWidth(ctx, e.d);
-  const at = fitHorizontalLabel(placed, width, Math.max(0, start), paneW);
+  const layout = horizontalTextLayout(ctx, e, paneW);
+  if (!layout || layout.at.v !== "middle") return null;
+  const { at, width } = layout;
   const x = at.h === "right" ? at.x - width : at.h === "center" ? at.x - width / 2 : at.x;
   return { left: x - 3, right: x + width + 3 };
 }
 
-/** Transient click position for the empty selected trendline; never persisted. */
+/** Transient click position for an empty selected line; never persisted. */
 export const trendlineTextClicks = new Map<string, number>();
 
 function trendlineLabelSegment(e: ResolvedEntry, paneW: number) {
@@ -193,6 +201,11 @@ function trendlineLabelSegment(e: ResolvedEntry, paneW: number) {
 }
 
 export function rememberTrendlineTextClick(e: ResolvedEntry, point: { x: number; y: number }, paneW: number): void {
+  if (e.d.type === "horizontal" || e.d.type === "horzray") {
+    const left = Math.max(0, e.d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0);
+    if (paneW > left) trendlineTextClicks.set(e.d.id, Math.max(0, Math.min(1, (point.x - left) / (paneW - left))));
+    return;
+  }
   const seg = trendlineLabelSegment(e, paneW);
   if (!seg || seg.length <= 0) return;
   const distance = (point.x - seg.x) * seg.ux + (point.y - seg.y) * seg.uy;
@@ -254,6 +267,15 @@ export function trendlineTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry
 
 const PLACEHOLDER_COLOR = "#787b86";
 
+/** Black on light chart surfaces, light text on dark surfaces. */
+function linePlaceholderColor(background: string | undefined, fallback: string): string {
+  const rgb = /^#([0-9a-f]{6})$/i.exec(background ?? "");
+  if (!rgb) return fallback;
+  const n = parseInt(rgb[1]!, 16);
+  const brightness = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return brightness > 110 ? "#000000" : "#d1d4dc";
+}
+
 /**
  * Draw a text tool's label on the chart (called after the tool itself, so
  * the label sits on top). Nothing is drawn while the label is being edited
@@ -264,11 +286,12 @@ const PLACEHOLDER_COLOR = "#787b86";
  * an arrow directly on the chart"), with the placeholder at the label's
  * mid-line anchor. Selected trendlines use the same inline text affordance.
  */
-export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
+export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry, background?: string): void {
   const d: DrawingLine = e.d;
   if (!TEXT_TOOLS.has(d.type)) return;
   if (editingText.has(d.id)) return;
-  if (d.type === "trendline") textBoxes.delete(d.id);
+  const inlineLine = d.type === "trendline" || d.type === "horizontal" || d.type === "horzray";
+  if (inlineLine) textBoxes.delete(d.id);
   const paneW = scope.mediaSize.width;
   const placed = labelPlacement(e, paneW);
   if (!placed) return;
@@ -284,12 +307,13 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
     const layout = trendlineTextLayout(ctx, e, paneW);
     if (!layout) return;
     at = layout.at;
+  } else if (d.type === "horizontal" || d.type === "horzray") {
+    const layout = horizontalTextLayout(ctx, e, paneW);
+    if (!layout) return;
+    at = layout.at;
   } else if (text) {
     const w = labelWidth(ctx, d);
-    if (d.type === "horizontal" || d.type === "horzray") {
-      const start = d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0;
-      at = fitHorizontalLabel(placed, w, Math.max(0, start), paneW);
-    } else if (d.type === "rectangle") {
+    if (d.type === "rectangle") {
       // Keep the whole label in the pane, honouring its alignment: a
       // left-aligned label's box starts at the anchor, a right-aligned
       // one's ends there, a centred one's straddles it.
@@ -347,18 +371,18 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       bold: d.bold,
       italic: d.italic,
     });
-    if (d.type === "rectangle" || d.type === "arrow" || d.type === "trendline") registerBox(box);
-  } else if (((d.type === "rectangle" || d.type === "arrow") && (e.state === "selected" || e.state === "hovered")) || (d.type === "trendline" && e.state === "selected")) {
+    if (d.type === "rectangle" || d.type === "arrow" || inlineLine) registerBox(box);
+  } else if (((d.type === "rectangle" || d.type === "arrow") && (e.state === "selected" || e.state === "hovered")) || (inlineLine && e.state === "selected")) {
     // The placeholder sits at the label's own anchor (the rectangle's box
     // centre, the arrow's mid-line anchor) and keeps the label's vertical
     // alignment, so it lands where the real text will.
     const box = textLabel(ctx, { x: 0, y: 0 }, "+ Add text", {
       size,
-      color: PLACEHOLDER_COLOR,
+      color: inlineLine ? linePlaceholderColor(background, color) : PLACEHOLDER_COLOR,
       padX: 4,
       padY: 2,
       radius: 2,
-      h: d.type === "trendline" ? at.h : "center",
+      h: inlineLine ? at.h : "center",
       v: boxV,
     });
     registerBox(box);

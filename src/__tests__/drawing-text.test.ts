@@ -233,6 +233,28 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     expect(trendlineTextGap(scope.context, right, 800)).toBeNull();
   });
 
+  it("renders horizontal line and ray placeholders at the selected position with a matching gap", () => {
+    const { scope, fillText } = mockScope();
+    for (const type of ["horizontal", "horzray"] as const) {
+      const e = entry({ type, textAlignV: "middle" });
+      for (const x of [200, 600]) {
+        rememberTrendlineTextClick(e, { x, y: 100 }, 800);
+        renderDrawingLabel(scope, e, "#9092aa");
+        const box = textBoxes.get("d1")!;
+        expect(box.x + box.w / 2).toBeCloseTo(x);
+        expect(scope.context.fillStyle).toBe("#000000");
+        expect(fillText).toHaveBeenCalledWith("+ Add text", expect.any(Number), expect.any(Number));
+        const gap = horizontalTextGap(scope.context, e, 800)!;
+        expect((gap.left + gap.right) / 2).toBeCloseTo(x);
+      }
+      renderDrawingLabel(scope, { ...e, state: "normal" });
+      expect(textBoxes.has("d1")).toBe(false);
+      expect(horizontalTextGap(scope.context, { ...e, state: "normal" }, 800)).toBeNull();
+    }
+    renderDrawingLabel(scope, entry({ type: "trendline" }), "#101216");
+    expect(scope.context.fillStyle).toBe("#d1d4dc");
+  });
+
   it("still draws a trendline's real Text-tab text", () => {
     const { fillText, scope } = mockScope();
     renderDrawingLabel(scope, entry({ type: "trendline", text: "QM" }));

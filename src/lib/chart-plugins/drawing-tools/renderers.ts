@@ -266,7 +266,7 @@ export function renderEntry(
   }
   // Text tools draw their label on top (trendline at its right end,
   // rectangle centred, "+ Add text" when a selected rectangle is empty).
-  renderDrawingLabel(scope, e);
+  renderDrawingLabel(scope, e, info.background);
 }
 
 // ── Parity tools: vertical / channel / shapes / text ─────────────────────────

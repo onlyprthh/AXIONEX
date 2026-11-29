@@ -153,7 +153,7 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       const a = e.pts?.[0];
       if (!a) return null;
       if (dist(p, a) <= tol.handle) return { id: e.d.id, region: { kind: "vertex", index: 0 } };
-      return Math.abs(p.y - a.y) <= tol.line && p.x >= a.x - tol.line ? bodyHit(e) : null;
+      return hitTextBox(e, p) ?? (Math.abs(p.y - a.y) <= tol.line && p.x >= a.x - tol.line ? bodyHit(e) : null);
     }
     case "crossline": {
       const a = e.pts?.[0];
@@ -475,7 +475,7 @@ function hitTrendline(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
 
 // A horizontal line only has a price — dragging it anywhere moves the price.
 function hitHorizontal(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  if (e.y1 === null || Math.abs(p.y - e.y1) > tol.line) return null;
+  if (e.y1 === null || (Math.abs(p.y - e.y1) > tol.line && !hitTextBox(e, p))) return null;
   return { id: e.d.id, region: { kind: "point", timeKey: null, priceKey: "price" } };
 }
 
