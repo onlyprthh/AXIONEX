@@ -32,41 +32,32 @@ export function useInstrumentSearch(
   category?: string,
   source?: string,
 ): { groups: InstrumentGroup[]; total: number; loading: boolean; errors: string[] } {
-  const [debounced, setDebounced] = useState(query.trim());
-  const [state, setState] = useState<{ groups: InstrumentGroup[]; total: number; errors: string[] }>({
-    groups: [],
-    total: 0,
-    errors: [],
-  });
-  const [loading, setLoading] = useState(false);
+  const requested = query.trim();
+  const [debounced, setDebounced] = useState(requested);
+  const [state, setState] = useState<{
+    query: string; category?: string; source?: string;
+    groups: InstrumentGroup[]; total: number; errors: string[];
+  } | null>(null);
   const seqRef = useRef(0);
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      setDebounced(query.trim());
-      setLoading(true);
-    }, INSTRUMENT_DEBOUNCE_MS);
+    const t = setTimeout(() => setDebounced(requested), INSTRUMENT_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [query]);
+  }, [requested]);
 
   useEffect(() => {
     const seq = ++seqRef.current;
     const controller = new AbortController();
     let cancelled = false;
+    const key = { query: debounced, category, source };
     void (async () => {
-      // Let the effect finish before flagging loading (a synchronous
-      // setState in the effect body causes cascading renders).
-      await Promise.resolve();
-      if (!cancelled && seq === seqRef.current) setLoading(true);
       try {
         const res = await fetchInstruments(debounced, category, source, controller.signal);
-        if (cancelled || seq !== seqRef.current) return; // stale answer dropped
-        setState(res);
+        if (cancelled || seq !== seqRef.current) return;
+        setState({ ...key, ...res });
       } catch (err) {
         if (cancelled || seq !== seqRef.current) return;
-        setState({ groups: [], total: 0, errors: [(err as Error).message] });
-      } finally {
-        if (!cancelled && seq === seqRef.current) setLoading(false);
+        setState({ ...key, groups: [], total: 0, errors: [err instanceof Error ? err.message : String(err)] });
       }
     })();
     return () => {
@@ -75,7 +66,13 @@ export function useInstrumentSearch(
     };
   }, [debounced, category, source]);
 
-  return { ...state, loading: loading || debounced !== query.trim() };
+  // A response is selectable only for the inputs that produced it. During
+  // the debounce window, the old result must not be clickable or reachable
+  // through Enter, even if its provider request has already completed.
+  if (!state || state.query !== requested || state.category !== category || state.source !== source) {
+    return { groups: [], total: 0, errors: [], loading: true };
+  }
+  return { groups: state.groups, total: state.total, errors: state.errors, loading: false };
 }
 
 async function fetchInstruments(
