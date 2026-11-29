@@ -2,7 +2,7 @@
   "name": "Axionex | Private Market Workspace",
   "short_name": "Axionex",
   "description": "Private market analysis, charting and paper trading.",
-  "start_url": "./",
+  "start_url": "./chart/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0a0a0a",
@@ -24,7 +24,7 @@
     {
       "name": "Terminal",
       "short_name": "Terminal",
-      "url": "/",
+      "url": "/chart/",
       "icons": [
         {
           "src": "/workstation.svg",

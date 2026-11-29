@@ -189,7 +189,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   return (
     <main className="nexus-login nexus-atmosphere axionex-login">
       <StartupStage phase={null} />
-      <header className="nexus-login-header"><NexusBrand /><span className="nexus-eyebrow">PRIVATE ACCESS</span></header>
+      <header className="nexus-login-header"><NexusBrand /><a href="/overview.html" className="nexus-eyebrow" style={{ color: "#a8c6c1", textDecoration: "underline", textUnderlineOffset: 5 }}>Product overview</a></header>
       <div className="nexus-login-grid">
         <section className="nexus-login-hero">
           <p className="nexus-eyebrow axionex-kicker">AXIONEX / PRIVATE MARKET WORKSPACE</p>

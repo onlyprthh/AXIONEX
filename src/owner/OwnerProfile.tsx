@@ -55,6 +55,7 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
       </div>
       <MenuDivider />
       {owner.saveAvatar && <div className="px-3 py-2 text-xs"><div className="mb-2 font-medium">Profile image {owner.avatarStored ? "· Saved" : "· Local preview"}</div><div className="flex gap-1">{(["graphite","silver","google"] as const).map(style => <button type="button" key={style} disabled={busy} aria-pressed={owner.avatarStyle === style} className="rounded border border-border px-2 py-1 hover:bg-secondary" onClick={() => { setBusy(true);setAvatarMessage("");void owner.saveAvatar?.(style).then(()=>setAvatarMessage("Saved to Supabase")).catch(()=>setAvatarMessage("Avatar save failed")).finally(()=>setBusy(false)); }}>{style}</button>)}</div>{avatarMessage&&<div role="status" className="mt-2 text-muted-foreground">{avatarMessage}</div>}</div>}
+      <MenuItem onClick={() => { setOpen(false); window.open("/overview.html", "_blank", "noopener,noreferrer"); }}>Axionex product overview</MenuItem>
       <MenuItem onClick={() => {setOpen(false);window.dispatchEvent(new Event("nexus-open-migration"));}}>Data backup and migration</MenuItem>
       <MenuItem icon={<Settings size={16} />} onClick={() => { setOpen(false); onSettings(); }}>Chart settings</MenuItem>
       <MenuItem disabled={busy} icon={<LogOut size={16} />} onClick={() => { void signOut(); }}>{busy ? "Signing out…" : "Sign out"}</MenuItem>

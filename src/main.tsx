@@ -4,7 +4,7 @@ import { safeStorage } from "./lib/safe-storage.ts";
 import { attemptChunkRecovery } from "./lib/chunk-recovery.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { Root } from "./Root.tsx";
-import { ensureChartPath } from "./routing.ts";
+import { ensureChartPath, shouldOpenOverview } from "./routing.ts";
 import { setTheme } from "./hooks/useTheme.ts";
 import "./styles/global.css";
 import "./styles/app.css";
@@ -22,9 +22,6 @@ function handleChunkLoadError(event: ErrorEvent | PromiseRejectionEvent) {
 
 window.addEventListener("error", handleChunkLoadError);
 window.addEventListener("unhandledrejection", handleChunkLoadError);
-
-// The app lives at /chart/?symbol=…&interval=…, like TradingView.
-ensureChartPath();
 
 // One-time visual migration for the private hosted terminal. Existing chart
 // overrides stay intact, and subsequent explicit theme choices are respected.
@@ -44,7 +41,10 @@ if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && deploymentHost && locatio
   const canonical = new URL(location.href);
   canonical.hostname = canonicalHost;
   location.replace(canonical.href);
+} else if (shouldOpenOverview(import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1", location)) {
+  location.replace(new URL("overview.html", location.href).href);
 } else {
+  ensureChartPath();
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode><ErrorBoundary fallback={<main className="nexus-login nexus-atmosphere"><section className="nexus-login-card"><h2>Workspace recovery</h2><p>The interface could not start. This recovery screen has not cleared your drawings or session.</p><button className="nexus-google" onClick={() => window.location.reload()}>Reload workspace</button></section></main>}><Root /></ErrorBoundary></React.StrictMode>,
   );
