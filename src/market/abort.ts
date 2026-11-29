@@ -41,7 +41,11 @@ export function abortError(signal?: AbortSignal): Error {
  */
 export function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (signal.aborted) {
+    // The upstream promise may already be running and can still reject.
+    void promise.catch(() => undefined);
+    return Promise.reject(abortError(signal));
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(abortError(signal));
     signal.addEventListener("abort", onAbort, { once: true });
@@ -65,16 +69,17 @@ export function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal | und
  * that signal unchanged; with none, a signal that never fires.
  */
 export function combineSignals(...signals: Array<AbortSignal | undefined>): AbortSignal {
-  const live = signals.filter((s): s is AbortSignal => s != null);
+  const live = [...new Set(signals.filter((s): s is AbortSignal => s != null))];
   if (live.length === 0) return new AbortController().signal;
   if (live.length === 1) return live[0]!;
   const fired = live.find((s) => s.aborted);
   if (fired) return fired;
+  if (typeof AbortSignal.any === "function") return AbortSignal.any(live);
   const controller = new AbortController();
-  const onAbort = () => {
-    controller.abort();
-    for (const s of live) s.removeEventListener("abort", onAbort);
-  };
-  for (const s of live) s.addEventListener("abort", onAbort, { once: true });
+  const handlers = live.map(source => ({ source, abort: () => {
+    controller.abort(source.reason);
+    for (const handler of handlers) handler.source.removeEventListener("abort", handler.abort);
+  } }));
+  for (const handler of handlers) handler.source.addEventListener("abort", handler.abort, { once: true });
   return controller.signal;
 }

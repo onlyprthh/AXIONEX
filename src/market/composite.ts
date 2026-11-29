@@ -485,6 +485,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       } catch (err) {
         // An aborted load is not a provider failure: never fail over to
         // the next provider — the caller asked for this load to stop.
+        if (callerSignal?.aborted) throw abortError(callerSignal);
         if (isAbortError(err)) throw err;
         if (what === "history") diagnostics.history(p.id, false, (err as Error).message);
         noteFailure(p.id, err);
@@ -643,7 +644,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
                   const m = await candlesFromMeta(p, { ...req, signal: upstreamSignal });
                   return m;
                 })
-              : candlesFromMeta(p, { ...req, signal }),
+              : candlesFromMeta(p, { ...req, signal: attemptSignal ?? signal }),
           (page) => page.candles.length > 0 || scrollBack,
           "history",
           candidates,
@@ -676,6 +677,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       if (hit.value.candles.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
       return { ...hit.value, provider: hit.provider };
     } finally {
+      controller.abort(); // Release composed request listeners after successful or failed delivery.
       if (primary) {
         if (candleLoad === entry) candleLoad = null;
       } else {
@@ -709,9 +711,10 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         await history.read(provider.id, { ...req, signal: combineSignals(req.signal, controller.signal) }, (signal) =>
           candlesFromMeta(provider, { ...req, signal }));
       } catch (error) {
-        if (!isAbortError(error)) noteFailure(provider.id, error);
+        if (!req.signal?.aborted && !controller.signal.aborted && !isAbortError(error)) noteFailure(provider.id, error);
       } finally {
         clearTimeout(timer);
+        controller.abort();
         prefetching.delete(key);
       }
     },

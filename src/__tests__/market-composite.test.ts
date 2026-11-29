@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CandleRequest } from "../adapter/types.ts";
-import { abortError } from "../market/abort.ts";
+import { abortError, combineSignals, raceWithSignal } from "../market/abort.ts";
 import { candlesFrom, candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
@@ -949,5 +949,25 @@ describe("atomic history page contract", () => {
       expect(range.shortfall).toBeNull();
       expect(short.shortfall?.requested).toBe(10);
     } finally { md.disconnect?.(); }
+  });
+});
+
+describe("cancellation resource ownership",()=>{
+  it("retains custom cancellation reasons and observes late upstream rejection", async()=>{
+    const a=new AbortController(), b=new AbortController();
+    const signal=combineSignals(a.signal,b.signal,a.signal);
+    const reason=new Error("pane switched");
+    b.abort(reason);
+    expect(signal.reason).toBe(reason);
+    await expect(raceWithSignal(Promise.reject(new Error("late failure")),signal)).rejects.toBe(reason);
+  });
+  it("does not fail over on custom cancellation",async()=>{
+    const ctl=new AbortController();
+    const reason=new Error("pane closed");
+    const first=vi.fn(async()=>{ctl.abort(reason);return [];});
+    const second=vi.fn(async()=>[candle(60)]);
+    const md=createCompositeMarketData([fakeProvider("one",{getCandles:first}),fakeProvider("two",{getCandles:second})]);
+    await expect(md.getCandles(req({signal:ctl.signal}))).rejects.toBe(reason);
+    expect(second).not.toHaveBeenCalled();
   });
 });
