@@ -319,7 +319,16 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     let version = mutationRef.current;
     const owner = workspaceScope();
     void (async () => {
-      const local = await api.chartDrawings.list(symbol).catch(() => [] as DrawingLine[]);
+      let local: DrawingLine[];
+      try {
+        local = await api.chartDrawings.list(symbol);
+      } catch (error) {
+        if (!cancelled && owner === workspaceScope() && ownerRef.current === owner) {
+          localReadyRef.current = false;
+          dispatchSyncStatus("offline", error instanceof Error ? error.message : "Drawing storage is unavailable");
+        }
+        return;
+      }
       if (cancelled || owner !== workspaceScope() || ownerRef.current !== owner) return;
       if (version !== mutationRef.current && localReadyRef.current) return;
       // A drawing can be added while the local snapshot is loading.

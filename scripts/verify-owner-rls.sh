@@ -44,14 +44,14 @@ BEGIN
   IF found <> 15 THEN RAISE EXCEPTION 'expected owner policies on 15 workspace tables, got %', found; END IF;
 END
 $$;
-DO $
+DO $$
 BEGIN
   BEGIN
     INSERT INTO auth.users(id,email) VALUES ('22222222-2222-4222-8222-222222222222','other@example.com');
     RAISE EXCEPTION 'unauthorized registration accepted';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-END $;
+END $$;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 INSERT INTO public.drawings(user_id, symbol, drawing_id, drawing)
 VALUES
@@ -80,13 +80,13 @@ BEGIN
 END
 $$;
 SET request.jwt.claims TO '{"sub":"22222222-2222-4222-8222-222222222222","email":"cyberproggrame@gmail.com","app_metadata":{"nexus_owner":true}}';
-DO $ BEGIN
+DO $$ BEGIN
   IF (SELECT count(*) FROM public.drawings) <> 0 THEN RAISE EXCEPTION 'wrong subject allowed'; END IF;
-END $;
+END $$;
 SET request.jwt.claims TO '{"sub":"7d25ea41-6e15-4047-b12c-6aa4f4e17dd7","email":"other@example.com","app_metadata":{"nexus_owner":true}}';
-DO $ BEGIN
+DO $$ BEGIN
   IF (SELECT count(*) FROM public.drawings) <> 0 THEN RAISE EXCEPTION 'wrong email allowed'; END IF;
-END $;
+END $$;
 SET request.jwt.claims TO '{"sub":"7d25ea41-6e15-4047-b12c-6aa4f4e17dd7","email":"cyberproggrame@gmail.com","app_metadata":{"nexus_owner":true}}';
 DO $$
 BEGIN
