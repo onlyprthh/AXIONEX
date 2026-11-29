@@ -149,9 +149,9 @@ export const FALLBACK_MANIFESTS: readonly FeedManifest[] = [
     needs: "none",
     official: false,
     default_on: true,
-    markets: "stocks, forex, crypto, indices (poll-based fallback)",
-    terms: "https://www.tradingview.com/",
-    notice: "Poll-based fallback — serves history and polled quotes, not a live stream.",
+    markets: "stocks, forex, crypto, indices (authorized bridge required)",
+    terms: "https://www.tradingview.com/policies/",
+    notice: "Unofficial bridge adapter. History and SSE quotes require an authorized backend; delay and depth depend on data entitlements.",
   },
 ];
 

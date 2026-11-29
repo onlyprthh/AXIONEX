@@ -166,6 +166,14 @@ describe("bars", () => {
 
 
 describe("static cloud provider selection", () => {
+  it("enables explicitly selected TradingView only with an HTTPS hosted bridge", () => {
+    const url = "https://bridge.example/api/market";
+    expect(providersForMode("deriv,tradingview", "cloud", url)).toEqual(["deriv", "tradingview"]);
+    expect(providersForMode("deriv", "cloud", url)).toEqual(["deriv"]);
+    for (const invalid of ["http://bridge.example/api/market", "https://user:secret@bridge.example/api/market", "https://bridge.example/api/market?token=secret", "not a url"]) {
+      expect(providersForMode("deriv,tradingview", "cloud", invalid)).toEqual(["deriv"]);
+    }
+  });
   it("uses only browser-native providers by default and preserves local bridges", () => {
     expect(providersForMode(undefined, "cloud")).toEqual(BROWSER_PROVIDERS);
     expect(providersForMode("deriv,yahoo,tradingview", "cloud")).toEqual(["deriv"]);

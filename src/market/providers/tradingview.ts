@@ -85,7 +85,7 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
     es.onmessage = (event: MessageEvent) => {
       try {
         const q = JSON.parse(String(event.data)) as TvQuote & { symbol?: string };
-        if (!q.symbol || source !== es) return;
+        if (!q.symbol || source !== es || !ids.includes(q.symbol)) return;
         const lp = q.lp;
         // Outside trading hours TradingView sends bid / ask as 0 (not absent);
         // the last price stands in for them then.
@@ -116,6 +116,20 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
     canHandle: (id) => {
       const { exchange, ticker } = parseId(id);
       return !!exchange && !!ticker && exchange !== "YAHOO";
+    },
+
+    async selftest() {
+      const id = "FX:EURUSD";
+      try {
+        const quotes = await bridgeGet<Record<string, TvQuote>>("tradingview", "tv/quotes", { symbols: id }, doFetch, AbortSignal.timeout(8000));
+        const q = quotes[id];
+        if (!q || typeof q.lp !== "number" || !Number.isFinite(q.lp) || q.lp <= 0) {
+          return { ok: false, msg: "bridge responded without the requested usable quote" };
+        }
+        return { ok: true, msg: "bridge reachable; last price available (not proof of live ticks)" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error).message || "TradingView bridge unreachable" };
+      }
     },
 
     async search(query, type, signal) {
@@ -170,7 +184,7 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
 
     async getStats(id): Promise<QuoteStats | null> {
       const quotes = await bridgeGet<Record<string, TvQuote>>("tradingview", "tv/quotes", { symbols: id }, doFetch);
-      const q = quotes[id] ?? Object.values(quotes)[0];
+      const q = quotes[id];
       if (!q || q.lp == null || !Number.isFinite(q.lp)) return null;
       return {
         symbol: id,

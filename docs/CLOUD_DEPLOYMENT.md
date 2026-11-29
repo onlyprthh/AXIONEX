@@ -3,7 +3,7 @@
 The static cloud build uses the existing browser-native Deriv, Bybit, Binance, Coinbase, Kraken and OKX adapters. Vercel serves the compiled UI; the browser opens HTTPS/WSS connections directly with providers. Supabase is optional for authentication and user persistence, not the market stream. No running laptop or paid backend is required while a user has the page open.
 
 - Vercel: Vite preset, npm ci, npm run build:cloud, output dist. The checked-in vercel.json supplies the build and chart deep-link rewrite.
-- Local development: npm run dev. Local Yahoo/TradingView bridge behavior is preserved. Cloud mode excludes these Vite-only endpoints rather than retrying nonexistent routes.
+- Local development: npm run dev. Local Yahoo/TradingView bridge behavior is preserved. Cloud mode excludes local-only endpoints by default; an explicitly selected TradingView adapter can use an authorized hosted bridge.
 - Optional VITE_DATA_PROVIDERS selects a subset of supported direct providers. VITE_DERIV_APP_ID should be an appropriately registered public application ID. Do not put secrets in VITE_* values.
 - VITE_SUPABASE_URL and the public anon/publishable key can be configured on Vercel for the existing optional sync. Configure the exact deployed OAuth redirect URL in Supabase; do not use a service-role key.
 - A free plan has quotas and is not an SLA. Respect each provider's regional availability, terms, request limits and data-storage/redistribution restrictions. Do not proxy around blocked access.
@@ -42,3 +42,10 @@ Set Supabase Site URL to `https://axionex-terminal.vercel.app` and allow the exa
 Run `npm run build:cloud` and `npm run test:browser` for the local Chromium smoke test. For a hosted build set `NEXUS_BROWSER_URL` to its origin and use an authenticated browser session or authorized short-lived access. The smoke test verifies the chart route, reload, icon picker and absence of Vite-only bridge requests. Live provider verification is a separate run during trading hours.
 
 The opt-in Chromium soak test keeps one chart open for 72 hours, checks for page exceptions and chart visibility, and samples JavaScript heap usage every five minutes. Run it with `NEXUS_BROWSER_SOAK=1 npm run test:browser -- --grep "configured soak"`. Set `NEXUS_BROWSER_SOAK_HOURS` for a shorter harness check.
+
+
+## Optional hosted TradingView-compatible bridge
+
+The existing adapter uses the same @mathieuc/tradingview library and Node bridge contract as the upstream clone. TradingView restricts automated access to undocumented feeds; do not deploy or use the library against TradingView without express permission. An authorized compatible data service may expose the same API contract.
+
+Add tradingview to VITE_DATA_PROVIDERS and set VITE_TV_BRIDGE_URL to the authorized HTTPS base ending in /api/market (no credentials, query strings or fragments). This is a public build-time URL. The service must permit the intended Axionex origin and enforce its own authorization, quotas and access controls. It must implement tv/search, tv/symbol, tv/candles, tv/quotes and SSE tv/stream with provider timestamps. The static Vercel build does not run Vite middleware. A missing or invalid bridge leaves TradingView disabled in cloud mode. A successful quote probe proves reachability, not live traffic. No hosted service or credentials are provisioned by this change.

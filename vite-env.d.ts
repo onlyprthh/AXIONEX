@@ -24,6 +24,8 @@ interface ImportMetaEnv {
    * Default: "yahoo,binance,tradingview".
    */
   readonly VITE_DATA_PROVIDERS?: string;
+  /** Public HTTPS base of an authorized TradingView-compatible market bridge. */
+  readonly VITE_TV_BRIDGE_URL?: string;
 }
 
 interface ImportMeta {

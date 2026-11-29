@@ -1,7 +1,12 @@
 import { ProviderError } from "../types.ts";
+import { hostedTvBridge } from "../bridge-config.ts";
 
 /** Base URL of the market bridge (server/market-bridge.ts), honouring Vite's `base`. */
 export function bridgeUrl(path: string): string {
+  if (path.startsWith("tv/")) {
+    const hosted = hostedTvBridge(import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
+    if (hosted) return `${hosted}/${path}`;
+  }
   const base = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
   return `${base}/api/market/${path}`;
 }
@@ -30,9 +35,10 @@ export async function bridgeGet<T>(
       if (body.error) message = body.error;
     } catch {
       // Not JSON (e.g. the static host has no bridge): keep the status.
-      if (res.status === 404) message = "market bridge not available (run `npm run dev` or `npm run preview`)";
+      if (res.status === 404) message = "market bridge endpoint not available";
     }
     throw new ProviderError(provider, message, res.status);
   }
-  return (await res.json()) as T;
+  try { return (await res.json()) as T; }
+  catch { throw new ProviderError(provider, "market bridge returned invalid JSON", 502); }
 }

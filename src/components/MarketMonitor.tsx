@@ -7,6 +7,7 @@ import { diagnostics } from "../market/diagnostics.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { FEED_MANIFESTS, FALLBACK_MANIFESTS } from "../market/feeds/manifest.ts";
 import { getConfiguredProviders } from "../market/config.ts";
+import { hostedTvBridge } from "../market/bridge-config.ts";
 
 export function MarketMonitor({ onClose }: { onClose: () => void }) {
   const [snapshot, setSnapshot] = useState(() => diagnostics.snapshot());
@@ -21,6 +22,7 @@ export function MarketMonitor({ onClose }: { onClose: () => void }) {
     return () => { clearInterval(timer); window.removeEventListener("keydown", key); };
   }, [onClose]);
   const enabled = getConfiguredProviders();
+  const tvBridgeMissing = import.meta.env.MODE === "cloud" && !hostedTvBridge(import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
   const statuses = feedStatus.snapshot();
   const entries = Object.values(snapshot.providers);
   const recent = entries.filter((m) => m.lastTickAt != null && now - m.lastTickAt < 30_000).length;
@@ -41,7 +43,7 @@ export function MarketMonitor({ onClose }: { onClose: () => void }) {
       </div>
       <div className="mt-4 rounded border border-border p-3 text-xs"><div className="font-semibold">Pipeline health</div><div className="mt-2 grid grid-cols-2 gap-2"><span>Realtime: {cloud.realtime.status}</span><span>Pending writes: {cloud.pendingTotal}</span><span>Conflicts: {cloud.conflicts.length}</span><span>Rejected writes: {cloud.deadLetters.length}</span></div><div className="mt-3 font-semibold">Detected problems</div>{problems.length?problems.map(p=><p key={p} className="mt-1 break-words text-warning">{p}</p>):<p className="mt-1 text-muted-foreground">No active problems detected by available checks. Idle feeds are not proof of live traffic.</p>}</div>
       <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="text-muted-foreground"><th>Provider</th><th>Status</th><th>Events/s</th><th>Accepted / rejected</th><th>Tick age</th><th>Probe</th><th>History ok / failed</th></tr></thead><tbody>
-        {[...FEED_MANIFESTS,...FALLBACK_MANIFESTS].map((m) => { const d = snapshot.providers[m.id]; return <tr key={m.id} className="border-b border-border"><td className="py-2">{m.name}</td><td title={d?.lastError ?? statuses[m.id]?.msg}>{!enabled.includes(m.id) ? "Disabled" : d?.lastTickAt && now-d.lastTickAt<30_000 ? "Receiving ticks" : statuses[m.id]?.state === "online" ? "Reachable / idle" : statuses[m.id]?.state ?? "Not contacted"}</td><td>{(rates[m.id]??0).toFixed(1)}</td><td>{d?.accepted??0} / {d?.rejected??0}</td><td>{age(d?.lastTickAt)}</td><td>{d?.lastProbeMs == null ? "—" : d.lastProbeMs + " ms"}</td><td>{d?.historyOk ?? 0} / {d?.historyFailed ?? 0}</td></tr>; })}
+        {[...FEED_MANIFESTS,...FALLBACK_MANIFESTS].map((m) => { const d = snapshot.providers[m.id]; return <tr key={m.id} className="border-b border-border"><td className="py-2">{m.name}</td><td title={d?.lastError ?? statuses[m.id]?.msg}>{!enabled.includes(m.id) ? (m.id === "tradingview" && tvBridgeMissing ? "No hosted bridge" : "Disabled") : d?.lastTickAt && now-d.lastTickAt<30_000 ? "Receiving ticks" : statuses[m.id]?.state === "online" ? "Reachable / idle" : statuses[m.id]?.state ?? "Not contacted"}</td><td>{(rates[m.id]??0).toFixed(1)}</td><td>{d?.accepted??0} / {d?.rejected??0}</td><td>{age(d?.lastTickAt)}</td><td>{d?.lastProbeMs == null ? "—" : d.lastProbeMs + " ms"}</td><td>{d?.historyOk ?? 0} / {d?.historyFailed ?? 0}</td></tr>; })}
       </tbody></table></div>
       <h3 className="mt-5 text-sm font-medium">Instrument freshness</h3>
       <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="text-muted-foreground"><th>Instrument</th><th>Source</th><th>Receipt age</th><th>Event age</th></tr></thead><tbody>{Object.entries(snapshot.instruments).map(([id,m]) => <tr key={id} className="border-b border-border"><td className="py-1.5">{displayTicker(id)}</td><td>{m.provider}</td><td>{age(m.receivedAt)}</td><td>{age(m.eventAt)}</td></tr>)}</tbody></table></div>

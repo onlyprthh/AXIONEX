@@ -1,4 +1,5 @@
 import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
+import { hostedTvBridge } from "./bridge-config.ts";
 
 /**
  * Which market-data providers are enabled, from `VITE_DATA_PROVIDERS`.
@@ -36,15 +37,15 @@ export function parseProviders(raw: string | undefined | null): ProviderId[] {
 /** Static cloud mode has no Vite middleware. Never call the local-only bridges. Biquote is browser-native (REST + SignalR), so it stays in cloud mode as the Deriv failover. */
 export const BROWSER_PROVIDERS: readonly ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
 
-export function providersForMode(raw: string | undefined, mode: string): ProviderId[] {
+export function providersForMode(raw: string | undefined, mode: string, tvBridge?: string): ProviderId[] {
   const configured = parseProviders(raw);
   if (mode !== "cloud") return configured;
-  const direct = configured.filter((id) => BROWSER_PROVIDERS.includes(id));
+  const direct = configured.filter((id) => BROWSER_PROVIDERS.includes(id) || (id === "tradingview" && !!hostedTvBridge(tvBridge)));
   return direct.length > 0 ? direct : [...BROWSER_PROVIDERS];
 }
 
 export function getConfiguredProviders(): string[] {
-  return providersForMode(import.meta.env.VITE_DATA_PROVIDERS as string | undefined, import.meta.env.MODE);
+  return providersForMode(import.meta.env.VITE_DATA_PROVIDERS as string | undefined, import.meta.env.MODE, import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
 }
 
 /** Demo mode: the bundled offline instruments, no live provider. */
