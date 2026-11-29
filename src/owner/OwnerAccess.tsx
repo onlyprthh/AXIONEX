@@ -189,14 +189,12 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   return (
     <main className="nexus-login nexus-atmosphere axionex-login">
       <StartupStage phase={null} />
-      <header className="nexus-login-header"><NexusBrand /><a href="/overview.html" className="nexus-eyebrow" style={{ color: "#a8c6c1", textDecoration: "underline", textUnderlineOffset: 5 }}>Product overview</a></header>
+      <header className="nexus-login-header"><NexusBrand /><a href="/overview.html" className="nexus-eyebrow" style={{ color: "#a4b8d6", textDecoration: "underline", textUnderlineOffset: 5 }}>Product overview</a></header>
       <div className="nexus-login-grid">
         <section className="nexus-login-hero">
           <p className="nexus-eyebrow axionex-kicker">AXIONEX / PRIVATE MARKET WORKSPACE</p>
-          <h1>Precision.<br /><span>Without noise.</span></h1>
+          <h1>Your workspace.<br /><span>Ready when you are.</span></h1>
           <p>A dedicated environment for market analysis, charting, research and paper trading.</p>
-          <div className="axionex-hero-art" aria-hidden="true"><div className="axionex-hero-ring" /><img src="/workstation.svg" alt="" width="112" height="112" /></div>
-          <div className="axionex-capabilities"><span>CHARTING</span><span>ANALYSIS</span><span>PAPER TRADING</span></div>
         </section>
         <section className="nexus-login-card">
           <p className="nexus-eyebrow">OWNER AUTHENTICATION</p>

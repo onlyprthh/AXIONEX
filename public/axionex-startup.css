@@ -1,20 +1,16 @@
-/* Shared first-paint and React boot shell. No simulated quotes or invented progress. */
-.axionex-startup.axionex-startup{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 44%,#14284d 0%,#0c1426 33%,#070a10 75%);color:#f0f4f3;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.axionex-grid{position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:linear-gradient(#8cb2ff0b 1px,transparent 1px),linear-gradient(90deg,#8cb2ff0b 1px,transparent 1px);background-size:56px 56px;mask-image:radial-gradient(ellipse at 50% 45%,#000,transparent 74%)}
-.axionex-orbit{position:absolute;inset:0;display:grid;place-items:center;z-index:-1;pointer-events:none}
-.axionex-orbit i{position:absolute;width:min(590px,88vw);aspect-ratio:1;border:1px solid #a1c2ff14;border-radius:50%}
-.axionex-orbit i:nth-child(2){width:min(490px,74vw);border-style:dashed;animation:axionex-orbit 70s linear infinite}
-.axionex-orbit i:nth-child(3){width:min(380px,60vw);border-color:#5898ff1c;box-shadow:0 0 70px #5898ff08}
-.axionex-core.axionex-core{position:relative;display:flex;flex-direction:column;align-items:center;gap:0;width:min(420px,88vw);text-align:center}
-.axionex-core-mark{border-radius:22px;box-shadow:0 0 0 1px #ffffff1f,0 18px 48px #0009,0 0 52px #5898ff18;animation:axionex-reveal .7s cubic-bezier(.2,.8,.2,1) both}
-.axionex-wordmark{margin-top:24px;font-size:clamp(30px,6vw,46px);font-weight:650;letter-spacing:.22em;line-height:1.2;padding-left:.22em;color:#f0f4f3}
-.axionex-subtitle{margin:12px 0 0;color:#9badc9;font-size:10px;letter-spacing:.24em;font-weight:600}
-.axionex-stage{margin-top:42px;width:min(290px,75vw);padding:16px 18px;border:1px solid #ffffff12;border-radius:12px;background:#0c141acc;box-sizing:border-box}
-.axionex-stage p,.axionex-stage .nexus-startup-phase{margin:0 0 12px;color:#c1cdd1;font-size:12px;line-height:1.5;min-height:18px}
-.axionex-stage .nexus-progress{width:100%;height:2px;border-radius:4px;background:#23333a;overflow:hidden;margin:0}
-.axionex-stage .nexus-progress span{display:block;height:100%;width:36%;background:linear-gradient(90deg,transparent,#5898ff,transparent);animation:axionex-sweep 1.8s ease-in-out infinite}
-.axionex-startup .nexus-startup-retry{margin-top:16px}
+/* One continuous startup surface: static first paint and the React readiness overlay. */
+.axionex-startup.axionex-startup{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 50% 40%,#18263f 0%,#101722 32%,#090d13 76%);color:#e9edf5;font-family:"Segoe UI",Arial,system-ui,sans-serif;transition:opacity .38s ease}
+.axionex-startup::before{display:none}.axionex-startup-exit,.axionex-startup.nexus-startup-exit{opacity:0;pointer-events:none}
+.axionex-core.axionex-core{display:flex;flex-direction:column;align-items:center;text-align:center;width:min(300px,84vw);gap:0}
+.axionex-emblem{width:100px;height:100px;display:grid;place-items:center;border:1px solid #c2d5ff24;border-radius:23px;background:linear-gradient(140deg,#b4d1ff12,#07101b66);box-shadow:inset 0 1px 0 #ffffff14,0 22px 60px #0006;position:relative;overflow:hidden}
+.axionex-emblem::after{content:"";position:absolute;inset:-50%;background:linear-gradient(125deg,transparent 43%,#d0e2ff18 50%,transparent 57%);animation:axionex-light 3.8s ease-in-out infinite;pointer-events:none}
+.axionex-core-mark{width:76px;height:76px;border-radius:14px}
+.axionex-wordmark{margin-top:22px;font-size:30px;font-weight:600;letter-spacing:-.035em;line-height:1.1;color:#e9edf5}
+.axionex-stage{margin-top:27px;width:min(220px,80vw)}
+.axionex-stage p,.axionex-stage .nexus-startup-phase{margin:0 0 12px;min-height:18px;color:#a8b4c7;font-size:12px;line-height:1.5}
+.axionex-stage .nexus-progress{width:100%;height:2px;background:#293344;overflow:hidden;border-radius:2px;margin:0}
+.axionex-stage .nexus-progress span{display:block;width:35%;height:100%;background:linear-gradient(90deg,transparent,#a7c6ff,transparent);animation:axionex-sweep 1.65s ease-in-out infinite}
+.axionex-startup .nexus-startup-retry{margin-top:18px}
 @keyframes axionex-sweep{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
-@keyframes axionex-orbit{to{transform:rotate(360deg)}}
-@keyframes axionex-reveal{from{opacity:.65;transform:scale(.94)}to{opacity:1;transform:scale(1)}}
-@media(prefers-reduced-motion:reduce){.axionex-startup *{animation:none!important;transition:none!important}.axionex-stage .nexus-progress span{width:100%;opacity:.5}}
+@keyframes axionex-light{0%,20%{transform:translateX(-65%)}75%,100%{transform:translateX(65%)}}
+@media(prefers-reduced-motion:reduce){.axionex-startup,.axionex-startup *,.axionex-startup *::after{animation:none!important;transition:none!important}.axionex-stage .nexus-progress span{width:100%;opacity:.5}}

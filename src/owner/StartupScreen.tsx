@@ -20,17 +20,13 @@ export function NexusBrand({ compact = false }: { compact?: boolean } = {}) {
 export function StartupScreen({ phase, leaving = false, stalled = false }: { phase: string; leaving?: boolean; stalled?: boolean }) {
   return (
     <div className={`nexus-startup nexus-atmosphere axionex-startup${leaving ? " nexus-startup-exit" : ""}`} role="status" aria-live="polite">
-      <div className="axionex-grid" aria-hidden="true" />
-      <div className="axionex-orbit" aria-hidden="true"><i /><i /><i /></div>
       <div className="nexus-startup-content axionex-core">
-        <img src="/workstation.svg" className="axionex-core-mark" alt="" width="88" height="88" />
-        <div className="axionex-wordmark">AXIONEX</div>
-        <p className="axionex-subtitle">PRIVATE MARKET WORKSPACE</p>
+        <div className="axionex-emblem"><img src="/workstation.svg?v=blue3" className="axionex-core-mark" alt="" width="76" height="76" /></div>
+        <div className="axionex-wordmark">Axionex</div>
         <div className="axionex-stage"><p className="nexus-startup-phase">{phase}</p>
         <div className="nexus-progress" aria-hidden="true"><span /></div></div>
         {stalled && <button type="button" className="nexus-startup-retry" onClick={() => window.location.reload()}>Connection is taking longer than expected · Reload</button>}
       </div>
-      <footer className="nexus-footer"><span>AXIONEX / PRIVATE TERMINAL</span><span>MARKET ANALYSIS · PAPER TRADING</span></footer>
     </div>
   );
 }
