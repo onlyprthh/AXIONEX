@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/workstation.svg" />
-    <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
+    <link rel="apple-touch-icon" href="/workstation.svg" />
     <link rel="manifest" href="/manifest.json" />
+    <link rel="stylesheet" href="/axionex-startup.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       name="description"
@@ -14,17 +15,17 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Private Workstation" />
-    <meta property="og:title" content="Private Workstation" />
+    <meta name="apple-mobile-web-app-title" content="Axionex" />
+    <meta property="og:title" content="Axionex" />
     <meta
       property="og:description"
       content="Private market analysis and charting workspace."
     />
     <meta property="og:type" content="website" />
-    <title>Private Financial Workstation</title>
+    <title>Axionex | Private Market Workspace</title>
   </head>
   <body>
-    <div id="root"><div role="status" style="position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:#08090a;color:#e0e2e5;font:12px system-ui;letter-spacing:.12em"><img src="/workstation.svg" alt="" width="62" height="62" />INITIALIZING WORKSPACE</div></div>
+    <div id="root"><div role="status" class="axionex-startup axionex-preboot"><div class="axionex-grid" aria-hidden="true"></div><div class="axionex-orbit" aria-hidden="true"><i></i><i></i><i></i></div><div class="axionex-core"><img src="/workstation.svg" class="axionex-core-mark" alt="" width="88" height="88" /><div class="axionex-wordmark">AXIONEX</div><p class="axionex-subtitle">PRIVATE MARKET WORKSPACE</p><div class="axionex-stage"><p>Initializing workspace…</p><div class="nexus-progress" aria-hidden="true"><span></span></div></div></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

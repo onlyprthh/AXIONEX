@@ -400,3 +400,23 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell .nexus-detail-stats{border-top:1px solid var(--nexus-edge);padding-top:10px;font-size:12px;line-height:1.5}
 .nexus-shell .nexus-detail-stats>div>span:last-child{font-weight:500;overflow-wrap:anywhere}
 @media(max-width:1100px){.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{font-size:12px;min-width:24px}}
+
+/* Axionex identity: presentation only; no changes to auth or workspace data. */
+.axionex-brand-mark{flex-shrink:0;display:block;border-radius:8px}
+.nexus-brand-compact .axionex-brand-mark{width:28px;height:28px;border-radius:6px}
+.nexus-shell .nexus-toolbar-brand .nexus-brand-compact>span{display:block;font-size:10px;letter-spacing:.13em}
+.nexus-shell .nexus-toolbar-brand .nexus-brand-compact small{display:none}
+.axionex-login.nexus-atmosphere{background:radial-gradient(ellipse at 20% 44%,#183234 0%,transparent 52%),radial-gradient(ellipse at 88% 25%,#19232e 0%,transparent 46%),#080b11}
+.axionex-login .nexus-login-grid{width:min(1180px,100%);gap:clamp(32px,7vw,110px)}
+.axionex-login .nexus-login-hero h1{font-size:clamp(40px,6vw,82px);font-weight:580;line-height:1.01;letter-spacing:-.062em}
+.axionex-login .nexus-login-hero h1 span{color:#a5b7bc}
+.axionex-login .axionex-kicker{color:#7bcdb7;letter-spacing:.18em}
+.axionex-hero-art{height:200px;display:grid;place-items:center;position:relative;overflow:hidden;margin-top:24px;border:1px solid #ffffff0e;border-radius:16px;background:radial-gradient(ellipse,#17333466,transparent 65%),linear-gradient(#ffffff05 1px,transparent 1px),linear-gradient(90deg,#ffffff05 1px,transparent 1px);background-size:auto,32px 32px,32px 32px}
+.axionex-hero-art img{position:relative;border-radius:26px;box-shadow:0 16px 40px #0007,0 0 45px #57e1bc15}
+.axionex-hero-ring{position:absolute;width:245px;height:245px;border:1px solid #57e1bc20;border-radius:50%;box-shadow:0 0 0 30px #57e1bc08,0 0 0 60px #57e1bc04}
+.axionex-capabilities{display:flex;gap:18px;flex-wrap:wrap;margin-top:15px;color:#91a6af;font-size:9px;font-weight:650;letter-spacing:.12em}
+.axionex-login .nexus-login-card{background:linear-gradient(145deg,#ffffff0e,#ffffff03),#0e151ddb;border-color:#b4d5d521;border-radius:20px;box-shadow:0 30px 80px #0008}
+.axionex-login .nexus-google{background:#e7f2ef;color:#0b1516;border-color:#d8f3eb;border-radius:9px}
+.axionex-login .nexus-google:hover{background:#fff;box-shadow:0 0 24px #57e1bc25}
+@media(max-width:767px){.axionex-hero-art{display:none}.axionex-login .nexus-login-grid{gap:24px;margin:24px auto}.axionex-login .nexus-login-hero h1{font-size:clamp(36px,10vw,55px)}.axionex-capabilities{gap:10px}}
+@media(max-width:1500px){.nexus-shell .nexus-toolbar-brand .nexus-brand-compact>span{display:none}}

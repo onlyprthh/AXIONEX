@@ -38,7 +38,7 @@ if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && safeStorage.getItem("nexu
 // Do not forward OAuth codes or tokens between origins: PKCE is origin-bound.
 const canonicalHost = "nexus-trading-workstation.vercel.app";
 const location = window.location;
-const deploymentHost = /^nexus-trading-workstation-[a-z0-9-]+-onlyprthhs-projects\.vercel\.app$/i.test(location.hostname);
+const deploymentHost = /^(?:nexus-trading-workstation|axionex)-[a-z0-9-]+-onlyprthhs-projects\.vercel\.app$/i.test(location.hostname);
 const callback = new URLSearchParams(location.search).has("code") || /(?:access_token|refresh_token)=/.test(location.hash);
 if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && deploymentHost && location.hostname !== canonicalHost && !callback) {
   const canonical = new URL(location.href);

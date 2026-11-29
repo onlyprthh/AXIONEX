@@ -222,12 +222,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     const now = new Date();
     const date = `${now.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} ${utcOffsetLabel()}`;
     return composeSnapshot(chartApi, {
-      header: [`Created with ${hosted ? "Private Workstation" : "OpenCharts"}, ${date}`],
+      header: [`Created with ${hosted ? "Axionex" : "OpenCharts"}, ${date}`],
       legend: snapshotLegendRef.current?.() ?? [],
       colors: dark
         ? { background, border: "#2b2b2b", text: "#dbdbdb" }
         : { background, border: "#ebebeb", text: "#000000" },
-      brand: hosted ? "Private Workstation" : "OpenCharts",
+      brand: hosted ? "Axionex" : "OpenCharts",
     });
   };
   const snapshot = (action: "download" | "copy") => {

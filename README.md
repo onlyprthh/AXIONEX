@@ -1,4 +1,4 @@
-# Trading workstation
+# Axionex
 
 A browser-based React/TypeScript financial workstation, with provider-routed charts, drawings, indicators, replay and simulated trading. The current cloud profile is browser-direct: no paid market-data server is required while the page is active.
 
