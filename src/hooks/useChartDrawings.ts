@@ -1,3 +1,4 @@
+import { drawingBatches } from "../lib/drawing-batches.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DrawingLine } from "../pages/trading/constants";
 import { api } from "../services/api";
@@ -7,7 +8,7 @@ import {
   isSupabaseConfigured,
   supabaseDrawings,
 } from "../services/supabase";
-import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, observeRevision, recordPending, recordWritten } from "../services/revisions";
+import { bumpRevision, bumpRevisions, currentRevision, drawingScope, getPending, getWritten, observeRevision, recordWritten } from "../services/revisions";
 import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
 import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceDrawingKey, workspaceScope } from "../services/workspace-scope.ts";
@@ -20,7 +21,11 @@ type HistoryOp =
   | { kind: "remove"; drawing: DrawingLine }
   | { kind: "clear"; drawings: DrawingLine[] };
 
-const HISTORY_LIMIT = 100;
+// Bound memory, not the number of drawings or undo actions. Retain at least the newest action.
+const HISTORY_BUDGET_BYTES = 8 * 1024 * 1024;
+const historyCosts = new WeakMap<HistoryOp,number>();
+function historyCost(op:HistoryOp):number { let cost=historyCosts.get(op);if(cost===undefined){cost=JSON.stringify(op).length*2;historyCosts.set(op,cost);}return cost;}
+function trimHistory(stack:HistoryOp[]):void {let bytes=0;let keep=stack.length;while(keep>0){const cost=historyCost(stack[keep-1]!);if(bytes+cost>HISTORY_BUDGET_BYTES&&keep<stack.length)break;bytes+=cost;keep--;}if(keep)stack.splice(0,keep);}
 
 /**
  * Coalescing windows for `pushHistory`. Rapid-fire updates for one
@@ -126,7 +131,8 @@ export function mergeRemoteDrawings(
     // it with the older cloud version here would silently revert the edit.)
   }
   const merged = sortByZ([...byId.values()]);
-  const localOnly = merged.filter((d) => !remote.some((r) => r.drawing_id === d.id && !r.deleted_at));
+  const activeRemoteIds=new Set(remote.filter(r=>!r.deleted_at).map(r=>r.drawing_id));
+  const localOnly=merged.filter(d=>!activeRemoteIds.has(d.id));
   return { merged, localOnly, conflicts };
 }
 
@@ -212,17 +218,15 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     if (!pending.length) return true;
     const scope = workspaceScope();
     if (!scope || pendingOwnerRef.current !== scope) return false;
-    // Keep payloads small; a hundred drawings need at most four normal
-    // batches and one large drawing cannot poison all the others.
-    for (let offset=0; offset<pending.length; offset+=25) {
-      const batch=pending.slice(offset,offset+25);
-      const rows=batch.map(d=>({drawing:d,revision:bumpRevision(drawingScope(symbol,d.id))}));
+    // Batch by serialized payload size; the drawing count is not capped.
+    const revisions=bumpRevisions(pending.map(d=>drawingScope(symbol,d.id)));
+    for (const batch of drawingBatches(pending)) {
+      const rows=batch.map(d=>({drawing:d,revision:revisions[drawingScope(symbol,d.id)]!}));
       if (!supabaseDrawings.upsertManySync(symbol,timeframe,rows)) {
         dispatchSyncStatus("offline","Drawings saved locally — queued batch could not be stored; will retry");
         return false;
       }
-      for (const {drawing,revision} of rows) {
-        recordPending(drawingScope(symbol,drawing.id),revision,drawing);
+      for (const {drawing} of rows) {
         if (pendingSupabaseRef.current.get(drawing.id)===drawing) pendingSupabaseRef.current.delete(drawing.id);
       }
     }
@@ -496,16 +500,15 @@ export function useChartDrawings(symbol: string, timeframe: string) {
 
   /** M4: apply several updates in one state pass (one batched history op). */
   const applyUpdateMany = useCallback((ds: DrawingLine[]) => {
-    const present = ds.filter((d) => drawingsRef.current.some((x) => x.id === d.id));
+    const ids=new Set(drawingsRef.current.map(x=>x.id));
+    const present=ds.filter(d=>ids.has(d.id));
     if (present.length === 0) return;
     mutationRef.current++;
     const byId = new Map(present.map((d) => [d.id, d]));
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => byId.get(x.id) ?? x));
     setDrawings(drawingsRef.current);
-    for (const d of present) {
-      reportLocalWrite(api.chartDrawings.save(symbol, timeframe, d).then(({ saved }) => saved));
-      queueSupabaseUpsert(d);
-    }
+    reportLocalWrite(api.chartDrawings.saveMany(symbol,timeframe,present).then(({saved})=>saved));
+    for(const d of present)queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
   const applyRemove = useCallback((id: string) => {
@@ -544,6 +547,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         && now - lastAt <= COALESCE_SAME_ID_MS
       ) {
         stack[stack.length - 1] = { kind: "update", before: prev.before, after: op.after };
+        trimHistory(stack);
         redoStackRef.current = [];
         lastPushRef.current = now;
         return;
@@ -554,12 +558,14 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       if (op.kind === "update" && now - lastAt <= COALESCE_BURST_MS) {
         if (prev.kind === "updateMany" && !prev.after.some((d) => d.id === op.after.id)) {
           stack[stack.length - 1] = { kind: "updateMany", before: [...prev.before, op.before], after: [...prev.after, op.after] };
+          trimHistory(stack);
           redoStackRef.current = [];
           lastPushRef.current = now;
           return;
         }
         if (prev.kind === "update" && prev.after.id !== op.after.id) {
           stack[stack.length - 1] = { kind: "updateMany", before: [prev.before, op.before], after: [prev.after, op.after] };
+          trimHistory(stack);
           redoStackRef.current = [];
           lastPushRef.current = now;
           return;
@@ -567,7 +573,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       }
     }
     stack.push(op);
-    if (stack.length > HISTORY_LIMIT) stack.shift();
+    trimHistory(stack);
     redoStackRef.current = [];
     lastPushRef.current = now;
   }, []);
@@ -603,8 +609,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const befores: DrawingLine[] = [];
       const afters: DrawingLine[] = [];
+      const existing=new Map(drawingsRef.current.map(x=>[x.id,x]));
       for (const d of new Map(ds.map(d => [d.id, d])).values()) {
-        const before = drawingsRef.current.find((x) => x.id === d.id);
+        const before = existing.get(d.id);
         if (before && !drawingsEqual(before, d)) {
           befores.push(before);
           afters.push(d);
@@ -644,7 +651,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       // Tombstone every drawing (one batch), each with a bumped revision,
       // so the deletion propagates instead of resurrecting on another
       // device. The drawings are captured before the clear above.
-      const rows = cleared.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
+      const revisions=bumpRevisions(cleared.map(d=>drawingScope(symbol,d.id)));
+      const rows=cleared.map(d=>({drawing:d,revision:revisions[drawingScope(symbol,d.id)]!}));
       void supabaseDrawings.clear(symbol, rows, timeframe).then((ok) => {
         if (workspaceScope() !== scope) return;
         dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");

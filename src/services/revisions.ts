@@ -74,6 +74,13 @@ export function bumpRevision(scope: string): number {
   return next;
 }
 
+/** Allocate a whole mutation batch using one read and one write. */
+export function bumpRevisions(scopes:Iterable<string>):Record<string,number>{
+  const map=readMap();const result:Record<string,number>={};
+  for(const scope of scopes){const next=(map[scope]??0)+1;map[scope]=next;result[scope]=next;}
+  writeMap(map);return result;
+}
+
 /** The highest revision seen for a scope (0 when never seen). */
 export function currentRevision(scope: string): number {
   return readMap()[scope] ?? 0;
@@ -219,3 +226,21 @@ export function clearPending(scope: string, acknowledgedRevision = Infinity): vo
 /** Snapshot once for verification of hundreds of drawings, rather than parsing
  * the complete acknowledgement ledger for every row. */
 export function getDrawingWrittenSnapshot():Readonly<Record<string,WrittenState>>{return readWrittenMap();}
+
+export function recordRevisionBatch(rows:ReadonlyArray<{scope:string;revision:number;content:unknown;deleted:boolean}>,ack:boolean):void{
+  if(!rows.length)return;
+  const revisions=readMap(),pending=readPendingMap(),written=ack?readWrittenMap():null;
+  let revisionChanged=false,pendingChanged=false,writtenChanged=false;
+  for(const row of rows){
+    const {scope,revision,content,deleted}=row;
+    if(!Number.isFinite(revision)||revision<=0)continue;
+    if((revisions[scope]??0)<revision){revisions[scope]=revision;revisionChanged=true;}
+    if(ack){
+      if(!deleted&&written&&(written[scope]?.revision??0)<=revision){written[scope]={revision,hash:JSON.stringify(content)};writtenChanged=true;}
+      if(pending[scope]&&pending[scope]!.revision<=revision){delete pending[scope];pendingChanged=true;}
+    }else if((pending[scope]?.revision??0)<=revision){pending[scope]={revision,hash:JSON.stringify(deleted?{deleted:true}:content)};pendingChanged=true;}
+  }
+  if(revisionChanged)writeMap(revisions);
+  if(writtenChanged&&written)safeStorage.setJSON(workspaceKey(WRITTEN_KEY),written);
+  if(pendingChanged)writePendingMap(pending);
+}

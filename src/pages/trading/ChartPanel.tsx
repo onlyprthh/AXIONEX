@@ -1,4 +1,5 @@
-import { PanelBoundary, warmPanels } from "../../components/PanelBoundary.tsx";
+import { PanelBoundary } from "../../components/PanelBoundary.tsx";
+import { warmPanels } from "../../lib/warm-panels.ts";
 import type { SettingsTab } from "./drawing-settings-schema.ts";
 import { type HistoricalExtra } from "../../replay/useReplay.ts";
 import { displayTicker } from "../../market/symbols.ts";

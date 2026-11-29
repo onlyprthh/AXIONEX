@@ -62,8 +62,11 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const [resolving, setResolving] = useState<string | null>(null);
   const [deadLetterBusy, setDeadLetterBusy] = useState<string | null>(null);
 
-  const matched = useMemo(()=>{const written=getDrawingWrittenSnapshot();return drawings.filter(d=>matchesWrittenContent(d,written[drawingScope(symbol??"",d.id)]?.hash)).length;},[diag,drawings,symbol]);
-  const stillVerified=verification!==null && verification.symbol===symbol && verification.drawings.length===drawings.length && verification.drawings.every(d=>drawings.some(x=>x.id===d.id&&drawingsEqual(x,d)));
+  const ackTimestamp=diag?.tables.find(t=>t.table==="drawings")?.lastAckAt;
+  const ackCount=diag?.tables.find(t=>t.table==="drawings")?.acks;
+  const written=useMemo(()=>({snapshot:getDrawingWrittenSnapshot(),ackTimestamp,ackCount}),[ackTimestamp,ackCount]);
+  const matched=useMemo(()=>drawings.filter(d=>matchesWrittenContent(d,written.snapshot[drawingScope(symbol??"",d.id)]?.hash)).length,[drawings,symbol,written]);
+  const stillVerified=useMemo(()=>{if(!verification||verification.symbol!==symbol||verification.drawings.length!==drawings.length)return false;const byId=new Map(drawings.map(d=>[d.id,d]));return verification.drawings.every(d=>{const next=byId.get(d.id);return !!next&&drawingsEqual(next,d);});},[verification,symbol,drawings]);
   const verify=async()=>{
     if(!symbol)return;
     setVerifying(true);setVerifyError("");setVerification(null);

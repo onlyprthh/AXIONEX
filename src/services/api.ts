@@ -123,6 +123,10 @@ const chartDrawings = {
     const saved = await mutateDrawingList(workspaceDrawingKey(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);
     return { saved };
   },
+  saveMany:async(symbol:string,_timeframe:string,drawings:DrawingLine[])=>{
+    const saved=await mutateDrawingList(workspaceDrawingKey(symbol),rows=>{const byId=new Map(rows.map(d=>[d.id,d]));for(const drawing of drawings)byId.set(drawing.id,drawing);return [...byId.values()];});
+    return {saved};
+  },
   remove: async (drawingId: string, symbol?: string) => {
     const scope = workspaceScope();
     const symbols = symbol ? [symbol] : (await api.getSymbols()).map((s) => s.name);

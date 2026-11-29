@@ -50,6 +50,18 @@ describe("supabase autosave client", () => {
     expect(await supabaseDrawings.list("FX:EURUSD")).toBeNull();
   });
 
+  it("reads every drawing across multiple pages, including tombstones",async()=>{
+    vi.stubEnv("VITE_SUPABASE_URL",`https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY","anon-key");
+    localStorage.setItem(`sb-${REF}-auth-token`,JSON.stringify({access_token:fakeJwt("user-123")}));
+    const rows=Array.from({length:1201},(_,i)=>({id:String(i).padStart(6,"0"),drawing_id:"d"+i,deleted_at:i===1001?"2026-01-01":null,updated_at:"2026-01-01"}));
+    const fetchMock=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>rows.slice(0,500)}).mockResolvedValueOnce({ok:true,json:async()=>rows.slice(500,1000)}).mockResolvedValueOnce({ok:true,json:async()=>rows.slice(1000)});
+    vi.stubGlobal("fetch",fetchMock);
+    expect(await supabaseDrawings.list("FX:EURUSD")).toHaveLength(1201);
+    expect(fetchMock.mock.calls[1]?.[0]).toContain("id=gt.000499");
+    expect(fetchMock.mock.calls[2]?.[0]).toContain("id=gt.000999");
+  });
+
   it("syncs under the Supabase Auth user id when a session exists", async () => {
     vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");

@@ -394,14 +394,14 @@ it("does not carry outgoing drawings into a symbol whose local snapshot is still
 });
 
 
-it("persists 100 completed drawings and restores them after remount",async()=>{
+it("persists 350 completed drawings and restores them after remount",async()=>{
   const hook=mountDrawings();
   await act(async()=>{});
-  const rows=Array.from({length:100},(_,i)=>({...d1,id:"batch-"+i,price:100+i/100}));
+  const rows=Array.from({length:350},(_,i)=>({...d1,id:"batch-"+i,price:100+i/100}));
   act(()=>{for(const row of rows)hook.result.current.addDrawing(row);});
-  await waitFor(async()=>expect(await api.chartDrawings.list("FX:EURUSD")).toHaveLength(100));
+  await waitFor(async()=>expect(await api.chartDrawings.list("FX:EURUSD")).toHaveLength(350));
   await teardown(hook);
   const next=mountDrawings();
-  await waitFor(()=>expect(next.result.current.drawings).toHaveLength(100));
+  await waitFor(()=>expect(next.result.current.drawings).toHaveLength(350));
   await teardown(next);
 });

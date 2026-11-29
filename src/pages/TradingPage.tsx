@@ -1,4 +1,5 @@
-import { PanelBoundary, warmPanels } from "../components/PanelBoundary.tsx";
+import { PanelBoundary } from "../components/PanelBoundary.tsx";
+import { warmPanels } from "../lib/warm-panels.ts";
 import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";

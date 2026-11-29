@@ -1,4 +1,5 @@
-import { PanelBoundary, warmPanels } from "./PanelBoundary.tsx";
+import { PanelBoundary } from "./PanelBoundary.tsx";
+import { warmPanels } from "../lib/warm-panels.ts";
 /* eslint-disable react-refresh/only-export-components */
 import { lazy, useEffect, useState } from "react";
 import { Activity, ChevronDown } from "lucide-react";

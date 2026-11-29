@@ -20,14 +20,13 @@ import { MIGRATION_EVENT, getLastMigrationSummary, runDataMigration, downloadMig
  * erased at compile time.)
  */
 export function MigrationPanel({ onClose }: { onClose: () => void }) {
-  const [summary, setSummary] = useState<MigrationSummary | null>(null);
+  const [summary, setSummary] = useState<MigrationSummary | null>(()=>getLastMigrationSummary());
   const [running, setRunning] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [error,setError]=useState("");
 
   useEffect(() => {
     let cancelled = false;
-    if (!cancelled) setSummary(getLastMigrationSummary());
     const onStatus = () => {
       if (!cancelled) setSummary(getLastMigrationSummary());
     };

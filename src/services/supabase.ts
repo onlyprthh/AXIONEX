@@ -1,4 +1,5 @@
-import { clearPending, drawingScope, observeRevision, prefsScope, recordPending, recordWritten } from "./revisions.ts";
+import { drawingBatches } from "../lib/drawing-batches.ts";
+import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
 /**
  * Supabase client for chart autosave (drawings + chart preferences) and the
  * Nexus sync engine (Phase 4).
@@ -826,26 +827,18 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
   try {
     const parsed: unknown = JSON.parse(op.body ?? "null");
     const rows = Array.isArray(parsed) ? parsed : [parsed];
+    const changes:Array<{scope:string;revision:number;content:unknown;deleted:boolean}>=[];
     for (const value of rows) {
       if (!value || typeof value !== "object") continue;
       const row = value as Record<string, unknown>;
       if (row.user_id !== owner || typeof row.symbol !== "string" || typeof row.revision !== "number" || !Number.isFinite(row.revision) || row.revision <= 0) continue;
       if (table === "drawings" && typeof row.drawing_id !== "string") continue;
       const scope = table === "drawings" ? drawingScope(row.symbol, row.drawing_id as string) : prefsScope(row.symbol);
-      if (row.deleted_at) {
-        observeRevision(scope, row.revision);
-        if (ack) clearPending(scope, row.revision);
-        else recordPending(scope, row.revision, { deleted: true });
-        continue;
-      }
-      const content = table === "drawings" ? row.drawing : row.prefs;
-      if (!content || typeof content !== "object") continue;
-      observeRevision(scope, row.revision);
-      if (ack) {
-        recordWritten(scope, row.revision, content);
-        clearPending(scope, row.revision);
-      } else recordPending(scope, row.revision, content);
+      const content=table==="drawings"?row.drawing:row.prefs;
+      if(!row.deleted_at&&(!content||typeof content!=="object"))continue;
+      changes.push({scope,revision:row.revision,content,deleted:!!row.deleted_at});
     }
+    recordRevisionBatch(changes,ack);
   } catch {
     // Revision metadata is best-effort. The durable outbox remains authoritative.
   }
@@ -1273,12 +1266,21 @@ export const supabaseDrawings = {
   async list(symbol: string): Promise<SupabaseDrawingRow[] | null> {
     const userId = syncUserId();
     if (!userId) return null;
-    const result = await postgrest<SupabaseDrawingRow[]>(
-      `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=id,user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at,updated_at&order=updated_at.asc`,
-      { method: "GET" },
-    );
-    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
-    return result.data;
+    const rows:SupabaseDrawingRow[]=[];
+    const pageSize=500;
+    let cursor:string|undefined;
+    const path=`/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=id,user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at,updated_at&order=id.asc&limit=${pageSize}`;
+    for(;;){
+      const result=await postgrest<SupabaseDrawingRow[]>(path+(cursor?"&id=gt."+encodeURIComponent(cursor):""),{method:"GET"});
+      if(!result.ok||syncUserId()!==userId||!Array.isArray(result.data))return null;
+      rows.push(...result.data);
+      if(result.data.length<pageSize)break;
+      const next=result.data[result.data.length-1]?.id;
+      // A malformed or non-advancing cursor must never be treated as a complete read.
+      if(!next||next===cursor)return null;
+      cursor=next;
+    }
+    return rows.sort((a,b)=>(a.updated_at??"").localeCompare(b.updated_at??""));
   },
 
   /** Upsert one drawing (insert or overwrite by user+symbol+drawing_id). */
@@ -1345,10 +1347,11 @@ export const supabaseDrawings = {
     if (!userId) return false;
     if (!rows.length) return true;
     const at = new Date().toISOString();
-    return queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
+    const results:Promise<boolean>[]=[];
+    for(const batch of drawingBatches(rows))results.push(queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify(rows.map(({ drawing, revision }) => ({
+      body: JSON.stringify(batch.map(({ drawing, revision }) => ({
         user_id: userId,
         symbol,
         timeframe,
@@ -1358,7 +1361,8 @@ export const supabaseDrawings = {
         deleted_at: at,
         updated_at: at,
       }))),
-    });
+    }));
+    return (await Promise.all(results)).every(Boolean);
   },
 };
 
