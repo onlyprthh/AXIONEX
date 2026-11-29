@@ -178,6 +178,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   }, [timeframe]);
   // Pending Supabase upserts, flushed on a debounce after the last mutation.
   const pendingSupabaseRef = useRef(new Map<string, DrawingLine>());
+  const stagedBySymbolRef = useRef(new Map<string, Map<string, DrawingLine>>());
   const pendingOwnerRef = useRef<string | null>(null);
   const mutationRef = useRef(0);
   const supabaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -190,6 +191,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         undoStackRef.current = [];
         redoStackRef.current = [];
         pendingSupabaseRef.current.clear();
+        stagedBySymbolRef.current.clear();
         drawingsRef.current = [];
         localReadyRef.current = false;
         lastPushRef.current = null;
@@ -301,6 +303,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       const next = stacksBySymbolRef.current.get(symbol) ?? { undo: [], redo: [] };
       undoStackRef.current = next.undo;
       redoStackRef.current = next.redo;
+      if (pendingSupabaseRef.current.size) stagedBySymbolRef.current.set(currentSymbolRef.current,pendingSupabaseRef.current);
+      else stagedBySymbolRef.current.delete(currentSymbolRef.current);
+      pendingSupabaseRef.current = stagedBySymbolRef.current.get(symbol) ?? new Map();
       currentSymbolRef.current = symbol;
       drawingsRef.current = [];
       localReadyRef.current = false;
@@ -414,6 +419,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         if (!active || !remote || workspaceScope() !== scope || currentSymbolRef.current !== symbol) return;
         if (mutationRef.current !== version) { again = true; return; }
         const before = drawingsRef.current;
+        if (pendingSupabaseRef.current.size) flushSupabaseSync();
         const { merged, conflicts } = mergeRemoteDrawings(before, remote, symbol, timeframe, new Set(pendingSupabaseRef.current.keys()));
         if (JSON.stringify(merged) === JSON.stringify(before)) return;
         // M2: a later undo must not resurrect the pre-merge local state
@@ -445,7 +451,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     document.addEventListener("visibilitychange", onFocus);
     window.addEventListener("online", onFocus);
     return () => { active = false; window.removeEventListener("nexus-sync-remote", onRemote); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); window.removeEventListener("online", onFocus); };
-  }, [symbol, timeframe, reloadToken, invalidateHistoryForIds]);
+  }, [symbol, timeframe, reloadToken, invalidateHistoryForIds, flushSupabaseSync]);
 
   // L7: a "Keep mine" conflict resolution re-saved the preserved local
   // version to the cloud — show it instead of leaving the cloud version

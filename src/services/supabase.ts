@@ -942,6 +942,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
         return false;
       }
       notifyDrainResult(true);
+      if (getCurrentSyncStatus().state === "saving") {
+        if (readDeadLetters(userId).length) dispatchSyncStatus("offline","Some writes require recovery");
+        else dispatchSyncStatus("supabase","Queued cloud writes acknowledged");
+      }
       return true;
     }
     // Heal entries queued before the non-UUID-id fix: strip a local
@@ -1169,12 +1173,26 @@ export function startSyncRetryLoop(): () => void {
     if (stopped) return;
     if (pendingSupabaseWrites() > 0) void retrySupabaseWrites();
   };
+  const onStorage=(event:StorageEvent)=>{
+    const owner=syncUserId();
+    if (!owner || !event.key || !event.newValue || !event.key.startsWith(outboxEntryPrefix(owner)) || retryStuck || retryTimer) return;
+    void scheduleWrite(owner);
+  };
+  const onFocus=()=>{if(!retryTimer&&!retryStuck)kick();};
   kick();
-  if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", onOnline);
+    window.addEventListener("storage",onStorage);
+    window.addEventListener("focus",onFocus);
+  }
   return () => {
     stopped = true;
     clearRetryTimer();
-    if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("storage",onStorage);
+      window.removeEventListener("focus",onFocus);
+    }
   };
 }
 

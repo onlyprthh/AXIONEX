@@ -120,14 +120,15 @@ export function useSupabasePrefsSync(): void {
       const before = JSON.stringify(getChartPreferencesFromStorage());
       void (async () => {
         const remote = await supabasePrefs.load("");
-        if (cancelled || !remote || owner !== workspaceScope() || pendingPrefsRef.current || remote.revision < currentRevision(prefsScope(""))) return;
-        if (before !== JSON.stringify(getChartPreferencesFromStorage())) {
+        if (cancelled || owner !== workspaceScope()) return;
+        if (pendingPrefsRef.current || before !== JSON.stringify(getChartPreferencesFromStorage()) || !remote) {
           // L6: the local prefs changed mid-load, so the snapshot is
           // stale — retry the merge once after the change settles
           // instead of aborting with no retry.
           if (!isRetry) { if (retryTimer) clearTimeout(retryTimer); retryTimer = setTimeout(() => attempt(true), 500); }
           return;
         }
+        if (remote.revision < currentRevision(prefsScope(""))) return;
         // A tombstoned cloud row means the prefs were deleted on another
         // device: keep the local copy (it re-uploads on the next change).
         if (remote.deleted_at) return;
