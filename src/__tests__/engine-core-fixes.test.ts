@@ -59,7 +59,8 @@ function buildManager(tool: DrawingTool = "none") {
     unsubscribeDataChanged: () => undefined,
   };
   const onAdd = vi.fn((_d: DrawingLine) => undefined);
-  const onUpdate = vi.fn((_d: DrawingLine) => undefined);
+  const onUpdate = vi.fn((_d: DrawingLine, _origin?: DrawingLine) => undefined);
+  const onConcurrentEdit = vi.fn();
   const onRemove = vi.fn((_id: string) => undefined);
   const onRequestSettings = vi.fn((_id: string) => undefined);
   const onSelectionChange = vi.fn((_ids: string[]) => undefined);
@@ -73,6 +74,7 @@ function buildManager(tool: DrawingTool = "none") {
     callbacks: {
       onAdd,
       onUpdate,
+      onConcurrentEdit,
       onRemove,
       onToolFinished,
       onSelectionChange,
@@ -80,7 +82,7 @@ function buildManager(tool: DrawingTool = "none") {
     },
   });
   manager.setTool(tool);
-  return { manager, container, onAdd, onUpdate, onRemove, onRequestSettings, onSelectionChange, onToolFinished };
+  return { manager, container, onAdd, onUpdate, onConcurrentEdit, onRemove, onRequestSettings, onSelectionChange, onToolFinished };
 }
 
 function mouse(type: string, target: EventTarget, x: number, y: number, shiftKey = false) {
@@ -436,15 +438,32 @@ describe("M6 — setDrawings dropped mid-drag", () => {
     expect(built.onUpdate.mock.calls[0]![0].price).toBe(px(100, 200).price);
   });
 
-  it("drops the update when the drag moves (the post-drag sync owns it)", () => {
+  it("rejects a stale gesture and preserves the externally edited drawing", () => {
     built = buildManager();
     built.manager.setDrawings([rectA()]);
     mouse("mousedown", built.container, 150, 125);
     built.manager.setDrawings([rectB()]);
     mouse("mousemove", window, 160, 125);
     mouse("mouseup", window, 160, 125);
+    expect(built.onUpdate).not.toHaveBeenCalled();
+    expect(built.onConcurrentEdit).toHaveBeenCalledTimes(1);
+    mouse("mousedown", built.container, 150, 225);
+    mouse("mousemove", window, 160, 225);
+    mouse("mouseup", window, 160, 225);
     expect(built.onUpdate).toHaveBeenCalledTimes(1);
-    expect(built.onUpdate.mock.calls[0]![0].price).toBe(px(100, 100).price);
+    expect(built.onUpdate.mock.calls[0]![0].price).toBe(px(100, 200).price);
+    expect(built.onUpdate.mock.calls[0]![1]?.price).toBe(px(100,200).price);
+  });
+
+  it("does not resurrect a drawing deleted while dragging", () => {
+    built = buildManager();
+    built.manager.setDrawings([rectA()]);
+    mouse("mousedown", built.container, 150, 125);
+    built.manager.setDrawings([]);
+    mouse("mousemove", window, 160, 125);
+    mouse("mouseup", window, 160, 125);
+    expect(built.onUpdate).not.toHaveBeenCalled();
+    expect(built.onConcurrentEdit).toHaveBeenCalledTimes(1);
   });
 });
 

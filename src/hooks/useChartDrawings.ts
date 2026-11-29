@@ -12,6 +12,8 @@ import {
 import { bumpRevision, bumpRevisions, currentRevision, drawingScope, getPending, getWritten, observeRevision, recordWritten } from "../services/revisions";
 import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
 import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
+import { validateDrawing } from "../lib/chart-plugins/drawing-tools/validate.ts";
+import { toast } from "../services/toast.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceDrawingKey, workspaceScope } from "../services/workspace-scope.ts";
 
 // One reversible mutation for the undo/redo stacks.
@@ -626,16 +628,23 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   );
 
   const updateDrawing = useCallback(
-    (d: DrawingLine) => {
+    (d: DrawingLine, origin?: DrawingLine) => {
       if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const before = drawingsRef.current.find((x) => x.id === d.id);
+      if (origin && (!before || !drawingsEqual(validateDrawing({...before}),origin))) {
+        // A prop update can still be in flight between pointer-up and
+        // this callback. Compare the gesture's actual original content.
+        setDrawings([...drawingsRef.current]);
+        toast.warning("Drawing changed", "The original drawing changed before this edit committed. Retry on the latest version.");
+        return;
+      }
       // M3: a no-op update (Ok with no changes, a same-value click)
       // records no history and writes nothing.
       if (!before || drawingsEqual(before, d)) return;
       pushHistory({ kind: "update", before, after: d });
       applyUpdate(d);
     },
-    [pushHistory, applyUpdate, symbol],
+    [pushHistory, applyUpdate, symbol, setDrawings],
   );
 
   /** M4: one undo step for a multi-drawing update (multi-select drag, nudge). */

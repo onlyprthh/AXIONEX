@@ -52,6 +52,7 @@ const CURSOR_FOR_MODE: Record<CursorMode, string> = {
 };
 import { controlPoints } from "./shapetools";
 import { migrateCurveDrawing, validateDrawing } from "./validate.ts";
+import { drawingsEqual } from "../../drawing-equals.ts";
 import { chartClockFor } from "../../chart-time.ts";
 import { defaultLevelOffset, defaultWidthBars, POSITION_DEFAULTS } from "./position-math";
 
@@ -405,10 +406,9 @@ export class DrawingToolsManager {
   }
 
   setDrawings(drawings: DrawingLine[]): void {
-    // Mid-drag the local copy is authoritative; the post-onUpdate sync will
-    // deliver the final state once the drag ends. Remember the dropped
-    // update (M6): if the drag never moves, the local copy was never
-    // authoritative, so endDrag re-applies it instead of losing it.
+    // Defer external changes only while a gesture is active. At commit
+    // compare the actual drag origins; a stale gesture must not replace
+    // a remote edit or tombstone, and unrelated changes must survive.
     if (this.drag) {
       this.pendingSetDrawings = drawings;
       return;
@@ -1106,18 +1106,19 @@ export class DrawingToolsManager {
   private nudgeSelected(dx: number, dy: number): void {
     const entries = this.resolveAll();
     const updates: DrawingLine[] = [];
+    const origins = new Map<string, DrawingLine>();
     for (const id of this.selectedIds) {
       const origin = this.drawings.find((d) => d.id === id);
       const entry = entries.find((en) => en.d.id === id);
       if (!origin || !entry || origin.locked) continue;
       const u = this.shiftDrawing(origin, entry, dx, dy);
-      if (u) updates.push(u);
+      if (u) { updates.push(u); origins.set(id, origin); }
     }
     if (updates.length === 0) return;
     const byId = new Map(updates.map((u) => [u.id, u]));
     this.drawings = this.drawings.map((d) => byId.get(d.id) ?? d);
     this.primitive.setDrawings(this.drawings);
-    for (const u of updates) this.cb.onUpdate({ ...u });
+    for (const u of updates) this.cb.onUpdate({ ...u }, origins.get(u.id));
   }
 
   private handleEscape(): void {
@@ -2009,12 +2010,28 @@ export class DrawingToolsManager {
       if (pending) this.setDrawings(pending);
       return;
     }
+    const pending = this.pendingSetDrawings;
     this.pendingSetDrawings = null;
-    const ids = [drag.hit.id, ...drag.group.map((g) => g.origin.id)];
-    for (const id of ids) {
-      const d = this.drawings.find((x) => x.id === id);
-      if (d) this.cb.onUpdate({ ...d });
+    const origins = [drag.origin, ...drag.group.map(g => g.origin)];
+    const updates = origins.flatMap(origin => {
+      const drawing = this.drawings.find(d => d.id === origin.id);
+      return drawing ? [{drawing:{...drawing},origin}] : [];
+    });
+    if (pending) {
+      const normalized = pending.map(d => validateDrawing({...d}));
+      const latest = new Map(normalized.map(d => [d.id,d]));
+      if (origins.some(origin => {
+        const current = latest.get(origin.id);
+        return !current || !drawingsEqual(current, origin);
+      })) {
+        this.setDrawings(pending);
+        this.cb.onConcurrentEdit?.();
+        return;
+      }
+      const edited = new Map(updates.map(u => [u.drawing.id,u.drawing]));
+      this.setDrawings(normalized.map(d => edited.get(d.id) ?? d));
     }
+    for (const {drawing,origin} of updates) this.cb.onUpdate(drawing, origin);
   }
 
   // ── Snapping (Shift = 45° angle, magnet = OHLC price) ──────────────

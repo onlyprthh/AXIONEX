@@ -320,7 +320,7 @@ export interface ChartPanelProps {
   cursorMode?: CursorMode;
   drawings: DrawingLine[];
   onAddDrawing: (d: DrawingLine) => void;
-  onUpdateDrawing?: (d: DrawingLine) => void;
+  onUpdateDrawing?: (d: DrawingLine, origin?: DrawingLine) => void;
   onRemoveDrawing?: (id: string) => void;
   /** Called when a drawing completes/cancels so the parent can disarm the tool. */
   onDrawingComplete?: () => void;
@@ -2842,7 +2842,8 @@ export function ChartPanel({
       accountEquity: accountEquityRef.current,
       callbacks: {
         onAdd: (d) => onAddDrawingRef.current(d),
-        onUpdate: (d) => onUpdateDrawingRef.current?.(d),
+        onUpdate: (d, origin) => onUpdateDrawingRef.current?.(d, origin),
+        onConcurrentEdit: () => toast.warning("Drawing changed", "Another pane or device changed this drawing during the gesture. The newer drawing was preserved; retry the edit."),
         onRemove: (id) => onRemoveDrawingRef.current?.(id),
         onToolFinished: () => onDrawingCompleteRef.current?.(),
         onSelectionChange: (ids) => {

@@ -129,7 +129,9 @@ export interface Hit {
 
 export interface DrawingCallbacks {
   onAdd: (d: DrawingLine) => void;
-  onUpdate: (d: DrawingLine) => void;
+  onUpdate: (d: DrawingLine, origin?: DrawingLine) => void;
+  /** A concurrent external edit invalidated the gesture's original snapshot. */
+  onConcurrentEdit?: () => void;
   onRemove: (id: string) => void;
   /** Fired when a tool finishes (drawing committed or cancelled via Escape). */
   onToolFinished: () => void;
