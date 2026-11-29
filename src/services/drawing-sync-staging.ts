@@ -2,15 +2,31 @@ import { drawingBatches } from "../lib/drawing-batches.ts";
 import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { nextRevisions, drawingScope } from "./revisions.ts";
-import { dispatchSyncStatus, supabaseDrawings } from "./supabase.ts";
+import { atomicDrawingsEnabled, dispatchSyncStatus, getStoredSupabaseUserId, queueAtomicMutationsSync, supabaseDrawings, type AtomicMutation } from "./supabase.ts";
+import { drawingsEqual } from "../lib/drawing-equals.ts";
+import { uid } from "../lib/uid.ts";
 import { workspaceDrawingKey, workspaceScope } from "./workspace-scope.ts";
 
+export interface ObservedDrawingBase {
+  revision: number;
+  drawing: DrawingLine | null;
+}
+/** Capture from the actually rendered drawing, never a later global revision. */
+export function drawingEditBase(before: DrawingLine | null, observed: ObservedDrawingBase | undefined): number | null {
+  if (!observed) return before === null ? 0 : null;
+  if (!Number.isSafeInteger(observed.revision) || observed.revision <= 0) return null;
+  if (before === null) return observed.drawing === null ? observed.revision : null;
+  return observed.drawing && drawingsEqual(before, observed.drawing) ? observed.revision : null;
+}
 interface StagedDrawing {
   drawing: DrawingLine;
   timeframe: string;
   deleted: boolean;
   state: "committing" | "committed" | "failed";
   commit: Promise<boolean>;
+  expectedRevision?: number | null;
+  operationId?: string;
+  atomicRow?: Readonly<Record<string, unknown>>;
 }
 
 interface DrawingBatch {
@@ -45,6 +61,7 @@ export function hasFailedDrawingWrite(): boolean {
 /** Retain completed gestures by workspace and symbol until both local steps succeed. */
 export function stageDrawingWrite(
   symbol: string, timeframe: string, drawings: DrawingLine[], deleted: boolean, result: Promise<boolean>,
+  origins?: ReadonlyMap<string, { before: DrawingLine | null; observed?: ObservedDrawingBase }>,
 ): void {
   if (!drawings.length) return;
   const scope = workspaceScope();
@@ -52,7 +69,32 @@ export function stageDrawingWrite(
   const batch = batches.get(key) ?? { scope, symbol, edits: new Map<string, StagedDrawing>() };
   batches.set(key, batch);
   const commit = result.catch(() => false);
-  const edits = drawings.map((drawing): StagedDrawing => ({ drawing, timeframe, deleted, state: "committing", commit }));
+  const atomic = !!scope && atomicDrawingsEnabled();
+  const user = getStoredSupabaseUserId();
+  const at = new Date().toISOString();
+  const operationId = atomic ? uid() : undefined;
+  const edits = drawings.map((drawing): StagedDrawing => {
+    const edit: StagedDrawing = { drawing, timeframe, deleted, state: "committing", commit };
+    if (!atomic) return edit;
+    const origin = origins?.get(drawing.id);
+    const previous = batch.edits.get(drawing.id);
+    // A not-yet-queued gesture can be coalesced only if the actual edited
+    // content descends from it. A later global revision is never a base.
+    const followsPrevious = previous && origin &&
+      (previous.deleted ? origin.before === null : !!origin.before && drawingsEqual(previous.drawing, origin.before));
+    edit.expectedRevision = followsPrevious ? previous.expectedRevision ?? null
+      : origin ? drawingEditBase(origin.before, origin.observed) : null;
+    edit.operationId = operationId;
+    edit.atomicRow = JSON.parse(JSON.stringify({user_id:user,symbol,timeframe,drawing_id:drawing.id,
+      drawing,deleted_at:deleted?at:null,updated_at:at})) as Record<string,unknown>;
+    return edit;
+  });
+  if (atomic && operationId) {
+    const replaced = new Set(edits.map(edit=>batch.edits.get(edit.drawing.id)?.operationId).filter(id=>id!==undefined));
+    for (const edit of batch.edits.values()) {
+      if (edit.operationId && replaced.has(edit.operationId)) edit.operationId=operationId;
+    }
+  }
   for (const edit of edits) batch.edits.set(edit.drawing.id, edit);
   markWorkspaceDirty();
   if (scope) dispatchSyncStatus("saving", "Committing drawings to browser storage…");
@@ -74,6 +116,28 @@ export function flushDrawingWrites(): boolean {
   let complete = true;
   for (const [key, batch] of batches) {
     if (batch.scope !== scope) continue;
+    if (scope && atomicDrawingsEnabled()) {
+      const atomicGroups = new Map<string, StagedDrawing[]>();
+      for (const edit of batch.edits.values()) {
+        if (!edit.operationId) { complete=false; continue; }
+        const group=atomicGroups.get(edit.operationId)??[];
+        group.push(edit); atomicGroups.set(edit.operationId,group);
+      }
+      for (const [operationId, edits] of atomicGroups) {
+        if (edits.some(edit=>edit.state!=="committed" || edit.expectedRevision==null || !edit.atomicRow)) {
+          complete=false;
+          if(edits.some(edit=>edit.expectedRevision==null)) dispatchSyncStatus("conflict","Drawing edit has no verified origin; local changes retained.");
+          continue;
+        }
+        const operations: AtomicMutation[]=edits.map(edit=>({table:"drawings",expected_revision:edit.expectedRevision!,row:edit.atomicRow!}));
+        if (!queueAtomicMutationsSync(operationId,operations)) {
+          complete=false; scheduleDrawingFlush(2000); continue;
+        }
+        for(const edit of edits)if(batch.edits.get(edit.drawing.id)===edit)batch.edits.delete(edit.drawing.id);
+      }
+      if(!batch.edits.size)batches.delete(key);
+      continue;
+    }
     const groups = new Map<string, StagedDrawing[]>();
     for (const edit of batch.edits.values()) {
       if (edit.state !== "committed") { complete = false; continue; }

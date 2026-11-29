@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushWorkspace } from "../lib/workspace-flush.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
-import { stageDrawingWrite } from "../services/drawing-sync-staging.ts";
+import { stageDrawingWrite, drawingEditBase } from "../services/drawing-sync-staging.ts";
 import { currentRevision, drawingScope } from "../services/revisions.ts";
 import { supabaseDrawings } from "../services/supabase.ts";
+import * as sync from "../services/supabase.ts";
+import { observeRevision } from "../services/revisions.ts";
 
 const ref = "fixture";
 const eur = "FX:EURUSD";
@@ -24,6 +26,43 @@ afterEach(() => {
 });
 
 describe("scoped drawing writes", () => {
+  it("captures only a matching rendered origin rather than a later revision",()=>{
+    expect(drawingEditBase(drawing,{revision:7,drawing})).toBe(7);
+    expect(drawingEditBase({...drawing,price:101},{revision:9,drawing})).toBeNull();
+    expect(drawingEditBase(null,{revision:8,drawing:null})).toBe(8);
+    expect(drawingEditBase(drawing,undefined)).toBeNull();
+    expect(drawingEditBase(null,undefined)).toBe(0);
+  });
+  it("retains a frozen exact-base gesture across queue failure and a later revision observation",async()=>{
+    signIn("fixture-cas");
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_DRAWINGS","1");
+    const send=vi.spyOn(sync,"queueAtomicMutationsSync").mockReturnValueOnce(false).mockReturnValue(true);
+    const updated={...drawing,price:105};
+    const origins=new Map([[drawing.id,{before:drawing,observed:{revision:7,drawing}}]]);
+    stageDrawingWrite(eur,"1h",[updated],false,Promise.resolve(true),origins);
+    observeRevision(drawingScope(eur,drawing.id),99);
+    await expect(flushWorkspace()).resolves.toBe(false);
+    expect(send).toHaveBeenCalledWith(expect.any(String),[{table:"drawings",expected_revision:7,row:expect.objectContaining({drawing:updated,deleted_at:null})}]);
+    const envelope=JSON.stringify(send.mock.calls[0]);
+    await expect(flushWorkspace()).resolves.toBe(true);
+    expect(JSON.stringify(send.mock.calls[1])).toBe(envelope);
+  });
+  it("does not split an overlapping multi-drawing gesture when coalescing",async()=>{
+    signIn("fixture-cas-batch");
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_DRAWINGS","1");
+    const send=vi.spyOn(sync,"queueAtomicMutationsSync").mockReturnValue(true);
+    const second={...drawing,id:"second"};
+    const origins=new Map([[drawing.id,{before:null}],[second.id,{before:null}]]);
+    stageDrawingWrite(eur,"1h",[drawing,second],false,Promise.resolve(true),origins);
+    const updated={...drawing,price:103};
+    stageDrawingWrite(eur,"1h",[updated],false,Promise.resolve(true),new Map([[drawing.id,{before:drawing}]]));
+    await expect(flushWorkspace()).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[1]).toEqual(expect.arrayContaining([
+      expect.objectContaining({expected_revision:0,row:expect.objectContaining({drawing:updated})}),
+      expect.objectContaining({expected_revision:0,row:expect.objectContaining({drawing:second})}),
+    ]));
+  });
   it("waits for both symbols and keeps a failed enqueue under its original symbol", async () => {
     signIn("fixture-first");
     const enqueue = vi.spyOn(supabaseDrawings, "upsertManySync").mockReturnValueOnce(false).mockReturnValue(true);

@@ -1,10 +1,11 @@
 import { getDrawingSnapshot, publishDrawingSnapshot } from "./usePassiveDrawingSnapshot.ts";
-import { stageDrawingWrite, flushDrawingWrites, getStagedDrawings, waitForDrawingCommits } from "../services/drawing-sync-staging.ts";
+import { stageDrawingWrite, flushDrawingWrites, getStagedDrawings, waitForDrawingCommits, type ObservedDrawingBase } from "../services/drawing-sync-staging.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DrawingLine } from "../pages/trading/constants";
 import { api } from "../services/api";
 import {
   canSyncToSupabase,
+  atomicDrawingsEnabled,
   dispatchSyncStatus,
   isSupabaseConfigured,
   supabaseDrawings,
@@ -188,11 +189,31 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     timeframeRef.current = timeframe;
   }, [timeframe]);
   const mutationRef = useRef(0);
+  const observedBases = useRef(new Map<string,ObservedDrawingBase>());
+  const captureBases = useCallback((rows: readonly DrawingLine[]) => {
+    if(!atomicDrawingsEnabled())return undefined;
+    const before = new Map(drawingsRef.current.map(row=>[row.id,row]));
+    return new Map(rows.map(row=>[row.id,{before:before.get(row.id)??null,observed:observedBases.current.get(row.id)}]));
+  },[]);
+  const rememberBases = useCallback((remote:ReadonlyArray<{drawing_id:string;drawing:DrawingLine;revision:number;deleted_at:string|null}>, rendered:readonly DrawingLine[]) => {
+    if(!atomicDrawingsEnabled())return;
+    const visible=new Map(rendered.map(row=>[row.id,row]));
+    for(const row of remote){
+      if(getStagedDrawings(symbol).has(row.drawing_id))continue;
+      const local=visible.get(row.drawing_id);
+      const old=observedBases.current.get(row.drawing_id);
+      if(old&&row.revision<old.revision)continue;
+      if(row.deleted_at ? !local : local&&drawingsEqual(local,row.drawing)){
+        observedBases.current.set(row.drawing_id,{revision:row.revision,drawing:row.deleted_at?null:JSON.parse(JSON.stringify(row.drawing)) as DrawingLine});
+      }
+    }
+  },[symbol]);
 
   useEffect(() => {
     const onMigrated = () => {
       const scope = workspaceScope();
       if (ownerRef.current !== scope) {
+        observedBases.current.clear();
         stacksBySymbolRef.current.clear();
         undoStackRef.current = [];
         redoStackRef.current = [];
@@ -268,6 +289,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       undoStackRef.current = next.undo;
       redoStackRef.current = next.redo;
       currentSymbolRef.current = symbol;
+      observedBases.current.clear();
       drawingsRef.current = [];
       localReadyRef.current = false;
       localReadFailedRef.current = false;
@@ -312,6 +334,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         return;
       }
       const { merged, localOnly, conflicts } = mergeRemoteDrawings(sortedLocal, remote, symbol, timeframeRef.current, new Set(getStagedDrawings(symbol).keys()));
+      rememberBases(remote,merged);
       const mergedById = new Map(merged.map(d => [d.id, d]));
       invalidateHistoryForIds(new Set(sortedLocal.filter(d => !mergedById.has(d.id) || !drawingsEqual(d, mergedById.get(d.id)!)).map(d => d.id)));
       drawingsRef.current = merged;
@@ -326,7 +349,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     return () => {
       cancelled = true;
     };
-  }, [symbol, reloadToken, invalidateHistoryForIds]);
+  }, [symbol, reloadToken, invalidateHistoryForIds, rememberBases]);
 
   // Same-browser tabs share an owner-scoped drawing cache. Apply only the
   // changed drawing IDs, not a full snapshot that could discard a cloud-only
@@ -394,6 +417,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         const before = drawingsRef.current;
         if (getStagedDrawings(symbol).size) flushDrawingWrites();
         const { merged, conflicts } = mergeRemoteDrawings(before, remote, symbol, timeframe, new Set(getStagedDrawings(symbol).keys()));
+        rememberBases(remote,merged);
         if (JSON.stringify(merged) === JSON.stringify(before)) return;
         // M2: a later undo must not resurrect the pre-merge local state
         // over the cloud version — drop the stale snapshots for every
@@ -423,7 +447,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     document.addEventListener("visibilitychange", onFocus);
     window.addEventListener("online", onFocus);
     return () => { active = false; window.removeEventListener("nexus-sync-remote", onRemote); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); window.removeEventListener("online", onFocus); };
-  }, [symbol, timeframe, reloadToken, invalidateHistoryForIds]);
+  }, [symbol, timeframe, reloadToken, invalidateHistoryForIds, rememberBases]);
 
   // L7: a "Keep mine" conflict resolution re-saved the preserved local
   // version to the cloud — show it instead of leaving the cloud version
@@ -450,60 +474,66 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // ── Primitive applies (state + ref mirror + server, no history) ──
 
   const applyAdd = useCallback((d: DrawingLine) => {
+    const origins=captureBases([d]);
     mutationRef.current++;
     drawingsRef.current = sortByZ([...drawingsRef.current, d]);
     setDrawings(drawingsRef.current);
-    stageDrawingWrite(symbol,timeframe,[d],false,api.chartDrawings.save(symbol,timeframe,d).then(({saved})=>saved));
-  }, [setDrawings, symbol, timeframe]);
+    stageDrawingWrite(symbol,timeframe,[d],false,api.chartDrawings.save(symbol,timeframe,d).then(({saved})=>saved),origins);
+  }, [setDrawings, symbol, timeframe,captureBases]);
 
   const applyAddMany=useCallback((rows:DrawingLine[])=>{
     const existing=new Set(drawingsRef.current.map(x=>x.id));
     const fresh=rows.filter(x=>!existing.has(x.id));
     if(!fresh.length)return;
+    const origins=captureBases(fresh);
     mutationRef.current++;
     drawingsRef.current=sortByZ([...drawingsRef.current,...fresh]);
     setDrawings(drawingsRef.current);
-    stageDrawingWrite(symbol,timeframe,fresh,false,api.chartDrawings.saveMany(symbol,timeframe,fresh).then(({saved})=>saved));
-  },[setDrawings,symbol,timeframe]);
+    stageDrawingWrite(symbol,timeframe,fresh,false,api.chartDrawings.saveMany(symbol,timeframe,fresh).then(({saved})=>saved),origins);
+  },[setDrawings,symbol,timeframe,captureBases]);
 
   // The drawings POST endpoint upserts by drawingId, so edits reuse save().
   const applyUpdate = useCallback((d: DrawingLine) => {
+    const origins=captureBases([d]);
     mutationRef.current++;
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === d.id ? d : x)));
     setDrawings(drawingsRef.current);
-    stageDrawingWrite(symbol,timeframe,[d],false,api.chartDrawings.save(symbol,timeframe,d).then(({saved})=>saved));
-  }, [setDrawings, symbol, timeframe]);
+    stageDrawingWrite(symbol,timeframe,[d],false,api.chartDrawings.save(symbol,timeframe,d).then(({saved})=>saved),origins);
+  }, [setDrawings, symbol, timeframe,captureBases]);
 
   /** M4: apply several updates in one state pass (one batched history op). */
   const applyUpdateMany = useCallback((ds: DrawingLine[]) => {
     const ids=new Set(drawingsRef.current.map(x=>x.id));
     const present=ds.filter(d=>ids.has(d.id));
     if (present.length === 0) return;
+    const origins=captureBases(present);
     mutationRef.current++;
     const byId = new Map(present.map((d) => [d.id, d]));
     drawingsRef.current = sortByZ(drawingsRef.current.map((x) => byId.get(x.id) ?? x));
     setDrawings(drawingsRef.current);
-    stageDrawingWrite(symbol,timeframe,present,false,api.chartDrawings.saveMany(symbol,timeframe,present).then(({saved})=>saved));
-  }, [setDrawings, symbol, timeframe]);
+    stageDrawingWrite(symbol,timeframe,present,false,api.chartDrawings.saveMany(symbol,timeframe,present).then(({saved})=>saved),origins);
+  }, [setDrawings, symbol, timeframe,captureBases]);
 
   const applyRemove = useCallback((id: string) => {
     const removed=drawingsRef.current.find(d=>d.id===id);
     if(!removed)return;
+    const origins=captureBases([removed]);
     mutationRef.current++;
     drawingsRef.current=drawingsRef.current.filter(d=>d.id!==id);
     setDrawings(drawingsRef.current);
-    stageDrawingWrite(symbol,timeframe,[removed],true,api.chartDrawings.remove(id,symbol).then(({deleted})=>deleted));
-  },[setDrawings,symbol,timeframe]);
+    stageDrawingWrite(symbol,timeframe,[removed],true,api.chartDrawings.remove(id,symbol).then(({deleted})=>deleted),origins);
+  },[setDrawings,symbol,timeframe,captureBases]);
 
   const applyRemoveMany=useCallback((rows:DrawingLine[])=>{
     const ids=new Set(rows.map(d=>d.id));
     const present=drawingsRef.current.filter(d=>ids.has(d.id));
     if(!present.length)return;
+    const origins=captureBases(present);
     mutationRef.current++;
     drawingsRef.current=drawingsRef.current.filter(d=>!ids.has(d.id));
     setDrawings(drawingsRef.current);
-    stageDrawingWrite(symbol,timeframe,present,true,api.chartDrawings.removeMany(symbol,ids).then(({deleted})=>deleted));
-  },[setDrawings,symbol,timeframe]);
+    stageDrawingWrite(symbol,timeframe,present,true,api.chartDrawings.removeMany(symbol,ids).then(({deleted})=>deleted),origins);
+  },[setDrawings,symbol,timeframe,captureBases]);
 
   const pushHistory = useCallback((op: HistoryOp) => {
     const now = Date.now();

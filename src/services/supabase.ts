@@ -198,6 +198,13 @@ const PAPER_TABLES: ReadonlySet<string> = new Set(["paper_accounts","paper_posit
 export function atomicPaperEnabled(): boolean {
   return import.meta.env.VITE_AXIONEX_ATOMIC_PAPER === "1";
 }
+export function atomicDrawingsEnabled(): boolean {
+  return import.meta.env.VITE_AXIONEX_ATOMIC_DRAWINGS === "1";
+}
+function requiresAtomicDelivery(table: SyncTable): boolean {
+  return (atomicPaperEnabled() && PAPER_TABLES.has(table)) ||
+    (atomicDrawingsEnabled() && table === "drawings");
+}
 export async function readAtomicPaperRows(): Promise<unknown> {
   const owner = syncUserId();
   if (!owner) return null;
@@ -1052,10 +1059,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
     }
     const table = tableOfPath(op.path);
     const tables = tablesOfWrite(op);
-    if (atomicPaperEnabled() && table && PAPER_TABLES.has(table)) {
+    if (table && requiresAtomicDelivery(table)) {
       // Legacy paper operations have no proven expected base.
       if (!deadLetterEntry(userId, op, 409, 1) || !removeOutboxEntry(userId, op)) {
-        notifyDrainResult(false, "Legacy paper write could not be preserved");
+        notifyDrainResult(false, "Legacy write without an exact base could not be preserved");
         return false;
       }
       dispatchDeadLetterEvent();
@@ -1142,7 +1149,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
 
 async function queueWrite(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): Promise<boolean> {
   const legacyTable = tableOfPath(path);
-  if (atomicPaperEnabled() && legacyTable && PAPER_TABLES.has(legacyTable)) return false;
+  if (legacyTable && requiresAtomicDelivery(legacyTable)) return false;
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
   const table = tableOfPath(path);
   // G12: the ack-latency clock now lives IN the entry (enqueuedAt), so
@@ -1194,7 +1201,7 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
  */
 export function enqueueWriteSync(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): boolean {
   const legacyTable = tableOfPath(path);
-  if (atomicPaperEnabled() && legacyTable && PAPER_TABLES.has(legacyTable)) return false;
+  if (legacyTable && requiresAtomicDelivery(legacyTable)) return false;
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
   const table = tableOfPath(path);
   const entry: PendingWrite = {
