@@ -209,7 +209,7 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
   });
 
   it("ignores JSONB key ordering and optional undefined fields in the written baseline", () => {
-    recordWritten(scope,5,{color:d1.color,...d1});
+    recordWritten(scope,5,Object.fromEntries(Object.entries(d1).reverse()));
     const reordered={...d1,text:undefined};
     const result=mergeRemoteDrawings([reordered],[{...cloudBlue,revision:6}],"FX:EURUSD","1h");
     expect(result.conflicts).toBe(0);
