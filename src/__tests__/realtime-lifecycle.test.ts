@@ -36,9 +36,9 @@ class FixtureSocket extends EventTarget {
     this.messages.push(JSON.parse(raw) as Record<string, unknown>);
   }
 
-  reply(ref: unknown): void {
+  reply(ref: unknown, topic = "realtime:nexus-sync"): void {
     this.dispatchEvent(new MessageEvent("message", {
-      data: JSON.stringify({ event: "phx_reply", topic: "realtime:nexus-sync", ref, payload: { status: "ok" } }),
+      data: JSON.stringify({ event: "phx_reply", topic, ref, payload: { status: "ok" } }),
     }));
   }
 }
@@ -75,6 +75,26 @@ describe("Supabase Realtime lifecycle", () => {
     expect(join.payload).toMatchObject({ config: { postgres_changes: expect.arrayContaining([expect.objectContaining({ filter: "user_id=eq.second" })]) } });
     second.reply(join.ref);
     expect(getRealtimeState().status).toBe("connected");
+  });
+
+  it("detects a half-open socket and never treats an unrelated reply as a heartbeat acknowledgement",async()=>{
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket",FixtureSocket);
+    signIn("owner");
+    startRealtime();
+    const socket=FixtureSocket.sockets[0]!;
+    socket.open();
+    socket.reply(socket.messages[0]!.ref);
+    await vi.advanceTimersByTimeAsync(20_000);
+    const heartbeat=socket.messages.find(m=>m.event==="heartbeat")!;
+    socket.reply(heartbeat.ref,"phoenix");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(socket.readyState).toBe(FixtureSocket.OPEN);
+    socket.reply(heartbeat.ref,"phoenix");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(socket.readyState).toBe(3);
+    expect(getRealtimeState().status).not.toBe("connected");
+    expect(getRealtimeState().lastError).toContain("heartbeat");
   });
 
   it("shares a connection across panels, sends the renewed token, and closes after the last panel", async () => {

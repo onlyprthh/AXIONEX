@@ -63,6 +63,7 @@ let refCounter = 0;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let joinTimer: ReturnType<typeof setTimeout> | null = null;
 let joinRef: string | null = null;
+let heartbeatRef: string | null = null;
 let socketToken: string | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -99,8 +100,9 @@ function anonKey(): string {
 }
 
 function scheduleReload(table: SyncTable): void {
-  const existing = reloadTimers.get(table);
-  if (existing) clearTimeout(existing);
+  // Fixed coalescing window: a continuous mutation stream must not
+  // postpone refresh forever.
+  if (reloadTimers.has(table)) return;
   reloadTimers.set(
     table,
     setTimeout(() => {
@@ -119,6 +121,10 @@ function handleMessage(raw: string): void {
   }
   if (!msg || typeof msg !== "object") return;
   const { event, topic, payload, ref } = msg as { event?: unknown; topic?: unknown; payload?: unknown; ref?: unknown };
+  if (topic === "phoenix" && event === "phx_reply" && ref === heartbeatRef) {
+    if (payload && typeof payload === "object" && (payload as {status?:unknown}).status === "ok") heartbeatRef = null;
+    return;
+  }
   if (topic !== "realtime:nexus-sync") return;
   if (event === "postgres_changes" && payload && typeof payload === "object") {
     const data = (payload as { data?: { table?: unknown; type?: unknown } }).data;
@@ -143,7 +149,7 @@ function handleMessage(raw: string): void {
       setState({ status: "connected", lastError: null, subscribedTables: [...REALTIME_TABLES], attempts: 0 });
       stopPolling();
       // Catch changes committed before the subscription was acknowledged or while offline.
-      for (const table of ["drawings", "chart_preferences"] as const) scheduleReload(table);
+      for (const table of REALTIME_TABLES) scheduleReload(table);
     } else if (status === "error") {
       setState({ lastError: "Realtime subscription rejected" });
       closeSocket();
@@ -157,7 +163,13 @@ function startHeartbeat(): void {
   heartbeatTimer = setInterval(() => {
     if (socket && socket.readyState === WebSocket.OPEN && activeOwner()) {
       const token = syncUserId() ? getSupabaseAccessToken() : null;
-      if (joinRef && token && token !== socketToken) {
+      if (!token || heartbeatRef !== null) {
+        setState({status:"connecting",subscribedTables:[],lastError:!token?"Realtime session expired":"Realtime heartbeat not acknowledged"});
+        closeSocket();
+        scheduleReconnect();
+        return;
+      }
+      if (joinRef && token !== socketToken) {
         socket.send(JSON.stringify({
           topic: "realtime:nexus-sync",
           event: "access_token",
@@ -167,8 +179,8 @@ function startHeartbeat(): void {
         }));
         socketToken = token;
       }
-      refCounter += 1;
-      socket.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: String(refCounter) }));
+      heartbeatRef = String(++refCounter);
+      socket.send(JSON.stringify({ topic: "phoenix", event: "heartbeat", payload: {}, ref: heartbeatRef }));
     }
   }, HEARTBEAT_MS);
 }
@@ -184,6 +196,7 @@ function closeSocket(): void {
   stopHeartbeat();
   if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
   joinRef = null;
+  heartbeatRef = null;
   socketToken = null;
   const previous = socket;
   socket = null;
