@@ -800,11 +800,11 @@ function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEdit
     if (!drawing.points?.length) return;
     const points = drawing.points.map((point, i) => i === index ? { ...point, ...p } : point);
     const first = points[0]!;
-    const last = points[points.length - 1]!;
+    const last = isCurve && points.length >= 2 ? points[1]! : points[points.length - 1]!;
     patch({ points, time: first.time, price: first.price, time2: last.time, price2: last.price });
   };
   const setControlPoint = (index: number, p: Partial<{ time: number; price: number }>) => {
-    const controls = [...(drawing.controlPoints ?? [])];
+    const controls = [...(drawing.controlPoints ?? drawing.points?.slice(2) ?? [])];
     const current = controls[index] ?? drawing.points?.[2 + index];
     if (!current) return;
     controls[index] = { ...current, ...p };

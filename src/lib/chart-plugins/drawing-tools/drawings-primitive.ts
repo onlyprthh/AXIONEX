@@ -270,8 +270,7 @@ function appendAxisViews(
   if (!selectedIds.has(d.id)) return;
   // Line tools label in TradingView's axisLabelBackgroundColor (tv-blue-500);
   // the position labels each level in its own colour.
-  const colors = d.type === "position" ? [d.positionProfitColor ?? "#089981", "#787b86", d.positionStopColor ?? "#f23645"] : [];
-  spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_SELECTION_COLOR)));
+  spanPrices(d).forEach(price => views.push(new PriceAxisLabelView(source, price, AXIS_SELECTION_COLOR)));
 }
 
 const AXIS_SELECTION_COLOR = DRAWING_SELECTION_ACCENT;
