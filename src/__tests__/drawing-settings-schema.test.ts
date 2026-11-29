@@ -8,7 +8,7 @@ import {
   schemaDefaultsFor,
   validateStylePatch,
 } from "../pages/trading/drawing-settings-schema.ts";
-import { getTemplates, getTemplatesFor, pickStyle, saveTemplate, setTypeDefault, getStyleDefaults } from "../pages/trading/drawingStyles.ts";
+import { deleteTemplate, getTemplates, getTemplatesFor, pickStyle, saveTemplate, setTypeDefault, getStyleDefaults } from "../pages/trading/drawingStyles.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 describe("drawing settings schemas", () => {
@@ -410,6 +410,22 @@ describe("per-tool defaults and templates", () => {
     expect(getTemplatesFor("position", "long").map((t) => t.name)).toEqual(["My long"]);
     expect(getTemplatesFor("position", "short")).toEqual([]);
     expect(getTemplatesFor("fibonacci")).toEqual([]);
+  });
+
+  it("same-name long and short templates retain independent styles and deletion scope", () => {
+    localStorage.clear();
+    const long: DrawingLine = { id: "p1", type: "position", side: "long", color: "#089981", price: 100 };
+    const short: DrawingLine = { ...long, id: "p2", side: "short", color: "#f23645" };
+    saveTemplate("Scalp", long);
+    saveTemplate("Scalp", short);
+    expect(getTemplatesFor("position", "long")).toMatchObject([{ name: "Scalp", style: { color: "#089981" } }]);
+    expect(getTemplatesFor("position", "short")).toMatchObject([{ name: "Scalp", style: { color: "#f23645" } }]);
+    saveTemplate("Scalp", { ...long, color: "#ffffff" });
+    expect(getTemplates()).toHaveLength(2);
+    expect(getTemplatesFor("position", "long")[0]?.style.color).toBe("#ffffff");
+    deleteTemplate("Scalp", "position", "long");
+    expect(getTemplatesFor("position", "long")).toEqual([]);
+    expect(getTemplatesFor("position", "short")[0]?.style.color).toBe("#f23645");
   });
 
   it("defaults validate on read: out-of-range widths are clamped", () => {
