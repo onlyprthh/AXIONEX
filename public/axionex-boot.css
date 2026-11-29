@@ -58,20 +58,20 @@
 .axionex-boot-content *::after { box-sizing: border-box; }
 .axionex-boot-signature {
   display: inline-grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
-  gap: 13px;
+  justify-items: center;
+  gap: 12px;
   min-width: 0;
   max-width: 100%;
 }
-.axionex-boot-signature img { display: block; width: 52px; height: 52px; max-width: none; }
+.axionex-boot-signature img { display: block; width: 64px; height: 64px; max-width: none; }
 .axionex-boot-signature strong {
   display: block;
-  font-size: clamp(30px, 4vw, 38px);
+  font-size: clamp(28px, 3vw, 36px);
   line-height: 1.1;
   font-weight: 550;
-  letter-spacing: -.045em;
+  letter-spacing: -.025em;
   white-space: nowrap;
 }
 .axionex-boot-status {
@@ -85,7 +85,7 @@
   min-width: 0;
   margin: 0;
   color: #c8c8c8;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 20px;
 }
 .axionex-boot-status .axionex-boot-phase { width: 100%; margin: 0; overflow-wrap: anywhere; }
@@ -122,7 +122,7 @@
 @media (max-width: 480px) {
   .axionex-boot-content { gap: 20px; }
   .axionex-boot-signature { gap: 10px; }
-  .axionex-boot-signature img { width: 46px; height: 46px; }
+  .axionex-boot-signature img { width: 54px; height: 54px; }
 }
 @media (max-height: 380px) {
   .axionex-boot[data-state="stalled"] { overflow-y: auto; }

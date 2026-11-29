@@ -8,6 +8,7 @@ import type {
 } from "../adapter/types.ts";
 import { uid } from "../lib/uid.ts";
 import { workspaceDrawingKey, workspaceScope } from "./workspace-scope.ts";
+import { drawingsEqual } from "../lib/drawing-equals.ts";
 import { getLockManager } from "../lib/web-locks.ts";
 import {
   getJournalEntries,
@@ -143,6 +144,26 @@ const chartDrawings = {
       workspaceScope() === scope && JSON.stringify(current) === JSON.stringify(expected) ? [...drawings] : null,
     );
     return { saved };
+  },
+  reconcileRemote: async (symbol: string, before: DrawingLine[], after: DrawingLine[]) => {
+    const scope = workspaceScope();
+    const oldById = new Map(before.map(d => [d.id, d]));
+    const newById = new Map(after.map(d => [d.id, d]));
+    const ids = new Set([...oldById.keys(), ...newById.keys()]);
+    return mutateDrawingList(workspaceDrawingKey(symbol, scope), rows => {
+      if (workspaceScope() !== scope) return null;
+      const map = new Map(rows.map(d => [d.id, d]));
+      let changed = false;
+      for (const id of ids) {
+        const old = oldById.get(id), next = newById.get(id), current = map.get(id);
+        if (old && next && drawingsEqual(old, next)) continue;
+        // A changed cache entry belongs to another writer. Never overwrite it.
+        if (current && (!old || !drawingsEqual(current, old))) continue;
+        if (next) { map.set(id, next); changed = true; }
+        else if (current) { map.delete(id); changed = true; }
+      }
+      return changed ? [...map.values()] : null;
+    });
   },
   clear: async (symbol: string) => {
     const cleared = await mutateDrawingList(workspaceDrawingKey(symbol), () => []);

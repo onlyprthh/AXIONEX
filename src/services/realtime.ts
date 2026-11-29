@@ -4,7 +4,7 @@
  *
  * Realtime is a plain WebSocket to the project's Realtime endpoint — no
  * @supabase/supabase-js dependency. One channel (`realtime:nexus-sync`)
- * subscribes to `postgres_changes` for all 13 Phase 2 tables, filtered
+ * subscribes to `postgres_changes` for all 15 workspace tables, filtered
  * to the signed-in owner (`user_id=eq.<userId>`). A remote INSERT /
  * UPDATE / DELETE debounces into a `reloadCollection(table)` for that
  * table, so a change on one device reaches this device's cache without
@@ -18,9 +18,8 @@
  * back to polling (45 s, visible tab only) automatically, so sync still
  * propagates; the panel says "Polling", never "Realtime".
  *
- * Drawings + chart_preferences are NOT subscribed here: they are loaded
- * per symbol by their hooks, which listen for the same remote event and
- * reload the current symbol. The 13 collections are the subscribed set.
+ * Drawings and chart_preferences are subscribed alongside the 13 collections.
+ * Their dedicated hooks reload the relevant scope on a remote notification.
  *
  * This module is lazy-loaded (the prefs-sync hook imports it only after
  * sign-in) so it adds nothing to the first-load payload.
@@ -29,6 +28,9 @@
 import { backoffDelayMs, getStoredSupabaseUserId, getSupabaseAccessToken, isSupabaseConfigured, syncUserId } from "./supabase.ts";
 import { reloadCollection, SYNCED_TABLES, SYNC_REMOTE_EVENT } from "./persistence.ts";
 import type { SyncTable } from "./supabase.ts";
+
+// The per-symbol stores have dedicated hooks, not collection registry entries.
+export const REALTIME_TABLES: SyncTable[] = [...SYNCED_TABLES, "drawings", "chart_preferences"];
 
 export type RealtimeStatus = "disabled" | "connecting" | "connected" | "polling" | "failed";
 
@@ -47,6 +49,8 @@ export interface RealtimeState {
 export const REALTIME_STATUS_EVENT = "nexus-realtime-status";
 
 const POLL_INTERVAL_MS = 45_000;
+const DRAWING_POLL_INTERVAL_MS = 4_000;
+let drawingPollTimer: ReturnType<typeof setInterval> | null = null;
 const HEARTBEAT_MS = 20_000;
 const JOIN_TIMEOUT_MS = 10_000;
 const MAX_SOCKET_ATTEMPTS_BEFORE_POLL = 3;
@@ -102,7 +106,7 @@ function scheduleReload(table: SyncTable): void {
     setTimeout(() => {
       reloadTimers.delete(table);
       if (activeOwner()) void reloadCollection(table).catch(() => undefined);
-    }, 500),
+    }, table === "drawings" ? 70 : 500),
   );
 }
 
@@ -119,7 +123,7 @@ function handleMessage(raw: string): void {
   if (event === "postgres_changes" && payload && typeof payload === "object") {
     const data = (payload as { data?: { table?: unknown; type?: unknown } }).data;
     const table = typeof data?.table === "string" ? data.table : null;
-    if (table && (SYNCED_TABLES as readonly string[]).includes(table)) {
+    if (table && (REALTIME_TABLES as readonly string[]).includes(table)) {
       setState({ lastEventAt: new Date().toISOString() });
       scheduleReload(table as SyncTable);
     }
@@ -136,8 +140,10 @@ function handleMessage(raw: string): void {
     if (status === "ok") {
       if (joinTimer) clearTimeout(joinTimer);
       joinTimer = null;
-      setState({ status: "connected", lastError: null, subscribedTables: [...SYNCED_TABLES], attempts: 0 });
+      setState({ status: "connected", lastError: null, subscribedTables: [...REALTIME_TABLES], attempts: 0 });
       stopPolling();
+      // Catch changes committed before the subscription was acknowledged or while offline.
+      for (const table of ["drawings", "chart_preferences"] as const) scheduleReload(table);
     } else if (status === "error") {
       setState({ lastError: "Realtime subscription rejected" });
       closeSocket();
@@ -208,7 +214,7 @@ function joinChannel(): void {
       config: {
         broadcast: { ack: false, self: false },
         presence: { key: "" },
-        postgres_changes: SYNCED_TABLES.map((table) => ({
+        postgres_changes: REALTIME_TABLES.map((table) => ({
           event: "*",
           schema: "public",
           table,
@@ -276,6 +282,7 @@ function scheduleReconnect(): void {
   if (reconnectTimer) clearTimeout(reconnectTimer);
   const attempts = state.attempts + 1;
   setState({ attempts });
+  startPolling(); // Recover drawing updates even during connection backoff.
   if (attempts >= MAX_SOCKET_ATTEMPTS_BEFORE_POLL) {
     // The socket is not reachable from here (blocked network, offline,
     // or the endpoint is down). Fall back to polling so sync still
@@ -309,9 +316,13 @@ function startPolling(): void {
     }
   };
   pollTimer = setInterval(tick, POLL_INTERVAL_MS);
+  drawingPollTimer = setInterval(() => {
+    if (activeOwner() && syncUserId() && document.visibilityState === "visible") void reloadCollection("drawings").catch(() => undefined);
+  }, DRAWING_POLL_INTERVAL_MS);
 }
 
 function stopPolling(): void {
+  if (drawingPollTimer) { clearInterval(drawingPollTimer); drawingPollTimer = null; }
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;

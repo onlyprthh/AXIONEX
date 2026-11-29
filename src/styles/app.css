@@ -54,10 +54,10 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   --border:0 0% 20%; --input:0 0% 9%; --ring:0 0% 72%;
   --panel-header:0 0% 9%; --pill:0 0% 14%;
   --tv-active:0 0% 85%; --tv-active-foreground:0 0% 8%;
-  --nexus-surface:#121212; --nexus-sheen:#222; --nexus-edge:#333; --nexus-ink:#ededed;
-  --nexus-glass-deep:linear-gradient(165deg,#232323 0%,#161616 25%,#101010 80%);
-  --nexus-glass-shell:linear-gradient(132deg,#ffffff09,transparent 42%),linear-gradient(160deg,#252525f7,#171717f5 70%);
-  --nexus-glass-raised:linear-gradient(162deg,#3c3c3c,#272727 76%);
+  --nexus-surface:#101010; --nexus-sheen:#1b1b1b; --nexus-edge:#2d2d2d; --nexus-ink:#ededed;
+  --nexus-glass-deep:linear-gradient(167deg,#202020 0%,#141414 24%,#0e0e0e 92%);
+  --nexus-glass-shell:linear-gradient(132deg,#ffffff0c,transparent 44%),linear-gradient(160deg,#222222f7,#121212f5 78%);
+  --nexus-glass-raised:linear-gradient(162deg,#353535,#222222 76%);
   --nexus-glass-rim:inset 0 1px 0 #ffffff12,inset 0 0 0 1px #ffffff06;
   --settings-surface:var(--nexus-surface); --settings-sheen:var(--nexus-sheen);
   --settings-field:#121212; --settings-field-hover:#292929;
@@ -311,7 +311,7 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 }
 @media(prefers-reduced-transparency:reduce){
   :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark,.opencharts.nexus-settings-portal[data-theme="dark"]){
-    --nexus-glass-shell:linear-gradient(150deg,#202225,#101214 70%);
+    --nexus-glass-shell:linear-gradient(150deg,#222222,#111111 70%);
   }
   .opencharts.nexus-settings-portal[data-theme="dark"] [data-tv-popup]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
@@ -456,3 +456,11 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   }
   .axionex-inspector-bar button { display: grid; place-items: center; }
 }
+
+/* Preserve a clean chart viewport; distinguish navigation from data without colored accents. */
+.nexus-shell .nexus-unified-toolbar { gap: 3px; padding-inline: 4px; }
+.nexus-shell .nexus-unified-toolbar .nexus-command-end { gap: 4px; }
+.nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"] { min-width: 0; }
+.nexus-shell .nexus-watch-section { font-weight: 550; }
+.nexus-shell .nexus-watch-value { font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) { .nexus-shell .nexus-unified-toolbar .nexus-command-end { gap: 0; } }

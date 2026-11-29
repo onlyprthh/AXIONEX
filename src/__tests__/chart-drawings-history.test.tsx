@@ -55,6 +55,23 @@ async function teardown(hook: ReturnType<typeof mountDrawings>) {
 }
 
 describe("chart drawings history (M1/M3/M4)", () => {
+  it("reflects a same-symbol storage change without reloading or uploading an echo", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    const { workspaceDrawingKey } = await import("../services/workspace-scope.ts");
+    const key = workspaceDrawingKey("FX:EURUSD");
+    const emit = (old: DrawingLine[], next: DrawingLine[], changedKey = key) => window.dispatchEvent(new StorageEvent("storage", { key: changedKey, oldValue: JSON.stringify(old), newValue: JSON.stringify(next) }));
+    act(() => emit([], [d1]));
+    expect(hook.result.current.drawings).toEqual([d1]);
+    act(() => emit([], [d2], workspaceDrawingKey("FX:GBPUSD")));
+    expect(hook.result.current.drawings).toEqual([d1]);
+    const edited = { ...d1, color: "#ffffff" };
+    act(() => emit([d1], [edited]));
+    expect(hook.result.current.drawings).toEqual([edited]);
+    act(() => emit([edited], []));
+    expect(hook.result.current.drawings).toEqual([]);
+    await teardown(hook);
+  });
   it("M1: undo history survives a symbol switch (one stack per symbol)", async () => {
     const hook = mountDrawings();
     await act(async () => {});
@@ -204,6 +221,29 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
 });
 
 describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () => {
+  it("receives a remote drawing on an open chart and persists it locally without a cloud echo", async () => {
+    installLocksMock();
+    signIn();
+    let rows: Array<{ drawing_id: string; drawing: DrawingLine; revision: number; deleted_at: string | null }> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => ({ ok: true, json: async () => url.includes("/drawings?") && init?.method === "GET" ? rows : [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = mountDrawings();
+    await act(async () => {});
+    rows = [{ drawing_id: d1.id, drawing: d1, revision: 1, deleted_at: null }];
+    act(() => window.dispatchEvent(new CustomEvent("nexus-sync-remote", { detail: { table: "drawings" } })));
+    await waitFor(() => expect(hook.result.current.drawings).toEqual([d1]));
+    await waitFor(async () => expect(await api.chartDrawings.list("FX:EURUSD")).toEqual([d1]));
+    const edited = { ...d1, color: "#ffffff" };
+    rows = [{ drawing_id: d1.id, drawing: edited, revision: 2, deleted_at: null }];
+    act(() => window.dispatchEvent(new CustomEvent("nexus-sync-remote", { detail: { table: "drawings" } })));
+    await waitFor(() => expect(hook.result.current.drawings).toEqual([edited]));
+    rows = [{ drawing_id: d1.id, drawing: edited, revision: 3, deleted_at: "2026-11-29T00:00:00Z" }];
+    act(() => window.dispatchEvent(new CustomEvent("nexus-sync-remote", { detail: { table: "drawings" } })));
+    await waitFor(() => expect(hook.result.current.drawings).toEqual([]));
+    await waitFor(async () => expect(await api.chartDrawings.list("FX:EURUSD")).toEqual([]));
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    await teardown(hook);
+  });
   it("M2: undo after a remote merge does not resurrect pre-merge local state", async () => {
     installLocksMock();
     signIn();

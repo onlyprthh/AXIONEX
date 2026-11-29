@@ -7,10 +7,10 @@ import {
   isSupabaseConfigured,
   supabaseDrawings,
 } from "../services/supabase";
-import { bumpRevision, drawingScope, getPending, getWritten, observeRevision, recordPending } from "../services/revisions";
+import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, observeRevision, recordPending, recordWritten } from "../services/revisions";
 import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
-import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceDrawingKey, workspaceScope } from "../services/workspace-scope.ts";
 
 // One reversible mutation for the undo/redo stacks.
 type HistoryOp =
@@ -82,19 +82,26 @@ export function mergeRemoteDrawings(
   let conflicts = 0;
   for (const row of remote) {
     const scope = drawingScope(symbol, row.drawing_id);
+    const known = currentRevision(scope);
+    const pending = getPending(scope);
+    if (row.revision < known || (pending && row.revision < pending.revision)) continue;
     observeRevision(scope, row.revision);
     const localDrawing = byId.get(row.drawing_id);
     if (row.deleted_at) {
       if (!localDrawing) continue;
-      if (drawingsEqual(localDrawing, row.drawing)) byId.delete(row.drawing_id);
+      if (!pending && (drawingsEqual(localDrawing, row.drawing) || getWritten(scope)?.hash === JSON.stringify(localDrawing))) byId.delete(row.drawing_id);
       continue;
     }
     if (!localDrawing) {
+      if (pending) continue; // Do not resurrect a locally queued deletion.
       byId.set(row.drawing_id, row.drawing);
+      recordWritten(scope, row.revision, row.drawing);
       continue;
     }
-    if (drawingsEqual(localDrawing, row.drawing)) continue;
-    const pending = getPending(scope);
+    if (drawingsEqual(localDrawing, row.drawing)) {
+      if (!pending) recordWritten(scope, row.revision, localDrawing);
+      continue;
+    }
     const written = getWritten(scope);
     const baseline = pending ?? written;
     // A queued mutation is not proof that the remote holds it. Preserve
@@ -105,8 +112,10 @@ export function mergeRemoteDrawings(
       recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, baseline?.revision ?? 0, row.revision, { symbol, timeframe });
       conflicts += 1;
       byId.set(row.drawing_id, row.drawing); // cloud shown, local preserved in the registry
+      if (!pending) recordWritten(scope, row.revision, row.drawing);
     } else if (cloudChanged) {
       byId.set(row.drawing_id, row.drawing); // only the cloud changed: take it
+      if (!pending) recordWritten(scope, row.revision, row.drawing);
     }
     // Otherwise only the local side changed: keep the local drawing — it
     // will upload on the next save with a higher revision. (Overwriting
@@ -363,6 +372,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       invalidateHistoryForIds(new Set(sortedLocal.filter(d => !mergedById.has(d.id) || !drawingsEqual(d, mergedById.get(d.id)!)).map(d => d.id)));
       drawingsRef.current = merged;
       setLoaded({ symbol, scope: workspaceScope(), list: merged });
+      if (JSON.stringify(merged) !== JSON.stringify(sortedLocal)) void api.chartDrawings.reconcileRemote(symbol, sortedLocal, merged).catch(() => undefined);
       if (conflicts > 0) {
         dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
       } else {
@@ -374,14 +384,55 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     };
   }, [symbol, reloadToken, invalidateHistoryForIds]);
 
+  // Same-browser tabs share an owner-scoped drawing cache. Apply only the
+  // changed drawing IDs, not a full snapshot that could discard a cloud-only
+  // drawing or an in-progress local edit. Never enqueue an echo write.
+  useEffect(() => {
+    const scope = workspaceScope();
+    const key = workspaceDrawingKey(symbol, scope);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== key || !event.newValue || workspaceScope() !== scope || ownerRef.current !== scope || currentSymbolRef.current !== symbol || !localReadyRef.current) return;
+      try {
+        const previous: unknown = JSON.parse(event.oldValue ?? "[]");
+        const next: unknown = JSON.parse(event.newValue);
+        if (!Array.isArray(previous) || !Array.isArray(next)) return;
+        const valid = (d: unknown): d is DrawingLine => !!d && typeof d === "object" && typeof (d as DrawingLine).id === "string" && typeof (d as DrawingLine).type === "string";
+        if (!previous.every(valid) || !next.every(valid)) return;
+        const oldById = new Map(previous.map(d => [d.id, d]));
+        const newById = new Map(next.map(d => [d.id, d]));
+        const current = new Map(drawingsRef.current.map(d => [d.id, d]));
+        const changed = new Set<string>();
+        for (const [id, old] of oldById) {
+          if (!newById.has(id) && !pendingSupabaseRef.current.has(id) && current.has(id) && drawingsEqual(current.get(id)!, old)) { current.delete(id); changed.add(id); }
+        }
+        for (const [id, drawing] of newById) {
+          const old = oldById.get(id);
+          if (pendingSupabaseRef.current.has(id) || (old && drawingsEqual(old, drawing))) continue;
+          const existing = current.get(id);
+          if (existing && drawingsEqual(existing, drawing)) continue;
+          if (existing && old && !drawingsEqual(existing, old)) continue;
+          current.set(id, drawing); changed.add(id);
+        }
+        if (!changed.size) return;
+        mutationRef.current++;
+        invalidateHistoryForIds(changed);
+        drawingsRef.current = sortByZ([...current.values()]);
+        setLoaded({ symbol, scope, list: drawingsRef.current });
+      } catch { /* Ignore malformed or unrelated cache notifications. */ }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [symbol, reloadToken, invalidateHistoryForIds]);
+
   // Remote refresh (Realtime / poll): when a change arrives on another
   // device, re-merge the cloud rows into the current set WITHOUT
   // resetting the undo/redo stacks (the load effect above does that, and
-  // wiping undo history on every poll would be a regression). The
-  // drawings table is not in the Realtime subscription (it is loaded per
-  // symbol), so the poll tick dispatches the same event for it.
+  // wiping undo history on every poll would be a regression). Both
+  // Realtime and fallback polling invalidate this symbol-scoped view.
   useEffect(() => {
     let active = true;
+    let refreshing = false;
+    let again = false;
     const onRemote = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
       if (detail?.table !== "drawings" && !detail?.poll) return;
@@ -389,8 +440,11 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       const scope = workspaceScope();
       const version = mutationRef.current;
       if (ownerRef.current !== scope || !localReadyRef.current) return;
+      if (refreshing) { again = true; return; }
+      refreshing = true;
       void supabaseDrawings.list(symbol).then((remote) => {
-        if (!active || !remote || workspaceScope() !== scope || mutationRef.current !== version) return;
+        if (!active || !remote || workspaceScope() !== scope || currentSymbolRef.current !== symbol) return;
+        if (mutationRef.current !== version) { again = true; return; }
         const before = drawingsRef.current;
         const { merged, conflicts } = mergeRemoteDrawings(before, remote, symbol, timeframe);
         if (JSON.stringify(merged) === JSON.stringify(before)) return;
@@ -405,16 +459,25 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         }
         invalidateHistoryForIds(changed);
         for (const id of changed) pendingSupabaseRef.current.delete(id);
+        mutationRef.current++;
         drawingsRef.current = merged;
         setLoaded({ symbol, scope: workspaceScope(), list: merged });
+        void api.chartDrawings.reconcileRemote(symbol, before, merged).catch(() => undefined);
         if (conflicts > 0) {
           dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
         }
+      }).catch(() => undefined).finally(() => {
+        refreshing = false;
+        if (active && again) { again = false; onRemote(new CustomEvent("nexus-sync-remote", { detail: { table: "drawings" } })); }
       });
     };
+    const onFocus = () => { if (document.visibilityState === "visible") onRemote(new CustomEvent("nexus-sync-remote", { detail: { table: "drawings" } })); };
     window.addEventListener("nexus-sync-remote", onRemote);
-    return () => { active = false; window.removeEventListener("nexus-sync-remote", onRemote); };
-  }, [symbol, timeframe, invalidateHistoryForIds]);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener("online", onFocus);
+    return () => { active = false; window.removeEventListener("nexus-sync-remote", onRemote); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); window.removeEventListener("online", onFocus); };
+  }, [symbol, timeframe, reloadToken, invalidateHistoryForIds]);
 
   // L7: a "Keep mine" conflict resolution re-saved the preserved local
   // version to the cloud — show it instead of leaving the cloud version

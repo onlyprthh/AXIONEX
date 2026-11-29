@@ -9,7 +9,7 @@ import {
   startSyncRetryLoop,
   supabasePrefs,
 } from "../services/supabase.ts";
-import { bumpRevision, getPending, getWritten, observeRevision, prefsScope, recordPending } from "../services/revisions.ts";
+import { bumpRevision, currentRevision, getPending, getWritten, observeRevision, prefsScope, recordPending, recordWritten } from "../services/revisions.ts";
 import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
@@ -55,7 +55,7 @@ export function useSupabasePrefsSync(): void {
   }, []);
 
   // Start the Realtime client (lazy) once the owner is signed in. It
-  // subscribes the 13 collections to postgres_changes and falls back to
+  // subscribes drawings, preferences and collections to postgres_changes and falls back to
   // a 45 s poll when the socket cannot connect (see services/realtime.ts).
   useEffect(() => {
     if (!workspaceScope()) return;
@@ -71,21 +71,26 @@ export function useSupabasePrefsSync(): void {
     };
   }, []);
 
-  // Restore remote prefs once, on mount.
+  // Restore remote prefs on mount and reconcile subsequent remote changes.
   useEffect(() => {
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const owner = workspaceScope();
+    let inFlight = false;
+    let again = false;
     const attempt = (isRetry: boolean) => {
+      if (cancelled || !owner || workspaceScope() !== owner || pendingPrefsRef.current) return;
+      if (inFlight) { again = true; return; }
+      inFlight = true;
       const before = JSON.stringify(getChartPreferencesFromStorage());
       void (async () => {
         const remote = await supabasePrefs.load("");
-        if (cancelled || !remote || owner !== workspaceScope()) return;
+        if (cancelled || !remote || owner !== workspaceScope() || pendingPrefsRef.current || remote.revision < currentRevision(prefsScope(""))) return;
         if (before !== JSON.stringify(getChartPreferencesFromStorage())) {
           // L6: the local prefs changed mid-load, so the snapshot is
           // stale — retry the merge once after the change settles
           // instead of aborting with no retry.
-          if (!isRetry) retryTimer = setTimeout(() => attempt(true), 500);
+          if (!isRetry) { if (retryTimer) clearTimeout(retryTimer); retryTimer = setTimeout(() => attempt(true), 500); }
           return;
         }
         // A tombstoned cloud row means the prefs were deleted on another
@@ -95,11 +100,14 @@ export function useSupabasePrefsSync(): void {
         const local = getChartPreferencesFromStorage();
         const patch: Partial<ChartPreferences> = {};
         for (const [key, value] of Object.entries(remote.prefs)) {
-          if (key in local && local[key as keyof ChartPreferences] !== value) {
+          if (key in local && JSON.stringify(local[key as keyof ChartPreferences]) !== JSON.stringify(value)) {
             (patch as Record<string, unknown>)[key] = value;
           }
         }
-        if (Object.keys(patch).length === 0) return;
+        if (Object.keys(patch).length === 0) {
+          if (!getPending(prefsScope(""))) recordWritten(prefsScope(""), remote.revision, local);
+          return;
+        }
         // Conflict: the local prefs were edited since this device last
         // wrote them AND the cloud moved past that write too. Record it
         // (the local version is preserved for "Keep mine") and show the
@@ -122,16 +130,26 @@ export function useSupabasePrefsSync(): void {
         }
         applyingRemoteRef.current = true;
         updateChartPreferences(patch);
+        if (!getPending(prefsScope(""))) recordWritten(prefsScope(""), remote.revision, getChartPreferencesFromStorage());
         // The update above fires the same event this hook listens to; the
         // flag keeps that echo from writing the identical prefs straight back.
         window.setTimeout(() => {
           applyingRemoteRef.current = false;
         }, 0);
-      })();
+      })().catch(() => undefined).finally(() => {
+        inFlight = false;
+        if (again && !cancelled) { again = false; attempt(false); }
+      });
     };
+    const onRemote = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
+      if (detail?.table === "chart_preferences" || detail?.poll) attempt(false);
+    };
+    window.addEventListener("nexus-sync-remote", onRemote);
     attempt(false);
     return () => {
       cancelled = true;
+      window.removeEventListener("nexus-sync-remote", onRemote);
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, []);

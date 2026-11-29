@@ -831,7 +831,9 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
       if (table === "drawings" && typeof row.drawing_id !== "string") continue;
       const scope = table === "drawings" ? drawingScope(row.symbol, row.drawing_id as string) : prefsScope(row.symbol);
       if (row.deleted_at) {
-        if (ack) { observeRevision(scope, row.revision); clearPending(scope, row.revision); }
+        observeRevision(scope, row.revision);
+        if (ack) clearPending(scope, row.revision);
+        else recordPending(scope, row.revision, { deleted: true });
         continue;
       }
       const content = table === "drawings" ? row.drawing : row.prefs;

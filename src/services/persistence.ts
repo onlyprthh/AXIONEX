@@ -1800,8 +1800,8 @@ export const SYNC_REMOTE_EVENT = "nexus-sync-remote";
  */
 export async function reloadCollection(table: SyncTable): Promise<void> {
   const col = COLLECTIONS_BY_TABLE[table];
-  if (!col) return;
-  await col.load();
+  if (col) await col.load();
+  else if (table !== "drawings" && table !== "chart_preferences") return;
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(SYNC_REMOTE_EVENT, { detail: { table } }));
   }
