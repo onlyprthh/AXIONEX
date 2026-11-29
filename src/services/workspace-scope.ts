@@ -1,7 +1,5 @@
 import { getStoredSupabaseUserId, outboxKeyFor } from "./supabase.ts";
 
-export const WORKSPACE_FLUSH_EVENT = "nexus-workspace-flush";
-
 export function workspaceScope(owner = getStoredSupabaseUserId()): string | null {
   return owner ? outboxKeyFor(owner) : null;
 }

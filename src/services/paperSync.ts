@@ -32,7 +32,9 @@ import {
   type PaperPositionRow,
   type PaperSnapshot,
 } from "./persistence.ts";
-import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "./workspace-scope.ts";
+import { workspaceScope } from "./workspace-scope.ts";
+import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
+import { dispatchSyncStatus } from "./supabase.ts";
 
 const SAVE_DEBOUNCE_MS = 800;
 
@@ -243,12 +245,6 @@ function readCachedSnapshot(): PaperSnapshot {
   };
 }
 
-async function persistNow(scope: string | null): Promise<void> {
-  if (workspaceScope() !== scope) return;
-  const snap = snapshotToRows(engine.snapshotPaperState());
-  await savePaperSnapshot(snap);
-}
-
 let lifecycle: { scope: string | null; stop: () => void } | undefined;
 
 /**
@@ -261,36 +257,50 @@ export function initPaperPersistence(): void {
   if (lifecycle?.scope === scope) return;
   lifecycle?.stop();
   engine.resetPaperAccount();
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let changed = false;
+  let pending = false;
+  let committing: Promise<boolean> | undefined;
   const active = () => lifecycle === current && workspaceScope() === scope;
+  const flush = (): Promise<boolean> => {
+    if (!active()) return Promise.resolve(true);
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = undefined;
+    if (!pending) return committing ?? Promise.resolve(true);
+    pending = false;
+    const result = savePaperSnapshot(snapshotToRows(engine.snapshotPaperState()), "local-durability").catch(() => false);
+    committing = result;
+    void result.then((saved) => {
+      if (committing !== result) return;
+      committing = undefined;
+      if (!saved && active()) {
+        pending = true;
+        dispatchSyncStatus("offline", "Paper trading changes could not be fully secured in browser storage");
+      }
+    });
+    return result;
+  };
   const unsubscribe = engine.subscribePaperChanges(() => {
     if (!active()) return;
     changed = true;
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      if (active()) void persistNow(scope);
-    }, SAVE_DEBOUNCE_MS);
+    pending = true;
+    markWorkspaceDirty();
+    if (saveTimer !== undefined) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => void flush(), SAVE_DEBOUNCE_MS);
   });
-  const flush = () => {
-    if (!saveTimer || !active()) return;
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    void persistNow(scope);
-  };
+  const onPageHide = () => { void flush(); };
+  const unregister = registerWorkspaceFlush(flush);
   const current = {
     scope,
     stop: () => {
       unsubscribe();
-      if (saveTimer) clearTimeout(saveTimer);
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener(WORKSPACE_FLUSH_EVENT, flush);
+      unregister();
+      if (saveTimer !== undefined) clearTimeout(saveTimer);
+      window.removeEventListener("pagehide", onPageHide);
     },
   };
   lifecycle = current;
-  window.addEventListener("pagehide", flush);
-  window.addEventListener(WORKSPACE_FLUSH_EVENT, flush);
+  window.addEventListener("pagehide", onPageHide);
 
   // 1. Restore synchronously from the local cache (no await — before render).
   const cached = readCachedSnapshot();
@@ -309,6 +319,10 @@ export function initPaperPersistence(): void {
     // Opening the hosted workspace is a read. A failed cloud load must
     // never turn a default balance and ID into an update to an existing
     // account. Paper trades and edits persist through the change listener.
-    if (!scope && !cachedSnap && !changed) void persistNow(scope);
+    if (!scope && !cachedSnap && !changed) {
+      pending = true;
+      markWorkspaceDirty();
+      void flush();
+    }
   });
 }

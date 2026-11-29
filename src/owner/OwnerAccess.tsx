@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
-import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
+import { workspaceScope } from "../services/workspace-scope.ts";
+import { flushWorkspace } from "../lib/workspace-flush.ts";
 
 const OWNER_EMAIL = "cyberproggrame@gmail.com";
 const OWNER_ID = "7d25ea41-6e15-4047-b12c-6aa4f4e17dd7";
@@ -172,7 +173,8 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   async function signOut(keepPending = false) {
     if (!auth) throw new Error("Owner authentication is unavailable.");
     const scope = workspaceScope();
-    window.dispatchEvent(new Event(WORKSPACE_FLUSH_EVENT));
+    if (!(await flushWorkspace())) throw new Error("Changes could not be secured in browser storage. Try again before signing out.");
+    if (workspaceScope() !== scope) throw new Error("The open session changed. Retry sign out from the current session.");
     if (!keepPending && pendingSupabaseWrites() > 0) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {

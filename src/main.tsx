@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { safeStorage } from "./lib/safe-storage.ts";
 import { attemptChunkRecovery } from "./lib/chunk-recovery.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
+import { WorkspaceReloadButton } from "./components/WorkspaceReloadButton.tsx";
 import { Root } from "./Root.tsx";
 import { ensureChartPath } from "./routing.ts";
 import { setTheme } from "./hooks/useTheme.ts";
@@ -17,7 +18,7 @@ import "./styles/app.css";
 // key stops a reload loop if the failure is something else.
 
 function handleChunkLoadError(event: ErrorEvent | PromiseRejectionEvent) {
-  attemptChunkRecovery("error" in event ? event.error : event.reason);
+  void attemptChunkRecovery("error" in event ? event.error : event.reason);
 }
 
 window.addEventListener("error", handleChunkLoadError);
@@ -36,5 +37,5 @@ if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && safeStorage.getItem("nexu
 
 // Keep the current hostname and its origin-bound authentication session.
 ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode><ErrorBoundary fallback={<main className="nexus-login nexus-atmosphere"><section className="nexus-login-card"><h2>Workspace recovery</h2><p>The interface could not start. This recovery screen has not cleared your drawings or session.</p><button className="nexus-google" onClick={() => window.location.reload()}>Reload workspace</button></section></main>}><Root /></ErrorBoundary></React.StrictMode>,
+  <React.StrictMode><ErrorBoundary fallback={<main className="nexus-login nexus-atmosphere"><section className="nexus-login-card"><h2>Workspace recovery</h2><p>The interface could not start. This recovery screen has not cleared your drawings or session.</p><WorkspaceReloadButton className="nexus-google">Reload workspace</WorkspaceReloadButton></section></main>}><Root /></ErrorBoundary></React.StrictMode>,
 );

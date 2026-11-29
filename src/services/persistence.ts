@@ -419,6 +419,13 @@ export class SyncedCollection<T extends SyncRowBase> {
     return [...new Set([...Object.keys(state.tombstones), ...state.rows.filter(r => r.deleted_at != null).map(this.keyOf)])];
   }
 
+  pendingDeletionKeys(): string[] {
+    if (!ownerId()) return [];
+    return this.readState().rows
+      .filter((row) => row.deleted_at != null && row.revision > (row.syncedRevision ?? 0))
+      .map(this.keyOf);
+  }
+
   /** One cached row by key, or null. */
   get(key: string): T | null {
     return this.getAll().find((r) => this.keyOf(r) === key) ?? null;
@@ -502,11 +509,11 @@ export class SyncedCollection<T extends SyncRowBase> {
 
   // ── Writes ──
 
-  private queueUpsert(rows: T[]): Promise<boolean> {
+  private queueUpsert(rows: T[], onEnqueued?: () => void): Promise<boolean> {
     const user = ownerId();
     if (!user) return Promise.resolve(false);
     const dbRows = rows.map((r) => ({ ...this.toRow(r), user_id: user }));
-    if (this.table !== "watchlists") return supabaseRows.upsert(this.table, dbRows, this.conflict);
+    if (this.table !== "watchlists") return supabaseRows.upsert(this.table, dbRows, this.conflict, onEnqueued);
     // PostgREST requires homogeneous JSON keys in a bulk insert. A new
     // local watchlist omits the UUID, while a confirmed row includes it.
     // Keep ordinary catalogue saves in homogeneous groups. The two UUID
@@ -533,7 +540,7 @@ export class SyncedCollection<T extends SyncRowBase> {
    * `updated_at`, clears any tombstone. The local cache updates
    * immediately; the Supabase write goes through the durable outbox.
    */
-  async save(row: T): Promise<boolean> {
+  async save(row: T, onDurable?: () => void): Promise<boolean> {
     const user = ownerId();
     if (row.user_id && row.user_id !== user) return false;
     const state = this.importLegacy(this.readState());
@@ -556,9 +563,9 @@ export class SyncedCollection<T extends SyncRowBase> {
     rows.push(saved);
     const tombstones = { ...state.tombstones };
     delete tombstones[key];
-    this.writeState({ rows, tombstones });
-    if (!user) return false;
-    const ok = await this.queueUpsert([saved]);
+    if (!this.writeState({ rows, tombstones })) return false;
+    if (!user) { onDurable?.(); return false; }
+    const ok = await this.queueUpsert([saved], onDurable);
     if (ok && ownerId() === user) this.markSynced(key, saved.revision);
     return ok;
   }
@@ -606,7 +613,7 @@ export class SyncedCollection<T extends SyncRowBase> {
   }
 
   /** Save several rows in one outbox write (one batch upsert). */
-  async saveMany(items: T[]): Promise<boolean> {
+  async saveMany(items: T[], onDurable?: () => void): Promise<boolean> {
     const user = ownerId();
     if (items.some((row) => row.user_id && row.user_id !== user)) return false;
     const state = this.importLegacy(this.readState());
@@ -630,9 +637,9 @@ export class SyncedCollection<T extends SyncRowBase> {
       delete tombstones[key];
       saved.push(next);
     }
-    this.writeState({ rows, tombstones });
-    if (!user || !saved.length) return false;
-    const ok = await this.queueUpsert(saved);
+    if (!this.writeState({ rows, tombstones })) return false;
+    if (!user || !saved.length) { onDurable?.(); return false; }
+    const ok = await this.queueUpsert(saved, onDurable);
     if (ok && ownerId() === user) for (const row of saved) this.markSynced(this.keyOf(row), row.revision);
     return ok;
   }
@@ -686,18 +693,20 @@ export class SyncedCollection<T extends SyncRowBase> {
    * `deleted_at` (bumped revision) and upserted, never hard-deleted, so a
    * stale queued save on another device cannot resurrect it.
    */
-  async remove(key: string): Promise<boolean> {
+  async remove(key: string, onDurable?: () => void): Promise<boolean> {
     const user = ownerId();
     const state = this.importLegacy(this.readState());
     const existing = state.rows.find((r) => this.keyOf(r) === key);
     if (!existing) return false;
-    const at = nowIso();
-    const tombstoned: T = { ...existing, revision: existing.revision + 1, deleted_at: at, updated_at: at };
+    const at = existing.deleted_at ?? nowIso();
+    const tombstoned: T = existing.deleted_at != null
+      ? existing
+      : { ...existing, revision: existing.revision + 1, deleted_at: at, updated_at: at };
     const rows = state.rows.map((r) => (this.keyOf(r) === key ? tombstoned : r));
     const tombstones = { ...state.tombstones, [key]: at };
-    this.writeState({ rows, tombstones });
-    if (!user) return false;
-    const ok = await this.queueUpsert([tombstoned]);
+    if (!this.writeState({ rows, tombstones })) return false;
+    if (!user) { onDurable?.(); return false; }
+    const ok = await this.queueUpsert([tombstoned], onDurable);
     if (ok && ownerId() === user) this.markSynced(key, tombstoned.revision);
     return ok;
   }
@@ -1408,25 +1417,35 @@ export const paperHistoryCollection = new SyncedCollection<PaperHistoryRow>({
  * Save a whole paper snapshot. Positions that disappeared since the last
  * save are tombstoned (they closed); orders keep their final status.
  * The local cache updates immediately; Supabase writes go through the
- * durable outbox. Returns false when there is no signed-in owner (the
- * local cache is still updated, so nothing is lost).
+ * durable outbox. A local-durability receipt includes local storage and,
+ * for signed-in users, acceptance into the outbox. The cloud receipt also
+ * waits for the database. The collections still commit separately.
  */
-export async function savePaperSnapshot(snap: PaperSnapshot): Promise<boolean> {
-  const hadPositions = paperPositionsCollection.getAll();
+export async function savePaperSnapshot(snap: PaperSnapshot, waitFor: "cloud" | "local-durability" = "cloud"): Promise<boolean> {
+  const previousPositionIds = new Set([
+    ...paperPositionsCollection.getAll().map((position) => position.id),
+    ...paperPositionsCollection.pendingDeletionKeys(),
+  ]);
   const writes: Promise<boolean>[] = [];
-  // Every collection commits its cache and outbox operation before awaiting
-  // its cloud acknowledgement. Submit the entire snapshot in one turn so
-  // an older network acknowledgement cannot interleave two snapshots.
-  if (snap.account) writes.push(paperAccountsCollection.save(snap.account));
-  const currentIds = new Set(snap.positions.map((p) => p.id));
-  for (const old of hadPositions) {
-    if (!currentIds.has(old.id)) {
-      writes.push(paperPositionsCollection.remove(old.id));
+  const submit = (save: (onDurable?: () => void) => Promise<boolean>) => {
+    if (waitFor === "cloud") {
+      writes.push(save());
+    } else {
+      writes.push(new Promise<boolean>((resolve) => {
+        // The collection continues to process the cloud acknowledgement.
+        // A false cloud result cannot negate an already-durable local receipt.
+        void save(() => resolve(true)).then(() => resolve(false), () => resolve(false));
+      }));
     }
+  };
+  if (snap.account) submit((done) => paperAccountsCollection.save(snap.account!, done));
+  const currentIds = new Set(snap.positions.map((position) => position.id));
+  for (const id of previousPositionIds) {
+    if (!currentIds.has(id)) submit((done) => paperPositionsCollection.remove(id, done));
   }
-  if (snap.positions.length) writes.push(paperPositionsCollection.saveMany(snap.positions));
-  if (snap.orders.length) writes.push(paperOrdersCollection.saveMany(snap.orders));
-  if (snap.history.length) writes.push(paperHistoryCollection.saveMany(snap.history));
+  if (snap.positions.length) submit((done) => paperPositionsCollection.saveMany(snap.positions, done));
+  if (snap.orders.length) submit((done) => paperOrdersCollection.saveMany(snap.orders, done));
+  if (snap.history.length) submit((done) => paperHistoryCollection.saveMany(snap.history, done));
   return (await Promise.all(writes)).every(Boolean);
 }
 

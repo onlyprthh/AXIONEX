@@ -1,4 +1,5 @@
 import { useContext, useLayoutEffect } from "react";
+import { WorkspaceReloadButton } from "../components/WorkspaceReloadButton.tsx";
 import { StartupPhaseContext } from "./startup-context.ts";
 
 /** Report progress to the single hosted startup overlay instead of remounting it. */
@@ -35,7 +36,7 @@ export function StartupScreen({ phase, leaving = false, stalled = false }: { pha
         </div>
         <div className="axionex-boot-recovery" hidden={!stalled}>
           <p className="axionex-boot-delay" role="status">This stage is taking longer than expected.</p>
-          <button type="button" className="axionex-boot-retry" onClick={() => window.location.reload()}>Reload workspace</button>
+          <WorkspaceReloadButton className="axionex-boot-retry">Reload workspace</WorkspaceReloadButton>
         </div>
       </div>
     </div>

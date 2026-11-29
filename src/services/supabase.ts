@@ -985,7 +985,12 @@ async function drainOutbox(userId: string): Promise<boolean> {
   return false;
 }
 
-async function queueWrite(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): Promise<boolean> {
+async function queueWrite(
+  userId: string,
+  path: string,
+  init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } },
+  onEnqueued?: () => void,
+): Promise<boolean> {
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
   const table = tableOfPath(path);
   // G12: the ack-latency clock now lives IN the entry (enqueuedAt), so
@@ -1007,6 +1012,7 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
     dispatchSyncStatus("offline", "Browser storage rejected a new sync operation. Previously queued changes are retained.");
     return false;
   }
+  onEnqueued?.();
   recordOutboxRevision(table, entry, false);
   // A new write is a reason to retry: reset a stuck backoff and drain now.
   if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
@@ -1189,7 +1195,7 @@ async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpse
 }
 
 /** G4: the unload-flush twin of `saveDrawings` — enqueues synchronously (see `enqueueWriteSync`). */
-function saveDrawingsSync(symbol: string, timeframe: string, rows: DrawingUpsert[]): boolean {
+function saveDrawingsSync(symbol: string, timeframe: string, rows: Array<DrawingUpsert & { deleted?: boolean }>): boolean {
   const userId = getStoredSupabaseUserId();
   if (!userId) return false;
   if (!rows.length) return true;
@@ -1197,14 +1203,14 @@ function saveDrawingsSync(symbol: string, timeframe: string, rows: DrawingUpsert
   return enqueueWriteSync(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify(rows.map(({ drawing, revision }) => ({
+    body: JSON.stringify(rows.map(({ drawing, revision, deleted }) => ({
       user_id: userId,
       symbol,
       timeframe,
       drawing_id: drawing.id,
       drawing,
       revision,
-      deleted_at: null,
+      deleted_at: deleted ? updatedAt : null,
       updated_at: updatedAt,
     }))),
   });
@@ -1260,7 +1266,7 @@ export const supabaseDrawings = {
    * the outbox; the reloaded page's retry loop drains it. "Saved" here
    * means queued, not acked — callers must not report it as cloud-saved.
    */
-  upsertManySync(symbol: string, timeframe: string, rows: DrawingUpsert[]): boolean {
+  upsertManySync(symbol: string, timeframe: string, rows: Array<DrawingUpsert & { deleted?: boolean }>): boolean {
     return saveDrawingsSync(symbol, timeframe, rows);
   },
 
@@ -1430,14 +1436,14 @@ export const supabaseRows = {
    * and acked only after the database accepts it. Returns false when there
    * is no signed-in owner.
    */
-  async upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<boolean> {
+  async upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string, onEnqueued?: () => void): Promise<boolean> {
     const userId = getStoredSupabaseUserId();
     if (!userId || !rows.length) return false;
     return queueWrite(userId, `/${table}?on_conflict=${onConflict}`, {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify(rows),
-    });
+    }, onEnqueued);
   },
 
   /** Hard-delete rows matching a PostgREST filter (e.g. `user_id=eq.…&id=eq.…`). */
