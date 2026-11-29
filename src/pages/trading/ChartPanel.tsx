@@ -4062,7 +4062,7 @@ export function ChartPanel({
           // onUpdateDrawing, which re-syncs through visibleDrawings.)
           const mgr = drawingManagerRef.current;
           if (!mgr) return;
-          mgr.setDrawings(d ? drawingsRef.current.map((x) => (x.id === d.id ? d : x)) : drawingsRef.current);
+          mgr.setDrawings(d ? drawingsRef.current.map((x) => (x.id === d.id ? d : x)).filter(x => !x.hidden && isDrawingVisibleOn(x, timeframe)) : drawingsRef.current);
         }}
       />
 

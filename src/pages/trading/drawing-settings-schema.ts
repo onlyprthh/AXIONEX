@@ -395,6 +395,15 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       defaultTab: "inputs",
     },
   ),
+  horzray: schema(
+    "horzray",
+    [
+      ...lineFields("#2962ff", DEFAULT_DRAWING_STROKE, "linetools.ts:renderLineTool"),
+      { key: "showPriceLabels", kind: "toggle", label: "Price label", tab: "style", default: true, consumes: "drawings-primitive.ts:appendAxisViews" },
+      ...textFields(LABEL, "right", "middle", "#2962ff"),
+    ],
+    { title: () => "Horizontal ray", tabs: ["style", "text", "coordinates", "visibility"], defaultTab: "style", inlineText: true },
+  ),
   trendline: schema(
     "trendline",
     [

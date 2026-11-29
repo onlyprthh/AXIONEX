@@ -231,8 +231,13 @@ function appendAxisViews(
   selectedIds: ReadonlySet<string>,
   source: DrawingsPrimitive,
 ): void {
-  // Horizontal rays and crosslines always label their price too (showPrice).
-  if ((d.type === "horzray" || d.type === "crossline") && d.points?.[0]) {
+  // The ray's checkbox controls its price pill, including while selected.
+  if (d.type === "horzray") {
+    const price = d.points?.[0]?.price ?? d.price;
+    if (d.showPriceLabels !== false && Number.isFinite(price)) views.push(new PriceAxisLabelView(source, price, d.color));
+    return;
+  }
+  if (d.type === "crossline" && d.points?.[0]) {
     views.push(new PriceAxisLabelView(source, d.points[0].price, d.color));
     return;
   }
