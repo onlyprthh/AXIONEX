@@ -428,7 +428,7 @@ const DOUBLE_PRESS_MS = 320;
 type ToolbarOffset = { x: number; y: number };
 type ToolbarGesture =
   | { kind: "move"; pointer: number; startX: number; startY: number; base: ToolbarOffset }
-  | { kind: "reorder"; pointer: number; id: string; target: string };
+  | { kind: "reorder"; pointer: number; id: string; target: string; startX: number; slots: { id:string; center:number }[]; step:number };
 
 export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, cursorMode, onCursorMode, onMoveFavorite }: Pick<
   LeftToolbarProps, "favorites" | "drawingTool" | "onDrawingTool" | "cursorMode" | "onCursorMode"
@@ -444,7 +444,7 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClick = useRef(false);
   const [moving, setMoving] = useState(false);
-  const [reorder, setReorder] = useState<{ id: string; target: string } | null>(null);
+  const [reorder, setReorder] = useState<{ id: string; target: string; dx:number; step:number } | null>(null);
   const tools = favorites.flatMap((id) => {
     const tool = FAVORITE_TOOLS.get(id);
     return tool ? [{ ...tool, id }] : [];
@@ -496,8 +496,13 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
       if (!prev || prev.id !== id || now - prev.at > DOUBLE_PRESS_MS || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 12) return;
       clearPending();
       lastPress.current = null;
-      gesture.current = { kind: "reorder", pointer: e.pointerId, id, target: id };
-      setReorder({ id, target: id });
+      const slots = Array.from(toolbar.current!.querySelectorAll<HTMLElement>("[data-starred-tool]")).map(el=>{
+        const rect=el.getBoundingClientRect();
+        return {id:el.dataset.starredTool!,center:rect.left+rect.width/2};
+      });
+      const step=slots.length>1 ? slots[1]!.center-slots[0]!.center : button!.getBoundingClientRect().width;
+      gesture.current = { kind: "reorder", pointer: e.pointerId, id, target: id, startX:e.clientX, slots, step };
+      setReorder({ id, target: id, dx:0, step });
     } else {
       clearPending();
       lastPress.current = null;
@@ -515,11 +520,12 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
     if (g.kind === "move") {
       moveToolbar({ x: g.base.x + e.clientX - g.startX, y: g.base.y + e.clientY - g.startY });
     } else {
-      const button = document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>("[data-starred-tool]");
-      if (button && toolbar.current?.contains(button) && button.dataset.starredTool) {
-        g.target = button.dataset.starredTool;
-        setReorder({ id: g.id, target: g.target });
-      }
+      const origin=g.slots.find(slot=>slot.id===g.id);
+      if(!origin||!g.slots.length)return;
+      const center=Math.max(g.slots[0]!.center,Math.min(g.slots[g.slots.length-1]!.center,origin.center+e.clientX-g.startX));
+      const target=g.slots.reduce((best,slot)=>Math.abs(slot.center-center)<Math.abs(best.center-center)?slot:best);
+      g.target=target.id;
+      setReorder({id:g.id,target:g.target,dx:center-origin.center,step:g.step});
     }
   };
   const finish = (e: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
@@ -559,6 +565,12 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
           {tools.map(({ id, tool, mode, label, icon: ToolIcon }) => {
             const active = mode ? drawingTool === "none" && cursorMode === mode : drawingTool === tool;
             const pick = () => mode ? onCursorMode(mode) : onDrawingTool(tool === "measure" && active ? "none" : tool);
+            const index=tools.findIndex(t=>t.id===id);
+            const from=reorder?tools.findIndex(t=>t.id===reorder.id):-1;
+            const to=reorder?tools.findIndex(t=>t.id===reorder.target):-1;
+            const dx=!reorder?0:reorder.id===id?reorder.dx:
+              from<to&&index>from&&index<=to?-reorder.step:
+              from>to&&index>=to&&index<from?reorder.step:0;
             return (
               <button
                 key={id}
@@ -566,6 +578,7 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
                 data-starred-tool={id}
                 data-reordering={reorder?.id === id || undefined}
                 data-reorder-target={reorder?.target === id && reorder.id !== id || undefined}
+                style={reorder ? {transform:`translateX(${dx}px)`,transition:reorder.id===id?"none":"transform 120ms cubic-bezier(.2,.8,.2,1)",zIndex:reorder.id===id?2:undefined,position:"relative"} : undefined}
                 aria-label={label}
                 title={`${label} · Double-click and drag to reorder`}
                 aria-pressed={active}

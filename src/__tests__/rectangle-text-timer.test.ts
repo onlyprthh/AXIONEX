@@ -189,3 +189,24 @@ describe("Rectangle inline-text open is deferred past the double-click window", 
     expect(built.onUpdate).not.toHaveBeenCalled();
   });
 });
+
+
+describe("double-click cancels armed tools",()=>{
+  it.each(["rectangle","horizontal"] as const)("cancels %s without placing a drawing or opening settings",tool=>{
+    vi.useFakeTimers();
+    const b=buildManager();
+    try{
+      b.manager.setTool(tool);
+      for(const detail of [1,2]){
+        b.container.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true,clientX:100,clientY:100,button:0,detail}));
+        mouse("mouseup",window,100,100);
+      }
+      const event=new MouseEvent("dblclick",{bubbles:true,cancelable:true,clientX:100,clientY:100,button:0,detail:2});
+      b.container.dispatchEvent(event);
+      vi.advanceTimersByTime(400);
+      expect(event.defaultPrevented).toBe(true);
+      expect(b.onAdd).not.toHaveBeenCalled();
+      expect(b.onRequestSettings).not.toHaveBeenCalled();
+    }finally{b.manager.destroy();b.container.remove();vi.useRealTimers();}
+  });
+});

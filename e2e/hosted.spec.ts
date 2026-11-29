@@ -404,8 +404,10 @@ test("adds and switches watchlist symbols safely, reveals row removal and preser
   const y = from.y + from.height / 2;
   await page.mouse.click(x, y);
   await page.mouse.down();
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 3 });
+  await expect(extended).toHaveAttribute("data-reordering","true");
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2 + 90, { steps: 3 });
   await page.mouse.up();
+  await expect(extended).not.toHaveAttribute("data-reordering","true");
   const order = () => favorites.locator("[data-starred-tool]").evaluateAll(items => items.map(item => item.getAttribute("data-starred-tool")));
   await expect.poll(order).toEqual(["horizontal", "extended"]);
   await page.reload();

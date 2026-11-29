@@ -250,6 +250,8 @@ export class DrawingToolsManager {
   /** When the last drawing was committed (Date.now) — a double-click
    * inside the window after it is the placement's own second click (H1). */
   private lastCommitAt = 0;
+  private lastCancelAt = -Infinity;
+  private pendingSinglePlacement: {timer: ReturnType<typeof setTimeout>; commit:()=>void} | null = null;
   /** A setDrawings dropped mid-drag (M6): re-applied in endDrag when the
    * drag never moved, so an external update is not silently lost. */
   private pendingSetDrawings: DrawingLine[] | null = null;
@@ -297,6 +299,7 @@ export class DrawingToolsManager {
   destroy(): void {
     if (DrawingToolsManager.focused === this) DrawingToolsManager.focused = null;
     this.cancelPendingTextEdit();
+    this.cancelSinglePlacement();
     if (this.hoverRaf) cancelAnimationFrame(this.hoverRaf);
     this.hoverRaf = 0;
     this.hoverPosition = null;
@@ -642,6 +645,20 @@ export class DrawingToolsManager {
     // elsewhere, or the second click of a double-click — handleDblClick
     // cancels it again below).
     this.cancelPendingTextEdit();
+    // Intercept the second press before it commits a drawing. Preserve
+    // the intentional finish gesture of an open-ended path with vertices.
+    if (this.tool !== "none" && e.detail >= 2 &&
+        !(this.multi && pointToolSpec(this.multi.tool)?.points === 0 && this.multi.pts.length >= 2)) {
+      e.preventDefault(); e.stopPropagation();
+      this.cancelArmedTool();
+      return;
+    }
+    if (this.pendingSinglePlacement) {
+      const pending=this.pendingSinglePlacement;
+      this.cancelSinglePlacement();
+      pending.commit();
+      if (this.tool === "none") return;
+    }
     // TradingView's pane mouse-down: a finished measure is cleared; Shift with
     // the cursor arms Measure; then start a measure, or finish the open one.
     if (this.measure.startPoint() && this.measure.endPoint()) this.clearMeasure();
@@ -684,6 +701,18 @@ export class DrawingToolsManager {
       return;
     }
     if (this.tool !== "none") {
+      const tool=this.tool;
+      const single=pointToolSpec(tool)?.points===1 || ["horizontal","vertical","text","long-position","short-position"].includes(tool);
+      if (single && e.detail===1) {
+        // Wait out the double-click window before persisting one-point tools.
+        e.preventDefault(); e.stopPropagation();
+        const commit=()=>{if(this.tool===tool)this.placementStart(pos,e);};
+        this.pendingSinglePlacement={timer:setTimeout(()=>{
+          this.pendingSinglePlacement=null;
+          commit();
+        },DBLCLICK_AFTER_COMMIT_MS),commit};
+        return;
+      }
       this.placementStart(pos, e);
       return;
     }
@@ -825,7 +854,29 @@ export class DrawingToolsManager {
     if (this.placing) this.maybeCommitPlacement(this.eventPos(e), e.shiftKey);
   };
 
+  private cancelSinglePlacement():void {
+    if(this.pendingSinglePlacement)clearTimeout(this.pendingSinglePlacement.timer);
+    this.pendingSinglePlacement=null;
+  }
+
+  private cancelArmedTool():void {
+    this.lastCancelAt=Date.now();
+    this.tool="none";
+    this.cancelPendingTextEdit();
+    this.cancelPlacement();
+    this.clearMeasure();
+    this.resetMeasureLater=false;
+    this.select([]);
+    this.hoverHit(null);
+    this.applyCursor(null);
+    this.cb.onToolFinished();
+  }
+
   private handleDblClick = (e: MouseEvent): void => {
+    if(!this.eventPos(e))return;
+    if(Date.now()-this.lastCancelAt<DBLCLICK_AFTER_COMMIT_MS){
+      e.preventDefault();e.stopPropagation();return;
+    }
     // A double-click cancels any deferred inline-editor open from its
     // first click — the editor must not mount over the settings gesture.
     this.cancelPendingTextEdit();
@@ -841,13 +892,15 @@ export class DrawingToolsManager {
       }
       return;
     }
-    if (this.tool !== "none") return;
+    if (this.tool !== "none") {
+      e.preventDefault();e.stopPropagation();this.cancelArmedTool();return;
+    }
     // A double-click straight after a placement is the placement's own
     // second click, not a settings gesture (H1): after a 2-point tool
     // commits on its 2nd mousedown, the browser's dblclick fires and the
     // hit test finds the just-placed drawing. Ignore it inside the
     // double-click window after a commit.
-    if (Date.now() - this.lastCommitAt < DBLCLICK_AFTER_COMMIT_MS) return;
+    if (Date.now() - this.lastCommitAt < DBLCLICK_AFTER_COMMIT_MS) {e.preventDefault();e.stopPropagation();return;}
     const pos = this.eventPos(e);
     if (!pos) return;
     const hit = hitTest(this.resolveAll(), pos);
@@ -1559,6 +1612,7 @@ export class DrawingToolsManager {
   }
 
   private cancelPlacement(): void {
+    this.cancelSinglePlacement();
     this.placing = null;
     this.brush = null;
     this.multi = null;
