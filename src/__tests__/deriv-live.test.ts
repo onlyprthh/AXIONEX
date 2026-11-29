@@ -56,7 +56,7 @@ describe.skipIf(process.env.NEXUS_DERIV_LIVE !== "1")("Deriv live market-data ve
           expect(frvp).toEqual(avp);
           const range = effectiveTickRange(frvp,bars,"1m");
           const started = Date.now();
-          const data = await backfillTicks((req,signal)=>p.fetchTicks!({...req,symbol:"FX:EURUSD",signal}),{symbol:"frxEURUSD",start:range.start,end:range.end});
+          const data = await backfillTicks((req,signal)=>p.fetchTicks!({...req,symbol:"FX:EURUSD"},signal),{symbol:"frxEURUSD",start:range.start,end:range.end});
           const result = tickVolumeProfile({ticks:data.ticks,bars:range.rangeBars,timeframe:"1m",rows:24,tickSize:0.00001,derivSymbol:"frxEURUSD",provider:"deriv",rangeStart:range.start,rangeEnd:range.end,requestsUsed:data.requestsUsed,truncated:data.truncated,fetchedAt:Date.now()});
           const vp = result.profile;
           expect(vp).not.toBeNull();

@@ -187,7 +187,7 @@ function schema(tool: DrawingType, fields: SettingsField[], opts: Partial<ToolSe
     title: (d) => d.type.charAt(0).toUpperCase() + d.type.slice(1),
     tabs,
     defaultTab,
-    fields: fields.map(f => f.key === "width" ? { ...f, clamp: [minimumDrawingWidth(tool), 4] as [number, number] } : f),
+    fields: fields.map(f => f.key === "width" ? { ...f, clamp: numericClampFor(tool, "width")! } : f),
     inlineText: false,
     templateScope: "tool",
     ...rest,
@@ -634,6 +634,11 @@ export function styleFieldKeysFor(type: string): string[] {
   return getToolSchema(type as DrawingType).fields.map((f) => f.key);
 }
 
+/** The effective clamp is tool-aware; the generic table remains the fallback. */
+export function numericClampFor(tool: string, key: string): [number, number] | undefined {
+  return key === "width" ? [minimumDrawingWidth(tool), 4] : NUMERIC_CLAMPS[key];
+}
+
 export const NUMERIC_CLAMPS: Record<string, [number, number]> = {
   width: [1, 4],
   fillOpacity: [0, 1],
@@ -713,7 +718,7 @@ export function validateStylePatch(
       if (value !== null && typeof value === "object" && !Array.isArray(value)) out[key] = value;
       continue;
     }
-    const clamp = key === "width" ? [minimumDrawingWidth(tool), 4] : NUMERIC_CLAMPS[key];
+    const clamp = numericClampFor(tool, key);
     if (clamp && typeof value === "number") {
       if (!Number.isFinite(value)) continue;
       out[key] = Math.min(clamp[1]!, Math.max(clamp[0]!, value));
