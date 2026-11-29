@@ -232,6 +232,18 @@ function isLoadMoreEligible(
   return state.lastFetchedBeforeMs === 0 || oldestMs < state.lastFetchedBeforeMs;
 }
 
+function chartPriceFormat(digits: number, minMove: number) {
+  const numberFormat = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return {
+    type: "custom",
+    minMove,
+    formatter: (price: number) => numberFormat.format(price).replace("-", "−"),
+  } as const;
+}
+
 function fetchOlderRange(
   symbol: string,
   timeframe: string,
@@ -2505,6 +2517,7 @@ export function ChartPanel({
     if (!containerRef.current) return;
 
     const minMove = getMinMove(pipDigits);
+    const priceFormat = chartPriceFormat(pipDigits, minMove);
     // The theme at creation; later theme changes are applied in place (below),
     // so switching theme never resets the chart's position or scale.
     const colors = themeRef.current.colors;
@@ -2631,12 +2644,7 @@ export function ChartPanel({
       },
       ...colors.candles,
       // TradingView groups thousands on the scale and labels: 80,021.85.
-      priceFormat: {
-        type: "custom",
-        minMove,
-        formatter: (p: number) =>
-          p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−"),
-      },
+      priceFormat,
       // Hide the candle's own last-value label and default close price-line.
       // Candle close is the mid price ((bid+ask)/2) — with a 1-pip spread that
       // sits half a pip below Ask, so the mid label stacks visually next to
@@ -2699,7 +2707,7 @@ export function ChartPanel({
     // active; the type-switch effect below applies their options and the
     // data sync keeps them fed from the CandlestickSeries.
     const lineSeries = chart.addLineSeries({
-      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
+      priceFormat,
       color: colors.text,
       lineWidth: 1,
       lastValueVisible: false,
@@ -2710,7 +2718,7 @@ export function ChartPanel({
     });
     lineSeriesRef.current = lineSeries;
     const areaSeries = chart.addAreaSeries({
-      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
+      priceFormat,
       lineColor: colors.text,
       topColor: withOpacity(colors.text, 0.25),
       bottomColor: withOpacity(colors.text, 0),
@@ -2722,7 +2730,7 @@ export function ChartPanel({
     });
     areaSeriesRef.current = areaSeries;
     const barSeries = chart.addBarSeries({
-      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
+      priceFormat,
       upColor: colors.candles.upColor,
       downColor: colors.candles.downColor,
       lastValueVisible: false,
@@ -2731,7 +2739,7 @@ export function ChartPanel({
     });
     barSeriesRef.current = barSeries;
     const baselineSeries = chart.addBaselineSeries({
-      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
+      priceFormat,
       baseValue: { type: "price", price: 0 },
       topLineColor: "#089981",
       topFillColor1: "rgba(8, 153, 129, 0.25)",
@@ -2747,7 +2755,7 @@ export function ChartPanel({
     });
     baselineSeriesRef.current = baselineSeries;
     const haSeries = chart.addCandlestickSeries({
-      priceFormat: { type: "custom", minMove, formatter: (p: number) => p.toLocaleString("en-US", { minimumFractionDigits: pipDigits, maximumFractionDigits: pipDigits }).replace("-", "−") },
+      priceFormat,
       ...colors.candles,
       lastValueVisible: false,
       priceLineVisible: false,
@@ -3321,14 +3329,7 @@ export function ChartPanel({
     // axis labels on every chart — the original clone has no alternate
     // series, which is why its axis stays dense. Keep the alternates in
     // sync here too (precision can change without re-creating the chart).
-    const format = {
-      type: "custom",
-      minMove: getMinMove(pipDigits),
-      formatter: (price: number) => price.toLocaleString("en-US", {
-        minimumFractionDigits: displayDigits,
-        maximumFractionDigits: displayDigits,
-      }).replace("-", "−"),
-    } as const;
+    const format = chartPriceFormat(displayDigits, getMinMove(pipDigits));
     candleSeriesRef.current?.applyOptions({ priceFormat: format });
     lineSeriesRef.current?.applyOptions({ priceFormat: format });
     areaSeriesRef.current?.applyOptions({ priceFormat: format });

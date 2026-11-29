@@ -63,6 +63,7 @@ The owner-enabled entry point restores the origin-scoped session and mounts the 
 | A confirmed remote write could be removed before its local revision baseline was written | Drawing and preference acknowledgement metadata is stored before queue removal. A storage fault retains the operation for retry. The current metadata writes and removal still span Web Storage keys. |
 | Drawing verification compared the in-memory chart to cloud rows | It now reads stored drawings and the database, checks identities and contents, checks known cloud revisions, reports remote tombstones and unsaved chart differences, and invalidates results after relevant changes. |
 | Rectangle compact text layout accidentally removed two configured controls | Restored text background and border. Prior compact position and combined-range popovers keep their existing workflows. The precision options are 0.5, 0.75 and 1 px, with separate highlighter widths. |
+| Dense charts repeatedly constructed locale price formatters | Chromium profiling identified price formatting during Fibonacci and axis rendering. The main and alternate series now share a formatter per current precision while retaining their existing tick-size and label behavior. |
 | SQL verification script stopped on invalid dollar quoting | Corrected the disposable fixture. Its 15 RLS tables, 15 restrictive owner policies and 15 revision guards now execute. Live metadata independently showed all 15 guards enabled and the signup restriction installed. |
 | A failing GitHub commit was serving production | The live build and latest GitHub run shared the same commit. GitHub returned a plan restriction for private-repository rulesets. Production releases still require the existing full CI job to be configured as a required Vercel Deployment Check. |
 
@@ -93,6 +94,8 @@ The controlled sample used headless Chromium 156, a 1,440 × 900 viewport and on
 | Queue entry to fixture acknowledgement | 36 | 10 / 55 ms | 9 / 41 ms |
 
 The sample is too small to establish p99 or attribute differences to individual changes. Large mixed drawing sets, cached symbol switches, independent devices and live provider latency still need profiling.
+
+With 1,200 mixed drawings, the Chromium fixture preserved all 1,200 original IDs through creation, undo, redo and reload. A source-mapped gesture profile attributed 1,501 of 3,442 samples to the chart's inline price formatter. Reusing one `Intl.NumberFormat` for each chart precision reduced an instrumented run of that workload from 11.54 s to 4.66 s for chart readiness and from 4.04 s to 0.88 s from tool selection through the observed local commit. Those are single-run stress measurements. Geometry and timezone conversion are still visible in the profile.
 
 ### Release and recovery
 
