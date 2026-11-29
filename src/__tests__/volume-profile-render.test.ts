@@ -74,3 +74,15 @@ describe("volume profile row values (frvp recon 09)", () => {
     expect(scale).toBe(80);
   });
 });
+
+describe("developing profile levels", () => {
+  it("uses only cumulative volume and ends at the final POC and value area", () => {
+    const result = calculateVolumeProfile([
+      { time: 60, low: 1, high: 2, open: 1, close: 2, volume: 10 },
+      { time: 120, low: 2, high: 3, open: 2, close: 3, volume: 100 },
+    ], 2, 70, 1);
+    if (result.kind !== "profile") throw Error("expected profile");
+    expect(result.profile.developing?.map(p => p.pocPrice)).toEqual([1.5, 2.5]);
+    expect(result.profile.developing?.at(-1)).toMatchObject({ pocPrice: result.profile.pocPrice, vaHighPrice: result.profile.vaHighPrice, vaLowPrice: result.profile.vaLowPrice });
+  });
+});

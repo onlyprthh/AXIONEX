@@ -192,6 +192,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         timeframe: job.selection.timeframe,
         fromMs: job.start * 1000,
         toMs: (job.end + 1) * 1000,
+        limit: 5000,
         signal,
       });
     const ltfProvenance = (job: LtfJob, barCount: number): LtfProvenance => ({
@@ -245,7 +246,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       });
       const ltfKey =
         ltfSelection != null && ltfSelection.granularitySec > 1
-          ? `${activeProvider ?? "?"}:${selectedSymbol}:${rangeBars.start}:${clampedEnd}:${ltfSelection.granularitySec}`
+          ? JSON.stringify([activeProvider, selectedSymbol, rangeBars.start, clampedEnd, ltfSelection.granularitySec, d.profileRows, d.profileValueArea, d.profileRowLayout, d.profileRowSize, tickSize])
           : null;
       // A stale LTF snapshot belongs to the previous range: clear it
       // before any refetch, so the chart-bar profile shows meanwhile.
@@ -318,7 +319,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     for (const job of jobs) {
       const previous = jobsRef.current.get(job.id);
       // Do not display old price bins at a new anchor or time range.
-      if (previous && (previous.start !== job.start || previous.end !== job.end)) setSnap(job.id, null);
+      if (previous && (previous.start !== job.start || previous.end !== job.end || previous.rows !== job.rows || previous.valueArea !== job.valueArea || previous.rowLayout !== job.rowLayout || previous.rowSize !== job.rowSize)) setSnap(job.id, null);
       jobsRef.current.set(job.id, {
         ...job,
         key: [activeProvider ?? "deriv", job.derivSymbol, job.start, job.end],
@@ -342,7 +343,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
           try {
             const fetched = await fetchLtf(ltfJob, controller.signal);
             if (controller.signal.aborted) return;
-            const gridBars = normalizedProfileBars(fetched);
+            const gridBars = normalizedProfileBars(fetched).filter(b => b.time >= ltfJob.start && b.time <= ltfJob.end);
             if (gridBars.length === 0) {
               setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: "no lower-timeframe bars returned" });
               return;
@@ -382,7 +383,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             const ltfGridPromise =
               job.ltf != null && fetchCandlesFn !== undefined
                 ? fetchLtf({ symbol: selectedSymbol, ...job.ltf }, controller.signal)
-                    .then(normalizedProfileBars)
+                    .then(rows => normalizedProfileBars(rows).filter(b => b.time >= job.start && b.time <= job.end))
                     .catch(() => null)
                 : Promise.resolve(null);
             const backfill = await profileTickCache.read(

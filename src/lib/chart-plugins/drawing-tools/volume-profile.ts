@@ -1,12 +1,13 @@
 import type { DrawingLine } from "../../../pages/trading/constants";
 import type { DataPoint } from "./types";
-import { fixedSizeRows, tickAlignedRows } from "../../../market/profileRows.ts";
+import { developingProfileLevel, fixedSizeRows, profileLevelIndices, tickAlignedRows, type DevelopingProfileLevel } from "../../../market/profileRows.ts";
 export { tickAlignedRows } from "../../../market/profileRows.ts";
 
 export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 70 };
 
 
 interface VolumeBar {
+  time?: number;
   open: number;
   high: number;
   low: number;
@@ -32,6 +33,7 @@ interface VolumeProfile {
   vaLowPrice: number;
   coveredBars: number;
   rangeBars: number;
+  developing?: DevelopingProfileLevel[];
 }
 
 export interface VolumeProfileOptions {
@@ -181,8 +183,15 @@ export function calculateVolumeProfile(
       remaining -= share;
     }
   };
-  for (const bar of valid) {
-    if (bar.volume === 0) continue;
+  const developing: DevelopingProfileLevel[] = [];
+  const stride = Math.max(1, Math.ceil(valid.length / 256));
+  const snapshot = (i: number, time: number | undefined) => {
+    if (time == null || (i !== 0 && i !== valid.length - 1 && i % stride !== 0)) return;
+    const level = developingProfileLevel(up, down, vaPercent, lo, rowH, time);
+    if (level) developing.push(level);
+  };
+  for (const [i, bar] of valid.entries()) {
+    if (bar.volume === 0) { snapshot(i, bar.time); continue; }
     const bodyLow = Math.min(bar.open, bar.close);
     const bodyHigh = Math.max(bar.open, bar.close);
     const body = bodyHigh - bodyLow;
@@ -193,6 +202,7 @@ export function calculateVolumeProfile(
     if (!(weight > 0)) {
       // Zero-range bar: the whole volume lands in its single row.
       (isUp ? up : down)[index(bar.low)]! += bar.volume;
+      snapshot(i, bar.time);
       continue;
     }
     if (body === 0) {
@@ -203,48 +213,19 @@ export function calculateVolumeProfile(
       // concepts says close >= open is up, the tool pages say close <=
       // open is down), and the split must not silently reclassify them.
       addSegment(bar.volume, bar.low, bar.high, isUp ? 1 : 0);
+      snapshot(i, bar.time);
       continue;
     }
     addSegment((bar.volume * body) / weight, bodyLow, bodyHigh, isUp ? 1 : 0);
     addSegment((bar.volume * 2 * topWick) / weight, bodyHigh, bar.high, 0.5);
     addSegment((bar.volume * 2 * bottomWick) / weight, bar.low, bodyLow, 0.5);
+    snapshot(i, bar.time);
   }
 
   const totals = up.map((value, i) => value + down[i]!);
-  const sum = totals.reduce((a, b) => a + b, 0);
-  if (!(sum > 0) || !Number.isFinite(sum)) return { kind: "unavailable" };
-  const maxRowVolume = Math.max(...totals);
-  // TradingView's value-area rule ("Volume Profile Indicators: basic
-  // concepts", help center): start at the POC, subtract its volume from
-  // the target, then repeatedly take the larger of the next row above /
-  // below — but STOP before adding a row that would exceed the remaining
-  // target (never overshoot it). Ties choose the row closer to the POC;
-  // equidistant ties choose the row above the POC.
-  const poc = totals.indexOf(maxRowVolume);
-  const target = sum * (vaPercent / 100);
-  let remaining = target - maxRowVolume;
-  let vaLow = poc;
-  let vaHigh = poc;
-  for (;;) {
-    const above = vaHigh < rows - 1 ? totals[vaHigh + 1]! : -1;
-    const below = vaLow > 0 ? totals[vaLow - 1]! : -1;
-    if (above < 0 && below < 0) break;
-    let takeAbove: boolean;
-    if (above === below) {
-      // Equal volumes: the row closer to the POC wins; equidistant ties
-      // go above. Distances are measured from the POC row.
-      const distAbove = vaHigh + 1 - poc;
-      const distBelow = poc - (vaLow - 1);
-      takeAbove = distAbove <= distBelow;
-    } else {
-      takeAbove = above > below;
-    }
-    const candidate = takeAbove ? above : below;
-    if (candidate > remaining) break;
-    remaining -= candidate;
-    if (takeAbove) vaHigh++;
-    else vaLow--;
-  }
+  const levels = profileLevelIndices(totals, vaPercent);
+  if (!levels) return { kind: "unavailable" };
+  const { maxRowVolume, poc, vaLow, vaHigh } = levels;
   return {
     kind: "profile",
     profile: {
@@ -252,7 +233,7 @@ export function calculateVolumeProfile(
       vaLow, vaHigh,
       vaHighPrice: lo + (vaHigh + 1) * rowH,
       vaLowPrice: lo + vaLow * rowH,
-      coveredBars: valid.length, rangeBars: bars.length,
+      coveredBars: valid.length, rangeBars: bars.length, developing,
     },
   };
 }

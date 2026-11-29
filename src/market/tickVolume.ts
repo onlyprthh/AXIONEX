@@ -20,7 +20,7 @@
  */
 
 import { barEndSec } from "./timeframes.ts";
-import { fixedSizeRows, tickAlignedRows } from "./profileRows.ts";
+import { developingProfileLevel, fixedSizeRows, profileLevelIndices, tickAlignedRows, type DevelopingProfileLevel } from "./profileRows.ts";
 import { TICK_PAGE_COUNT, TICK_MAX_PAGES, TICK_MAX_TICKS, type DerivTick, type TickPageFetcher } from "./tickHistory.ts";
 export { TICK_PAGE_COUNT, TICK_MAX_PAGES, TICK_MAX_TICKS } from "./tickHistory.ts";
 export type { DerivTick, DerivTickPage, TickHistoryRequest, TickPageFetcher } from "./tickHistory.ts";
@@ -77,6 +77,7 @@ export interface VolumeProfileShape {
   vaLowPrice: number;
   coveredBars: number;
   rangeBars: number;
+  developing?: DevelopingProfileLevel[];
 }
 
 /** A profile built from Deriv quote ticks. `up`/`down` hold tick counts. */
@@ -525,9 +526,12 @@ export function tickVolumeProfile(input: TickProfileInput): {
   const down = new Array<number>(rowCount).fill(0);
   const index = (price: number) =>
     Math.max(0, Math.min(rowCount - 1, Math.floor((price - lo) / rowH)));
+  const developing: DevelopingProfileLevel[] = [];
+  const stride = Math.max(1, Math.ceil(inRange.length / 256));
   let prevPrice: number | null = null;
   let prevUp = true;
-  for (const t of inRange) {
+  for (let i = 0; i < inRange.length; i++) {
+    const t = inRange[i]!;
     let isUp: boolean;
     if (prevPrice === null) isUp = true; // first observed tick: no prior price
     else if (t.price > prevPrice) isUp = true;
@@ -536,20 +540,15 @@ export function tickVolumeProfile(input: TickProfileInput): {
     (isUp ? up : down)[index(t.price)]!++;
     prevPrice = t.price;
     prevUp = isUp;
+    if (i === 0 || i === inRange.length - 1 || i % stride === 0) {
+      const level = developingProfileLevel(up, down, vaPercent, lo, rowH, t.time);
+      if (level) developing.push(level);
+    }
   }
   const total = up.map((u, i) => u + down[i]!);
-  const sum = total.reduce((a, v) => a + v, 0);
-  if (!(sum > 0)) return { profile: null, provenance };
-  const poc = total.indexOf(Math.max(...total));
-  let va = total[poc]!;
-  let vaLow = poc;
-  let vaHigh = poc;
-  while (va < (sum * vaPercent) / 100 && (vaLow > 0 || vaHigh < rowCount - 1)) {
-    const below = vaLow > 0 ? total[vaLow - 1]! : -1;
-    const above = vaHigh < rowCount - 1 ? total[vaHigh + 1]! : -1;
-    if (above >= below) va += total[++vaHigh]!;
-    else va += total[--vaLow]!;
-  }
+  const levels = profileLevelIndices(total, vaPercent);
+  if (!levels) return { profile: null, provenance };
+  const { poc, vaLow, vaHigh } = levels;
   return {
     profile: {
       kind: "tick",
@@ -567,6 +566,7 @@ export function tickVolumeProfile(input: TickProfileInput): {
       coveredBars,
       rangeBars,
       perBarTicks,
+      developing,
       provenance,
     },
     provenance,

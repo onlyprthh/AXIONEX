@@ -29,3 +29,40 @@ export function fixedSizeRows(hi: number, lo: number, size: number): { rows: num
   const rowH = size * Math.max(1, Math.ceil(count / 500));
   return { rows: Math.max(1, Math.min(500, Math.ceil((hi - lo) / rowH - 1e-9))), rowH };
 }
+
+/** Shared POC / contiguous value area selection for both candle and tick grids. */
+export function profileLevelIndices(totals: readonly number[], percent: number) {
+  let sum = 0, max = 0, poc = 0;
+  for (let i = 0; i < totals.length; i++) {
+    const v = totals[i]!;
+    sum += v;
+    if (v > max) { max = v; poc = i; }
+  }
+  if (!(sum > 0) || !Number.isFinite(sum)) return null;
+  let low = poc, high = poc, remaining = sum * percent / 100 - max;
+  while (low > 0 || high + 1 < totals.length) {
+    const above = high + 1 < totals.length ? totals[high + 1]! : -1;
+    const below = low > 0 ? totals[low - 1]! : -1;
+    const takeAbove = above > below || (above === below && high + 1 - poc <= poc - low + 1);
+    const next = takeAbove ? above : below;
+    if (next < 0 || next > remaining + sum * 1e-12) break;
+    remaining -= next;
+    if (takeAbove) high++; else low--;
+  }
+  return { poc, vaLow: low, vaHigh: high, maxRowVolume: max };
+}
+
+export interface DevelopingProfileLevel {
+  time: number;
+  pocPrice: number;
+  vaHighPrice: number;
+  vaLowPrice: number;
+}
+
+/** Cumulative observed volume on the final price grid. No future volume
+ * enters an earlier point. Bounded snapshots keep long profiles inexpensive. */
+export function developingProfileLevel(up: readonly number[], down: readonly number[], percent: number, lo: number, rowH: number, time: number): DevelopingProfileLevel | null {
+  const levels = profileLevelIndices(up.map((v, i) => v + down[i]!), percent);
+  if (!levels || !Number.isFinite(time)) return null;
+  return { time, pocPrice: lo + (levels.poc + 0.5) * rowH, vaHighPrice: lo + (levels.vaHigh + 1) * rowH, vaLowPrice: lo + levels.vaLow * rowH };
+}

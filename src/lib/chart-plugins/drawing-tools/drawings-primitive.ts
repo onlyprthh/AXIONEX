@@ -579,7 +579,7 @@ export class DrawingsPrimitive extends PluginBase {
             maxRowVolume, poc: tp.poc, pocPrice: tp.pocPrice,
             vaLow: tp.vaLow, vaHigh: tp.vaHigh,
             vaHighPrice: tp.vaHighPrice, vaLowPrice: tp.vaLowPrice,
-            coveredBars: tp.coveredBars, rangeBars: tp.rangeBars,
+            coveredBars: tp.coveredBars, rangeBars: tp.rangeBars, developing: tp.developing,
           },
         };
         // Tick-derived: exact labelling — "Tick volume · N ticks", never
