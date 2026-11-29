@@ -1428,7 +1428,9 @@ export function ChartLegendHeader({
   // closed → the grey-ring pill with the closure detail; otherwise the
   // green dot, and only with a fresh quote behind it.
   const closureProvider = useActiveProvider(selectedSymbol);
-  const { closure } = useMarketClosure(selectedSymbol, closureProvider, symbolCategory, tick?.timestamp);
+  const { closure, age, online } = useMarketClosure(selectedSymbol, closureProvider, symbolCategory, tick?.timestamp);
+  const freshQuote = online && age !== null && age <= 60_000;
+  const quoteStatus = !online ? "Network offline" : age === null ? "Waiting for quote" : "Quote is stale";
   const colon = selectedSymbol.indexOf(":");
   const exchange = colon > 0 ? selectedSymbol.slice(0, colon) : null;
   const ticker = displayTicker(selectedSymbol);
@@ -1500,10 +1502,11 @@ export function ChartLegendHeader({
           )}
           {prefs.showMarketStatus && !isReplaying && !sessions && !closure && (
             <span
-              title="Live data"
-              className="flex h-[20px] shrink-0 items-center rounded-[10px] bg-[#089981]/15 px-[7px]"
+              title={freshQuote ? "Live data" : quoteStatus}
+              aria-label={freshQuote ? "Live data" : quoteStatus}
+              className={cn("flex h-[20px] shrink-0 items-center rounded-[10px] px-[7px]", freshQuote ? "bg-[#089981]/15" : "bg-pill")}
             >
-              <span className="h-[7px] w-[7px] rounded-full bg-[#089981]" />
+              <span className={cn("h-[7px] w-[7px] rounded-full", freshQuote ? "bg-[#089981]" : "bg-muted-foreground")} />
             </span>
           )}
           {isReplaying && (

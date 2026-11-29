@@ -1,10 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChartLegendHeader } from "../pages/trading/ChartPanel.tsx";
 import { MarketStatusPill } from "../pages/trading/MarketStatusPill.tsx";
 import { DEFAULT_CHART_PREFS } from "../hooks/useChartPreferences.ts";
 import { diagnostics } from "../market/diagnostics.ts";
+import { createDemoAdapter } from "../adapter/demo.ts";
+import { setAdapter } from "../adapter/registry.ts";
 
 /**
  * Part B (drawings reconstruction): the legend pill's null-sessions fallback
@@ -32,8 +34,20 @@ const legend = (props: { tick?: { bid: number; ask: number; timestamp: number } 
   </QueryClientProvider>
 );
 
+let restoreAdapter: (() => void) | undefined;
+beforeEach(() => {
+  const demo = createDemoAdapter();
+  restoreAdapter = setAdapter({ ...demo, name: "deriv",
+    marketData: { ...demo.marketData, getActiveProvider: () => "deriv" } });
+  vi.useFakeTimers();
+  // Open FX session: an explicit provider closure must win independently
+  // of the weekend calendar and the runner's wall clock.
+  vi.setSystemTime(new Date("2026-11-30T15:00:00Z"));
+});
 afterEach(() => {
   diagnostics.clearMarketClosed("deriv", "FX:EURUSD");
+  diagnostics.clearMarketClosed("bybit", "FX:EURUSD");
+  restoreAdapter?.();
   vi.useRealTimers();
 });
 
@@ -48,6 +62,22 @@ describe("market status pill (null-sessions fallback)", () => {
   });
 
   it("keeps the green Live dot when there is no closure and the quote is fresh", () => {
+    const { container } = render(legend({ tick: { bid: 1.1, ask: 1.1, timestamp: Date.now() } }));
+    expect(container.querySelector('[title="Live data"]')).not.toBeNull();
+    expect(screen.queryByLabelText("Market closed")).toBeNull();
+  });
+
+  it("does not advertise a stale quote or absent quote as live during open hours", () => {
+    const { container, rerender } = render(legend({ tick: { bid: 1.1, ask: 1.1, timestamp: Date.now() - 120_000 } }));
+    expect(screen.getByLabelText("Quote is stale")).toBeVisible();
+    expect(container.querySelector('[title="Live data"]')).toBeNull();
+    rerender(legend({}));
+    expect(screen.getByLabelText("Waiting for quote")).toBeVisible();
+    expect(container.querySelector('[title="Live data"]')).toBeNull();
+  });
+
+  it("does not attribute a different provider's closure to the active source", () => {
+    diagnostics.marketClosed("bybit", "FX:EURUSD", "Other source closed");
     const { container } = render(legend({ tick: { bid: 1.1, ask: 1.1, timestamp: Date.now() } }));
     expect(container.querySelector('[title="Live data"]')).not.toBeNull();
     expect(screen.queryByLabelText("Market closed")).toBeNull();
