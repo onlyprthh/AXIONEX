@@ -596,6 +596,35 @@ test("session restore keeps alarms", async ({ page, context, baseURL }) => {
 });
 
 
+test("rapidly reverses workspace panel transitions without replacing the chart", async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await mockHosted(context, baseURL!);
+  await openHosted(page);
+  await waitHostedReady(page);
+  const canvas = await page.locator(".nexus-chart-surface canvas").first().elementHandle();
+  const rail = page.getByRole("navigation", { name: "Workspace panels" });
+  const markets = rail.getByRole("button", { name: "Markets", exact: true });
+  const objects = rail.getByRole("button", { name: "Objects", exact: true });
+  const trading = rail.getByRole("button", { name: "Paper trading", exact: true });
+  await objects.click();
+  await markets.click();
+  await objects.click();
+  await expect(objects).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Object tree" })).toBeVisible();
+  await trading.click();
+  await trading.click();
+  await trading.click();
+  await expect(trading).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".axionex-order-motion")).toHaveCSS("width", "318px");
+  await expect(page.locator(".nexus-order-surface")).toHaveCount(1);
+  await trading.click();
+  await expect(page.locator(".axionex-order-motion")).toHaveCSS("width", "0px");
+  await expect(page.locator(".nexus-order-surface")).toHaveCount(0);
+  expect(await canvas!.evaluate(el => el.isConnected)).toBe(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".axionex-order-motion")).toHaveCSS("transition-duration", "0s");
+});
+
 test("hosted workstation uses one toolbar and a functional right navigation rail", async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await mockHosted(context, baseURL!);

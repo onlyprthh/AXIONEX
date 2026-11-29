@@ -2,7 +2,7 @@ import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
@@ -38,15 +38,18 @@ import type { CursorMode } from "./trading/constants.ts";
 // Heavy dialogs and trading panels load only when explicitly opened.
 const WorkspaceCommands = lazy(() => import("./chart/WorkspaceCommands.tsx").then(m => ({ default: m.WorkspaceCommands })));
 const WorkspaceImportDialog = lazy(() => import("./chart/WorkspaceImportDialog.tsx").then(m => ({ default: m.WorkspaceImportDialog })));
-const ObjectTreePage = lazy(() => import("./chart/ObjectTreePage.tsx").then((m) => ({ default: m.ObjectTreePage })));
+const loadObjectTree = () => import("./chart/ObjectTreePage.tsx");
+const ObjectTreePage = lazy(() => loadObjectTree().then((m) => ({ default: m.ObjectTreePage })));
 const MarketOverviewPane = lazy(() => import("./trading/MarketOverviewPane.tsx").then((m) => ({ default: m.MarketOverviewPane })));
 const FX_OVERVIEW = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"];
 const IndicatorsDialog = lazy(() => import("./chart/IndicatorsDialog.tsx").then((m) => ({ default: m.IndicatorsDialog })));
 const SymbolSearchDialog = lazy(() => import("./chart/SymbolSearchDialog.tsx").then((m) => ({ default: m.SymbolSearchDialog })));
 const CreateAlertPanel = lazy(() => import("./chart/CreateAlertPanel.tsx").then((m) => ({ default: m.CreateAlertPanel })));
-const PaperTradingPanel = lazy(() => import("./chart/PaperTradingPanel.tsx").then((m) => ({ default: m.PaperTradingPanel })));
+const loadPaperTrading = () => import("./chart/PaperTradingPanel.tsx");
+const PaperTradingPanel = lazy(() => loadPaperTrading().then((m) => ({ default: m.PaperTradingPanel })));
 const ReplayTradingPanel = lazy(() => import("./chart/ReplayTradingPanel.tsx").then((m) => ({ default: m.ReplayTradingPanel })));
-const OrderTicketPanel = lazy(() => import("./chart/OrderTicketPanel.tsx").then((m) => ({ default: m.OrderTicketPanel })));
+const loadOrderTicket = () => import("./chart/OrderTicketPanel.tsx");
+const OrderTicketPanel = lazy(() => loadOrderTicket().then((m) => ({ default: m.OrderTicketPanel })));
 
 /**
  * The chart page, laid out like tradingview.com/chart: a 38px header row,
@@ -57,6 +60,36 @@ const OrderTicketPanel = lazy(() => import("./chart/OrderTicketPanel.tsx").then(
  * Shared state comes from <TerminalProvider>; this component owns only the
  * layout and the page-level wiring (dialogs, shortcuts, range buttons).
  */
+
+const PANEL_EXIT_MS = 240;
+function PanelMotion({ open, axis, size, hosted, children, className = "" }: {
+  open: boolean; axis: "x" | "y"; size: number; hosted: boolean; children: ReactNode; className?: string;
+}) {
+  // React's render-time adjustment keeps exit content stable even if a user
+  // reverses the transition before its timer finishes. No animation queue.
+  const [previous, setPrevious] = useState(open);
+  const [retained, setRetained] = useState(open);
+  const [lastSize, setLastSize] = useState(size);
+  if (open && size !== lastSize) setLastSize(size);
+  if (open !== previous) {
+    setPrevious(open);
+    if (open) setRetained(true);
+  }
+  // Keep an exit snapshot without retaining interactive controls indefinitely.
+  useEffect(() => {
+    if (open) return;
+    const timer = window.setTimeout(() => { setRetained(false); }, PANEL_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  // Keep live props on an exit too. The parent supplies the body in both states.
+  if (!hosted) return open ? <>{children}</> : null;
+  return <div className={`axionex-panel-motion axionex-panel-${axis} ${className}`} data-open={open} inert={!open} aria-hidden={!open} style={{ "--panel-size": `${open ? size : lastSize}px` } as CSSProperties}>
+    {(open || retained) && <div className="axionex-panel-inner">{children}</div>}
+  </div>;
+}
+function PanelLoading() {
+  return <div className="axionex-panel-loading" role="status">Opening panel…</div>;
+}
 
 const BOTTOM_H_KEY = "bottomPanelHeight";
 const SIDE_PAGE_KEY = "tv_side_page";
@@ -138,6 +171,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const [replayPanelOpen, setReplayPanelOpen] = useState(false);
   const [paperCollapsed, setPaperCollapsed] = useState(false);
   const bottomOpen = (tradeOpen && !replayOn && !paperCollapsed) || (replayOn && replayPanelOpen);
+  const showBottom = bottomOpen && (!hosted || !focusMode);
+  const showOrder = tradeOpen && !replayOn && (!hosted || !focusMode);
+  const collapsedBar = (!hosted || !focusMode) && ((replayOn && !replayPanelOpen) || (!replayOn && tradeOpen && paperCollapsed));
+  const warmTradePanels = () => { void Promise.all([loadPaperTrading(), loadOrderTicket()]).catch(() => undefined); };
+  const toggleTrade = () => { if (replayOn) return; warmTradePanels(); setFocusMode(false); setPaperCollapsed(false); setTradeOpen(v => focusMode || (v && paperCollapsed) || !v); };
 
   // ── Live prices for the charted symbol; TradingView-style tab title
   useMarketInterest([t.selectedSymbol]);
@@ -478,6 +516,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     e.preventDefault();
     resizeCleanup.current?.();
     const handle = e.currentTarget;
+    const shell = handle.closest(".nexus-shell");
+    shell?.setAttribute("data-panel-resizing", "true");
     const pointer = e.pointerId;
     const initial = axis === "x" ? e.clientX : e.clientY;
     const size = axis === "x" ? sideWidth : bottomHeight;
@@ -495,6 +535,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       window.removeEventListener("blur", cancel);
       handle.removeEventListener("lostpointercapture", cancelPointer);
       if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
+      shell?.removeAttribute("data-panel-resizing");
       resizeCleanup.current = null;
     };
     const finish = (event: PointerEvent) => {
@@ -518,8 +559,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const positionsShown = t.chartPrefs.overlayPositionsOnChart;
   const replayPicking = replay.mode === "picking";
 
+  const [lastSidePage, setLastSidePage] = useState<SidePage | null>(sidePage);
+  if (sidePage && sidePage !== lastSidePage) setLastSidePage(sidePage);
+  const visibleSidePage = sidePage ?? lastSidePage;
   const sidePageBody = useMemo(() => {
-    switch (sidePage) {
+    switch (visibleSidePage) {
       case "watchlist":
         return (
           <WatchlistPage
@@ -532,7 +576,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         );
       case "objtree":
         return (
-          <Suspense fallback={null}><ObjectTreePage
+          <Suspense fallback={<PanelLoading />}><ObjectTreePage
             symbol={t.selectedSymbol}
             intervalLabel={intervalShort(t.timeframe).replace(/m$/, "")}
             indicators={t.activeIndicators}
@@ -550,7 +594,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       default:
         return null;
     }
-  }, [sidePage, t, watchlist, crosshairBar, stats]);
+  }, [visibleSidePage, t, watchlist, crosshairBar, stats]);
 
   const exportWorkspace = () => {
     const file = createWorkspaceFile({ mode: workspaceMode, sideWidth, bottomHeight }, theme, getChartPreferencesFromStorage());
@@ -632,8 +676,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           }}
           onSnapshot={snapshot}
           onDownloadChartData={downloadChartData}
-          tradeOpen={bottomOpen}
-          onToggleTrade={() => setTradeOpen((v) => !v)}
+          tradeOpen={showOrder}
+          onToggleTrade={toggleTrade}
           feedCurrentSource={activeProvider}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
@@ -764,23 +808,18 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             <ChartControlsBar onGoTo={goTo} canNavigate={chartApi !== null} onNavigate={navigateChart} navigationButtons={t.chartPrefs.navigationButtons} paneButtons={t.chartPrefs.paneButtons} />
           </div>
 
-          {replayOn && !replayPanelOpen && (
-            <ReplayTradingBar onOpen={() => setReplayPanelOpen(true)} />
-          )}
-          {!replayOn && tradeOpen && paperCollapsed && (
-            <PaperTradingBar onOpen={() => setPaperCollapsed(false)} />
-          )}
-          {bottomOpen && (
-            <div className="nexus-bottom-panel relative flex shrink-0 flex-col rounded-t-[4px] bg-card" style={{ height: bottomHeight }}>
+          <PanelMotion hosted={hosted} open={showBottom || collapsedBar} axis="y" size={showBottom ? bottomHeight : 40} className="axionex-bottom-motion">
+            <div className="nexus-bottom-panel relative flex shrink-0 flex-col rounded-t-[4px] bg-card" style={{ height: collapsedBar ? 40 : bottomHeight }}>
+              {collapsedBar ? (replayOn ? <ReplayTradingBar onOpen={() => setReplayPanelOpen(true)} /> : <PaperTradingBar onOpen={() => setPaperCollapsed(false)} />) : <>
               <div
                 onPointerDown={startResize}
                 // TradingView's bottom-widgetbar handle: the 4px gutter, ns-resize.
-                className="nexus-resize-y absolute -top-[4px] left-0 right-0 z-10 h-[4px] cursor-ns-resize"
+                className="nexus-resize-y absolute top-0 left-0 right-0 z-10 h-[4px] cursor-ns-resize"
                 role="separator" aria-orientation="horizontal" aria-label="Resize bottom panel" aria-valuenow={bottomHeight} tabIndex={0}
                 onDoubleClick={() => setBottomHeight(clampBottomHeight(260, window.innerHeight))}
                 onKeyDown={e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); setBottomHeight(h => clampBottomHeight(h + (e.key === "ArrowUp" ? 16 : -16), window.innerHeight)); } }}
               />
-              <Suspense fallback={null}>{replayOn ? (
+              <Suspense fallback={<PanelLoading />}>{replayOn ? (
                 <ReplayTradingPanel replay={replay} digits={t.pipDigits} onCollapse={() => setReplayPanelOpen(false)} />
               ) : (
                 <PaperTradingPanel
@@ -798,13 +837,14 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                   onMaximize={() => setBottomHeight(Math.round(window.innerHeight * 0.6))}
                 />
               )}</Suspense>
+              </>}
             </div>
-          )}
+          </PanelMotion>
         </div>
 
-        {tradeOpen && !replayOn && (
-          <div className="nexus-order-surface hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
-            <Suspense fallback={null}><OrderTicketPanel
+        <PanelMotion hosted={hosted} open={showOrder} axis="x" size={318} className="axionex-order-motion hidden md:block">
+          <div className="nexus-order-surface h-full hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
+            <Suspense fallback={<PanelLoading />}><OrderTicketPanel
               key={t.selectedSymbol}
               draftExits={draftExits}
               onDraftExits={changeDraft}
@@ -818,28 +858,28 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               onClose={() => setTradeOpen(false)}
             /></Suspense>
           </div>
-        )}
+        </PanelMotion>
 
-        <div className="nexus-inspector relative hidden shrink-0 md:flex" data-mobile-open={mobileInspectorOpen}>
-          {sidePage && (
+        <div className="nexus-inspector relative hidden shrink-0 md:flex" data-mobile-open={mobileInspectorOpen} data-empty={!sidePage || focusMode}>
+          <PanelMotion hosted={hosted} open={!!sidePage && (!hosted || !focusMode)} axis="x" size={sideWidth} className="axionex-inspector-motion">
             <>
               {/* TradingView's widgetbar handle: a 5px ew-resize strip over the gutter. */}
               <div
                 onPointerDown={startSideResize}
-                className="nexus-resize-x absolute -left-[4px] top-0 z-10 h-full w-[5px] cursor-ew-resize"
+                className="nexus-resize-x absolute left-0 top-0 z-10 h-full w-[5px] cursor-ew-resize"
                 role="separator" aria-orientation="vertical" aria-label="Resize watchlist panel" aria-valuenow={sideWidth} tabIndex={0}
                 onDoubleClick={() => setSideWidth(clampSideWidth(260, window.innerWidth))}
                 onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setSideWidth(w => clampSideWidth(w + (e.key === "ArrowLeft" ? 16 : -16), window.innerWidth)); } }}
               />
               <div className="nexus-inspector-panel flex flex-col overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
                 {hosted && <div className="axionex-inspector-bar">
-                  <span>{sidePage === "watchlist" ? "Markets" : "Objects"}</span>
+                  <span>{visibleSidePage === "watchlist" ? "Markets" : "Objects"}</span>
                   <button type="button" aria-label="Close inspector" onClick={() => setMobileInspectorOpen(false)}><X size={17} /></button>
                 </div>}
-                <div className="min-h-0 flex-1 overflow-hidden">{sidePageBody}</div>
+                <div className="axionex-panel-page min-h-0 flex-1 overflow-hidden" key={visibleSidePage}>{sidePageBody}</div>
               </div>
             </>
-          )}
+          </PanelMotion>
           {!hosted && <div className="nexus-utility-rail w-[45px] border-l border-background bg-card">
             <RightRail page={sidePage} onPage={setSidePage} />
           </div>}
@@ -848,11 +888,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <nav className="nexus-utility-rail nexus-workspace-rail" aria-label="Workspace panels">
             <div role="group" aria-label="Inspectors" className="axionex-rail-group">
               <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
-              <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
+              <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onPointerEnter={() => { void loadObjectTree().catch(() => undefined); }} onFocus={() => { void loadObjectTree().catch(() => undefined); }} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
             </div>
             <div role="group" aria-label="Trading actions" className="axionex-rail-group">
-              <button type="button" title="Alerts" aria-label="Alerts" aria-pressed={alertPanelOpen} onClick={addAlert}><AlarmClock size={22} strokeWidth={1.4}/></button>
-              <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}><Wallet size={21} strokeWidth={1.4}/></button>
+              <button type="button" title="Alerts" aria-label="Alerts" aria-pressed={alertPanelOpen} onClick={() => setAlertPanelOpen(v => !v)}><AlarmClock size={22} strokeWidth={1.4}/></button>
+              <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleTrade}><Wallet size={21} strokeWidth={1.4}/></button>
             </div>
             <div role="group" aria-label="Workspace tools" className="axionex-rail-group">
               <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>

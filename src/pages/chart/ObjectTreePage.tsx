@@ -125,6 +125,7 @@ export function ObjectTreePage(props: {
             <button
               key={t}
               type="button"
+              aria-pressed={tab === t}
               onClick={() => setTab(t)}
               className={cn(
                 "flex-1 rounded-[6px]",
@@ -136,7 +137,7 @@ export function ObjectTreePage(props: {
           ))}
         </div>
       </div>
-      {tab === "tree" ? <Tree {...props} /> : <DataWindow {...props} />}
+      <div key={tab} className="axionex-panel-page min-h-0 flex flex-1 flex-col overflow-hidden">{tab === "tree" ? <Tree {...props} /> : <DataWindow {...props} />}</div>
     </div>
   );
 }

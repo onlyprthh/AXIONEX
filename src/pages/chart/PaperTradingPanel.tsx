@@ -128,6 +128,7 @@ export function PaperTradingPanel({
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={tab === t.id}
                 onClick={() => (t.id === "analytics" ? notAvailable("Trading analytics") : setTab(t.id))}
                 className={cn(
                   "h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-[14px]",
@@ -141,7 +142,7 @@ export function PaperTradingPanel({
           <IconBtn title="Export data" onClick={() => notAvailable("Exporting trading data")}><Download className="h-[18px] w-[18px]" strokeWidth={1.25} /></IconBtn>
         </div>
 
-        <div className="tv-scroll min-h-0 flex-1 overflow-x-auto pb-2">
+        <div key={tab} className="axionex-panel-page tv-scroll min-h-0 flex-1 overflow-x-auto pb-2">
           {tab === "positions" && <PositionsTable positions={positions} onClose={onClosePosition} onEdit={onEditPosition} onBuy={onBuy} onSell={onSell} />}
           {tab === "orders" && <OrdersTable orders={orders.filter((o) => o.status === "PENDING" || o.status === "NEW")} onCancel={onCancelOrder} onEdit={onEditOrder} />}
           {tab === "orderHistory" && <OrderHistoryTable orders={orders.filter((o) => o.status !== "PENDING" && o.status !== "NEW")} />}

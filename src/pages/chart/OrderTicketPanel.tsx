@@ -102,6 +102,7 @@ export function OrderTicketPanel({
             <button
               key={v}
               type="button"
+              aria-pressed={view === v}
               onClick={() => setView(v)}
               className={cn("flex-1 rounded-[6px]", view === v ? "bg-card shadow-[0_1px_2px_rgba(0,0,0,0.1)]" : "text-muted-foreground")}
             >
@@ -112,12 +113,12 @@ export function OrderTicketPanel({
       </div>
 
       {view === "dom" ? (
-        <div className="min-h-0 flex-1 pt-2">
+        <div className="axionex-panel-page min-h-0 flex-1 pt-2">
           <DOMPanel symbol={symbol} tick={tick} />
         </div>
       ) : (
         <>
-          <div className="tv-scroll min-h-0 flex-1 px-4 pb-3">
+          <div className="axionex-panel-page tv-scroll min-h-0 flex-1 px-4 pb-3">
             <div className="relative mt-4 flex h-[52px] overflow-hidden rounded-[8px] bg-pill">
               <button type="button" onClick={() => setSide("SELL")} className={cn("flex flex-1 flex-col justify-center pl-2.5 text-left", !buy && "bg-[#f23645]/15 text-[#f23645]")}>
                 <span className="text-[14px] font-semibold">Sell</span>

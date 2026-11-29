@@ -2788,6 +2788,7 @@ export function ChartPanel({
     // Handle resize
     // The legend's available width (TradingView: the pane's width less its
     // top-right controls and the 4px column gap) drives its layout modes.
+    let resizeFitTimer: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         chart.applyOptions({
@@ -2803,18 +2804,16 @@ export function ChartPanel({
       // Re-fit once when the width has moved >5% since the fit — but
       // only while the override is still that default fit (a pan/wheel/
       // dbl-click replaces it, and then the range is the user's).
-      const fitted = fittedRangeRef.current;
-      const curW = chart.timeScale().width();
-      if (
-        fitted &&
-        curW > 0 &&
-        Math.abs(curW - fitted.width) / Math.max(1, fitted.width) > 0.05 &&
-        priceOverrideRef.current?.min === fitted.min &&
-        priceOverrideRef.current?.max === fitted.max
-      ) {
-        const range = initialView(chart, candleSeries.data().length, rightMarginRef.current);
-        applyDefaultRangeRef.current?.(range);
-      }
+      if (resizeFitTimer) clearTimeout(resizeFitTimer);
+      resizeFitTimer = setTimeout(() => {
+        const fitted = fittedRangeRef.current;
+        const curW = chart.timeScale().width();
+        if (fitted && curW > 0 && Math.abs(curW - fitted.width) / Math.max(1, fitted.width) > 0.05 &&
+          priceOverrideRef.current?.min === fitted.min && priceOverrideRef.current?.max === fitted.max) {
+          const range = initialView(chart, candleSeries.data().length, rightMarginRef.current);
+          applyDefaultRangeRef.current?.(range);
+        }
+      }, 120);
     });
     ro.observe(containerRef.current);
 
@@ -3075,6 +3074,7 @@ export function ChartPanel({
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       candleSeries.unsubscribeDataChanged(onData);
       ro.disconnect();
+      if (resizeFitTimer) clearTimeout(resizeFitTimer);
       drawingManager.destroy();
       detachPlugins(candleSeries, [...chartPluginsRef.current, countdownLabel, boldTicks]);
       // A symbol change can run effects that read these handles before the
