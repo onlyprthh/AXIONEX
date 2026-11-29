@@ -20,7 +20,7 @@
  */
 
 import { barEndSec } from "./timeframes.ts";
-import { tickAlignedRows } from "./profileRows.ts";
+import { fixedSizeRows, tickAlignedRows } from "./profileRows.ts";
 import { TICK_PAGE_COUNT, TICK_MAX_PAGES, TICK_MAX_TICKS, type DerivTick, type TickPageFetcher } from "./tickHistory.ts";
 export { TICK_PAGE_COUNT, TICK_MAX_PAGES, TICK_MAX_TICKS } from "./tickHistory.ts";
 export type { DerivTick, DerivTickPage, TickHistoryRequest, TickPageFetcher } from "./tickHistory.ts";
@@ -508,7 +508,9 @@ export function tickVolumeProfile(input: TickProfileInput): {
   // mode is already tick-based.
   let rowH: number;
   if (input.rowLayout === "ticksPerRow" && Number.isFinite(input.rowSize) && input.rowSize! > 0) {
-    rowH = (hi - lo) / rowCount;
+    const grid = fixedSizeRows(hi, lo, input.rowSize!);
+    rowCount = grid.rows;
+    rowH = grid.rowH;
   } else {
     const aligned = tickAlignedRows(hi, lo, rowCount, input.tickSize ?? NaN);
     if (aligned != null) {

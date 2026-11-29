@@ -463,3 +463,11 @@ describe("per-tool defaults and templates", () => {
     expect(capabilitiesFor("frvp").hasTextTab).toBe(false);
   });
 });
+
+
+it("preserves precision widths in tool settings and persisted templates", () => {
+  for (const tool of ["rectangle","curve","doublecurve","datepricerange","daterange","pricerange","position","horizontal","horzray"] as const) {
+    expect(validateStylePatch(tool,{width:0.5})).toMatchObject({width:0.5});
+    expect(validateStylePatch(tool,{width:0.75})).toMatchObject({width:0.75});
+  }
+});

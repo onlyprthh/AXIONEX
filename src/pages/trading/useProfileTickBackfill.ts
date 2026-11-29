@@ -469,11 +469,14 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       const price = event.bid;
       const time = Math.floor(event.timestamp / 1000);
       if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time)) return;
+      const appended = new Map<string, ReturnType<typeof profileTickCache.appendTicks>>();
       for (const [id, job] of jobsRef.current) {
         if (time < job.start || time > job.end) continue;
         const snap = snapshotsRef.current.get(id);
         if (!snap || snap.status !== "ready" || !snap.profile) continue;
-        const merged = profileTickCache.appendTicks(job.key, [{ time, price }]);
+        const cacheKey = JSON.stringify(job.key);
+        if (!appended.has(cacheKey)) appended.set(cacheKey, profileTickCache.appendTicks(job.key, [{ time, price }]));
+        const merged = appended.get(cacheKey);
         if (!merged) continue;
         const { profile, provenance } = tickVolumeProfile({
           ticks: merged.ticks,

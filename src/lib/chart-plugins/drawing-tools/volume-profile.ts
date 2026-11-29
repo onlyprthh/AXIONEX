@@ -1,6 +1,6 @@
 import type { DrawingLine } from "../../../pages/trading/constants";
 import type { DataPoint } from "./types";
-import { tickAlignedRows } from "../../../market/profileRows.ts";
+import { fixedSizeRows, tickAlignedRows } from "../../../market/profileRows.ts";
 export { tickAlignedRows } from "../../../market/profileRows.ts";
 
 export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 70 };
@@ -142,8 +142,9 @@ export function calculateVolumeProfile(
   // rows are tick-aligned and the total may exceed the request.
   let rowH: number;
   if (opts.rowLayout === "ticksPerRow" && Number.isFinite(opts.rowSize) && opts.rowSize! > 0) {
-    rows = Math.max(1, Math.min(500, Math.ceil((hi - lo) / opts.rowSize! - 1e-9)));
-    rowH = (hi - lo) / rows;
+    const grid = fixedSizeRows(hi, lo, opts.rowSize!);
+    rows = grid.rows;
+    rowH = grid.rowH;
   } else {
     const aligned = tickAlignedRows(hi, lo, rows, tickSize);
     if (aligned != null) {

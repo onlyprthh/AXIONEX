@@ -550,15 +550,16 @@ export class DrawingsPrimitive extends PluginBase {
     // second anchor — only the POC/VAH/VAL lines used to stretch, which
     // was not TV's Extend Right at all.
     const extendRight = !anchored && drawing.profileExtendRight === true;
+    const from = extendRight ? Math.min(start.time, end?.time ?? start.time) : start.time;
     const to = anchored || extendRight ? undefined : (end?.time ?? start.time);
     const tickSize = this.tickSize();
     let cached = this._profiles.get(drawing.id);
-    if (!cached || cached.start !== start.time || cached.end !== to ||
+    if (!cached || cached.start !== from || cached.end !== to ||
         cached.extendRight !== extendRight ||
         cached.rows !== drawing.profileRows || cached.valueArea !== drawing.profileValueArea ||
         cached.rowLayout !== drawing.profileRowLayout || cached.rowSize !== drawing.profileRowSize ||
         cached.tickSize !== tickSize) {
-      const range = profileRange(this.bars(), start.time, to, ctx.intervalSec, this._profileMonths);
+      const range = profileRange(this.bars(), from, to, ctx.intervalSec, this._profileMonths);
       let result = calculateVolumeProfile(range.bars, drawing.profileRows, drawing.profileValueArea, tickSize, {
         rowLayout: drawing.profileRowLayout, rowSize: drawing.profileRowSize,
       });
@@ -605,7 +606,7 @@ export class DrawingsPrimitive extends PluginBase {
       // change before the refetch, so the chart-bar profile shows meanwhile.
       let ltfLines: string[] | undefined;
       const ltfSnap = this._ltfProfiles.get(drawing.id) ?? null;
-      if (result.kind === "profile" && ltfSnap?.result?.kind === "profile") {
+      if (result.kind === "profile" && !tickLines && ltfSnap?.result?.kind === "profile") {
         result = ltfSnap.result;
         if (ltfSnap.provenance) {
           ltfLines = [ltfTitle(ltfSnap.provenance)];
@@ -616,7 +617,7 @@ export class DrawingsPrimitive extends PluginBase {
         ltfLines = ["Lower timeframe unavailable — using chart bars", (ltfSnap.error ?? "fetch failed").slice(0, 60)];
       }
       cached = {
-        start: start.time, end: to, extendRight, rows: drawing.profileRows, valueArea: drawing.profileValueArea,
+        start: from, end: to, extendRight, rows: drawing.profileRows, valueArea: drawing.profileValueArea,
         rowLayout: drawing.profileRowLayout, rowSize: drawing.profileRowSize, tickSize,
         partialHistory: range.partialHistory,
         result,
@@ -630,8 +631,9 @@ export class DrawingsPrimitive extends PluginBase {
     // currently displayed candles, including after replay and interval changes.
     const { result, partialHistory, tickLines, ltfLines } = cached;
     const profile = result.kind === "profile" ? result.profile : null;
-    const first = { ...start, price: profile ? (anchored ? profile.pocPrice : profile.hi) : start.price };
-    const second = end && { ...end, price: profile?.lo ?? end.price };
+    const firstIsLeft = start.time <= (end?.time ?? start.time);
+    const first = { ...start, price: profile ? (anchored ? profile.pocPrice : firstIsLeft ? profile.hi : profile.lo) : start.price };
+    const second = end && { ...end, price: profile ? (firstIsLeft ? profile.lo : profile.hi) : end.price };
     const entry = resolveEntry({ ...drawing, time: first.time, price: first.price,
       time2: second?.time, price2: second?.price, points: second ? [first, second] : [first] }, ctx, state);
     // Keep the original data in the interaction entry and derived prices in pixel coordinates.
@@ -640,8 +642,15 @@ export class DrawingsPrimitive extends PluginBase {
 
     const { width, height } = ctx.chart.paneSize();
     const otherX = entry.x2 ?? entry.x1;
-    const left = anchored ? Math.max(0, width - Math.min(170, width * 0.28)) : Math.min(entry.x1, otherX);
-    const right = anchored || extendRight ? width : Math.max(left + 12, entry.x1, otherX);
+    const latest = this.bars().at(-1);
+    const latestX = latest ? timeToX(ctx, latest.time) : null;
+    const left = Math.min(entry.x1, otherX);
+    // AVP is anchored to the drawn bar, not an arbitrary right-hand rail.
+    // Its histogram uses the anchor-to-last-loaded-candle range; FRVP
+    // extend-right continues to the pane edge as before.
+    const right = extendRight ? Math.max(left + 12, width, otherX) :
+      Math.max(left + 12, entry.x1, otherX, anchored ? latestX ?? entry.x1 : -Infinity);
+    if (right <= 0 || left >= width) return entry;
     const highY = profile ? ctx.series.priceToCoordinate(profile.hi) : null;
     const lowY = profile ? ctx.series.priceToCoordinate(profile.lo) : null;
     const label = {

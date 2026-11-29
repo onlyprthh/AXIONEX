@@ -802,7 +802,7 @@ function LineStyleSection({
   // Toggle + colour share a TV row; this layout uses distinct labels
   // ("VAH" toggle, "VAH color") so each control stays addressable.
   if (drawing.type === "frvp" || drawing.type === "avp") {
-    const widthPct = Math.round((drawing.profileWidth ?? (drawing.type === "avp" ? 0.96 : 0.3)) * 100);
+    const widthPct = Math.round((drawing.profileWidth ?? 0.3) * 100);
     return (
       <>
         <ToggleRow label="Volume profile" checked={drawing.profileShowHistogram !== false} onChange={(profileShowHistogram) => patch({ profileShowHistogram })} />

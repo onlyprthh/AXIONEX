@@ -451,7 +451,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       // Profile width / colours are real settings now (D4/D6); the
       // defaults keep the old look pixel-identical (FRVP 30%, AVP 96%,
       // teal/red rows, black POC).
-      const width = (right - left) * (d.profileWidth ?? (type === "avp" ? 0.96 : 0.3));
+      const width = (right - left) * (d.profileWidth ?? 0.3);
       const upColor = d.profileUpColor ?? "#57b7a5";
       const downColor = d.profileDownColor ?? "#ce7a82";
       // Rows inside the value area use TradingView's "Value area up/down"
@@ -471,7 +471,11 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           const low = yOf(vp.lo + rv.row * vp.rowH);
           if (high === null || low === null) continue;
           const y = Math.min(high, low);
-          const h = Math.max(1, Math.abs(high - low) - 1);
+          // A dense grid must not paint overlapping 1px rows. Use its
+          // actual projected height and reserve a small gap only when room exists.
+          const span = Math.abs(high - low);
+          const h = span > 2 ? span - 1 : span;
+          if (h <= 0) continue;
           const alpha = rv.inValueArea ? 0.75 : 0.5;
           const upC = rv.inValueArea ? vaUpColor : upColor;
           const downC = rv.inValueArea ? vaDownColor : downColor;
