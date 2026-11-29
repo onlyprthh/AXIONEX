@@ -8,10 +8,16 @@ import {
   schemaDefaultsFor,
   validateStylePatch,
 } from "../pages/trading/drawing-settings-schema.ts";
-import { getTemplates, getTemplatesFor, pickStyle, saveTemplate, setTypeDefault, getStyleDefaults } from "../pages/trading/drawingStyles.ts";
-import type { DrawingLine } from "../pages/trading/constants.ts";
+import { deleteTemplate, getTemplates, getTemplatesFor, pickStyle, saveTemplate, setTypeDefault, getStyleDefaults } from "../pages/trading/drawingStyles.ts";
+import { drawingWidthsFor, type DrawingLine } from "../pages/trading/constants.ts";
 
 describe("drawing settings schemas", () => {
+  it("ordinary drawing menus expose only the two approved fine widths", () => {
+    for (const tool of ["trendline", "rectangle", "curve", "position", "fibonacci", "brush", "datepricerange"]) {
+      expect(drawingWidthsFor(tool)).toEqual([0.5, 0.75]);
+    }
+    expect(drawingWidthsFor("highlighter")).toEqual([2, 5, 10, 20, 30]);
+  });
   it("every schema field names a renderer consumer", () => {
     for (const [tool, schema] of Object.entries(TOOL_SCHEMAS)) {
       expect(schema.fields.length, tool).toBeGreaterThan(0);
@@ -45,7 +51,7 @@ describe("drawing settings schemas", () => {
   it("arrow defaults carry TV's teal, the end head on, and Top + Center text alignment", () => {
     expect(schemaDefaultsFor("arrow")).toMatchObject({
       color: "#07BCD4",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       arrowEnd: true,
       arrowStart: false,
@@ -72,7 +78,7 @@ describe("drawing settings schemas", () => {
       fillOpacity: 2,
       fibLevels: [0, 0.5],
     });
-    expect(patched).toEqual({ color: "#07BCD4", width: 1, arrowStart: true, arrowEnd: false });
+    expect(patched).toEqual({ color: "#07BCD4", width: 0.75, arrowStart: true, arrowEnd: false });
   });
 
   it("font sizes match live TradingView (8–40, no 48)", () => {
@@ -82,7 +88,7 @@ describe("drawing settings schemas", () => {
   it("trendline defaults carry the new middle-point and price-label flags", () => {
     expect(schemaDefaultsFor("trendline")).toMatchObject({
       color: "#2962ff",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       middlePoint: false,
       showPriceLabels: false,
@@ -124,7 +130,7 @@ describe("drawing settings schemas", () => {
       pointValue: 1,
       // TV's Lines row: grey, 1px, solid (live-TV settings test, 29 Nov 2026).
       color: "#787b86",
-      width: 1,
+      width: 0.75,
       lineStyle: "solid",
       positionProfitColor: "#089981",
       positionProfitOpacity: 0.2,
@@ -159,7 +165,7 @@ describe("drawing settings schemas", () => {
       fibShowConnector: true,
     });
     // fillOpacity / fib fields are not trendline schema keys, so they drop.
-    expect(patched).toEqual({ color: "#ff0000", width: 1 });
+    expect(patched).toEqual({ color: "#ff0000", width: 0.75 });
   });
 
   it("fibonacci keeps its new style keys and rejects bad values (fib recon 07)", () => {
@@ -174,7 +180,7 @@ describe("drawing settings schemas", () => {
       fibLevelsModeBad: "x",
     });
     expect(patched).toMatchObject({
-      fibLevelsWidth: 1,
+      fibLevelsWidth: 0.75,
       fibLevelsLineStyle: "dashed",
       fibLevelsMode: "percents",
       fibLevelOpacities: { "0.618": 0.5 },
@@ -219,7 +225,7 @@ describe("drawing settings schemas", () => {
     // they were dropped because the schema did not declare them).
     expect(schemaDefaultsFor("datepricerange")).toMatchObject({
       color: "#2962ff",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       fillOpacity: 0.2,
       rangeShowBorder: false,
@@ -268,7 +274,7 @@ describe("drawing settings schemas", () => {
   it("validateStylePatch keeps range fields and drops cross-tool keys for datepricerange", () => {
     const patched = validateStylePatch("datepricerange", {
       color: "#ff0000",
-      width: 3,
+      width: 0.75,
       lineStyle: "dashed",
       fillOpacity: 0.5,
       rangeShowBorder: true,
@@ -281,7 +287,7 @@ describe("drawing settings schemas", () => {
     });
     expect(patched).toEqual({
       color: "#ff0000",
-      width: 1,
+      width: 3,
       lineStyle: "dashed",
       fillOpacity: 0.5,
       rangeShowBorder: true,
@@ -303,6 +309,7 @@ describe("drawing settings schemas", () => {
       "width",
       "lineStyle",
       "showMiddleLine",
+      "middleLineWidth",
       "middleLineColor",
       "middleLineStyle",
       "showBackground",
@@ -324,7 +331,7 @@ describe("drawing settings schemas", () => {
       extendLeft: false,
       extendRight: false,
       color: "#9c27b0",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       showMiddleLine: false,
       middleLineColor: "#9c27b0",
@@ -412,11 +419,37 @@ describe("per-tool defaults and templates", () => {
     expect(getTemplatesFor("fibonacci")).toEqual([]);
   });
 
+  it("same-name long and short templates retain independent styles and deletion scope", () => {
+    localStorage.clear();
+    const long: DrawingLine = { id: "p1", type: "position", side: "long", color: "#089981", price: 100 };
+    const short: DrawingLine = { ...long, id: "p2", side: "short", color: "#f23645" };
+    saveTemplate("Scalp", long);
+    saveTemplate("Scalp", short);
+    expect(getTemplatesFor("position", "long")).toMatchObject([{ name: "Scalp", style: { color: "#089981" } }]);
+    expect(getTemplatesFor("position", "short")).toMatchObject([{ name: "Scalp", style: { color: "#f23645" } }]);
+    saveTemplate("Scalp", { ...long, color: "#ffffff" });
+    expect(getTemplates()).toHaveLength(2);
+    expect(getTemplatesFor("position", "long")[0]?.style.color).toBe("#ffffff");
+    deleteTemplate("Scalp", "position", "long");
+    expect(getTemplatesFor("position", "long")).toEqual([]);
+    expect(getTemplatesFor("position", "short")[0]?.style.color).toBe("#f23645");
+  });
+
+  it("enforces the fine-stroke limit and rejects malformed per-level style values", () => {
+    expect(validateStylePatch("fibonacci", { width: 3, fibLevelsWidth: 2, fibLevelStyles: {
+      "0.618": { width: 4, lineStyle: "dotted", extra: "ignored" },
+      "0.5": { width: "3", lineStyle: "wavy" },
+      invalid: { width: 2 },
+    } })).toEqual({ width: 0.75, fibLevelsWidth: 0.75, fibLevelStyles: { "0.618": { width: 0.75, lineStyle: "dotted" } } });
+    expect(validateStylePatch("brush", { width: 25 })).toEqual({ width: 0.75 });
+    expect(validateStylePatch("highlighter", { width: 25 })).toEqual({ width: 25 });
+  });
+
   it("defaults validate on read: out-of-range widths are clamped", () => {
     localStorage.clear();
     const trend: DrawingLine = { id: "t1", type: "trendline", color: "#111111", price: 100, width: 99 };
     setTypeDefault("trendline", trend);
-    expect(getStyleDefaults().trendline?.width).toBe(1);
+    expect(getStyleDefaults().trendline?.width).toBe(0.75);
   });
 
   it("frvp schema matches TV's dialog: Inputs/Style/Coordinates/Visibility, no Text tab (frvp recon 09)", () => {
@@ -450,7 +483,7 @@ describe("per-tool defaults and templates", () => {
     expect(getToolSchema("avp").tabs).toEqual(s.tabs);
     expect(getToolSchema("avp").title({} as DrawingLine)).toBe("Anchored volume profile");
     expect(schemaDefaultsFor("avp")).toMatchObject({ profilePlacement: "right", profileShowPriceScaleLabels: true });
-    expect(validateStylePatch("avp", { profileShowDevelopingPoc: true, profileDevelopingPocWidth: 9, profileShowPriceScaleLabels: false })).toEqual({ profileShowDevelopingPoc: true, profileDevelopingPocWidth: 1, profileShowPriceScaleLabels: false });
+    expect(validateStylePatch("avp", { profileShowDevelopingPoc: true, profileDevelopingPocWidth: 9, profileShowPriceScaleLabels: false })).toEqual({ profileShowDevelopingPoc: true, profileDevelopingPocWidth: 0.75, profileShowPriceScaleLabels: false });
     // Delta mode and placement survive validation; bad values are dropped.
     expect(validateStylePatch("frvp", {
       profileVolumeMode: "delta", profilePlacement: "right", profileWidth: 2, profileBoxOpacity: 2,

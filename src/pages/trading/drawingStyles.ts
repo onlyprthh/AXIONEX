@@ -139,25 +139,34 @@ export function getTemplates(): DrawingTemplate[] {
 
 /** Templates for one tool only (position templates also match side). */
 export function getTemplatesFor(type: string, side?: "long" | "short"): DrawingTemplate[] {
-  return getTemplates().filter((t) => t.tool === type && (type !== "position" || !t.side || !side || t.side === side));
+  const matches = getTemplates().filter((t) => t.tool === type && (type !== "position" || !t.side || !side || t.side === side));
+  if (type !== "position" || !side) return matches;
+  // A legacy shared template is a fallback; a side-specific template wins.
+  const byName = new Map<string, DrawingTemplate>();
+  for (const t of matches) {
+    if (!byName.has(t.name) || t.side === side) byName.set(t.name, t);
+  }
+  return [...byName.values()];
 }
 
 export function saveTemplate(name: string, d: DrawingLine): void {
-  const templates = getTemplates().filter((t) => !(t.name === name && t.tool === d.type));
+  const side = d.type === "position" ? (d.side === "short" ? "short" : "long") : undefined;
+  const templates = getTemplates().filter((t) => !(t.name === name && t.tool === d.type && (d.type !== "position" || t.side === side)));
   templates.push({
     name,
     style: pickStyle(d),
     tool: d.type,
-    side: d.type === "position" ? d.side : undefined,
+    side,
     schemaVersion: SCHEMA_VERSION,
   });
   persist(TEMPLATES_KEY, templates);
 }
 
-export function deleteTemplate(name: string, tool?: string): void {
+export function deleteTemplate(name: string, tool?: string, side?: "long" | "short" | null): void {
   persist(
     TEMPLATES_KEY,
-    getTemplates().filter((t) => !(t.name === name && (tool === undefined || t.tool === tool))),
+    getTemplates().filter((t) => !(t.name === name && (tool === undefined || t.tool === tool) &&
+      (side === undefined || (t.side ?? null) === side))),
   );
 }
 

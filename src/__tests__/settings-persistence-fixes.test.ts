@@ -48,8 +48,8 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
       extendLeft: true, extendRight: true,
     } as unknown as DrawingLine;
     expect(pickStyle(fib)).toMatchObject({
-      fibLevelsWidth: 3, fibLevelsLineStyle: "dashed", fibLevelOpacities: { "0.618": 0.5 },
-      fibLevelTexts: { "0.618": "golden" }, fibLevelStyles: { "0.618": { width: 3 } },
+      fibLevelsWidth: 0.75, fibLevelsLineStyle: "dashed", fibLevelOpacities: { "0.618": 0.5 },
+      fibLevelTexts: { "0.618": "golden" }, fibLevelStyles: { "0.618": { width: 0.75 } },
       fibShowText: false, fibTextSide: "right", fibShowBackground: false, fibLabelFontSize: 16,
       extendLeft: true, extendRight: true,
     });
@@ -77,8 +77,8 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
       fibLevelsWidth: 3, fibLevels: [0, 1, 1.618], fibLevelColors: { "1": "#ff0000" },
       fibShowText: false, color: "#2962ff", width: 1, lineStyle: "dashed",
     })).toMatchObject({
-      fibLevelsWidth: 3, fibLevels: [0, 1, 1.618], fibLevelColors: { "1": "#ff0000" },
-      fibShowText: false, color: "#2962ff", width: 1, lineStyle: "dashed",
+      fibLevelsWidth: 0.75, fibLevels: [0, 1, 1.618], fibLevelColors: { "1": "#ff0000" },
+      fibShowText: false, color: "#2962ff", width: 0.75, lineStyle: "dashed",
     });
     expect(styleFieldKeysFor("fibextension")).toContain("fibLevels");
   });
@@ -112,7 +112,7 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
       lineStyle: "wavy", textAlignH: "diagonal", textAlignV: "upside-down",
       showStats: "yes", alwaysShowStats: 1, bold: "true",
       statsFields: [1, 2], color: "#2962ff", width: 2,
-    })).toEqual({ color: "#2962ff", width: 2 });
+    })).toEqual({ color: "#2962ff", width: 0.75 });
     expect(validateStylePatch("trendline", {
       lineStyle: "dashed", textAlignH: "left", textAlignV: "bottom",
       showStats: true, statsFields: { price: true },

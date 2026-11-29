@@ -159,12 +159,12 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     expect(screen.queryByLabelText("Border")).toBeNull();
   });
 
-  it("rectangle Text tab keeps its Background and Border rows", async () => {
+  it("rectangle Text tab does not reintroduce removed Background and Border rows", async () => {
     const user = userEvent.setup();
     renderDialog({ ...trendline, type: "rectangle" });
     await user.click(screen.getByRole("tab", { name: "Text" }));
-    expect(screen.getByLabelText("Background")).toBeInTheDocument();
-    expect(screen.getByLabelText("Border")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Background")).toBeNull();
+    expect(screen.queryByLabelText("Border")).toBeNull();
   });
 
   it("trendline Style tab has end markers, middle point, price labels and line opacity (T7)", async () => {
@@ -225,6 +225,7 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     await user.click(screen.getByRole("tab", { name: "Coordinates" }));
     expect(screen.getByLabelText("Bar 1")).toHaveValue(76);
     expect(screen.getByLabelText("Bar 2")).toHaveValue(161);
+    await user.click(screen.getByLabelText("Bar 1"));
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "161" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ time: 2000 });
@@ -340,6 +341,7 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     expect(screen.getByLabelText("Bar 2")).toHaveValue(1);
     // Control point at time 1500 is bar 0; moving it to bar 2 sets time 3000.
     expect(screen.getByLabelText("Bar 3")).toHaveValue(0);
+    await user.click(screen.getByLabelText("Bar 3"));
     fireEvent.change(screen.getByLabelText("Bar 3"), { target: { value: "2" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ controlPoints: [{ time: 3000, price: 102 }] });
@@ -614,11 +616,11 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
     // The 0.618 row carries its own width + line-style buttons.
     await user.click(screen.getByRole("button", { name: "Level 0.618 appearance" }));
     const row = screen.getByRole("menu");
-    await user.click(row.querySelector('[title="1px"]') as HTMLElement);
+    await user.click(row.querySelector('[title="0.5px"]') as HTMLElement);
     await user.click(row.querySelector('[title="dashed"]') as HTMLElement);
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ fibLevelStyles: { "0.618": { width: 1, lineStyle: "dashed" } } }),
+      expect.objectContaining({ fibLevelStyles: { "0.618": { width: 0.5, lineStyle: "dashed" } } }),
     );
   });
 
@@ -704,12 +706,12 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(fib);
     await user.click(screen.getByRole("button", { name: "Levels line width" }));
-    await user.click(screen.getByRole("menu").querySelector('[title="1px"]') as HTMLElement);
+    await user.click(screen.getByRole("menu").querySelector('[title="0.5px"]') as HTMLElement);
     await user.click(screen.getByRole("button", { name: "Levels line style" }));
     await user.click(screen.getByRole("menu").querySelector('[title="dashed"]') as HTMLElement);
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ fibLevelsWidth: 1, fibLevelsLineStyle: "dashed" }),
+      expect.objectContaining({ fibLevelsWidth: 0.5, fibLevelsLineStyle: "dashed" }),
     );
   });
 });
@@ -994,6 +996,7 @@ describe("range dialog (drawings-recon 03)", () => {
     };
     const { onUpdate } = renderDialog(range);
     await user.click(screen.getByLabelText("Border"));
+    await user.click(screen.getByRole("button", { name: "Stats" }));
     await user.click(screen.getByLabelText("Volume"));
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
@@ -1074,6 +1077,7 @@ describe("range dialog (drawings-recon 03)", () => {
     expect(screen.getByLabelText("Bar 1")).toHaveValue(76);
     expect(screen.getByLabelText("Bar 2")).toHaveValue(161);
     // Editing Bar 2 moves the second anchor (and its mirrored time2).
+    await user.click(screen.getByLabelText("Bar 2"));
     fireEvent.change(screen.getByLabelText("Bar 2"), { target: { value: "76" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({
@@ -1208,7 +1212,7 @@ describe("dialog draft sync, staged templates, preview cleanup (H5/M5/M6)", () =
     expect(screen.getByPlaceholderText("Add text")).toHaveValue("QM");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 1 });
+    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 0.75 });
   });
 
   it("H5: a touched field wins over an external change to the same field", async () => {
@@ -1414,6 +1418,7 @@ describe("Horizontal ray inspector", () => {
     await user.click(screen.getByRole("tab",{name:"Coordinates"}));
     expect(screen.queryByLabelText("Price 2")).toBeNull();
     fireEvent.change(screen.getByLabelText("Price 1"),{target:{value:"105"}});
+    await user.click(screen.getByLabelText("Bar 1"));
     fireEvent.change(screen.getByLabelText("Bar 1"),{target:{value:"20"}});
     await user.click(screen.getByRole("button",{name:"Ok"}));
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({price:105,time:2000,points:[{price:105,time:2000}]}));

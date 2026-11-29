@@ -8,6 +8,7 @@ let online: boolean;
 let blocked: boolean;
 let storage: Map<string, string>;
 const reload = vi.fn();
+const dispatchEvent = vi.fn((_event: Event) => true);
 
 beforeEach(() => {
   build = "build-a";
@@ -15,8 +16,10 @@ beforeEach(() => {
   blocked = false;
   storage = new Map();
   reload.mockClear();
+  dispatchEvent.mockClear();
   vi.stubGlobal("window", {
     location: { reload },
+    dispatchEvent,
     sessionStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => {
@@ -46,10 +49,14 @@ describe("deployment chunk recovery", () => {
     const event = Object.assign(new Event("vite:preloadError", { cancelable: true }), { payload: error });
     handleVitePreloadError(event);
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(dispatchEvent).toHaveBeenCalledTimes(1);
+    expect(dispatchEvent.mock.calls[0]?.[0].type).toBe("nexus-workspace-flush");
+    expect(dispatchEvent.mock.invocationCallOrder[0]!).toBeLessThan(reload.mock.invocationCallOrder[0]!);
     expect(event.defaultPrevented).toBe(false);
     expect(storage.get("nexus_chunk_recovery:build-a")).toBe("1");
     handleVitePreloadError(event);
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(dispatchEvent).toHaveBeenCalledTimes(1);
   });
 
   it("allows recovery for a different deployment", () => {
@@ -67,6 +74,7 @@ describe("deployment chunk recovery", () => {
     blocked = true;
     expect(attemptChunkRecovery(error)).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+    expect(dispatchEvent).not.toHaveBeenCalled();
     expect(storage.size).toBe(0);
   });
 

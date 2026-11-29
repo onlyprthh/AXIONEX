@@ -320,8 +320,10 @@ describe("range Style tab checklist and Label rows (live-TV settings test, 29 No
     color: "#2962ff",
   };
 
-  it("shows the 6-row INFO checklist and the Label rows, not the old toggles", () => {
+  it("shows the 6-row INFO checklist and the Label rows, not the old toggles", async () => {
+    const user = userEvent.setup();
     renderDialog(rangeDrawing);
+    await user.click(screen.getByRole("button", { name: "Stats" }));
     for (const label of ["Price range", "Percent change", "Change in pips", "Bars range", "Date/time range", "Volume"]) {
       expect(screen.getByLabelText(label)).toBeInTheDocument();
     }
@@ -329,17 +331,18 @@ describe("range Style tab checklist and Label rows (live-TV settings test, 29 No
     expect(screen.queryByLabelText("Statistics background")).toBeNull();
     expect(screen.queryByLabelText("Statistics text")).toBeNull();
     expect(screen.queryByLabelText("Statistics font size")).toBeNull();
-    expect(screen.getByLabelText("Label", { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText("Label opacity")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Label$/ }));
+    expect(screen.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", "100");
     expect(screen.getByLabelText("Label font size")).toBeInTheDocument();
     expect(screen.getByLabelText("Label background")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background color")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background opacity")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Label background color" }));
+    expect(screen.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", "100");
   });
 
   it("unchecks one checklist row and commits only that row off", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(rangeDrawing);
+    await user.click(screen.getByRole("button", { name: "Stats" }));
     await user.click(screen.getByLabelText("Percent change"));
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
@@ -454,26 +457,32 @@ describe("position Style tab zone opacities (live-TV settings test, 29 Nov 2026)
     const user = userEvent.setup();
     renderDialog(longPos);
     await user.click(screen.getByRole("tab", { name: "Style" }));
-    expect(screen.getByLabelText("Stop zone opacity")).toBeInTheDocument();
-    expect(screen.getByLabelText("Profit zone opacity")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Stop color" }));
+    expect(screen.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", "20");
+    await user.click(screen.getByRole("button", { name: "Target color" }));
+    expect(screen.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", "20");
     expect(screen.queryByLabelText("Background opacity")).toBeNull();
   });
 
-  it("shows the Lines row in grey with 1px solid", async () => {
+  it("shows the Lines row in grey with the fine default and solid style", async () => {
     const user = userEvent.setup();
     renderDialog(longPos);
     await user.click(screen.getByRole("tab", { name: "Style" }));
-    expect(screen.getByLabelText("Line color")).toBeInTheDocument();
-    expect((screen.getByLabelText("Line color") as HTMLInputElement).value).toBe("#787b86");
-    expect(screen.getByTitle("1px")).toBeInTheDocument();
-    expect(screen.getByTitle("solid")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Line appearance" }));
+    expect(screen.getByRole("button", { name: "0.75px" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTitle("solid")).toBeNull();
+    expect(screen.queryByRole("button", { name: "1px" })).toBeNull();
+    expect(screen.getByRole("button", { name: "0.5px" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "#00bcd4" }));
+    expect(screen.getByRole("button", { name: "#00bcd4" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("commits a zone opacity change through Ok", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(longPos);
     await user.click(screen.getByRole("tab", { name: "Style" }));
-    fireEvent.change(screen.getByLabelText("Stop zone opacity"), { target: { value: "0.5" } });
+    await user.click(screen.getByRole("button", { name: "Stop color" }));
+    fireEvent.change(screen.getByLabelText("Opacity percentage"), { target: { value: "50" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ positionStopOpacity: 0.5 }));
   });

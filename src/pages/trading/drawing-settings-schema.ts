@@ -776,9 +776,12 @@ export function validateStylePatch(
       if (value && typeof value === "object" && !Array.isArray(value)) {
         const styles: Record<string, unknown> = {};
         for (const [ratio, raw] of Object.entries(value)) {
-          if (!raw || typeof raw !== "object") continue;
-          const style = raw as {width?: number; lineStyle?: string};
-          styles[ratio] = {...style, ...(style.width === undefined ? {} : {width:sharpDrawingWidth(style.width)})};
+          if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Number.isFinite(Number(ratio))) continue;
+          const style = raw as {width?: unknown; lineStyle?: unknown};
+          const clean: {width?: number; lineStyle?: DrawingLineStyle} = {};
+          if (typeof style.width === "number" && Number.isFinite(style.width)) clean.width = sharpDrawingWidth(style.width);
+          if (style.lineStyle === "solid" || style.lineStyle === "dashed" || style.lineStyle === "dotted") clean.lineStyle = style.lineStyle;
+          if (Object.keys(clean).length) styles[ratio] = clean;
         }
         out[key] = styles;
       }

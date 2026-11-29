@@ -504,21 +504,20 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
 
     /**
      * A single quote fetch: ok only when Biquote actually answers with a
-     * usable bid/ask. This is a liveness probe, not a stats fetch:
-     * allowStale=false makes a closed/stale market answer 404 instead of
-     * a last price, so a Friday-night quote can never read healthy.
-     * The health runner reports Cached (not Online) for a passing
-     * REST probe — only live hub ticks claim Online.
+     * usable bid/ask. This is a reachability probe: closed or stale
+     * quotes prove the service answered, not that a market is streaming.
+     * The health runner reports Cached (not Online) for a passing REST
+     * probe; only live hub ticks claim Online.
      */
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
         const tick = await getJson<BiquoteTick>(`${REST}/EURUSD?allowStale=true`);
         const parsed = parseQuote(tick);
         if (!parsed) return { ok: false, msg: "no usable quote" };
-        if (tick.marketState === "closed" || tick.stale === true) {
+        if (tick.marketState === "closed") {
           return { ok: true, msg: "market closed — last price" };
         }
-        if (tick.quoteAgeSeconds != null && tick.quoteAgeSeconds > STALE_AFTER_S) {
+        if (!isFreshTick(tick)) {
           return { ok: true, msg: "reachable; quote stale (not live)" };
         }
         const state = tick.marketState ?? (tick.stale ? "stale" : "open");

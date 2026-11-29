@@ -684,7 +684,7 @@ function InspectorColor({label,color,opacity,onColor,onOpacity}:{label:string;co
 }
 function RectangleStyle({drawing,patch}:DrawingEditorProps) {
   const midColor=drawing.middleLineColor??"#9c27b0";
-  const midWidth=drawing.middleLineWidth??1;
+  const midWidth=drawing.middleLineWidth??DEFAULT_DRAWING_STROKE;
   const midStyle=drawing.middleLineStyle??"dashed";
   return <div className="trendline-style-form rectangle-style-form">
     <div className="fib-form-row"><span>Extend</span><select aria-label="Extend" value={drawing.extendLeft?drawing.extendRight?"both":"left":drawing.extendRight?"right":"none"} onChange={e=>patch({extendLeft:e.target.value==="left"||e.target.value==="both",extendRight:e.target.value==="right"||e.target.value==="both"})}><option value="none">Don't extend</option><option value="left">Extend left</option><option value="right">Extend right</option><option value="both">Extend both ways</option></select></div>
@@ -1574,13 +1574,13 @@ export function DrawingSettingsDialog({
   // dialog is open; closing without Ok sends onPreview(null) to revert.
   const [draft, setDraft] = useState(() => normalizeDrawingStrokeWidths(drawing));
   const [tab, setTab] = useState<SettingsTab>(initialTab && schema.tabs.includes(initialTab) ? initialTab : schema.defaultTab);
-  const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplatesFor(drawing.type, drawing.side));
+  const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplatesFor(drawing.type, drawing.type === "position" ? (drawing.side === "short" ? "short" : "long") : undefined));
   const [selectedTemplate, setSelectedTemplate] = useState("");
   const [pendingDefault, setPendingDefault] = useState(false);
   const [pendingTemplateName, setPendingTemplateName] = useState<string | null>(null);
   // M5: a template deletion is staged like the other staged items and
   // applied on Ok — Cancel must not leave it deleted.
-  const [pendingTemplateDelete, setPendingTemplateDelete] = useState<string | null>(null);
+  const [pendingTemplateDeletes, setPendingTemplateDeletes] = useState<DrawingTemplate[]>([]);
   // H5: fields the user actually touched. When the drawing changes
   // underneath the open dialog (undo, remote merge, object-tree toggle,
   // profile modal), the draft picks up the new values for every field
@@ -1745,7 +1745,8 @@ export function DrawingSettingsDialog({
                 onClick={() => {
                   // M5: staged, not persisted — Cancel discards it along
                   // with the draft, like the other staged items.
-                  setPendingTemplateDelete(selectedTemplate);
+                  const template = templates.find((t) => t.name === selectedTemplate);
+                  if (template) setPendingTemplateDeletes((pending) => [...pending, template]);
                   setTemplates((ts) => ts.filter((t) => t.name !== selectedTemplate));
                   setSelectedTemplate("");
                 }}
@@ -1767,7 +1768,7 @@ export function DrawingSettingsDialog({
               type="button"
               onClick={() => {
                 // Staged defaults/templates commit only on Ok.
-                if (pendingTemplateDelete) deleteTemplate(pendingTemplateDelete, drawing.type);
+                for (const template of pendingTemplateDeletes) deleteTemplate(template.name, template.tool, template.side ?? null);
                 if (pendingDefault) setTypeDefault(drawing.type, draft);
                 else rememberDrawingStyle(normalizeDrawingStrokeWidths(drawing), draft);
                 if (pendingTemplateName) saveTemplate(pendingTemplateName, draft);

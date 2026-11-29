@@ -148,6 +148,8 @@ function Swatch({
         type="button"
         data-role="swatch"
         title={color}
+        aria-label={color}
+        aria-pressed={selected}
         onClick={onSelect}
         onContextMenu={
           onRemove
@@ -228,6 +230,8 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
         tabIndex={0}
         role="slider"
         aria-label="Opacity"
+        aria-valuemin={0}
+        aria-valuemax={100}
         aria-valuenow={Math.round(opacity * 100)}
         className="relative h-[10px] flex-1 rounded-[5px] outline-none"
         style={{
@@ -276,6 +280,7 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
       <div className="relative flex items-center">
         <input
           type="text"
+          aria-label="Opacity percentage"
           value={input}
           onChange={(e) => {
             const v = e.currentTarget.value;

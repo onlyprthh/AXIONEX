@@ -560,22 +560,31 @@ describe("health honesty (issue #17)", () => {
     expect(feedStatus.get("restfeed").state).toBe("reconnecting");
   });
 
-  it("selftest fails honestly when the market is closed and asks with allowStale=false", async () => {
+  it("closed markets prove reachability without claiming a live feed", async () => {
     const seen: string[] = [];
     const closed = { ...freshTick("EURUSD"), marketState: "closed", stale: true, quoteAgeSeconds: 99999 };
     const fetchImpl = fakeFetch([[/EURUSD/, () => jsonResponse(closed)]], seen);
     const p = createBiquoteProvider({ fetchImpl });
     const result = await p.selftest!();
-    expect(result.ok).toBe(false);
+    expect(result.ok).toBe(true);
     expect(result.msg).toMatch(/market closed/i);
-    expect(seen.some((u) => u.includes("allowStale=false"))).toBe(true);
+    expect(seen.some((u) => u.includes("allowStale=true"))).toBe(true);
+    await runFeedHealthCheck([p]);
+    expect(feedStatus.get("biquote").state).toBe("cached");
   });
 
-  it("selftest fails honestly on a stale quote (quoteAgeSeconds > 300)", async () => {
-    const stale = { ...freshTick("EURUSD"), marketState: "open", stale: false, quoteAgeSeconds: 600 };
+  it.each([
+    { quoteAgeSeconds: 600 },
+    { stale: true },
+    { timestamp: new Date(Date.now() - 600_000).toISOString() },
+    { timestamp: new Date(Date.now() + 60_000).toISOString() },
+  ])("marks stale or invalid-age quotes cached, never live (%j)", async (override) => {
+    const stale = { ...freshTick("EURUSD"), marketState: "open", stale: false, ...override };
     const fetchImpl = fakeFetch([[/EURUSD/, () => jsonResponse(stale)]]);
     const p = createBiquoteProvider({ fetchImpl });
-    expect((await p.selftest!()).ok).toBe(false);
+    expect(await p.selftest!()).toMatchObject({ ok: true, msg: expect.stringMatching(/stale \(not live\)/) });
+    await runFeedHealthCheck([p]);
+    expect(feedStatus.get("biquote").state).toBe("cached");
   });
 
   it("getStats carries the quote time and delayed=false after a hub tick, true while polling", async () => {

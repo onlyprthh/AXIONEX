@@ -617,10 +617,10 @@ export const DRAWING_COLORS = [
   "#ffffff",
 ] as const;
 
-export const DRAWING_WIDTHS = [0.5, 0.75, 1] as const;
+export const DRAWING_WIDTHS = [0.5, 0.75] as const;
 export const FINE_DRAWING_WIDTHS = DRAWING_WIDTHS;
 export const DEFAULT_DRAWING_STROKE = 0.75;
-export const MAX_DRAWING_STROKE = 1;
+export const MAX_DRAWING_STROKE = DEFAULT_DRAWING_STROKE;
 export const DRAWING_SELECTION_ACCENT = "#527d89";
 export function drawingWidthsFor(type: string): readonly number[] {
   return type === "highlighter" ? [2, 5, 10, 20, 30] : DRAWING_WIDTHS;
