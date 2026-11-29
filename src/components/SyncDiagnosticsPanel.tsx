@@ -1,4 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
+import type { DrawingLine } from "../pages/trading/constants.ts";
+import { drawingScope,getDrawingWrittenSnapshot } from "../services/revisions.ts";
+import { drawingsEqual,matchesWrittenContent } from "../lib/drawing-equals.ts";
+import { supabaseDrawings } from "../services/supabase.ts";
 import { SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT } from "../services/persistence.ts";
 import { SUPABASE_SYNC_EVENT, SYNC_DEAD_LETTER_EVENT } from "../services/supabase.ts";
 import type { SyncDiagnostics, TableDiagnostic } from "../services/syncDiagnostics.ts";
@@ -48,34 +52,52 @@ const STATE_DOT: Record<TableDiagnostic["state"], string> = {
   stuck: "bg-red-500",
 };
 
-export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
+export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: () => void;symbol?:string;drawings?:DrawingLine[] }) {
+  const [verification,setVerification]=useState<{symbol:string;drawings:DrawingLine[];matched:number;cloud:number;extra:number;at:string}|null>(null);
+  const [verifying,setVerifying]=useState(false);
+  const [verifyError,setVerifyError]=useState("");
   const [diag, setDiag] = useState<SyncDiagnostics | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [quarantined, setQuarantined] = useState<string | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
   const [deadLetterBusy, setDeadLetterBusy] = useState<string | null>(null);
 
+  const matched = useMemo(()=>{const written=getDrawingWrittenSnapshot();return drawings.filter(d=>matchesWrittenContent(d,written[drawingScope(symbol??"",d.id)]?.hash)).length;},[diag,drawings,symbol]);
+  const stillVerified=verification?.symbol===symbol && verification.drawings.length===drawings.length && verification.drawings.every(d=>drawings.some(x=>x.id===d.id&&drawingsEqual(x,d)));
+  const verify=async()=>{
+    if(!symbol)return;
+    setVerifying(true);setVerifyError("");setVerification(null);
+    try{
+      const rows=await supabaseDrawings.list(symbol);
+      if(!rows)throw new Error("Database readback unavailable");
+      const active=rows.filter(r=>!r.deleted_at);
+      const byId=new Map(active.map(r=>[r.drawing_id,r.drawing]));
+      const localIds=new Set(drawings.map(d=>d.id));
+      setVerification({symbol,drawings:[...drawings],matched:drawings.filter(d=>{const remote=byId.get(d.id);return !!remote&&drawingsEqual(d,remote);}).length,cloud:active.length,extra:active.filter(r=>!localIds.has(r.drawing_id)).length,at:new Date().toISOString()});
+    }catch{setVerifyError("Could not verify cloud drawings. Local drawings were not changed.");}finally{setVerifying(false);}
+  };
   const refresh = async () => {
-    const [diagMod, rtMod] = await Promise.all([
-      import("../services/syncDiagnostics.ts"),
-      import("../services/realtime.ts"),
-    ]);
-    setDiag(diagMod.getSyncDiagnostics(rtMod.getRealtimeState()));
+    try{const diagMod=await import("../services/syncDiagnostics.ts");
+    const rtMod=await import("../services/realtime.ts").catch(()=>null);
+    setDiag(diagMod.getSyncDiagnostics(rtMod?.getRealtimeState()));}catch{setVerifyError("Diagnostics could not be loaded. Your chart remains active.");}
   };
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const mod = await import("../services/syncDiagnostics.ts");
-      if (!cancelled) setDiag(mod.getSyncDiagnostics());
+      try{const mod = await import("../services/syncDiagnostics.ts");
+      if (!cancelled) setDiag(mod.getSyncDiagnostics());}catch{if(!cancelled)setVerifyError("Diagnostics could not be loaded.");}
     })();
+    let scheduled:ReturnType<typeof setTimeout>|undefined;
     const onChange = () => {
-      if (!cancelled) void refresh();
+      if (!cancelled&&!scheduled)scheduled=setTimeout(()=>{scheduled=undefined;if(!cancelled)void refresh();},150);
     };
     window.addEventListener(SUPABASE_SYNC_EVENT, onChange);
     window.addEventListener(SYNC_CONFLICT_EVENT, onChange);
     window.addEventListener(SYNC_REMOTE_EVENT, onChange);
     window.addEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
+    window.addEventListener("nexus-sync-ledger",onChange);
+    window.addEventListener("storage",onChange);
     // The realtime status is picked up by the 5 s refresh below (which
     // re-imports the realtime module dynamically). There is deliberately
     // no static import of realtime.ts here — a static import would let
@@ -87,6 +109,9 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
       window.removeEventListener(SYNC_CONFLICT_EVENT, onChange);
       window.removeEventListener(SYNC_REMOTE_EVENT, onChange);
       window.removeEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
+      window.removeEventListener("nexus-sync-ledger",onChange);
+      window.removeEventListener("storage",onChange);
+      if(scheduled)clearTimeout(scheduled);
       window.clearInterval(timer);
     };
   }, []);
@@ -165,6 +190,15 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
           ✕
         </button>
       </div>
+      {symbol&&<section className="mt-3 rounded-md border border-border p-2 space-y-2" aria-label="Drawing verification">
+        <p className="font-semibold">Drawing integrity · {symbol}</p>
+        <p>{drawings.length} on this chart · {matched} match last recorded cloud copy</p>
+        <p className="text-muted-foreground">{drawings.length-matched} not confirmed against last cloud copy. Counts are not a substitute for live readback.</p>
+        <button type="button" onClick={()=>void verify()} disabled={verifying} className="rounded border border-border px-2 py-1">{verifying?"Verifying…":"Verify all drawings against database"}</button>
+        {verification&&stillVerified&&<p role="status">{verification.matched}/{drawings.length} exact content matches · {verification.cloud} active cloud rows · {verification.extra} cloud-only · checked {formatTime(verification.at)}</p>}
+        {verification&&!stillVerified&&<p>Chart changed since last check. Verify again.</p>}
+      </section>}
+      {verifyError&&<p role="alert" className="mt-2 text-red-400">{verifyError}</p>}
       {!diag ? (
         <p className="mt-2 text-muted-foreground">Loading…</p>
       ) : (
@@ -181,7 +215,7 @@ export function SyncDiagnosticsPanel({ onClose }: { onClose: () => void }) {
                   ? "Sync is stuck — the retry gave up after 10 failures. Retry below."
                   : !diag.tables.some((t) => t.lastAckAt)
                     ? "Nothing has been synced yet — every table is local-only. Sign in and make a change to start syncing."
-                    : "Everything is synced — every table with local changes has an acknowledged write."}
+                    : "No queued writes or recorded conflicts. Verify the drawings above to check actual cloud content."}
           </p>
 
           {/* Per-table state */}

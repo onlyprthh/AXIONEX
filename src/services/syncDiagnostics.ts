@@ -133,6 +133,7 @@ export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED):
   const conflicts = getConflicts();
   const pendingByTable = pendingWritesByTable();
   const retry = getRetryState();
+  const deadLetters=listDeadLetters();
   const outbox = getOutboxHealth();
   const tables: TableDiagnostic[] = SYNC_TABLES.map((table) => {
     const ack = getTableAck(table);
@@ -144,7 +145,7 @@ export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED):
       state: tableSyncState(table, {
         pending,
         hasConflict: tableConflicts.length > 0,
-        stuck: retry.stuck,
+        stuck: retry.stuck || deadLetters.some(d=>d.table===table) || outbox.status==="corrupt" || outbox.status==="oversized",
       }),
       pending,
       lastAckAt: ack.lastAckAt,
@@ -164,7 +165,7 @@ export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED):
     realtime,
     conflicts,
     migration: getLastMigrationSummary(),
-    deadLetters: listDeadLetters(),
+    deadLetters,
     repairs: listOutboxRepairs(),
     pendingTotal,
   };

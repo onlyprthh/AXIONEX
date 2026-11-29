@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MIGRATION_EVENT, type MigrationSummary } from "../services/migration.ts";
+import { MIGRATION_EVENT, getLastMigrationSummary, runDataMigration, downloadMigrationBackup, type MigrationSummary } from "../services/migration.ts";
 
 /**
  * Data-migration panel (Phase 3).
@@ -23,15 +23,12 @@ export function MigrationPanel({ onClose }: { onClose: () => void }) {
   const [summary, setSummary] = useState<MigrationSummary | null>(null);
   const [running, setRunning] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
+  const [error,setError]=useState("");
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      const { getLastMigrationSummary } = await import("../services/migration.ts");
-      if (!cancelled) setSummary(getLastMigrationSummary());
-    })();
-    const onStatus = async () => {
-      const { getLastMigrationSummary } = await import("../services/migration.ts");
+    if (!cancelled) setSummary(getLastMigrationSummary());
+    const onStatus = () => {
       if (!cancelled) setSummary(getLastMigrationSummary());
     };
     window.addEventListener(MIGRATION_EVENT, onStatus);
@@ -44,16 +41,14 @@ export function MigrationPanel({ onClose }: { onClose: () => void }) {
   const run = async () => {
     setRunning(true);
     try {
-      const { runDataMigration } = await import("../services/migration.ts");
       const next = await runDataMigration();
       setSummary(next);
-    } finally {
+    } catch {setError("Migration could not complete. Existing browser data was not cleared by this panel.");} finally {
       setRunning(false);
     }
   };
 
-  const download = async () => {
-    const { downloadMigrationBackup } = await import("../services/migration.ts");
+  const download = () => {
     if (downloadMigrationBackup()) setDownloaded(true);
   };
 
@@ -70,6 +65,7 @@ export function MigrationPanel({ onClose }: { onClose: () => void }) {
           ✕
         </button>
       </div>
+      {error&&<p role="alert" className="text-red-400">{error}</p>}
       {!summary ? (
         <p className="mt-2 text-muted-foreground">
           No migration has run yet in this browser. It runs automatically once when you sign in, moving your local drawings

@@ -1,8 +1,9 @@
+import { PanelBoundary, warmPanels } from "../components/PanelBoundary.tsx";
 import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
@@ -163,10 +164,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const warmTradePanels = () => { void Promise.all([loadPaperTrading(), loadOrderTicket()]).catch(() => undefined); };
   useEffect(() => {
     if (!hosted || !chartApi) return;
-    const timer = window.setTimeout(() => {
-      void Promise.all([loadObjectTree(), loadPaperTrading(), loadOrderTicket()]).catch(() => undefined);
-    }, 1200);
-    return () => window.clearTimeout(timer);
+    return warmPanels([loadObjectTree,loadPaperTrading,loadOrderTicket,()=>import("./chart/SymbolSearchDialog.tsx"),()=>import("./chart/IndicatorsDialog.tsx"),()=>import("./chart/CreateAlertPanel.tsx"),()=>import("./chart/ReplayTradingPanel.tsx"),()=>import("./chart/WorkspaceCommands.tsx"),()=>import("./chart/WorkspaceImportDialog.tsx")],1400);
   }, [hosted, chartApi]);
   const toggleTrade = () => { if (replayOn) return; warmTradePanels(); setFocusMode(false); setPaperCollapsed(false); setTradeOpen(v => focusMode || (v && paperCollapsed) || !v); };
 
@@ -567,7 +565,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         );
       case "objtree":
         return (
-          <Suspense fallback={<PanelLoading />}><ObjectTreePage
+          <PanelBoundary fallback={<PanelLoading />}><ObjectTreePage
             symbol={t.selectedSymbol}
             intervalLabel={intervalShort(t.timeframe).replace(/m$/, "")}
             indicators={t.activeIndicators}
@@ -580,7 +578,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             bar={crosshairBar}
             intraday={!["1d", "1w"].includes(t.timeframe)}
             dayChange={stats ? { change: stats.change, changePct: stats.changePct } : null}
-          /></Suspense>
+          /></PanelBoundary>
         );
       default:
         return null;
@@ -676,7 +674,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <div className="nexus-command-end">
             <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
             <div className="nexus-command-feeds"><FeedStatusStrip compact currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
-            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
+            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "conflict" ? "Conflict" : "Sync issue"}</button>
             <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
           </div>
         )}
@@ -782,7 +780,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onCursorMode={selectCursor}
               />
             </div>
-            {overviewOn && companionSymbols.map((symbol) => <Suspense key={symbol} fallback={<div className="bg-card" />}><MarketOverviewPane key={symbol + ":" + t.timeframe} symbol={symbol} timeframe={t.timeframe} dark={theme === "dark"} primary={chartApi} onFocus={() => t.setSelectedSymbol(symbol)} /></Suspense>)}
+            {overviewOn && companionSymbols.map((symbol) => <PanelBoundary key={symbol} fallback={<div className="bg-card" />}><MarketOverviewPane key={symbol + ":" + t.timeframe} symbol={symbol} timeframe={t.timeframe} dark={theme === "dark"} primary={chartApi} onFocus={() => t.setSelectedSymbol(symbol)} /></PanelBoundary>)}
             </div>
             {replayOn && (
               <ReplayToolbarRow
@@ -810,7 +808,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDoubleClick={() => setBottomHeight(clampBottomHeight(260, window.innerHeight))}
                 onKeyDown={e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); setBottomHeight(h => clampBottomHeight(h + (e.key === "ArrowUp" ? 16 : -16), window.innerHeight)); } }}
               />
-              <Suspense fallback={<PanelLoading />}>{replayOn ? (
+              <PanelBoundary fallback={<PanelLoading />}>{replayOn ? (
                 <ReplayTradingPanel replay={replay} digits={t.pipDigits} onCollapse={() => setReplayPanelOpen(false)} />
               ) : (
                 <PaperTradingPanel
@@ -827,7 +825,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                   onMinimize={() => setPaperCollapsed(true)}
                   onMaximize={() => setBottomHeight(Math.round(window.innerHeight * 0.6))}
                 />
-              )}</Suspense>
+              )}</PanelBoundary>
               </>}
             </div>
           </PanelMotion>
@@ -835,7 +833,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
 
         <PanelMotion hosted={hosted} open={showOrder} axis="x" size={318} className="axionex-order-motion hidden md:block">
           <div className="nexus-order-surface h-full hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
-            <Suspense fallback={<PanelLoading />}><OrderTicketPanel
+            <PanelBoundary fallback={<PanelLoading />}><OrderTicketPanel
               key={t.selectedSymbol}
               draftExits={draftExits}
               onDraftExits={changeDraft}
@@ -847,7 +845,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 void t.submitOrderDirect(input).then(t.onOrderSuccess).catch(() => undefined);
               }}
               onClose={() => setTradeOpen(false)}
-            /></Suspense>
+            /></PanelBoundary>
           </div>
         </PanelMotion>
 
@@ -893,7 +891,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         )}
       </div>
 
-      <Suspense fallback={null}>
+      <PanelBoundary fallback={null}>
       {alertPanelOpen && <CreateAlertPanel key={t.selectedSymbol} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={titlePrice} digits={t.pipDigits} />}
       {search.open && <SymbolSearchDialog
         key={search.mode}
@@ -917,9 +915,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         }}
         onClose={() => setIndicatorsOpen(false)}
       />}
-      </Suspense>
-      {commandsOpen && <Suspense fallback={null}><WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} /></Suspense>}
-      {workspaceImportOpen && <Suspense fallback={null}><WorkspaceImportDialog onClose={() => setWorkspaceImportOpen(false)} onApply={file => {
+      </PanelBoundary>
+      {commandsOpen && <PanelBoundary fallback={null}><WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} /></PanelBoundary>}
+      {workspaceImportOpen && <PanelBoundary fallback={null}><WorkspaceImportDialog onClose={() => setWorkspaceImportOpen(false)} onApply={file => {
         const layout = normalizeWorkspaceLayout(file.layout, window.innerWidth, window.innerHeight);
         updateChartPreferences(file.appearance);
         setTheme(file.theme);
@@ -927,7 +925,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         setSideWidth(layout.sideWidth);
         setBottomHeight(layout.bottomHeight);
         setWorkspaceImportOpen(false);
-      }} /></Suspense>}
+      }} /></PanelBoundary>}
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <NotAvailableDialog />
     </div>

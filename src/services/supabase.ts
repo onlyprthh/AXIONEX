@@ -257,6 +257,7 @@ function updateLedger(userId: string, table: SyncTable, patch: Partial<TableAck>
   const prev = readTableAck(userId, table) ?? emptyTableAck();
   // The ledger is diagnostic; a full store must not break sync.
   safeStorage.setJSON(ackKeyFor(userId, table), { ...prev, ...patch });
+  if(typeof window!=="undefined")window.dispatchEvent(new Event("nexus-sync-ledger"));
 }
 
 // ── Exponential backoff ───────────────────────────────────────────────────

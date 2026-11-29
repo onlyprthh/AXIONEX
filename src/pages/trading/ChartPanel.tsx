@@ -1,3 +1,4 @@
+import { PanelBoundary, warmPanels } from "../../components/PanelBoundary.tsx";
 import type { SettingsTab } from "./drawing-settings-schema.ts";
 import { type HistoricalExtra } from "../../replay/useReplay.ts";
 import { displayTicker } from "../../market/symbols.ts";
@@ -29,7 +30,6 @@ import { Scissors } from "lucide-react";
 import {
   Children,
   lazy,
-  Suspense,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
@@ -79,12 +79,10 @@ import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { useDataMigration } from "../../hooks/useDataMigration.ts";
 // Lazy: the migration panel (and the migration engine it loads) is only
 // needed when the owner opens it, so it stays out of the first-load bundle.
-const MigrationPanel = lazy(() =>
-  import("../../components/MigrationPanel.tsx").then((m) => ({ default: m.MigrationPanel })),
-);
-const SyncDiagnosticsPanel = lazy(() =>
-  import("../../components/SyncDiagnosticsPanel.tsx").then((m) => ({ default: m.SyncDiagnosticsPanel })),
-);
+const loadMigrationPanel = () => import("../../components/MigrationPanel.tsx");
+const loadSyncPanel = () => import("../../components/SyncDiagnosticsPanel.tsx");
+const MigrationPanel = lazy(() => loadMigrationPanel().then(m=>({default:m.MigrationPanel})));
+const SyncDiagnosticsPanel = lazy(() => loadSyncPanel().then(m=>({default:m.SyncDiagnosticsPanel})));
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
@@ -106,7 +104,8 @@ import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/draw
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
 import { syncSeries, type SeriesSink } from "../../lib/series-sync.ts";
 
-const ChartSettingsDialog = lazy(() => import("./ChartSettingsDialog.tsx").then((m) => ({ default: m.ChartSettingsDialog })));
+const loadChartSettings = () => import("./ChartSettingsDialog.tsx");
+const ChartSettingsDialog = lazy(() => loadChartSettings().then((m) => ({ default: m.ChartSettingsDialog })));
 
 /**
  * Settings "Line style" strings ("solid"/"dashed"/"dotted") to
@@ -147,8 +146,9 @@ function toHeikinAshi(bars: CandlestickData<Time>[]): CandlestickData<Time>[] {
 const FUTURE_BARS = 1000;
 
 const CHART_FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
-const DrawingContextMenu = lazy(() => import("./DrawingToolsOverlay.tsx").then((m) => ({ default: m.DrawingContextMenu })));
-const DrawingSettingsDialog = lazy(() => import("./DrawingToolsOverlay.tsx").then((m) => ({ default: m.DrawingSettingsDialog })));
+const loadDrawingSettings = () => import("./DrawingToolsOverlay.tsx");
+const DrawingContextMenu = lazy(() => loadDrawingSettings().then((m) => ({ default: m.DrawingContextMenu })));
+const DrawingSettingsDialog = lazy(() => loadDrawingSettings().then((m) => ({ default: m.DrawingSettingsDialog })));
 import { DRAWING_STYLES_EVENT, getStyleDefaults, rememberDrawingStyle } from "./drawingStyles.ts";
 import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
@@ -1603,7 +1603,7 @@ function DrawingOverlays({
   const tabKey = `${drawing.type}:${drawing.id}`;
   if (showSettings) {
     return (
-      <Suspense fallback={null}><DrawingSettingsDialog
+      <PanelBoundary fallback={null}><DrawingSettingsDialog
         key={drawing.id}
         initialTab={lastTabs[tabKey]}
         onTabChange={(tab) => setLastTabs(previous => {
@@ -1623,7 +1623,7 @@ function DrawingOverlays({
         onRemove={onRemove}
         onClose={onCloseSettings}
         onPreview={onPreview}
-      /></Suspense>
+      /></PanelBoundary>
     );
   }
   return (
@@ -1776,9 +1776,10 @@ export function ChartPanel({
   const syncStatus = useSyncStatus();
   const [showMigration, setShowMigration] = useState(false);
   const [showSync, setShowSync] = useState(false);
+  useEffect(()=>warmPanels([loadDrawingSettings,loadChartSettings,loadSyncPanel,loadMigrationPanel],900),[]);
   useEffect(() => {
-    const diagnostics = () => setShowSync(true);
-    const migration = () => setShowMigration(true);
+    const diagnostics = () => {setShowMigration(false);setShowSync(true);};
+    const migration = () => {setShowSync(false);setShowMigration(true);};
     window.addEventListener("nexus-open-sync", diagnostics);
     window.addEventListener("nexus-open-migration", migration);
     return () => { window.removeEventListener("nexus-open-sync", diagnostics); window.removeEventListener("nexus-open-migration", migration); };
@@ -3945,7 +3946,7 @@ export function ChartPanel({
           the data-migration summary, a re-run, and the backup download. */}
       <button
         type="button"
-        onClick={() => setShowMigration((v) => !v)}
+        onClick={() => {setShowSync(false);setShowMigration(v=>!v);}}
         aria-label="Autosave and data migration status"
         aria-expanded={showMigration}
         className="nexus-chart-sync-overlay absolute top-1.5 right-2 z-10 text-[10px] text-muted-foreground hover:text-foreground"
@@ -3967,7 +3968,7 @@ export function ChartPanel({
           conflicts, and the migration summary. Opens the diagnostics panel. */}
       <button
         type="button"
-        onClick={() => setShowSync((v) => !v)}
+        onClick={() => {setShowMigration(false);setShowSync(v=>!v);}}
         aria-label="Sync diagnostics"
         aria-expanded={showSync}
         className="nexus-chart-sync-overlay absolute top-1.5 right-[104px] z-10 text-[10px] text-muted-foreground hover:text-foreground"
@@ -3976,14 +3977,14 @@ export function ChartPanel({
         Sync
       </button>
       {showMigration && (
-        <Suspense fallback={null}>
+        <PanelBoundary fallback={null}>
           <MigrationPanel onClose={() => setShowMigration(false)} />
-        </Suspense>
+        </PanelBoundary>
       )}
       {showSync && (
-        <Suspense fallback={null}>
-          <SyncDiagnosticsPanel onClose={() => setShowSync(false)} />
-        </Suspense>
+        <PanelBoundary fallback={null}>
+          <SyncDiagnosticsPanel onClose={() => setShowSync(false)} symbol={selectedSymbol} drawings={drawings} />
+        </PanelBoundary>
       )}
 
       {indicatorEditor?.kind === "volume" && chartPrefs.showVolume && (
@@ -4067,7 +4068,7 @@ export function ChartPanel({
       />
 
       {contextMenu && selectedDrawing && (
-        <Suspense fallback={null}><DrawingContextMenu
+        <PanelBoundary fallback={null}><DrawingContextMenu
           drawing={selectedDrawing}
           x={contextMenu.x}
           y={contextMenu.y}
@@ -4082,7 +4083,7 @@ export function ChartPanel({
             onUpdateDrawing?.({ ...selectedDrawing, alertEnabled: !selectedDrawing.alertEnabled })
           }
           onRemove={() => onRemoveDrawing?.(selectedDrawing.id)}
-        /></Suspense>
+        /></PanelBoundary>
       )}
 
       {/* Object tree: toggle button + panel listing every drawing on the symbol */}
@@ -4123,7 +4124,7 @@ export function ChartPanel({
         />
       )}
 
-      {showChartSettings && <Suspense fallback={null}><ChartSettingsDialog
+      {showChartSettings && <PanelBoundary fallback={null}><ChartSettingsDialog
         open={showChartSettings}
         onClose={() => {
           setShowChartSettings(false);
@@ -4136,7 +4137,7 @@ export function ChartPanel({
         onOpenNewsConfig={() => setShowNewsConfigDialog(true)}
         hasAccount={!!accountId}
         initialSection={settingsInitialSection}
-      /></Suspense>}
+      /></PanelBoundary>}
 
       {/* Chart container — cursor is managed imperatively by DrawingToolsManager.
           Focusable (but not in the tab order) so the chart can hold keyboard

@@ -215,3 +215,7 @@ export function clearPending(scope: string, acknowledgedRevision = Infinity): vo
   delete map[scope];
   writePendingMap(map);
 }
+
+/** Snapshot once for verification of hundreds of drawings, rather than parsing
+ * the complete acknowledgement ledger for every row. */
+export function getDrawingWrittenSnapshot():Readonly<Record<string,WrittenState>>{return readWrittenMap();}

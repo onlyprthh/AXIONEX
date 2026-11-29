@@ -16,6 +16,7 @@ export function attemptChunkRecovery(error: unknown): boolean {
   const build = document.querySelector<HTMLMetaElement>('meta[name="workstation-build"]')?.content ?? "local";
   const key = "nexus_chunk_recovery:" + build;
   if (safeSession.getItem(key) || !safeSession.setItem(key, "1")) return false;
+  window.dispatchEvent(new Event("nexus-workspace-flush"));
   window.location.reload();
   return true;
 }

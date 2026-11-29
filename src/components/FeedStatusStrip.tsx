@@ -1,5 +1,6 @@
+import { PanelBoundary, warmPanels } from "./PanelBoundary.tsx";
 /* eslint-disable react-refresh/only-export-components */
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, useEffect, useState } from "react";
 import { Activity, ChevronDown } from "lucide-react";
 import { MenuDivider, MenuItem, MenuTitle, Popover } from "../pages/chart/ui.tsx";
 const MarketMonitor = lazy(() => import("./MarketMonitor.tsx").then((m) => ({ default: m.MarketMonitor })));
@@ -64,6 +65,7 @@ export function FeedStatusStrip({
   const statuses = useFeedStatus();
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [monitor, setMonitor] = useState(false);
+  useEffect(()=>warmPanels([()=>import("./MarketMonitor.tsx")],2000),[]);
   // Start the per-feed health checks on mount (live adapter only; the
   // demo adapter has no startFeedHealth, so this is a no-op there).
   // Stopped on unmount. The runner is idempotent, so a StrictMode
@@ -121,7 +123,7 @@ export function FeedStatusStrip({
             Market infrastructure monitor
           </MenuItem>
         </Popover>
-        {monitor && <Suspense fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></Suspense>}
+        {monitor && <PanelBoundary fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></PanelBoundary>}
       </div>
     );
   }
@@ -133,7 +135,7 @@ export function FeedStatusStrip({
       aria-label="Market data source status"
     >
       <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
-      {monitor && <Suspense fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></Suspense>}
+      {monitor && <PanelBoundary fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></PanelBoundary>}
       {sources.map(sourceButton)}
     </div>
   );

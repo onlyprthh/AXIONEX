@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { safeStorage } from "./lib/safe-storage.ts";
-import { attemptChunkRecovery, handleVitePreloadError } from "./lib/chunk-recovery.ts";
+import { attemptChunkRecovery } from "./lib/chunk-recovery.ts";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { Root } from "./Root.tsx";
 import { ensureChartPath } from "./routing.ts";
@@ -22,7 +22,7 @@ function handleChunkLoadError(event: ErrorEvent | PromiseRejectionEvent) {
 
 window.addEventListener("error", handleChunkLoadError);
 window.addEventListener("unhandledrejection", handleChunkLoadError);
-window.addEventListener("vite:preloadError", handleVitePreloadError);
+// Optional lazy panels have isolated boundaries; a caught preload error must not reload the whole chart.
 
 // The app lives at /chart/?symbol=…&interval=…, like TradingView.
 ensureChartPath();
