@@ -195,6 +195,10 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
      * (binance_cache). Our exchangeInfo() is fetched once per page load,
      * so this is cheap after the first call.
      */
+    async latencyProbe() {
+      const response=await getJson<Record<string,unknown>>(`${REST}/ping`,AbortSignal.timeout(8000));
+      return response && typeof response==="object" && !Array.isArray(response) && Object.keys(response).length===0 ? {ok:true,msg:"Exchange ping answered"} : {ok:false,msg:"Unexpected ping response"};
+    },
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
         // A cached catalogue cannot prove the provider remains reachable.

@@ -223,7 +223,7 @@ export interface LiveMarketData extends MarketDataSource {
    * Returns a function that stops the checks. The toolbar calls this on
    * mount; the demo adapter does not implement it.
    */
-  startFeedHealth(): () => void;
+  startFeedHealth(intervalMs?:number): () => void;
 }
 
 export function createCompositeMarketData(providers: MarketProvider[], options: { hybrid?: boolean } = {}): LiveMarketData {
@@ -924,8 +924,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       refreshConnState();
     },
 
-    startFeedHealth() {
-      return startFeedHealth(providers);
+    startFeedHealth(intervalMs) {
+      return startFeedHealth(providers,intervalMs);
     },
   };
 }

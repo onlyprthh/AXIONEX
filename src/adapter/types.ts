@@ -213,7 +213,7 @@ export interface MarketDataSource {
    * every reachable feed reads Online at the same time. Returns a function
    * that stops the checks. Omitted by sources without live feeds (demo).
    */
-  startFeedHealth?(): () => void;
+  startFeedHealth?(intervalMs?:number): () => void;
 }
 
 export interface SymbolSearchResult {

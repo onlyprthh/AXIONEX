@@ -59,6 +59,8 @@ export interface MarketProvider {
    * Online. Reachability is not liveness.
    */
   selftest?(): Promise<{ ok: boolean; msg: string; live?: boolean }>;
+  /** Lightweight fresh network check, never a cached catalogue. */
+  latencyProbe?(): Promise<{ ok: boolean; msg: string; live?: boolean }>;
   /**
    * The ids this provider should stream now (replaces the previous set).
    * Ticks go to `emit`; an empty list stops streaming.

@@ -50,18 +50,25 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  * is currently Online on a live stream, which the stream's own reporting
  * owns; a transient probe failure must not hide a live stream.
  */
-export async function runFeedHealthCheck(providers: readonly MarketProvider[]): Promise<void> {
+const activeProbes = new WeakMap<MarketProvider,Promise<unknown>>();
+
+export async function runFeedHealthCheck(providers: readonly MarketProvider[], lightweight = false): Promise<void> {
   await Promise.allSettled(
     providers.map(async (p) => {
-      if (!p.selftest) return;
-      const started = Date.now();
+      const check = lightweight && p.latencyProbe ? p.latencyProbe : p.selftest;
+      if (!check || activeProbes.has(p)) return;
+      const started = performance.now();
+      diagnostics.beginProbe(p.id);
       let result: { ok: boolean; msg: string; live?: boolean };
       try {
-        result = await withTimeout(p.selftest(), HEALTH_PROBE_TIMEOUT_MS);
+        const request = Promise.resolve().then(() => check.call(p));
+        activeProbes.set(p,request);
+        void request.then(()=>activeProbes.delete(p),()=>activeProbes.delete(p));
+        result = await withTimeout(request, HEALTH_PROBE_TIMEOUT_MS);
       } catch (err) {
         result = { ok: false, msg: (err as Error)?.message ?? "health probe failed" };
       }
-      diagnostics.probe(p.id, Date.now() - started, result.ok, result.ok ? undefined : result.msg);
+      diagnostics.probe(p.id, Math.round(performance.now() - started), result.ok, result.ok ? undefined : result.msg);
       const current = feedStatus.get(p.id);
       const hasFreshTick = current.lastTickAt != null && Date.now() - current.lastTickAt < HEALTH_INTERVAL_MS;
       if (result.ok) {
@@ -84,38 +91,46 @@ export async function runFeedHealthCheck(providers: readonly MarketProvider[]): 
   );
 }
 
-/**
- * Start periodic health checks: one pass immediately, then every
- * `intervalMs`. Returns a function that stops them. Idempotent per
- * provider set — calling it twice returns the same stop function and
- * does not start a second timer.
- */
-const timers = new Map<string, { stop: () => void }>();
-
-export function startFeedHealth(
-  providers: readonly MarketProvider[],
-  intervalMs: number = HEALTH_INTERVAL_MS,
-): () => void {
-  // One timer per provider set, keyed on the provider ids, so mounting the
-  // toolbar twice (StrictMode, a remount) does not stack intervals.
-  const key = providers.map((p) => p.id).sort().join(",");
-  const existing = timers.get(key);
-  if (existing) return existing.stop;
-  let running = false;
-  let stopped = false;
-  const probe = async () => {
-    if (running || stopped) return;
-    running = true;
-    try { await runFeedHealthCheck(providers); }
-    finally { running = false; }
+// One shared scheduler per provider set. The monitor temporarily requests
+// quicker, independent probes; closing it returns to the toolbar cadence.
+const timers = new Map<string,{ acquire: (interval: number)=>()=>void }>();
+export const MONITOR_HEALTH_INTERVAL_MS=5_000;
+export function startFeedHealth(providers:readonly MarketProvider[],intervalMs=HEALTH_INTERVAL_MS):()=>void {
+  const key=providers.map(p=>p.id).sort().join(",");
+  const existing=timers.get(key);
+  if(existing)return existing.acquire(intervalMs);
+  const subscriptions=new Map<symbol,number>();
+  const completed=new Map<string,{at:number;failed:boolean}>();
+  const running=new Set<string>();
+  let stopped=false;
+  const step=()=>{
+    if(stopped||!subscriptions.size)return;
+    const now=Date.now();
+    const requested=Math.min(...subscriptions.values());
+    const fast=requested<HEALTH_INTERVAL_MS && (typeof document==="undefined"||document.visibilityState!=="hidden");
+    for(const p of providers){
+      if(!p.selftest||running.has(p.id)||activeProbes.has(p))continue;
+      const interval=fast?Math.max(requested,p.id==="tradingview"?15000:["deriv","biquote","kraken"].includes(p.id)?10000:5000):HEALTH_INTERVAL_MS;
+      const last=completed.get(p.id);
+      if(last&&now-last.at<Math.max(interval,last.failed?30000:0))continue;
+      running.add(p.id);
+      void runFeedHealthCheck([p],true).finally(()=>{
+        running.delete(p.id);
+        completed.set(p.id,{at:Date.now(),failed:diagnostics.snapshot().providers[p.id]?.lastProbeOk===false});
+      });
+    }
   };
-  void probe();
-  const timer = setInterval(() => { void probe(); }, intervalMs);
-  const stop = () => {
-    stopped = true;
-    clearInterval(timer);
-    timers.delete(key);
+  const timer=setInterval(step,500);
+  const acquire=(interval:number)=>{
+    const id=Symbol();
+    subscriptions.set(id,Number.isFinite(interval)?Math.max(5000,interval):HEALTH_INTERVAL_MS);
+    step();
+    return ()=>{
+      if(!subscriptions.delete(id))return;
+      if(subscriptions.size)return;
+      stopped=true;clearInterval(timer);timers.delete(key);
+    };
   };
-  timers.set(key, { stop });
-  return stop;
+  timers.set(key,{acquire});
+  return acquire(intervalMs);
 }

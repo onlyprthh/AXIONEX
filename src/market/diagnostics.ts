@@ -3,6 +3,7 @@ export interface ProviderMetrics {
   received: number; accepted: number; rejected: number; historyOk: number;
   historyFailed: number; lastTickAt?: number; lastProbeMs?: number;
   lastProbeOk?: boolean; lastError?: string; probeSamples: number[];
+  probeStartedAt?: number; lastProbeAt?: number;
 }
 export interface InstrumentMetrics { provider: string; receivedAt: number; eventAt: number }
 const providers = new Map<string, ProviderMetrics>();
@@ -44,8 +45,9 @@ export const diagnostics = {
   history(id: string, ok: boolean, error?: string) {
     const m = metric(id); if (ok) m.historyOk++; else { m.historyFailed++; m.lastError = error; }
   },
+  beginProbe(id: string) { metric(id).probeStartedAt = Date.now(); },
   probe(id: string, elapsed: number, ok: boolean, error?: string) {
-    const m = metric(id); m.lastProbeMs = elapsed; m.lastProbeOk = ok;
+    const m = metric(id); m.lastProbeMs = elapsed; m.lastProbeOk = ok; m.lastProbeAt = Date.now(); delete m.probeStartedAt;
     if (!ok) m.lastError = error;
     else { m.probeSamples.push(elapsed); if (m.probeSamples.length > 60) m.probeSamples.shift(); }
   },

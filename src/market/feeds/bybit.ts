@@ -308,6 +308,11 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
      * (bybit_symbols_cache). Our loadSymbols() is cached 1h, so this is
      * cheap after the first call — and a real fetch when the cache is cold.
      */
+    async latencyProbe() {
+      const result = await getJson<{list?: Array<{symbol:string;lastPrice?:string}>}>(`${REST}/v5/market/tickers?category=spot&symbol=BTCUSDT`, AbortSignal.timeout(8000));
+      const quote=result.list?.find(row=>row.symbol==="BTCUSDT");
+      return quote && Number(quote.lastPrice)>0 ? {ok:true,msg:"Spot quote endpoint responded"} : {ok:false,msg:"No usable BTCUSDT quote"};
+    },
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
         const rows = await loadSymbols();

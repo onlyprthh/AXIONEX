@@ -3,6 +3,8 @@ import { getRealtimeState } from "../services/realtime.ts";
 import { displayTicker } from "../market/symbols.ts";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { getAdapter, hasAdapter } from "../adapter/registry.ts";
+import { MONITOR_HEALTH_INTERVAL_MS } from "../market/feeds/health.ts";
 import { diagnostics } from "../market/diagnostics.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { FEED_MANIFESTS, FALLBACK_MANIFESTS } from "../market/feeds/manifest.ts";
@@ -15,6 +17,12 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
   const [now, setNow] = useState(Date.now);
   const [cloud, setCloud] = useState(() => getSyncDiagnostics(getRealtimeState()));
   const [rates, setRates] = useState<Record<string,number>>({});
+  const [probeClock,setProbeClock]=useState(Date.now);
+  useEffect(()=>{
+    const stop=hasAdapter()?getAdapter().marketData.startFeedHealth?.(MONITOR_HEALTH_INTERVAL_MS):undefined;
+    const timer=window.setInterval(()=>{setProbeClock(Date.now());setSnapshot(diagnostics.snapshot());},200);
+    return ()=>{window.clearInterval(timer);stop?.();};
+  },[]);
   useEffect(() => {
     let prev = diagnostics.snapshot(), last = Date.now();
     const timer = setInterval(() => { const next=diagnostics.snapshot(), at=Date.now(); const elapsed=Math.max(.1,(at-last)/1000);setRates(Object.fromEntries(Object.entries(next.providers).map(([id,m])=>[id,Math.max(0,(m.received-(prev.providers[id]?.received??0))/elapsed)])));prev=next;last=at;setSnapshot(next);setNow(at);setCloud(getSyncDiagnostics(getRealtimeState())); }, 1000);
@@ -51,7 +59,7 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
       </section>
       {active&&<section className="mt-3 rounded-lg border border-border p-3"><p className="text-xs text-muted-foreground">Current chart source</p><div className="mt-1 flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{active.name}</span><span className={`text-xs font-medium ${HEALTH_TEXT[active.view.tone]}`}>{active.view.label}</span></div><p className="mt-1 text-xs text-muted-foreground">{active.view.detail} Provider status is not a guarantee of this instrument's freshness.</p></section>}
       {issues.length>0&&<section className="mt-3 rounded-lg border border-border p-3"><h3 className="text-sm font-semibold text-amber-400">Needs attention</h3>{issues.map(p=><p key={p.id} className="mt-2 break-words text-xs"><strong>{p.name}:</strong> {p.view.detail}</p>)}</section>}
-      <section className="mt-4"><h3 className="mb-2 text-sm font-semibold">Data providers</h3><div className="divide-y divide-border rounded-lg border border-border">{providers.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div>{p.metrics?.lastProbeMs!=null&&<div className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">Check: {p.metrics.lastProbeMs} ms</div>}</div></div>)}</div></section>
+      <section className="mt-4"><div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Data providers</h3><span className="text-[11px] text-muted-foreground">Auto-checking · 5–15 s after response</span></div><p className="mb-2 text-[11px] text-muted-foreground">Measured request time. While checking, elapsed time counts up; completed values stay until the next real result.</p><div className="divide-y divide-border rounded-lg border border-border">{providers.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div>{enabled.includes(p.id)&&<div className="mt-1 tabular-nums"><span className={`text-sm font-semibold ${p.metrics?.probeStartedAt!=null?"text-amber-400":p.metrics?.lastProbeOk===false?"text-red-400":"text-foreground"}`}>{p.metrics?.probeStartedAt!=null?`${Math.max(0,probeClock-p.metrics.probeStartedAt)} ms`:p.metrics?.lastProbeMs!=null?`${p.metrics.lastProbeMs} ms`:"—"}</span><span className="ml-2 text-[10px] text-muted-foreground">{p.metrics?.probeStartedAt!=null?"Checking…":p.metrics?.lastProbeAt!=null?`${p.metrics.lastProbeOk===false?"Failed · ":""}${Math.max(0,Math.floor((probeClock-p.metrics.lastProbeAt)/1000))}s ago`:"Awaiting check"}</span></div>}</div></div>)}</div></section>
       <section className="mt-4 rounded-lg border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Cloud sync</h3><span className={`text-xs ${HEALTH_TEXT[cloudSummary.tone]}`}>{cloudSummary.title}</span></div><p className="mt-1 text-xs text-muted-foreground">{cloud.pendingTotal} waiting · {cloud.conflicts.length} conflicts · {cloud.deadLetters.length} failed saves</p><p className="mt-1 text-xs text-muted-foreground">{cloudSummary.detail}</p></section>
       <details className="mt-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Advanced metrics & diagnostics</summary>
         <p className="mt-2 text-xs text-muted-foreground">Browser-session totals. Health-check time is request duration, not exchange-to-client latency. A rejected tick is a filtered price event, not a failed save.</p>
