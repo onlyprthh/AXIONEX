@@ -547,25 +547,41 @@ export class SyncedCollection<T extends SyncRowBase> {
     // cache so the completed request cannot replace a newer snapshot.
     const state = this.importLegacy(this.readState());
     const byKey = new Map<string, T>();
+    const tombstones = { ...state.tombstones };
     for (const row of state.rows) byKey.set(this.keyOf(row), row);
     for (const dbRow of remote) {
       const row = this.fromRow(dbRow);
       if (!row) continue;
       const key = this.keyOf(row);
       const local = byKey.get(key);
+      const acknowledged = local?.syncedRevision ?? 0;
+      if (row.revision < acknowledged) continue;
       if (row.deleted_at) {
-        // Deleted on another device. It wins unless this device edited
-        // the row after the last sync — then the local edit is kept and
-        // re-uploads on the next save with a higher revision.
-        const synced = local?.syncedRevision ?? 0;
-        if (!local || local.revision <= synced) {
-          if (this.table === "watchlists") byKey.set(key, { ...row, syncedRevision: row.revision });
-          else byKey.delete(key);
+        // Keep confirmed tombstone revisions for EVERY collection. Dropping
+        // the row loses its expected base and makes a later explicit re-add
+        // start at revision 1, permanently conflicting with the database.
+        if (local && local.revision > acknowledged) {
+          if (row.revision <= acknowledged) continue;
+          if (!rowDataEqual(local, row) || !local.deleted_at) {
+            recordConflict(this.table, key, local, row, local.revision, row.revision);
+          }
         }
+        byKey.set(key, { ...row, syncedRevision: row.revision });
+        tombstones[key] = row.deleted_at;
         continue;
       }
-      const tombstonedAt = state.tombstones[key];
-      if (tombstonedAt) continue; // local delete wins over a stale remote row
+      const tombstonedAt = tombstones[key];
+      if (tombstonedAt) {
+        // Unknown legacy deletes or a pending local deletion are not
+        // superseded by a stale remote live row.
+        if (!local || local.revision > acknowledged || row.revision <= acknowledged) {
+          if (local && row.revision > acknowledged && local.revision > acknowledged) {
+            recordConflict(this.table,key,local,row,local.revision,row.revision);
+          }
+          continue;
+        }
+        delete tombstones[key];
+      }
       if (!local) {
         byKey.set(key, { ...row, syncedRevision: row.revision });
         continue;
@@ -584,7 +600,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       // Otherwise only the local side changed: keep it; the next save
       // uploads it with a higher revision.
     }
-    const next: CacheState<T> = { rows: [...byKey.values()], tombstones: state.tombstones };
+    const next: CacheState<T> = { rows: [...byKey.values()], tombstones };
     return this.writeState(next) ? this.getAll() : null;
   }
 

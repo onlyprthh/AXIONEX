@@ -269,6 +269,32 @@ describe("tombstone propagation", () => {
     expect(favoritesCollection.getAll()).toHaveLength(0);
   });
 
+  it("retains a confirmed tombstone base for an explicit re-add", async()=>{
+    signIn();
+    const remote={...favRow("EURUSD"),revision:9,deleted_at:"2026-11-27T01:00:00.000Z"};
+    const fetchMock=vi.fn(async(_url:string,init?:RequestInit)=>({ok:true,json:async()=>init?.method==="POST"?[]:[remote]}));
+    vi.stubGlobal("fetch",fetchMock);
+    await favoritesCollection.load();
+    expect(favoritesCollection.get("EURUSD")).toBeNull();
+    expect(favoritesCollection.deletedKeys()).toContain("EURUSD");
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
+    const post=fetchMock.mock.calls.find(([,init])=>init?.method==="POST");
+    expect(JSON.parse(String(post?.[1]?.body))[0]).toMatchObject({revision:10,deleted_at:null});
+  });
+
+  it("accepts a newer explicit remote resurrection but not a stale live row",async()=>{
+    signIn();
+    let cloudRows:Record<string,unknown>[]=[{...favRow("EURUSD"),revision:9,deleted_at:"2026-11-27T01:00:00.000Z"}];
+    vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>cloudRows})));
+    await favoritesCollection.load();
+    cloudRows=[{...favRow("EURUSD"),revision:8,deleted_at:null}];
+    await favoritesCollection.load();
+    expect(favoritesCollection.get("EURUSD")).toBeNull();
+    cloudRows=[{...favRow("EURUSD"),revision:10,deleted_at:null}];
+    await favoritesCollection.load();
+    expect(favoritesCollection.get("EURUSD")?.revision).toBe(10);
+  });
+
   it("keeps a local edit made after the delete (it resurrects on the next save)", async () => {
     signIn();
     let cloudRows: Record<string, unknown>[] = [];
