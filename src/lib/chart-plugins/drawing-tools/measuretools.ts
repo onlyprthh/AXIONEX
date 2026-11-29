@@ -563,6 +563,9 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       }
       // LTF-derived: which timeframe fed the profile, first in the box.
       if (ltfLines) annotations.unshift(...ltfLines);
+      if (d.profileShowDevelopingPoc || d.profileShowDevelopingVa) {
+        annotations.push(vp.developing?.length ? "Developing levels · sampled fixed price grid" : "Developing levels unavailable");
+      }
       if (annotations.length) box(annotations, label, "#24302f", "#dfece8");
       break;
     }

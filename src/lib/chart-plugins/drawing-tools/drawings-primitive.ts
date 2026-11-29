@@ -612,7 +612,7 @@ export class DrawingsPrimitive extends PluginBase {
       if (result.kind === "profile" && !tickLines && ltfSnap?.result?.kind === "profile") {
         result = ltfSnap.result;
         if (ltfSnap.provenance) {
-          ltfLines = [ltfTitle(ltfSnap.provenance)];
+          ltfLines = [ltfTitle(ltfSnap.provenance), "Lower-timeframe history completeness unverified"];
           const capped = ltfCappedLine(ltfSnap.provenance);
           if (capped) ltfLines.push(capped);
         }
