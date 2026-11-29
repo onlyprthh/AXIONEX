@@ -604,6 +604,15 @@ test("hosted workstation uses one toolbar and a functional right navigation rail
   await expect(page.locator(".nexus-command")).toHaveCount(0);
   const rail = page.getByRole("navigation", { name: "Workspace panels" });
   await expect(rail).toBeVisible();
+  const toolbar = page.locator(".nexus-unified-toolbar");
+  await expect(toolbar.getByRole("toolbar", { name: "Chart toolbar" })).toBeVisible();
+  await expect(toolbar.locator(".nexus-command-end")).toBeVisible();
+  await expect(toolbar.locator(".nexus-quote-health")).toBeVisible();
+  await expect(toolbar.locator(".nexus-sync-chip")).toBeVisible();
+  await expect(toolbar.getByRole("navigation", { name: "Workspace panels" })).toHaveCount(0);
+  for (const name of ["Markets", "Alerts", "Objects", "Paper trading", "Focus", "Open workspace commands"]) {
+    await expect(rail.getByRole("button", { name, exact: true })).toBeVisible();
+  }
   const market = rail.getByRole("button", { name: "Markets", exact: true });
   const objects = rail.getByRole("button", { name: "Objects", exact: true });
   await objects.click();
@@ -619,6 +628,16 @@ test("hosted workstation uses one toolbar and a functional right navigation rail
   await rail.getByRole("button", { name: "Exit focus" }).click();
   await expect(page.locator(".nexus-inspector-panel")).toBeVisible();
   await rail.getByRole("button", { name: "Open workspace commands" }).click();
+  await expect(page.getByRole("combobox", { name: "Search workspace commands" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(toolbar).toBeVisible();
+  await expect(rail).toBeVisible();
+  await expect(toolbar.locator(".nexus-quote-health")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(toolbar).toBeVisible();
+  await expect(rail).toBeHidden();
+  await toolbar.getByRole("button", { name: "Open workspace commands" }).click();
   await expect(page.getByRole("combobox", { name: "Search workspace commands" })).toBeVisible();
 });
 
