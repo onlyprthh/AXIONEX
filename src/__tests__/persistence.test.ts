@@ -163,6 +163,13 @@ describe("SyncedCollection local cache (offline-first)", () => {
 });
 
 describe("conflict recovery durability",()=>{
+  it("never replaces a corrupt recovery registry with a new conflict",()=>{
+    const key="nexus:sync:conflicts:v1";
+    localStorage.setItem(key,"{");
+    expect(recordConflict("drawings","d1",{price:1},{price:2},1,2)).toBe(false);
+    expect(removeConflict("drawings","d1")).toBe(false);
+    expect(localStorage.getItem(key)).toBe("{");
+  });
   it("does not report a preserved or discarded conflict when storage refused the operation",()=>{
     vi.stubEnv("VITE_SUPABASE_URL",`https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY","fixture");

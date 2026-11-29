@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { queueAtomicMutations, pendingSupabaseWrites, pendingWritesByTable, retrySupabaseWrites, resetRetryState, paperOutboxState, deadLetterKeyFor, type AtomicMutation } from "../services/supabase.ts";
+import { queueAtomicMutations, pendingSupabaseWrites, pendingSupabaseWritesChecked, pendingWritesByTable, retrySupabaseWrites, resetRetryState, paperOutboxState, deadLetterKeyFor, type AtomicMutation } from "../services/supabase.ts";
 import { getWritten, drawingScope } from "../services/revisions.ts";
 import { getOutboxHealth, quarantineOutbox } from "../services/syncRecovery.ts";
 import { installLocksMock } from "./locks-mock.ts";
+import { strictLocalStorage } from "../lib/safe-storage.ts";
 
 const REF = "atomic-fixture";
 const owner = "11111111-1111-4111-8111-111111111111";
@@ -66,8 +67,9 @@ describe("atomic outbox transport", () => {
 
   it("fails closed when the queue cannot be enumerated",async()=>{
     setup();
-    vi.spyOn(Storage.prototype,"key").mockImplementation(()=>{throw new DOMException("denied","SecurityError");});
+    vi.spyOn(strictLocalStorage,"keys").mockImplementation(()=>{throw new DOMException("denied","SecurityError");});
     expect(paperOutboxState()).toBe("blocked");
+    expect(pendingSupabaseWritesChecked()).toBeNull();
     expect(getOutboxHealth().status).toBe("corrupt");
     expect(quarantineOutbox().quarantined).toBe(false);
     expect(await retrySupabaseWrites()).toBe(false);

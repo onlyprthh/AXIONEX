@@ -179,20 +179,24 @@ export interface SyncConflict {
 export const SYNC_CONFLICT_EVENT = "nexus-sync-conflict";
 const SYNC_CONFLICTS_KEY = "nexus:sync:conflicts:v1";
 
-export function getConflicts(): SyncConflict[] {
+function readConflicts(): SyncConflict[] | null {
   try {
-    const raw = safeStorage.getItem(workspaceKey(SYNC_CONFLICTS_KEY));
-    if (!raw) return [];
+    const raw = strictLocalStorage.getItem(workspaceKey(SYNC_CONFLICTS_KEY));
+    if (raw === null) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
+    if (!Array.isArray(parsed) || !parsed.every(
       (c): c is SyncConflict =>
         isRecord(c) && typeof c.table === "string" && typeof c.key === "string"
-        && isRecord(c.local) && isRecord(c.remote),
-    );
-  } catch {
-    return [];
-  }
+        && isRecord(c.local) && isRecord(c.remote)
+        && typeof c.localRevision === "number" && Number.isSafeInteger(c.localRevision)
+        && typeof c.remoteRevision === "number" && Number.isSafeInteger(c.remoteRevision)
+        && typeof c.detectedAt === "string",
+    )) return null;
+    return parsed;
+  } catch { return null; }
+}
+export function getConflicts(): SyncConflict[] {
+  return readConflicts() ?? [];
 }
 
 function writeConflicts(conflicts: SyncConflict[]): boolean {
@@ -211,7 +215,11 @@ export function recordConflict(
   remoteRevision: number,
   meta?: Record<string, unknown>,
 ): boolean {
-  const snapshot = getConflicts();
+  const snapshot = readConflicts();
+  if (!snapshot) {
+    dispatchSyncStatus("offline","Conflict registry is unreadable; original recovery data retained.");
+    return false;
+  }
   const existing = snapshot.find((c) => c.table === table && c.key === key);
   // A delayed fetch must not rewind the conflict or replace its latest cloud copy.
   if (existing && remoteRevision < existing.remoteRevision) return false;
@@ -228,13 +236,14 @@ export function recordConflict(
 }
 
 export function removeConflict(table: SyncTable, key: string): boolean {
-  if (!writeConflicts(getConflicts().filter((c) => !(c.table === table && c.key === key)))) return false;
+  const snapshot = readConflicts();
+  if (!snapshot || !writeConflicts(snapshot.filter((c) => !(c.table === table && c.key === key)))) return false;
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT, { detail: { table, key } }));
   return true;
 }
 
 export function clearConflicts(): void {
-  writeConflicts([]);
+  if (!readConflicts() || !writeConflicts([])) return;
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT));
 }
 
@@ -255,13 +264,14 @@ export function resetDiagnosticHistory(once = false): boolean {
   const marker = workspaceKey(DIAGNOSTIC_RESET_KEY, owner);
   if (once && safeStorage.getItem(marker)) return true;
   const conflictKey = workspaceKey(SYNC_CONFLICTS_KEY, owner);
-  const raw = safeStorage.getItem(conflictKey);
+  let raw: string | null;
+  try { raw = strictLocalStorage.getItem(conflictKey); } catch { return false; }
   const at = nowIso();
   if (raw && raw !== "[]") {
     const backupKey = workspaceKey(DIAGNOSTIC_ARCHIVE_PREFIX + at + ":" + uid(), owner);
     if (!safeStorage.setItem(backupKey, raw)) return false;
     // Do not erase an entry another tab changed during the archive step.
-    if (safeStorage.getItem(conflictKey) !== raw) return false;
+    try { if (strictLocalStorage.getItem(conflictKey) !== raw) return false; } catch { return false; }
   }
   if (!safeStorage.setItem(conflictKey, "[]")) return false;
   const telemetryCleared = resetSyncTelemetry();

@@ -2,7 +2,7 @@ import { GoTrueClient, type Session, type User } from "@supabase/auth-js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
-import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
+import { pendingSupabaseWritesChecked, retrySupabaseWrites } from "../services/supabase.ts";
 import { workspaceScope } from "../services/workspace-scope.ts";
 import { flushWorkspace } from "../lib/workspace-flush.ts";
 
@@ -195,7 +195,9 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     if (!(await flushWorkspace()) || workspaceScope() !== scope) {
       throw new Error("Workspace changes could not be secured. The session remains open.");
     }
-    if (!keepPending && pendingSupabaseWrites() > 0) {
+    const pending = pendingSupabaseWritesChecked();
+    if (pending === null) throw new Error("Recovery queue is unreadable. The session remains open.");
+    if (!keepPending && pending > 0) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([retrySupabaseWrites(), new Promise<boolean>((resolve) => { timeout = setTimeout(() => resolve(false), 3500); })]);
@@ -203,7 +205,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
         if (timeout) clearTimeout(timeout);
       }
       if (workspaceScope() !== scope) throw new Error("The open session changed. Retry sign out from the current session.");
-      if (pendingSupabaseWrites() > 0) throw new Error("Pending changes remain. Retry when connected, or sign out and keep the local recovery queue.");
+      if (pendingSupabaseWritesChecked() !== 0) throw new Error("Pending changes remain. Retry when connected, or sign out and keep the local recovery queue.");
     }
     const { error } = await auth.signOut({ scope: "local" });
     if (error) throw new Error("Sign out failed. Your session has not been cleared.");

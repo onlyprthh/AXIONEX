@@ -1,5 +1,5 @@
 import { getDrawingSnapshot, publishDrawingSnapshot } from "./usePassiveDrawingSnapshot.ts";
-import { stageDrawingWrite, flushDrawingWrites, getStagedDrawings } from "../services/drawing-sync-staging.ts";
+import { stageDrawingWrite, flushDrawingWrites, getStagedDrawings, waitForDrawingCommits } from "../services/drawing-sync-staging.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DrawingLine } from "../pages/trading/constants";
 import { api } from "../services/api";
@@ -386,8 +386,10 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       if (ownerRef.current !== scope || !localReadyRef.current) return;
       if (refreshing) { again = true; return; }
       refreshing = true;
-      void supabaseDrawings.list(symbol).then((remote) => {
+      void supabaseDrawings.list(symbol).then(async (remote) => {
         if (!active || !remote || workspaceScope() !== scope || currentSymbolRef.current !== symbol) return;
+        await waitForDrawingCommits(symbol);
+        if (!active || workspaceScope() !== scope || currentSymbolRef.current !== symbol) return;
         if (mutationRef.current !== version) { again = true; return; }
         const before = drawingsRef.current;
         if (getStagedDrawings(symbol).size) flushDrawingWrites();

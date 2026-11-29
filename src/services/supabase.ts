@@ -1258,9 +1258,15 @@ export function paperOutboxState(): "clear" | "pending" | "blocked" {
   return rows.some(op => tablesOfWrite(op).some(t => PAPER_TABLES.has(t))) ? "pending" : "clear";
 }
 
-export function pendingSupabaseWrites(): number {
+/** Null is an unreadable queue, not an empty queue. */
+export function pendingSupabaseWritesChecked(): number | null {
   const owner = getStoredSupabaseUserId();
-  return owner ? (listOutboxEntries(owner)?.length ?? 0) : 0;
+  if (!owner) return 0;
+  const rows = listOutboxEntries(owner);
+  return rows && readDeadLettersChecked(owner) !== null ? rows.length : null;
+}
+export function pendingSupabaseWrites(): number {
+  return pendingSupabaseWritesChecked() ?? 0;
 }
 
 /** Pending writes for one table (the diagnostics surface breaks it down). */
