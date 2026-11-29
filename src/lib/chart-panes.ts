@@ -29,3 +29,12 @@ export function panPanePrice(range:{min:number;max:number},deltaY:number,pricePe
  const shift=deltaY*pricePerPixel;
  return {min:range.min+shift,max:range.max+shift};
 }
+
+export type PaneSyncOptions={symbol:boolean;interval:boolean};
+export function normalizePaneSync(value:unknown):PaneSyncOptions {
+ const v=value&&typeof value==="object"?value as Partial<PaneSyncOptions>:{};
+ return {symbol:v.symbol===true,interval:v.interval===true};
+}
+export function effectivePaneValues<T>(slots:readonly T[],active:number,value:T,linked:boolean,count:number):T[]{
+ return slots.map((previous,index)=>index===active||linked&&index<count?value:previous);
+}

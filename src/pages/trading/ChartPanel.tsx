@@ -89,7 +89,7 @@ import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
 import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, sessionOpenOffsets, timeframeSeconds } from "../../market/timeframes.ts";
-import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../../lib/chart-time.ts";
+import { chartClockFor, createChartClock, registerChartClock, setChartTimeShift, setChartTimezone, type ChartClock } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
 import { InlineTextEditor } from "./InlineTextEditor.tsx";
@@ -213,7 +213,7 @@ const MAX_EMPTY_WINDOWS = 4;
 
 function getSeriesOldestMs(series: ISeriesApi<"Candlestick">): number {
   const data = series.data();
-  return data.length === 0 ? 0 : fromChartTime(data[0]!.time as number) * 1_000;
+  return data.length === 0 ? 0 : chartClockFor(series).from(data[0]!.time as number) * 1_000;
 }
 
 function isLoadMoreEligible(
@@ -302,6 +302,10 @@ function makeHistoryLoader(
 export interface ChartPanelProps {
   /** Disable the in-pane logo when the host displays the attribution separately. */
   showAttributionLogo?: boolean;
+  /** Only the selected pane handles workspace-wide commands. */
+  paneActive?: boolean;
+  /** Hosted layouts run one preference writer regardless of pane count. */
+  workspaceServices?: boolean;
   /** UTC viewport saved from this pane before activation. */
   initialPaneRange?: {from:number;to:number};
   candles: Candle[];
@@ -648,13 +652,13 @@ function paintServerVolume(live: LiveCandleData, barTime: Time, ctx: RtCtx): voi
 function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
   const ts = toUnixSeconds(live.timestamp);
   if (!Number.isFinite(ts) || ts <= 0 || !ctx.lastCandle.current) return;
-  if (ts < fromChartTime(ctx.lastCandle.current.time as number)) return;
+  if (ts < chartClockFor(ctx.series).from(ctx.lastCandle.current.time as number)) return;
   if (![live.open, live.high, live.low, live.close].every(Number.isFinite) || live.low > Math.min(live.open, live.close) || live.high < Math.max(live.open, live.close)) return;
-  if (ts - fromChartTime(ctx.lastCandle.current.time as number) > intervalSecOf(ctx.timeframe) * 1.5) {
+  if (ts - chartClockFor(ctx.series).from(ctx.lastCandle.current.time as number) > intervalSecOf(ctx.timeframe) * 1.5) {
     requestGapRefetch(ctx.gapAt, ctx.qc, ctx.symbol, ctx.timeframe);
   }
   const bar: CandlestickData<Time> = {
-    time: toChartTime(ts) as Time,
+    time: chartClockFor(ctx.series).to(ts) as Time,
     open: live.open,
     high: live.high,
     low: live.low,
@@ -747,7 +751,7 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   // A quote with no price (0 / 0, or not a number) is no trade: never paint it.
   if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
   const mid = (tick.bid + tick.ask) / 2;
-  const bucketTime = toChartTime(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current, ctx.sessionOpenByDay?.current)) as Time;
+  const bucketTime = chartClockFor(ctx.series).to(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current, ctx.sessionOpenByDay?.current)) as Time;
   const isContinuation = prev.time === bucketTime;
   const bar = buildTickBar(prev, isContinuation, bucketTime, mid, ctx);
   if (!bar) return;
@@ -869,10 +873,10 @@ function attachPlugins(
 // Extracted from the historical-fetch / periodic-sync effect so its body stays
 // under the complexity limit. Pure relocations — behaviour is unchanged.
 
-function liveBarFrom(live: LiveCandleData): CandlestickData<Time> | null {
+function liveBarFrom(live: LiveCandleData, clock:ChartClock): CandlestickData<Time> | null {
   const ts = toUnixSeconds(live.timestamp);
   if (Number.isNaN(ts) || ts <= 0) return null;
-  return { time: toChartTime(ts) as Time, open: live.open, high: live.high, low: live.low, close: live.close };
+  return { time: clock.to(ts) as Time, open: live.open, high: live.high, low: live.low, close: live.close };
 }
 
 function legendFromSeries(
@@ -930,7 +934,7 @@ function initialView(chart: IChartApi | null, barCount: number, margin: number):
 // Re-apply the latest live bar after a periodic refetch (viewport preserved).
 function reapplyLive(live: LiveCandleData | undefined, ctx: RtCtx): void {
   if (!live) return;
-  const bar = liveBarFrom(live);
+  const bar = liveBarFrom(live,chartClockFor(ctx.series));
   if (!bar) return;
   if (ctx.lastCandle.current && Number(bar.time) < Number(ctx.lastCandle.current.time)) return;
   const previousClose = ctx.previousClose.current;
@@ -951,9 +955,9 @@ function replayBufferedLive(
 ): void {
   if (!buffered) return;
   const liveTs = toUnixSeconds(buffered.timestamp);
-  const lastHistBarSec = fromChartTime((chartData[chartData.length - 1]?.time as number) ?? 0);
+  const lastHistBarSec = chartClockFor(ctx.series).from((chartData[chartData.length - 1]?.time as number) ?? 0);
   if (Number.isNaN(liveTs) || liveTs <= 0 || liveTs < lastHistBarSec) return;
-  const liveBar = liveBarFrom(buffered);
+  const liveBar = liveBarFrom(buffered,chartClockFor(ctx.series));
   if (!liveBar) return;
   try {
     ctx.series.update(liveCandleStyle(liveBar, ctx));
@@ -970,7 +974,7 @@ function scheduleStaleRefetch(
   chartData: CandlestickData<Time>[],
   ctx: RtCtx,
 ): (() => void) | undefined {
-  const lastBarSec = fromChartTime((chartData[chartData.length - 1]?.time as number) ?? 0);
+  const lastBarSec = chartClockFor(ctx.series).from((chartData[chartData.length - 1]?.time as number) ?? 0);
   const nowSec = Math.floor(Date.now() / 1000);
   if (lastBarSec <= 0 || nowSec - lastBarSec <= intervalSecOf(ctx.timeframe) * 2) return undefined;
   const now = Date.now();
@@ -1153,10 +1157,10 @@ function exitMarker(ev: ReplayTradeEvent, time: Time): SeriesMarker<Time> {
   };
 }
 
-function buildReplayMarker(ev: ReplayTradeEvent, timeframe: Timeframe): SeriesMarker<Time> | null {
+function buildReplayMarker(ev: ReplayTradeEvent, timeframe: Timeframe, clock:ChartClock): SeriesMarker<Time> | null {
   const evMs = new Date(ev.timestamp).getTime();
   if (Number.isNaN(evMs)) return null;
-  const time = toChartTime(liveBucket(Math.floor(evMs / 1000), timeframe)) as Time;
+  const time = clock.to(liveBucket(Math.floor(evMs / 1000), timeframe)) as Time;
   if (ev.type === "entry") return entryMarker(ev, time);
   if (ev.type === "exit") return exitMarker(ev, time);
   return {
@@ -1649,6 +1653,8 @@ function DrawingOverlays({
 
 export function ChartPanel({
   showAttributionLogo = true,
+  paneActive = true,
+  workspaceServices = true,
   initialPaneRange,
   candles,
   selectedSymbol,
@@ -1775,7 +1781,7 @@ export function ChartPanel({
   const setLegendCoalesced = useMemo(() => createRafCoalescedSetter(setLegend), []);
   // Chart-preference autosave to Supabase (restores remote prefs on mount,
   // debounce-saves local changes). No-ops without a Supabase session.
-  useSupabasePrefsSync();
+  useSupabasePrefsSync(workspaceServices);
   // Phase 3 browser-data migration (anonymous drawings -> Supabase, with a
   // backup first). Runs once on first sign-in; no-ops without a session.
   useDataMigration();
@@ -1784,15 +1790,20 @@ export function ChartPanel({
   const [showSync, setShowSync] = useState(false);
   useEffect(()=>warmPanels([loadDrawingSettings,loadChartSettings,loadSyncPanel,loadMigrationPanel]),[]);
   useEffect(() => {
+    if(!paneActive)return;
     const diagnostics = () => {setShowMigration(false);setShowSync(true);};
     const migration = () => {setShowSync(false);setShowMigration(true);};
     window.addEventListener("nexus-open-sync", diagnostics);
     window.addEventListener("nexus-open-migration", migration);
     return () => { window.removeEventListener("nexus-open-sync", diagnostics); window.removeEventListener("nexus-open-migration", migration); };
-  }, []);
+  }, [paneActive]);
   const [volumeHidden, setVolumeHidden] = useState(false);
   const [volumeHeight, setVolumeHeight] = useState(25);
   const chartPrefs = useChartPreferences();
+  const clock=useMemo(()=>createChartClock(isIntraday(timeframe),chartPrefs.chartTimezone||null),[timeframe,chartPrefs.chartTimezone]);
+  const clockRef=useRef(clock);
+  useEffect(()=>{clockRef.current=clock;if(chartRef.current)registerChartClock(chartRef.current,clock);if(candleSeriesRef.current)registerChartClock(candleSeriesRef.current,clock);},[clock]);
+  useEffect(()=>{if(paneActive){setChartTimezone(chartPrefs.chartTimezone||null);setChartTimeShift(isIntraday(timeframe));}},[paneActive,timeframe,chartPrefs.chartTimezone]);
   const configuredDigits = chartPrefs.pricePrecision === "integer" ? 0 : Number(chartPrefs.pricePrecision);
   const displayDigits = chartPrefs.pricePrecision !== "" && Number.isInteger(configuredDigits) && configuredDigits >= 0 && configuredDigits <= 15 ? configuredDigits : pipDigits;
   const rightMargin = rightMarginBars(timeframe, chartPrefs.rightMargin);
@@ -1854,11 +1865,16 @@ export function ChartPanel({
   /** The drawing whose text is being typed in place, and the table cell. */
   const [textEdit, setTextEdit] = useState<{ id: string; cell?: [number, number] } | null>(null);
 
+  useEffect(()=>{
+    if(paneActive){drawingManagerRef.current?.focusForCommands();return;}
+    drawingManagerRef.current?.cancelContextGesture();
+  },[paneActive,chartEpoch]);
+
   // The layout's settings button bumps `settingsRequest`; open on each bump.
   const [seenSettingsRequest, setSeenSettingsRequest] = useState(settingsRequest);
   if (settingsRequest !== seenSettingsRequest) {
     setSeenSettingsRequest(settingsRequest);
-    if (settingsRequest > 0) setShowChartSettings(true);
+    if (settingsRequest > 0 && paneActive) setShowChartSettings(true);
   }
 
   // ── Bar replay: choosing the start bar ──
@@ -1883,7 +1899,7 @@ export function ChartPanel({
       });
     };
     const onClick = (param: MouseEventParams<Time>) => {
-      if (param.time != null) onReplayPick?.(fromChartTime(Number(param.time)));
+      if (param.time != null) onReplayPick?.(chartClockFor(chart).from(Number(param.time)));
     };
     chart.subscribeCrosshairMove(onMove);
     chart.subscribeClick(onClick);
@@ -2035,7 +2051,7 @@ export function ChartPanel({
     onImageChosenRef.current = onImageChosen;
   });
   useEffect(() => {
-    setOnImageLoaded(() => drawingManagerRef.current?.setDrawings(drawingsRef.current));
+    return setOnImageLoaded(() => drawingManagerRef.current?.setDrawings(drawingsRef.current));
   }, []);
   const pickImageRef = useRef(pickImage);
   useEffect(() => {
@@ -2157,8 +2173,7 @@ export function ChartPanel({
   const { chartData, volumeData, lastVolume } = useChartData(
     allCandles,
     colors,
-    timeframe,
-    chartPrefs.chartTimezone,
+    clock,
     chartPrefs.timeHoursFormat === "12-hours",
     chartPrefs.dateFormat,
     chartPrefs.showDayOfWeek,
@@ -2337,13 +2352,14 @@ export function ChartPanel({
 
   // The Object tree selects drawings on the chart through a window event.
   useEffect(() => {
+    if(!paneActive)return;
     const onSelect = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
       if (id) handleObjectTreeSelect({ id } as DrawingLine);
     };
     window.addEventListener(SELECT_DRAWING_EVENT, onSelect);
     return () => window.removeEventListener(SELECT_DRAWING_EVENT, onSelect);
-  }, [handleObjectTreeSelect]);
+  }, [handleObjectTreeSelect,paneActive]);
 
   // Report the bar under the crosshair (the last bar when it leaves) for the
   // Data window.
@@ -2397,9 +2413,10 @@ export function ChartPanel({
 
   // Alt + R from anywhere on the page resets the view (see TradingPage).
   useEffect(() => {
+    if(!paneActive)return;
     window.addEventListener(RESET_VIEW_EVENT, handleResetView);
     return () => window.removeEventListener(RESET_VIEW_EVENT, handleResetView);
-  }, [handleResetView]);
+  }, [handleResetView,paneActive]);
 
   const handleCopyPrice = useCallback(
     (price: number) => {
@@ -2424,7 +2441,7 @@ export function ChartPanel({
     }
     const markers: SeriesMarker<Time>[] = [];
     for (const ev of replayTradeEvents) {
-      const marker = buildReplayMarker(ev, timeframe);
+      const marker = buildReplayMarker(ev, timeframe, clock);
       if (marker) markers.push(marker);
     }
     // lightweight-charts requires markers sorted by time ascending
@@ -2433,7 +2450,7 @@ export function ChartPanel({
     return () => {
       series.setMarkers([]);
     };
-  }, [replayTradeEvents, timeframe]);
+  }, [replayTradeEvents, timeframe,clock]);
 
   // ── Countdown to bar close, on the last-price label ─────────
   // TradingView's default; shown while the current bar is still open, so a
@@ -2468,7 +2485,7 @@ export function ChartPanel({
       const closure = resolveMarketClosure(notice, schedule, quoteAgeMs(timestamp, now));
       const last = lastCandleRef.current;
       const left = last && lastLoadKeyRef.current === `${selectedSymbol}:${timeframe}`
-        ? activeCandleRemainingSeconds({ barStart: fromChartTime(last.time as number), timeframe, timestamp, now, closure, online: navigator.onLine })
+        ? activeCandleRemainingSeconds({ barStart: chartClockFor(candleSeriesRef.current!).from(last.time as number), timeframe, timestamp, now, closure, online: navigator.onLine })
         : null;
       if (left === null) {
         if (label.state !== null) label.setState(null);
@@ -2485,10 +2502,11 @@ export function ChartPanel({
   // After the Change interval dialog confirms, hand keyboard focus back to
   // the chart so typing another interval (or any shortcut) works at once.
   useEffect(() => {
+    if(!paneActive)return;
     const onFocusChart = () => containerRef.current?.focus();
     window.addEventListener(FOCUS_CHART_EVENT, onFocusChart);
     return () => window.removeEventListener(FOCUS_CHART_EVENT, onFocusChart);
-  }, []);
+  }, [paneActive]);
 
   // ── Create / destroy the chart instance ────────────────────
   useEffect(() => {
@@ -2610,6 +2628,7 @@ export function ChartPanel({
     });
 
     chartRef.current = chart;
+    registerChartClock(chart,clockRef.current);
     onChartApiRef.current?.(chart);
 
     const candleSeries = chart.addCandlestickSeries({
@@ -2639,6 +2658,7 @@ export function ChartPanel({
       priceLineColor: chartPrefs.colorSymbolLabel || (isDark ? "#35443f" : "#202328"),
       priceLineStyle: LineStyle.Dotted,
     });
+    registerChartClock(candleSeries,clockRef.current);
     const boldTicks = new BoldPriceTicks(CHART_FONT, colors.text, colors.background, Math.round(1 / minMove));
     candleSeries.attachPrimitive(boldTicks);
     boldTicksRef.current = boldTicks;
@@ -3511,8 +3531,8 @@ export function ChartPanel({
     if (futureSeriesRef.current) syncSeries(futureSeriesRef.current,
       futureBarTimes(chartData.map((c) => c.time as number), timeframe, FUTURE_BARS).map((t) => ({ time: t as Time })),
     );
-    sessionOffsetRef.current = sessionOpenOffset(chartData.map((c) => ({ time: fromChartTime(c.time as number) })));
-    sessionOpenByDayRef.current = sessionOpenOffsets(chartData.map((c) => ({ time: fromChartTime(c.time as number) })));
+    sessionOffsetRef.current = sessionOpenOffset(chartData.map((c) => ({ time: chartClockFor(series).from(c.time as number) })));
+    sessionOpenByDayRef.current = sessionOpenOffsets(chartData.map((c) => ({ time: chartClockFor(series).from(c.time as number) })));
     // These two refs are bookkeeping for the lightweight-charts instance — the
     // external system this effect synchronises — not render state. The React
     // Compiler rule cannot tell the difference, and restructuring the real-time
@@ -3607,7 +3627,7 @@ export function ChartPanel({
     // Reset. Both now fit the visible bars, like real TradingView.
     let range = initialView(chartRef.current, chartData.length, rightMarginRef.current);
     if(initialPaneRange && chartRef.current){
-      const from=toChartTime(initialPaneRange.from),to=toChartTime(initialPaneRange.to);
+      const from=chartClockFor(series).to(initialPaneRange.from),to=chartClockFor(series).to(initialPaneRange.to);
       const start=chartData.findIndex(bar=>Number(bar.time)>=from);
       let end=chartData.findIndex(bar=>Number(bar.time)>=to);
       if(end<0)end=chartData.length-1;
@@ -3657,9 +3677,9 @@ export function ChartPanel({
   useEffect(() => {
     alertMidRef.current = null;
     alertFiredRef.current.clear();
-  }, [selectedSymbol, isReplaying]);
+  }, [selectedSymbol, isReplaying,paneActive]);
   useEffect(() => {
-    if (!tick || isReplaying || !Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
+    if (!paneActive || !tick || isReplaying || !Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
     const mid = (tick.bid + tick.ask) / 2;
     const prev = alertMidRef.current;
     alertMidRef.current = mid;
@@ -3680,7 +3700,7 @@ export function ChartPanel({
       }
       if (chartPrefs.playAlertSound) playAlertBeep();
     }
-  }, [tick, selectedSymbol, pipDigits, isReplaying, chartPrefs.showAlertToasts, chartPrefs.playAlertSound]);
+  }, [tick, selectedSymbol, pipDigits, isReplaying, chartPrefs.showAlertToasts, chartPrefs.playAlertSound,paneActive]);
 
   // ── Staleness watchdog ────────────────────────────────────────
   // Guards against the case where CandleUpdates stop arriving entirely
@@ -3694,7 +3714,7 @@ export function ChartPanel({
     const intervalSec = (timeframeMs(timeframe) || 60_000) / 1000;
     const id = setInterval(() => {
       if (!lastCandleRef.current) return;
-      const staleSec = Date.now() / 1000 - fromChartTime(lastCandleRef.current.time as number);
+      const staleSec = Date.now() / 1000 - clockRef.current.from(lastCandleRef.current.time as number);
       if (staleSec < intervalSec * 2) return;
       requestGapRefetch(lastGapRefetchAtRef, queryClient, selectedSymbol, timeframe);
     }, 30_000);
@@ -4153,6 +4173,9 @@ export function ChartPanel({
         ref={containerRef}
         tabIndex={-1}
         aria-label="Chart"
+        data-chart-engine="full"
+        data-drawing-count={visibleDrawings.length}
+        data-chart-epoch={chartEpoch}
         className="w-full h-full outline-none"
         onMouseDown={() => containerRef.current?.focus()}
         onContextMenu={handleChartContextMenu}
@@ -4237,9 +4260,9 @@ function candleTimeSec(c: Candle): number {
   return Number.isNaN(tMs) ? NaN : Math.floor(tMs / 1000);
 }
 
-function toCandleRow(c: Candle): CandleRow {
+function toCandleRow(c: Candle,clock:ChartClock): CandleRow {
   return {
-    time: toChartTime(candleTimeSec(c)) as Time,
+    time: clock.to(candleTimeSec(c)) as Time,
     open: Number(c.open),
     high: Number(c.high),
     low: Number(c.low),
@@ -4263,8 +4286,7 @@ function dedupeByTime(sorted: CandleRow[]): CandleRow[] {
 function useChartData(
   candles: Candle[],
   colors: { volumeUp: string; volumeDown: string },
-  timeframe: Timeframe,
-  chartTimezone: string,
+  clock:ChartClock,
   hour12: boolean,
   dateFormat: string,
   showDayOfWeek: boolean,
@@ -4273,11 +4295,9 @@ function useChartData(
     // Intraday bars are drawn in the viewer's timezone (see chart-time.ts),
     // or the timezone picked in Symbol settings; the axis labels follow the
     // Scales settings (12/24-hour clock, date format, weekday).
-    setChartTimezone(chartTimezone || null);
     setAxisTimeOptions({ hour12, dateFormat, showDayOfWeek });
-    setChartTimeShift(isIntraday(timeframe));
     const sorted = candles
-      .map(toCandleRow)
+      .map(c=>toCandleRow(c,clock))
       .filter((c) => !Number.isNaN(c.time as number) && (c.time as number) > 0)
       .sort((a, b) => (a.time as number) - (b.time as number));
     const deduped = dedupeByTime(sorted);
@@ -4296,5 +4316,5 @@ function useChartData(
     const lastVolume = deduped.length > 0 ? deduped[deduped.length - 1]!.volume : null;
 
     return { chartData, volumeData, lastVolume };
-  }, [candles, colors.volumeUp, colors.volumeDown, timeframe, chartTimezone, hour12, dateFormat, showDayOfWeek]);
+  }, [candles, colors.volumeUp, colors.volumeDown, clock, hour12, dateFormat, showDayOfWeek]);
 }

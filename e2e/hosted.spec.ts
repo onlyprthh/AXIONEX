@@ -910,9 +910,14 @@ test("multi-chart layouts keep independent slots, duplicate symbols, and active-
   const second=page.locator('[data-pane-index="1"]');
   const original=await first.getAttribute("data-pane-symbol");
   const originalTF=await first.getAttribute("data-pane-timeframe");
+  const canvas=first.getByLabel("Chart",{exact:true});
+  const firstHandle=await canvas.elementHandle();
+  await expect(canvas).toHaveAttribute("data-chart-engine","full");
   await page.getByRole("button",{name:"Select chart 2",exact:true}).click();
   await expect(second).toHaveAttribute("data-pane-active","true");
   await expect(first).toHaveAttribute("data-pane-active","false");
+  expect(await canvas.evaluate((element,old)=>element===old,firstHandle)).toBe(true);
+  await expect(second.getByLabel("Chart",{exact:true})).toHaveAttribute("data-chart-engine","full");
   await page.getByRole("button",{name:"Chart layouts",exact:true}).click();
   await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"Change symbol in chart 1",exact:true}).click();

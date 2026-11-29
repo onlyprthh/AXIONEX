@@ -1,7 +1,7 @@
 import type { IChartApi, ISeriesApi, Logical, SeriesOptionsMap, Time } from "lightweight-charts";
 import type { DrawingLine } from "../../../pages/trading/constants";
 import type { EntryState, ResolvedEntry, ResolvedFibLevel } from "./types";
-import { fromChartTime, toChartTime } from "../../chart-time.ts";
+import { chartClockFor } from "../../chart-time.ts";
 import { controlPoints as defaultControlPoints, curvePath, extendedCurveSamples } from "./shapetools.ts";
 import { fibLevelColor } from "./fibtools.ts";
 import {
@@ -62,7 +62,7 @@ function lowerBound(data: readonly { time: Time }[], time: number): number {
 export function timeToX(ctx: ResolveCtx, utcTime: number): number | null {
   // Drawings keep real UTC times; the chart runs on local "chart time".
   if (!Number.isFinite(utcTime)) return null;
-  const time = toChartTime(utcTime);
+  const time = chartClockFor(ctx.chart).to(utcTime);
   const ts = ctx.chart.timeScale();
   const direct = ts.timeToCoordinate(time as Time);
   if (direct !== null && Number.isFinite(direct)) return direct;
@@ -111,7 +111,7 @@ function timeToLogical(ctx: ResolveCtx, time: number): number | null {
  */
 export function xToTime(ctx: ResolveCtx, x: number): number | null {
   const t = xToChartTime(ctx, x);
-  return t === null ? null : fromChartTime(t);
+  return t === null ? null : chartClockFor(ctx.chart).from(t);
 }
 
 function xToChartTime(ctx: ResolveCtx, x: number): number | null {

@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {PANE_LAYOUTS,normalizePaneSymbols,replacePaneSymbol,paneLayout,paneSpan,paneViewKey,panPanePrice} from "../lib/chart-panes.ts";
+import {PANE_LAYOUTS,normalizePaneSymbols,replacePaneSymbol,paneLayout,paneSpan,paneViewKey,panPanePrice,normalizePaneSync,effectivePaneValues} from "../lib/chart-panes.ts";
 describe("independent chart slots",()=>{
  it("keeps duplicates and changes only the requested slot",()=>{
   const slots=normalizePaneSymbols(["FX:EURUSD","FX:EURUSD","FX:USDJPY","FX:XAUUSD"],"FX:EURUSD");
@@ -16,4 +16,10 @@ describe("independent chart slots",()=>{
 it("vertical pan translates the entire price range without changing its span",()=>{
  expect(panPanePrice({min:100,max:120},40,.5)).toEqual({min:120,max:140});
  expect(panPanePrice({min:100,max:120},-10,.5)).toEqual({min:95,max:115});
+});
+
+it("links only visible slots when explicitly enabled",()=>{
+ expect(normalizePaneSync(undefined)).toEqual({symbol:false,interval:false});
+ expect(effectivePaneValues(["A","B","C","D"],1,"X",false,2)).toEqual(["A","X","C","D"]);
+ expect(effectivePaneValues(["A","B","C","D"],1,"X",true,2)).toEqual(["X","X","C","D"]);
 });

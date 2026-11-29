@@ -1,3 +1,4 @@
+import { getDrawingSnapshot, publishDrawingSnapshot } from "./usePassiveDrawingSnapshot.ts";
 import { drawingBatches } from "../lib/drawing-batches.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DrawingLine } from "../pages/trading/constants";
@@ -149,7 +150,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const [loaded, setLoaded] = useState<{ symbol: string; scope: string | null; list: DrawingLine[] }>({
     symbol,
     scope: workspaceScope(),
-    list: NO_DRAWINGS,
+    list: getDrawingSnapshot(symbol)??NO_DRAWINGS,
   });
   // Bumped when the Phase 3 data migration finishes (it writes the merged
   // drawings into the signed-in local key), so the load effect below
@@ -160,9 +161,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // anonymous key. The migration re-snapshots it (it just wrote the
   // merged set under the new owner).
   const ownerRef = useRef<string | null>(workspaceScope());
-  const drawings = loaded.symbol === symbol && loaded.scope === workspaceScope() ? loaded.list : NO_DRAWINGS;
+  const drawings = loaded.symbol === symbol && loaded.scope === workspaceScope() ? loaded.list : getDrawingSnapshot(symbol)??NO_DRAWINGS;
   const setDrawings = useCallback(
-    (list: DrawingLine[]) => setLoaded({ symbol, scope: workspaceScope(), list }),
+    (list: DrawingLine[]) => {setLoaded({ symbol, scope: workspaceScope(), list });publishDrawingSnapshot(symbol,list);},
     [symbol],
   );
   // Mirror of `drawings` so mutators can read current state synchronously
@@ -335,7 +336,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       drawingsRef.current = sortedLocal;
       localReadyRef.current = true;
       version = mutationRef.current;
-      setLoaded({ symbol, scope: workspaceScope(), list: sortedLocal });
+      setLoaded({ symbol, scope: workspaceScope(), list: sortedLocal });publishDrawingSnapshot(symbol,sortedLocal);
 
       const remote = await supabaseDrawings.list(symbol);
       if (cancelled || version !== mutationRef.current || owner !== workspaceScope()) return;
@@ -352,7 +353,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       const mergedById = new Map(merged.map(d => [d.id, d]));
       invalidateHistoryForIds(new Set(sortedLocal.filter(d => !mergedById.has(d.id) || !drawingsEqual(d, mergedById.get(d.id)!)).map(d => d.id)));
       drawingsRef.current = merged;
-      setLoaded({ symbol, scope: workspaceScope(), list: merged });
+      setLoaded({ symbol, scope: workspaceScope(), list: merged });publishDrawingSnapshot(symbol,merged);
       if (JSON.stringify(merged) !== JSON.stringify(sortedLocal)) void api.chartDrawings.reconcileRemote(symbol, sortedLocal, merged).catch(() => undefined);
       if (conflicts > 0) {
         dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
@@ -398,7 +399,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         mutationRef.current++;
         invalidateHistoryForIds(changed);
         drawingsRef.current = sortByZ([...current.values()]);
-        setLoaded({ symbol, scope, list: drawingsRef.current });
+        setLoaded({ symbol, scope, list: drawingsRef.current });publishDrawingSnapshot(symbol,drawingsRef.current);
       } catch { /* Ignore malformed or unrelated cache notifications. */ }
     };
     window.addEventListener("storage", onStorage);
@@ -443,7 +444,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         for (const id of changed) pendingSupabaseRef.current.delete(id);
         mutationRef.current++;
         drawingsRef.current = merged;
-        setLoaded({ symbol, scope: workspaceScope(), list: merged });
+        setLoaded({ symbol, scope: workspaceScope(), list: merged });publishDrawingSnapshot(symbol,merged);
         void api.chartDrawings.reconcileRemote(symbol, before, merged).catch(() => undefined);
         if (conflicts > 0) {
           dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
@@ -477,7 +478,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       pendingSupabaseRef.current.delete(drawing.id);
       drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === drawing.id ? drawing : x)));
       reportLocalWrite(api.chartDrawings.save(symbol, timeframe, drawing).then(({ saved }) => saved));
-      setLoaded({ symbol, scope: workspaceScope(), list: drawingsRef.current });
+      setLoaded({ symbol, scope: workspaceScope(), list: drawingsRef.current });publishDrawingSnapshot(symbol,drawingsRef.current);
     };
     window.addEventListener(SYNC_RESOLVED_EVENT, onResolved);
     return () => window.removeEventListener(SYNC_RESOLVED_EVENT, onResolved);

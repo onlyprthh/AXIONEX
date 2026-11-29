@@ -101,3 +101,14 @@ export function utcOffsetLabel(at = Date.now() / 1000): string {
   const m = Math.abs(off) % 60;
   return `UTC${sign}${h}${m ? `:${String(m).padStart(2, "0")}` : ""}`;
 }
+
+/** Independent chart clock. Persistent drawings use UTC; each pane owns its
+ * display-time conversion, including when another pane changes interval. */
+export type ChartClock={to:(utc:number)=>number;from:(time:number)=>number};
+export function createChartClock(intraday:boolean,zone:string|null):ChartClock{
+  const offset=(utc:number)=>{if(!intraday)return 0;try{return zone?zoneOffsetSec(utc,zone):-new Date(utc*1000).getTimezoneOffset()*60;}catch{return -new Date(utc*1000).getTimezoneOffset()*60;}};
+  return {to:utc=>utc+offset(utc),from:time=>{const guess=time-offset(time);return time-offset(guess);}};
+}
+const clocks=new WeakMap<object,ChartClock>();
+export function registerChartClock(owner:object,clock:ChartClock):void{clocks.set(owner,clock);}
+export function chartClockFor(owner:object|null|undefined):ChartClock{return (owner?clocks.get(owner):undefined)??{to:toChartTime,from:fromChartTime};}

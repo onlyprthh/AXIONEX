@@ -159,7 +159,7 @@ const PLUGIN_ITEMS: { id: string; label: string }[] = [
   { id: "delta-tooltip", label: "Delta tooltip" },
 ];
 
-import { PANE_LAYOUTS, type PaneLayoutId } from "../../lib/chart-panes.ts";
+import { PANE_LAYOUTS, type PaneLayoutId, type PaneSyncOptions } from "../../lib/chart-panes.ts";
 
 export interface TopToolbarProps {
   hosted?: boolean;
@@ -189,6 +189,8 @@ export interface TopToolbarProps {
   onToggleOverview?: () => void;
   paneLayout?: PaneLayoutId;
   onPaneLayout?: (layout:PaneLayoutId)=>void;
+  paneSync?: PaneSyncOptions;
+  onPaneSync?: (key:keyof PaneSyncOptions,value:boolean)=>void;
   /** Take a snapshot's menu: download or copy the chart image. */
   onSnapshot: (action: "download" | "copy") => void;
   /** Layout menu: download the charted bars as a CSV file. */
@@ -477,7 +479,12 @@ export function TopToolbar(p: TopToolbarProps) {
       }>
         <MenuTitle>Chart layouts</MenuTitle>
         {PANE_LAYOUTS.map(layout=><MenuItem key={layout.id} onClick={()=>{close();p.onPaneLayout?.(layout.id);}} hint={p.paneLayout===layout.id?"Selected":undefined}>{layout.label}</MenuItem>)}
-        <div className="px-3 py-2 text-[11px] text-muted-foreground">Each chart scrolls independently. Select a pane to edit it.</div>
+        {p.paneSync&&p.onPaneSync&&<><MenuDivider/><MenuTitle>Sync in layout</MenuTitle>
+          {(["symbol","interval"] as const).map(key=><label key={key} className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs">
+            <span>{key==="symbol"?"Symbol":"Interval"}</span><input type="checkbox" aria-label={key==="symbol"?"Sync symbol":"Sync interval"} checked={p.paneSync![key]} onChange={e=>p.onPaneSync?.(key,e.target.checked)} />
+          </label>)}
+          <div className="px-3 pb-2 text-[11px] text-muted-foreground">Drawings sync automatically on identical symbols. Scrolling and zoom remain independent.</div></>}
+        <div className="px-3 py-2 text-[11px] text-muted-foreground">Select any pane to control it.</div>
       </Popover> : !p.hosted && <HeaderButton title={overviewLabel} active={p.overviewOn} onClick={toggleOverview}>
         <Square className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>}

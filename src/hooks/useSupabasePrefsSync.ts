@@ -75,7 +75,7 @@ export function mergePreferenceSnapshots(base: Record<string,unknown>,local:Reco
   return {merged,conflicts,upload};
 }
 
-export function useSupabasePrefsSync(): void {
+export function useSupabasePrefsSync(enabled=true): void {
   const applyingRemoteRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPrefsRef = useRef<{ owner: string | null; prefs: Record<string, unknown> } | null>(null);
@@ -85,14 +85,16 @@ export function useSupabasePrefsSync(): void {
   // stuck state after 10 consecutive failures (a manual retry, a new
   // write, or the browser coming back online resets it).
   useEffect(() => {
+    if(!enabled)return;
     const stop = startSyncRetryLoop();
     return stop;
-  }, []);
+  }, [enabled]);
 
   // Start the Realtime client (lazy) once the owner is signed in. It
   // subscribes drawings, preferences and collections to postgres_changes and falls back to
   // a 45 s poll when the socket cannot connect (see services/realtime.ts).
   useEffect(() => {
+    if(!enabled)return;
     if (!workspaceScope()) return;
     let stop: (() => void) | undefined;
     let cancelled = false;
@@ -104,10 +106,11 @@ export function useSupabasePrefsSync(): void {
       cancelled = true;
       stop?.();
     };
-  }, []);
+  }, [enabled]);
 
   // Restore remote prefs on mount and reconcile subsequent remote changes.
   useEffect(() => {
+    if(!enabled)return;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const owner = workspaceScope();
@@ -214,11 +217,12 @@ export function useSupabasePrefsSync(): void {
       window.removeEventListener("nexus-sync-remote", onRemote);
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, []);
+  }, [enabled]);
 
   // L7: a "Keep mine" conflict resolution re-saved the preserved local
   // prefs — apply them instead of leaving the cloud version on screen.
   useEffect(() => {
+    if(!enabled)return;
     const onResolved = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string; local?: unknown; scope?: string | null }>).detail;
       if (detail?.table !== "chart_preferences" || detail.scope !== workspaceScope()) return;
@@ -232,10 +236,11 @@ export function useSupabasePrefsSync(): void {
     };
     window.addEventListener(SYNC_RESOLVED_EVENT, onResolved);
     return () => window.removeEventListener(SYNC_RESOLVED_EVENT, onResolved);
-  }, []);
+  }, [enabled]);
 
   // Debounce-save every local preference change.
   useEffect(() => {
+    if(!enabled)return;
     // Flush a pending debounced write immediately (G4): the 350 ms timer
     // is lost on close/reload — without this the change never reaches
     // the cloud, and the next mount's remote-prefs restore would revert
@@ -295,5 +300,5 @@ export function useSupabasePrefsSync(): void {
       window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
       flushPending();
     };
-  }, []);
+  }, [enabled]);
 }

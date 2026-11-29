@@ -54,9 +54,10 @@ export function initialImageSize(natural: { w: number; h: number }, pane: { w: n
 }
 
 /** Called when a picture finishes loading, to repaint. */
-export let onImageLoaded: () => void = () => undefined;
-export function setOnImageLoaded(fn: () => void): void {
-  onImageLoaded = fn;
+const imageListeners=new Set<()=>void>();
+export const onImageLoaded=()=>{for(const listener of imageListeners)listener();};
+export function setOnImageLoaded(fn: () => void): ()=>void {
+  imageListeners.add(fn);return ()=>{imageListeners.delete(fn);};
 }
 
 export function isAnnotationTool(type: string): type is AnnotationToolType {

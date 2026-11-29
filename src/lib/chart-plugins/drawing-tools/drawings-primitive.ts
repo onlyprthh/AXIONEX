@@ -9,7 +9,7 @@ import type {
 import { DRAWING_SELECTION_ACCENT, type DrawingLine } from "../../../pages/trading/constants";
 import { PluginBase } from "../plugin-base";
 import { parseTimeframe } from "../../../market/timeframes.ts";
-import { fromChartTime, toChartTime } from "../../chart-time.ts";
+import { chartClockFor } from "../../chart-time.ts";
 import { pruneTextBox, pruneTextBoxes } from "./annotationtools.ts";
 import { renderEntry } from "./renderers";
 import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
@@ -161,7 +161,7 @@ class TimeAxisLabelView implements ISeriesPrimitiveAxisView {
   }
 
   text(): string {
-    return formatAxisTime(toChartTime(this._time), this._source.intervalSec < 86_400);
+    return formatAxisTime(chartClockFor(this._source.chart!).to(this._time), this._source.intervalSec < 86_400);
   }
 
   textColor(): string {
@@ -514,7 +514,7 @@ export class DrawingsPrimitive extends PluginBase {
     for (const bar of this.resolveContext().data) {
       if (!("open" in bar && "high" in bar && "low" in bar && "close" in bar)) continue;
       const { open, high, low, close, time } = bar as unknown as TimedVolumeBar;
-      bars.push({ open, high, low, close, time: fromChartTime(time), volume: volumes.get(time) });
+      bars.push({ open, high, low, close, time: chartClockFor(this.chart).from(time), volume: volumes.get(time) });
     }
     this._bars = bars;
     return bars;

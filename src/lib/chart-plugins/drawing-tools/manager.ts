@@ -52,7 +52,7 @@ const CURSOR_FOR_MODE: Record<CursorMode, string> = {
 };
 import { controlPoints } from "./shapetools";
 import { migrateCurveDrawing, validateDrawing } from "./validate.ts";
-import { fromChartTime, toChartTime } from "../../chart-time.ts";
+import { chartClockFor } from "../../chart-time.ts";
 import { defaultLevelOffset, defaultWidthBars, POSITION_DEFAULTS } from "./position-math";
 
 // Releasing the pointer farther than this from the first anchor commits the
@@ -398,6 +398,8 @@ export class DrawingToolsManager {
   }
 
   /** External selection (e.g. object tree row click). Unknown ids are dropped. */
+  focusForCommands():void { DrawingToolsManager.focused=this; }
+
   setSelection(ids: string[]): void {
     this.select(ids.filter((id) => this.drawings.some((d) => d.id === id)));
   }
@@ -1400,12 +1402,12 @@ export class DrawingToolsManager {
   private withBarsPattern(d: DrawingLine): DrawingLine {
     const [p, q] = d.points ?? [];
     if (!p || !q) return d;
-    const from = toChartTime(Math.min(p.time, q.time));
-    const to = toChartTime(Math.max(p.time, q.time));
+    const from = chartClockFor(this.chart).to(Math.min(p.time, q.time));
+    const to = chartClockFor(this.chart).to(Math.max(p.time, q.time));
     const bars = this.series
       .data()
       .filter((b) => (b.time as number) >= from && (b.time as number) <= to)
-      .map((b) => ({ time: fromChartTime(b.time as number), bar: asOhlc(b) }))
+      .map((b) => ({ time: chartClockFor(this.chart).from(b.time as number), bar: asOhlc(b) }))
       .filter((x): x is { time: number; bar: OhlcBar } => x.bar !== null);
     if (bars.length === 0) return d;
     const pattern = bars.map(({ bar }) => [bar.open, bar.high, bar.low, bar.close] as [number, number, number, number]);
@@ -1423,19 +1425,19 @@ export class DrawingToolsManager {
   private withVwapAnchor(d: DrawingLine): DrawingLine {
     const p = d.points?.[0];
     if (!p) return d;
-    const time = toChartTime(p.time);
+    const time = chartClockFor(this.chart).to(p.time);
     const bar = this.series.data().find((b) => (b.time as number) >= time);
     const ohlc = bar ? asOhlc(bar) : null;
     if (!ohlc) return d;
     const price = (ohlc.high + ohlc.low + ohlc.close) / 3;
-    return { ...d, points: [{ time: fromChartTime(bar!.time as number), price }], time: fromChartTime(bar!.time as number), price };
+    return { ...d, points: [{ time: chartClockFor(this.chart).from(bar!.time as number), price }], time: chartClockFor(this.chart).from(bar!.time as number), price };
   }
 
   /** Regression trend (_updateAnchorsPrice): its anchors sit on the base line's ends. */
   private withRegressionAnchors(d: DrawingLine): DrawingLine {
     const [p, q] = d.points ?? [];
     if (!p || !q) return d;
-    const bars = this.series.data().map((b) => ({ time: fromChartTime(b.time as number), close: asOhlc(b)?.close ?? NaN })).filter((b) => !Number.isNaN(b.close));
+    const bars = this.series.data().map((b) => ({ time: chartClockFor(this.chart).from(b.time as number), close: asOhlc(b)?.close ?? NaN })).filter((b) => !Number.isNaN(b.close));
     const fit = regressionFit(bars, p.time, q.time);
     if (!fit) return d;
     const first = p.time <= q.time;
@@ -2114,7 +2116,7 @@ export class DrawingToolsManager {
 
   /** Binary search the series data for the bar at the given unix time. */
   private candleAt(utcTime: number): OhlcBar | null {
-    const time = toChartTime(utcTime);
+    const time = chartClockFor(this.chart).to(utcTime);
     const data = this.series.data();
     let lo = 0;
     let hi = data.length - 1;
