@@ -1,8 +1,13 @@
-import type { ServerResponse } from "node:http";
+interface ResponseLifetime {
+  readonly destroyed: boolean;
+  readonly writableEnded: boolean;
+  once(event: "close", listener: () => void): unknown;
+  off(event: "close", listener: () => void): unknown;
+}
 
 /** A single deadline and disconnect signal shared by the upstream operation. */
 export function createRequestLifetime(
-  response: Pick<ServerResponse, "once" | "off" | "destroyed" | "writableEnded">,
+  response: ResponseLifetime,
   timeoutMs: number,
 ) {
   const controller = new AbortController();
