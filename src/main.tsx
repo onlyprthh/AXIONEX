@@ -34,19 +34,7 @@ if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && safeStorage.getItem("nexu
   safeStorage.setItem("nexus_appearance_v2", "1");
 }
 
-// Vercel deployment URLs have independent browser storage. Always enter the
-// hosted terminal through the stable project hostname, before OAuth starts.
-// Do not forward OAuth codes or tokens between origins: PKCE is origin-bound.
-const canonicalHost = "nexus-trading-workstation.vercel.app";
-const location = window.location;
-const deploymentHost = /^(?:nexus-trading-workstation|axionex)-[a-z0-9-]+-onlyprthhs-projects\.vercel\.app$/i.test(location.hostname) || location.hostname === "axionex-terminal.vercel.app" || location.hostname === "axionex-onlyprthhs-projects.vercel.app";
-const callback = new URLSearchParams(location.search).has("code") || /(?:access_token|refresh_token)=/.test(location.hash);
-if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && deploymentHost && location.hostname !== canonicalHost && !callback) {
-  const canonical = new URL(location.href);
-  canonical.hostname = canonicalHost;
-  location.replace(canonical.href);
-} else {
-  ReactDOM.createRoot(document.getElementById("root")!).render(
-    <React.StrictMode><ErrorBoundary fallback={<main className="nexus-login nexus-atmosphere"><section className="nexus-login-card"><h2>Workspace recovery</h2><p>The interface could not start. This recovery screen has not cleared your drawings or session.</p><button className="nexus-google" onClick={() => window.location.reload()}>Reload workspace</button></section></main>}><Root /></ErrorBoundary></React.StrictMode>,
-  );
-}
+// Keep the current hostname and its origin-bound authentication session.
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode><ErrorBoundary fallback={<main className="nexus-login nexus-atmosphere"><section className="nexus-login-card"><h2>Workspace recovery</h2><p>The interface could not start. This recovery screen has not cleared your drawings or session.</p><button className="nexus-google" onClick={() => window.location.reload()}>Reload workspace</button></section></main>}><Root /></ErrorBoundary></React.StrictMode>,
+);
