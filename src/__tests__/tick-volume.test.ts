@@ -231,13 +231,13 @@ describe("profile ranges and the no-fetch gate", () => {
     expect(rangeHasTradedVolume([{ volume: 12 }, {}])).toBe(true);
     expect(rangeHasTradedVolume([{}, { volume: undefined }])).toBe(false);
     expect(rangeHasTradedVolume([{ volume: NaN }, { volume: -1 }])).toBe(false);
-    const base = { activeProvider: "deriv", canFetchTicks: true, rangeBarsHaveVolume: false };
+    // The candle provider no longer gates the fetch: the tick source is
+    // chosen per symbol (Deriv), so a profile on a failover chart whose
+    // candles came from another provider still fetches its ticks.
+    const base = { canFetchTicks: true, rangeBarsHaveVolume: false };
     expect(decideProfileBackfill(base).fetch).toBe(true);
     expect(decideProfileBackfill({ ...base, rangeBarsHaveVolume: true }).fetch).toBe(false);
     expect(decideProfileBackfill({ ...base, canFetchTicks: false }).fetch).toBe(false);
-    expect(decideProfileBackfill({ ...base, activeProvider: "bybit" }).fetch).toBe(false);
-    // Provider not resolved yet: the routed fetch may still run.
-    expect(decideProfileBackfill({ ...base, activeProvider: null }).fetch).toBe(true);
   });
 });
 
@@ -323,6 +323,19 @@ describe("backfillTicks paging", () => {
     expect(out.requestsUsed).toBe(TICK_MAX_PAGES);
     expect(out.ticks).toHaveLength(TICK_MAX_TICKS);
     expect(out.truncated).toBe(true);
+  });
+
+  it("carries the tick provider from the first page into the result", async () => {
+    const out = await backfillTicks(
+      async () => ({ ticks: [{ time: T0, price: 1.1 }], provider: "deriv" }),
+      { symbol: "frxEURUSD", start: T0, end: T0 + 60 },
+    );
+    expect(out.tickProvider).toBe("deriv");
+    const unstamped = await backfillTicks(
+      async () => ({ ticks: [{ time: T0, price: 1.1 }] }),
+      { symbol: "frxEURUSD", start: T0, end: T0 + 60 },
+    );
+    expect(unstamped.tickProvider).toBeUndefined();
   });
 
   it("stops on an empty page and propagates an abort", async () => {
@@ -493,6 +506,7 @@ describe("deriv fetchTicks", () => {
           { time: 1_700_000_002, price: 1.10002 },
         ],
         pipSize: 0.00001,
+        provider: "deriv",
       });
     } finally {
       p.dispose?.();
@@ -543,7 +557,7 @@ describe("composite fetchTicks routing", () => {
     const md = createCompositeMarketData([deriv, bybit]);
     await expect(
       md.fetchTicks("FX:EURUSD", { symbol: "frxEURUSD", start: 0, end: 100 }),
-    ).resolves.toEqual({ ticks: [{ time: 1, price: 1.1 }], pipSize: 0.00001 });
+    ).resolves.toEqual({ ticks: [{ time: 1, price: 1.1 }], pipSize: 0.00001, provider: "deriv" });
     expect(fetchTicks).toHaveBeenCalledTimes(1);
     // Bybit serves BYBIT:BTCUSD and has no tick history: no silent switch
     // to Deriv's ticks under Bybit's bars.

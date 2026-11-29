@@ -153,7 +153,7 @@ describe("useProfileTickBackfill (issue #20)", () => {
     } finally { md.disconnect?.(); }
   });
 
-  it("provider switch clears the snapshot and refetches on switch back", async () => {
+  it("provider switch clears the snapshot and refetches via the tick source", async () => {
     const { rerender, snaps } = render({ drawings: [frvp("p1", T0, T0 + 3 * TF)] });
     await settle();
     expect(snaps.get("p1")?.status).toBe("ready");
@@ -161,14 +161,17 @@ describe("useProfileTickBackfill (issue #20)", () => {
 
     rerender({ drawings: [frvp("p1", T0, T0 + 3 * TF)], activeProvider: "biquote" });
     await settle();
-    // Biquote serves no tick history for Deriv ranges: nothing shown, no fetch.
-    expect(snaps.get("p1")).toBeNull();
-    expect(fetchTicks).toHaveBeenCalledTimes(1);
+    // The candles may come from Biquote now, but the profile is a drawing
+    // tool: it still fetches its own tick source (Deriv) for the symbol,
+    // and the provenance names Deriv, not the candle provider.
+    expect(snaps.get("p1")?.status).toBe("ready");
+    expect(snaps.get("p1")?.provenance?.provider).toBe("deriv");
+    expect(fetchTicks).toHaveBeenCalledTimes(2);
 
     rerender({ drawings: [frvp("p1", T0, T0 + 3 * TF)], activeProvider: "deriv" });
     await settle();
     // The cache was cleared on the switch, so the return to Deriv refetches.
-    expect(fetchTicks).toHaveBeenCalledTimes(2);
+    expect(fetchTicks).toHaveBeenCalledTimes(3);
     expect(snaps.get("p1")?.status).toBe("ready");
   });
 

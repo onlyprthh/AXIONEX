@@ -9,6 +9,10 @@ export interface DerivTick {
 export interface DerivTickPage {
   ticks: DerivTick[];
   pipSize?: number;
+  /** Provider id that served this page (e.g. "deriv") — stamped by the
+   * provider itself or by the composite fallback, so the profile
+   * provenance can name the tick source instead of the candle provider. */
+  provider?: string;
 }
 
 export interface TickHistoryRequest {

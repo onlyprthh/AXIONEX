@@ -21,6 +21,7 @@ function fakeProvider(id: string, opts: Partial<MarketProvider> & { handles?: (s
     getCandles: opts.getCandles ?? (async () => []),
     getStats: opts.getStats ?? (async () => null),
     setInterest: opts.setInterest ?? (() => undefined),
+    ...(opts.fetchTicks ? { fetchTicks: opts.fetchTicks } : {}),
   };
 }
 
@@ -44,6 +45,30 @@ describe("composite market data", () => {
     await md.getCandles(req());
     expect(yahoo.getCandles).toHaveBeenCalledTimes(1);
     expect(tv.getCandles).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves tick history from the tick source even when another provider serves the candles", async () => {
+    // A volume profile is a drawing tool: its ticks come from Deriv for
+    // the symbol, even on a failover chart whose candles came from Biquote.
+    const biquote = fakeProvider("biquote", { getCandles: vi.fn(async () => [candle(60)]) });
+    const derivTicks = vi.fn(async () => ({ ticks: [{ time: 60, price: 1.1 }] }));
+    const deriv = fakeProvider("deriv", { fetchTicks: derivTicks });
+    const md = createCompositeMarketData([biquote, deriv]);
+
+    await md.getCandles(req({ symbol: "FX:EURUSD" }));
+    expect(md.getActiveProvider("FX:EURUSD")).toBe("biquote");
+
+    const page = await md.fetchTicks("FX:EURUSD", { symbol: "frxEURUSD", start: 0, end: 60 });
+    expect(derivTicks).toHaveBeenCalledTimes(1);
+    expect(page.ticks).toHaveLength(1);
+    expect(page.provider).toBe("deriv");
+  });
+
+  it("throws when no provider offers tick history for the symbol", async () => {
+    const md = createCompositeMarketData([fakeProvider("biquote", { getCandles: async () => [candle(60)] })]);
+    await expect(
+      md.fetchTicks("FX:EURUSD", { symbol: "frxEURUSD", start: 0, end: 60 }),
+    ).rejects.toThrow(/no tick history/);
   });
 
   it("reports a poll-based fallback as Cached in the feed status when it serves (Phase 4 issue 1)", async () => {

@@ -698,7 +698,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       Number.isFinite(pip) && pip > 0 && pip < 1 ? pip : undefined;
     const ticks = parseDerivTicksHistory(history);
     if (ticks.length !== history.times.length) throw new ProviderError("deriv", "malformed tick history row");
-    return { ticks, pipSize };
+    return { ticks, pipSize, provider: "deriv" };
   }
 
   return {

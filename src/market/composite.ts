@@ -836,10 +836,21 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       Math.max(0, (cooling.get(provider) ?? 0) - Date.now()),
 
     async fetchTicks(symbol: string, request: TickHistoryRequest, signal?: AbortSignal): Promise<DerivTickPage> {
-      const provider = providerFor(symbol);
-      if (!provider?.fetchTicks)
-        throw new ProviderError("composite", `no tick history for ${provider?.id ?? "unknown provider"} serving ${symbol}`);
-      return provider.fetchTicks(request, signal);
+      // Tick history is a per-symbol source, not the candle provider's:
+      // Deriv serves frx* ticks even when another provider served the
+      // candles (failover chart). Try the pinned provider first, then the
+      // other route providers that offer tick history. route() already
+      // returns only the picked venue for an explicitly-prefixed symbol,
+      // so an explicit pick never silently substitutes another venue.
+      const ordered = [providerFor(symbol), ...route(symbol)].filter(
+        (p, i, a): p is MarketProvider => p != null && a.indexOf(p) === i,
+      );
+      for (const provider of ordered) {
+        if (!provider.fetchTicks) continue;
+        const page = await provider.fetchTicks(request, signal);
+        return { ...page, provider: page.provider ?? provider.id };
+      }
+      throw new ProviderError("composite", `no tick history for ${symbol}`);
     },
 
     hasFreshQuote,

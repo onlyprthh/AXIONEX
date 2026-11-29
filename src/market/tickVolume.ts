@@ -231,14 +231,19 @@ export interface BackfillDecision {
 }
 /**
  * The no-fetch gate, kept pure so it is unit-testable: fetch ticks only
- * when the active provider is Deriv (the only tick-history source), the
- * chart can actually fetch ticks, and the range bars carry no traded
- * volume. Never on chart load, interval change, symbol change or a
- * watchlist tick when no profile is active — the caller only invokes
- * this for a profile drawing.
+ * when the range bars carry no traded volume and the chart can actually
+ * fetch ticks. The tick source is chosen per symbol (Deriv serves the
+ * frx* tick history), NOT per candle provider: a volume profile is a
+ * drawing tool, and like every other drawing tool it must keep working
+ * when the candle feed fails over to another provider (e.g. Biquote
+ * serving the bars while Deriv still serves the ticks). Gating on the
+ * candle provider left the drawing permanently "Volume data unavailable"
+ * on a failover chart even though its own data source was reachable.
+ * Never on chart load, interval change, symbol change or a watchlist
+ * tick when no profile is active — the caller only invokes this for a
+ * profile drawing.
  */
 export function decideProfileBackfill(args: {
-  activeProvider: string | null;
   canFetchTicks: boolean;
   rangeBarsHaveVolume: boolean;
 }): BackfillDecision {
@@ -246,9 +251,7 @@ export function decideProfileBackfill(args: {
     return { fetch: false, reason: "range already carries traded volume" };
   if (!args.canFetchTicks)
     return { fetch: false, reason: "no tick-history fetcher for this feed" };
-  if (args.activeProvider !== null && args.activeProvider !== "deriv")
-    return { fetch: false, reason: `active provider is ${args.activeProvider}, not deriv` };
-  return { fetch: true, reason: "deriv range without traded volume" };
+  return { fetch: true, reason: "range without traded volume" };
 }
 
 export interface BackfillResult {
@@ -257,6 +260,10 @@ export interface BackfillResult {
   requestsUsed: number;
   /** True when the tick/page budget ran out before `start` was reached. */
   truncated: boolean;
+  /** Provider id that served the ticks (from the first page's stamp),
+   * so the profile provenance names the tick source, not the candle
+   * provider. Undefined when the fetcher did not stamp a page. */
+  tickProvider?: string;
   uncertainBoundarySeconds?: readonly number[];
 }
 
@@ -290,6 +297,7 @@ export async function backfillTicks(
   let pageEnd = args.end;
   let requestsUsed = 0;
   let truncated = false;
+  let tickProvider: string | undefined;
   const uncertainBoundarySeconds: number[] = [];
   for (let page = 0; page < TICK_MAX_PAGES; page++) {
     if (pageEnd < args.start) break;
@@ -302,6 +310,9 @@ export async function backfillTicks(
         args.signal,
       );
       received = result.ticks;
+      // The tick source is stamped on the first page; every page of one
+      // walk comes from the same fetcher.
+      if (tickProvider === undefined) tickProvider = result.provider;
     } catch (error) {
       args.signal?.throwIfAborted();
       if (!all.length) throw error;
@@ -343,6 +354,7 @@ export async function backfillTicks(
   all.sort((a, b) => a.time - b.time);
   return {
     ticks: all.slice(0, TICK_MAX_TICKS), requestsUsed, truncated,
+    ...(tickProvider !== undefined ? { tickProvider } : {}),
     ...(uncertainBoundarySeconds.length ? { uncertainBoundarySeconds } : {}),
   };
 }

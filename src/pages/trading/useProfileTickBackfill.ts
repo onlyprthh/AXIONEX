@@ -94,7 +94,7 @@ function normalizedProfileBars(candles: Candle[]): VolumeProfileBar[] {
   return [...unique.values()].sort((a,b) => a.time - b.time);
 }
 
-type ActiveJob = Job & { key: [string, string, number, number]; grid?: { bars: readonly ProfileBar[]; timeframe: string } };
+type ActiveJob = Job & { key: [string, string, number, number]; grid?: { bars: readonly ProfileBar[]; timeframe: string }; /** Provider id that served this job's ticks (Deriv), for the live-tick path's provenance. */ tickProvider?: string };
 
 export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
   const { drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd, chartEpoch } = input;
@@ -297,7 +297,6 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         continue;
       }
       const decision = decideProfileBackfill({
-        activeProvider,
         canFetchTicks: fetchTicksFn !== undefined,
         rangeBarsHaveVolume: rangeHasTradedVolume(rangeBars.rangeBars),
       });
@@ -430,9 +429,10 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               rowSize: job.rowSize,
               tickSize,
               derivSymbol: job.derivSymbol,
-              // The gate already ensures a fetch only runs when the active
-              // provider is Deriv; "deriv" here is only the null-until-loads fallback.
-              provider: activeProvider ?? "deriv",
+              // Provenance names the tick source, not the candle provider:
+              // the ticks come from Deriv even on a failover chart whose
+              // candles were served by another provider.
+              provider: backfill.tickProvider ?? "deriv",
               rangeStart: job.start,
               rangeEnd: job.end,
               drawnRange: job.drawnRange,
@@ -443,7 +443,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               fetchedAt: Date.now(),
             });
             const current = jobsRef.current.get(job.id);
-            if (current) jobsRef.current.set(job.id, { ...current, grid: { bars: gridBars, timeframe: gridTimeframe } });
+            if (current) jobsRef.current.set(job.id, { ...current, grid: { bars: gridBars, timeframe: gridTimeframe }, tickProvider: backfill.tickProvider });
             setSnap(job.id, { status: "ready", profile, provenance });
           } catch (err) {
             // An abort means a newer range already superseded this fetch.
@@ -502,7 +502,10 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
           rowSize: job.rowSize,
           tickSize,
           derivSymbol: job.derivSymbol,
-          provider: activeProvider ?? "deriv",
+          // Live ticks are Deriv quotes (the subscription filters on
+          // source "deriv"); the provenance names that source, never the
+          // candle provider.
+          provider: job.tickProvider ?? "deriv",
           rangeStart: job.start,
           rangeEnd: job.end,
           drawnRange: job.drawnRange,
