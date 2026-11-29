@@ -11,7 +11,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { drawingsEqual } from "../../lib/drawing-equals.ts";
 import { FIB_EXT_LEVELS, FIB_LEVELS } from "../../lib/chart-plugins/drawing-tools/resolve.ts";
@@ -36,7 +37,6 @@ import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-p
 import { resolveRangeStatsFields } from "../../lib/chart-plugins/drawing-tools/range-stats.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { ColorPicker } from "../chart/ColorPicker.tsx";
-import { Popover } from "../chart/ui.tsx";
 import {
   ColorRow,
   ExtendToggles,
@@ -132,10 +132,32 @@ function EndMarkerRow({
 
 function FibPopup({ label, preview, children }: { label: string; preview: React.ReactNode; children: (close: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [position,setPosition] = useState({left:0,top:0,maxHeight:0});
+  const anchor = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const close = () => setOpen(false);
-  return <Popover open={open} onClose={close} side="right" className="fib-picker" trigger={
-    <button type="button" aria-label={label} aria-expanded={open} className="fib-control fib-popup-trigger" onClick={() => setOpen(v => !v)}>{preview}</button>
-  }>{children(close)}</Popover>;
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      if (!anchor.current || !menu.current) return;
+      const rect=anchor.current.getBoundingClientRect(), width=menu.current.offsetWidth, height=menu.current.scrollHeight;
+      const left=Math.max(8,Math.min(rect.left,window.innerWidth-width-8));
+      const below=window.innerHeight-rect.bottom-8, above=rect.top-8;
+      const useAbove=below<Math.min(height,240)&&above>below;
+      const maxHeight=Math.max(0,useAbove?above:below);
+      setPosition({left,top:useAbove?Math.max(8,rect.top-Math.min(height,maxHeight)-4):rect.bottom+4,maxHeight});
+    };
+    place();
+    const outside=(event:PointerEvent)=>{const target=event.target as Node;if(!anchor.current?.contains(target)&&!menu.current?.contains(target))setOpen(false);};
+    window.addEventListener("pointerdown",outside,true);
+    window.addEventListener("resize",place);
+    window.addEventListener("scroll",place,true);
+    return ()=>{window.removeEventListener("pointerdown",outside,true);window.removeEventListener("resize",place);window.removeEventListener("scroll",place,true);};
+  },[open]);
+  return <>
+    <button ref={anchor} type="button" aria-label={label} aria-expanded={open} className="fib-control fib-popup-trigger" onClick={()=>setOpen(v=>!v)}>{preview}</button>
+    {open&&createPortal(<div className="opencharts nexus-hosted" data-theme={document.documentElement.classList.contains("light")?"light":"dark"}><div ref={menu} role="menu" aria-label={label} className="tv-plate fib-picker fib-floating-menu" style={position} onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();close();anchor.current?.focus();}}}>{children(close)}</div></div>,document.body)}
+  </>;
 }
 function FibLinePreview({ width, style = "solid" }: { width: number; style?: DrawingLine["lineStyle"] }) {
   return <svg width="54" height="14" viewBox="0 0 54 14" aria-hidden="true"><path d="M2 7 H52" stroke="currentColor" strokeWidth={width} strokeDasharray={style === "dashed" ? "6 4" : style === "dotted" ? "1 4" : undefined}/></svg>;
@@ -174,11 +196,11 @@ function FibStyleSection({drawing,patch}:DrawingEditorProps) {
               </select>
             </div>
           </SettingsRow>
-          <SettingsRow label="Labels"><select aria-label="Label position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelSide ?? "left"} onChange={(e) => patch({ fibLabelSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
+          <SettingsRow label="Labels"><div className="flex gap-2"><select aria-label="Label position" value={drawing.fibLabelSide??"left"} onChange={e=>patch({fibLabelSide:e.target.value as DrawingLine["fibLabelSide"]})}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select><select aria-label="Label vertical alignment" value={drawing.fibLabelVertical??"middle"} onChange={e=>patch({fibLabelVertical:e.target.value as DrawingLine["fibLabelVertical"]})}><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select></div></SettingsRow>
           <SettingsRow label="Text">
             <div className="flex items-center gap-2">
               <input type="checkbox" aria-label="Text" checked={drawing.fibShowText !== false} onChange={(e) => patch({ fibShowText: e.target.checked })} />
-              <select disabled={drawing.fibShowText === false} aria-label="Text position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibTextSide ?? "left"} onChange={(e) => patch({ fibTextSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select>
+              <select disabled={drawing.fibShowText===false} aria-label="Text position" value={drawing.fibTextSide??"left"} onChange={e=>patch({fibTextSide:e.target.value as DrawingLine["fibTextSide"]})}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select><select disabled={drawing.fibShowText===false} aria-label="Text vertical alignment" value={drawing.fibTextVertical??"middle"} onChange={e=>patch({fibTextVertical:e.target.value as DrawingLine["fibTextVertical"]})}><option value="top">Top</option><option value="middle">Middle</option><option value="bottom">Bottom</option></select>
             </div>
           </SettingsRow>
           <SettingsRow label="Label font size"><select aria-label="Label font size" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelFontSize ?? 12} onChange={(e) => patch({ fibLabelFontSize: Number(e.target.value) })}>{FONT_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}</select></SettingsRow>
@@ -1345,6 +1367,30 @@ function VisibilityTab({
   };
   const setRange = <K extends keyof VisibilityRanges>(key: K, value: VisibilityRanges[K]) =>
     setRanges({ ...ranges, [key]: value });
+  if (drawing.type==="fibonacci"||drawing.type==="fibextension") {
+    const rows = [["Seconds","seconds","secondsOn",59],["Minutes","minutes","minutesOn",59],["Hours","hours","hoursOn",24],["Days","days","daysOn",366],["Weeks","weeks","weeksOn",52],["Months","months","monthsOn",12]] as const;
+    return <div className="fib-visibility">
+      {drawing.visibility==="tf"&&<ToggleRow label={`Only ${drawing.createdTf??currentTf}`} checked onChange={checked=>patch({visibility:checked?"tf":"all"})}/>}
+      <ToggleRow label="Ticks" checked={ranges.ticks??false} onChange={checked=>setRange("ticks",checked)}/>
+      {rows.map(([label,key,enabledKey,max])=>{
+        const enabled=ranges[enabledKey]??(key!=="seconds");
+        const [lo,hi]=ranges[key]??[1,max];
+        const adjust=(end:"lo"|"hi",value:number)=>{if(!Number.isFinite(value))return;const n=Math.max(1,Math.min(max,Math.round(value)));setRange(key,end==="lo"?[Math.min(n,hi),hi]:[lo,Math.max(n,lo)]);};
+        return <div className="fib-visibility-row" key={key}>
+          <ToggleRow label={label} checked={enabled} onChange={checked=>setRange(enabledKey,checked)}/>
+          <input type="number" aria-label={`${label} from`} min={1} max={max} disabled={!enabled} value={lo} onChange={e=>adjust("lo",e.target.valueAsNumber)}/>
+          <div className="fib-range-track" data-disabled={!enabled}>
+            <div className="fib-range-rail"/><div className="fib-range-fill" style={{left:`${(lo-1)/(max-1)*100}%`,right:`${(max-hi)/(max-1)*100}%`}}/>
+            <input type="range" aria-label={`${label} minimum slider`} min={1} max={max} value={lo} disabled={!enabled} onChange={e=>adjust("lo",e.target.valueAsNumber)}/>
+            <input type="range" aria-label={`${label} maximum slider`} min={1} max={max} value={hi} disabled={!enabled} onChange={e=>adjust("hi",e.target.valueAsNumber)}/>
+          </div>
+          <input type="number" aria-label={`${label} to`} min={1} max={max} disabled={!enabled} value={hi} onChange={e=>adjust("hi",e.target.valueAsNumber)}/>
+        </div>;
+      })}
+      <ToggleRow label="Ranges" checked={ranges.ranges??true} onChange={checked=>setRange("ranges",checked)}/>
+      <p className="text-xs text-muted-foreground">Tick, second and range-chart preferences are saved; those chart types are not available here.</p>
+    </div>;
+  }
   return (
     <div className="space-y-2.5">
       <SettingsRow label="Show on">

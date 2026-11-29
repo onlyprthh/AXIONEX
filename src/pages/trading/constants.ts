@@ -262,6 +262,11 @@ export interface VisibilityRanges {
   /** Seconds row enabled (TV default off — the range is shown disabled). */
   secondsOn?: boolean;
   seconds?: [number, number];
+  minutesOn?: boolean;
+  hoursOn?: boolean;
+  daysOn?: boolean;
+  weeksOn?: boolean;
+  monthsOn?: boolean;
   minutes?: [number, number];
   hours?: [number, number];
   days?: [number, number];
@@ -515,7 +520,8 @@ export interface DrawingLine {
   fibLevelTexts?: Record<string, string>;
   /** Custom level text on/off + its position along the level (TV "Text" row). */
   fibShowText?: boolean;
-  fibTextSide?: "left" | "right";
+  fibTextSide?: "left" | "center" | "right";
+  fibTextVertical?: "top" | "middle" | "bottom";
   /** Background bands on/off (F2); default true (opacity still via fillOpacity). */
   fibShowBackground?: boolean;
   /** Fib level label font size in px (F6); default 12. */
@@ -523,7 +529,8 @@ export interface DrawingLine {
   fibShowConnector?: boolean;
   fibShowLevels?: boolean;
   fibShowPrices?: boolean;
-  fibLabelSide?: "left" | "right";
+  fibLabelSide?: "left" | "center" | "right";
+  fibLabelVertical?: "top" | "middle" | "bottom";
   positionProfitColor?: string;
   positionStopColor?: string;
   /** Per-zone opacity for Long/Short positions — TV's Stop Color and

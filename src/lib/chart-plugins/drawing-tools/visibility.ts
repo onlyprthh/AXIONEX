@@ -9,6 +9,11 @@ export const VISIBILITY_DEFAULTS = {
   ticks: false,
   secondsOn: false,
   seconds: [1, 59] as [number, number],
+  minutesOn: true,
+  hoursOn: true,
+  daysOn: true,
+  weeksOn: true,
+  monthsOn: true,
   minutes: [1, 59] as [number, number],
   hours: [1, 24] as [number, number],
   days: [1, 366] as [number, number],
@@ -31,6 +36,8 @@ export function isDrawingVisibleOn(d: DrawingLine, timeframe: string): boolean {
   if (!r) return true;
   const p = parseTimeframe(timeframe);
   if (!p) return true;
+  const enabled = p.unit === "m" ? r.minutesOn : p.unit === "h" ? r.hoursOn : p.unit === "d" ? r.daysOn : p.unit === "w" ? r.weeksOn : r.monthsOn;
+  if (enabled === false) return false;
   const range =
     p.unit === "m"
       ? r.minutes

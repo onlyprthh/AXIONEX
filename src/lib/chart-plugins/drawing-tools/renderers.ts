@@ -1065,29 +1065,32 @@ function renderFibLevel(
   ctx.font = `${Math.round(fontSize * scope.verticalPixelRatio)}px ${POS_FONT}`;
   const gap = 6 * scope.horizontalPixelRatio;
   const paneW = scope.bitmapSize.width;
-  const drawRun = (text: string, right: boolean) => {
+  const drawRun = (text: string, side: "left" | "center" | "right", vertical: "top" | "middle" | "bottom") => {
     const labelW = ctx.measureText(text).width;
-    const preferred = right ? xB + gap : xA - gap - labelW;
+    const preferred = side === "right" ? xB + gap : side === "center" ? (xA + xB - labelW) / 2 : xA - gap - labelW;
     const x = Math.max(gap, Math.min(paneW - labelW - gap, preferred));
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     // Native anti-aliased glyphs in the level's own colour. A dark outline
     // makes small text look bulky, especially on light custom chart themes.
     ctx.fillStyle = lvl.color;
-    ctx.fillText(text, x, y);
+    const labelY = vertical === "middle" ? y : y + (vertical === "top" ? -1 : 1) * (fontSize / 2 + 3 + w / 2) * scope.verticalPixelRatio;
+    ctx.fillText(text, x, labelY);
   };
   // TV's "Text": custom per-level text beside the level, at its own
   // position along the level; on the same side as the value label it
   // follows the value in one run, on the other side it is a second run.
   const text = e.d.fibShowText !== false ? (lvl.text ?? "").trim() : "";
-  const labelRight = e.d.fibLabelSide === "right";
-  const textRight = e.d.fibTextSide === "right";
-  if (text && textRight === labelRight) {
-    if (lvl.label) drawRun(`${lvl.label} ${text}`, labelRight);
-    else drawRun(text, labelRight);
+  const labelSide = e.d.fibLabelSide ?? "left";
+  const textSide = e.d.fibTextSide ?? "left";
+  const labelVertical = e.d.fibLabelVertical ?? "middle";
+  const textVertical = e.d.fibTextVertical ?? "middle";
+  if (text && textSide === labelSide && textVertical === labelVertical) {
+    if (lvl.label) drawRun(`${lvl.label} ${text}`, labelSide, labelVertical);
+    else drawRun(text, labelSide, labelVertical);
   } else {
-    if (lvl.label) drawRun(lvl.label, labelRight);
-    if (text) drawRun(text, textRight);
+    if (lvl.label) drawRun(lvl.label, labelSide, labelVertical);
+    if (text) drawRun(text, textSide, textVertical);
   }
   ctx.restore();
 }

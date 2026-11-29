@@ -264,6 +264,8 @@ const fibFields = (): SettingsField[] => [
       { key: "fibLevelsMode", kind: "select", label: "Levels display", tab: "style", default: "values", consumes: "resolve.ts:resolveFibLevels" },
       { key: "fibShowPrices", kind: "toggle", label: "Prices", tab: "style", default: true, consumes: "resolve.ts:resolveFibLevels" },
       { key: "fibLabelSide", kind: "select", label: "Label position", tab: "style", default: "left", consumes: "renderers.ts:renderFibLevel" },
+      { key: "fibLabelVertical", kind: "select", label: "Label vertical alignment", tab: "style", default: "middle", consumes: "renderers.ts:renderFibLevel" },
+      { key: "fibTextVertical", kind: "select", label: "Text vertical alignment", tab: "style", default: "middle", consumes: "renderers.ts:renderFibLevel" },
       { key: "fibShowText", kind: "toggle", label: "Text", tab: "style", default: true, consumes: "renderers.ts:renderFibLevel" },
       { key: "fibTextSide", kind: "select", label: "Text position", tab: "style", default: "left", consumes: "renderers.ts:renderFibLevel" },
       { key: "fillOpacity", kind: "opacity", label: "Background opacity", tab: "style", default: 0.2, clamp: [0, 1], consumes: "renderers.ts:renderFibBands" },
@@ -709,8 +711,10 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   profilePlacement: ["left", "right"],
   profileRowLayout: ["rows", "ticksPerRow"],
   fibLevelsMode: ["values", "percents"],
-  fibTextSide: ["left", "right"],
-  fibLabelSide: ["left", "right"],
+  fibTextSide: ["left", "center", "right"],
+  fibLabelSide: ["left", "center", "right"],
+  fibTextVertical: ["top", "middle", "bottom"],
+  fibLabelVertical: ["top", "middle", "bottom"],
 };
 
 /** Plain-object values a stored patch may carry (arrays excluded). */
