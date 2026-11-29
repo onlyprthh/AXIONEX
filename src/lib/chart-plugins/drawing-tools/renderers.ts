@@ -1071,10 +1071,8 @@ function renderFibLevel(
     const x = Math.max(gap, Math.min(paneW - labelW - gap, preferred));
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.strokeStyle = "#101113";
-    ctx.lineWidth = 3 * scope.verticalPixelRatio;
-    ctx.lineJoin = "round";
-    ctx.strokeText(text, x, y);
+    // Native anti-aliased glyphs in the level's own colour. A dark outline
+    // makes small text look bulky, especially on light custom chart themes.
     ctx.fillStyle = lvl.color;
     ctx.fillText(text, x, y);
   };

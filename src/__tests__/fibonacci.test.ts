@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
+import { renderEntry } from "../lib/chart-plugins/drawing-tools/renderers.ts";
+import type { DrawCtxInfo, ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 import { resolveFibLevels } from "../lib/chart-plugins/drawing-tools/resolve.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
@@ -103,5 +106,39 @@ describe("resolveFibLevels", () => {
   it("prices a negative (extension) level below the second anchor", () => {
     const levels = resolveFibLevels(fib({ fibLevels: [-0.272, 0, 1] }), series);
     expect(levels.find((l) => l.level === -0.272)).toMatchObject({ price: 36.4 });
+  });
+});
+
+describe("Fibonacci label rendering", () => {
+  it.each(["fibonacci", "fibextension"] as const)("draws clean %s labels at standard and high DPI", (type) => {
+    for (const ratio of [1, 2]) {
+      const ctx = {
+        save: vi.fn(), restore: vi.fn(), beginPath: vi.fn(),
+        moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
+        fillText: vi.fn(), strokeText: vi.fn(),
+        measureText: vi.fn(() => ({ width: 40 * ratio })),
+        fillStyle: "", font: "",
+      };
+      const scope = {
+        context: ctx, horizontalPixelRatio: ratio, verticalPixelRatio: ratio,
+        mediaSize: { width: 800, height: 600 },
+        bitmapSize: { width: 800 * ratio, height: 600 * ratio },
+      } as unknown as BitmapCoordinatesRenderingScope;
+      const e: ResolvedEntry = {
+        d: fib({ type, fibShowBackground: false, fibShowConnector: false,
+          fibLabelFontSize: 14, fibLabelSide: "left", fibTextSide: "right" }),
+        x1: 200, x2: 600, y1: 100, y2: 200, state: "normal",
+        fibLevels: [{ level: 0.618, price: 80.9, y: 150,
+          color: "#089981", label: "0.618 (80.90)", text: "Golden pocket" }],
+      };
+      renderEntry(scope, e, {} as DrawCtxInfo);
+      expect(ctx.strokeText).not.toHaveBeenCalled();
+      expect(ctx.fillText).toHaveBeenCalledWith("0.618 (80.90)", 154 * ratio, 150 * ratio);
+      expect(ctx.fillText).toHaveBeenCalledWith("Golden pocket", 606 * ratio, 150 * ratio);
+      expect(ctx.fillText).toHaveBeenCalledTimes(2);
+      expect(ctx.fillStyle).toBe("#089981");
+      expect(ctx.font).toContain(`${14 * ratio}px`);
+      expect(ctx.stroke).toHaveBeenCalledTimes(1);
+    }
   });
 });
