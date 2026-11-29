@@ -104,6 +104,7 @@ export function snapshotPaperState(): PaperEngineSnapshot {
  * recomputed from the restored positions (falls back to entry prices
  * until the live feed marks them).
  */
+export const PAPER_SNAPSHOT_RESTORED_EVENT="axionex-paper-snapshot-restored";
 export function restorePaperState(snap: PaperEngineSnapshot): void {
   Object.assign(account, { ...snap.account });
   positions.splice(0, positions.length, ...snap.positions.map((p) => ({ ...p })));
@@ -111,6 +112,7 @@ export function restorePaperState(snap: PaperEngineSnapshot): void {
   closed.splice(0, closed.length, ...snap.closed.map((c) => ({ ...c })));
   fills.length = 0;
   settle();
+  if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent(PAPER_SNAPSHOT_RESTORED_EVENT,{detail:{accountId:account.id}}));
 }
 
 const createPaperAccount = (): Account => ({
@@ -839,6 +841,17 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
       // The commit policy already rolled back and reported a storage failure.
       if (!(error instanceof EngineError) || error.code !== "PAPER_SYNC_BLOCKED") throw error;
     }
+  }
+}
+
+/** Re-evaluate the latest still-fresh quote only after a confirmed restore.
+ * Do not synthesize historical executions for crossings during a blocked interval. */
+export function reevaluateFreshPaperQuotes():void {
+  const symbols=new Set([...positions.map(p=>p.symbolName),...orders.filter(o=>o.status==="PENDING").map(o=>o.symbolName)]);
+  for(const symbol of symbols){
+    if(paperCommitPolicy?.blocked())return;
+    const price=lastPrice.get(symbol),timestamp=lastPriceAt.get(symbol);
+    if(price!==undefined&&timestamp!==undefined)markPrice(symbol,price,timestamp,lastBidAsk.get(symbol));
   }
 }
 

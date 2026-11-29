@@ -308,6 +308,7 @@ function startAtomicPaperPersistence(scope: string, owner: string): void {
       reason = null;
       delay = 1000;
       if (timer !== null) { clearTimeout(timer); timer = null; }
+      engine.reevaluateFreshPaperQuotes();
     } catch {
       if (active()) schedule();
     } finally { busy = false; }

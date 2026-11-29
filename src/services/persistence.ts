@@ -1602,12 +1602,24 @@ export function buildPaperMutations(owner: string, base: PaperSnapshot, next: Pa
     for (const row of current) {
       const old = known.get(row.id);
       if (old?.deleted_at && !row.deleted_at) return false;
-      operations.push({ table, expected_revision: old?.revision ?? 0, row: encode(row) });
+      const wire=encode(row);
+      if(old){
+        const structural=(value:DbRow)=>{
+          const copy={...value};
+          delete copy.revision;delete copy.updated_at;
+          if(table==="paper_positions"){delete copy.current_price;delete copy.unrealized_pnl;}
+          return copy;
+        };
+        if(jsonContentEqual(structural(encode(old)),structural(wire)))continue;
+        // Closed accounting history is append-only; never rewrite a confirmed fill.
+        if(table==="paper_history")continue; // Existing fills are immutable; preserve database-only metadata.
+      }
+      operations.push({ table, expected_revision: old?.revision ?? 0, row: wire });
     }
     if (closeMissing) for (const old of previous) {
       if (!old.deleted_at && !ids.has(old.id)) {
         operations.push({ table, expected_revision: old.revision,
-          row: encode({ ...old, deleted_at: nowIso(), updated_at: nowIso() }) });
+          row: encode({ ...old, deleted_at: account!.updated_at, updated_at: account!.updated_at }) });
       }
     }
     return true;

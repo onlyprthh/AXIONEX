@@ -165,6 +165,24 @@ export function MarketDataBridge() {
   const loadAccounts = useTradingStore((s) => s.loadAccounts);
   const queryClient = useQueryClient();
 
+  // A confirmed remote restore (or rolled-back checkpoint) replaces the
+  // entire simulated account. Invalidate stale caches and cancel buffered
+  // pre-restore position events before they can reintroduce old entities.
+  useEffect(()=>{
+    const onRestore=()=>{
+      for(const timer of _positionBatchTimers.values())clearTimeout(timer);
+      _positionBatchTimers.clear();_positionBatchBuffers.clear();
+      for(const timer of _invalidateTimers.values())clearTimeout(timer);
+      _invalidateTimers.clear();
+      void loadAccounts().catch(()=>undefined);
+      for(const key of ["positions","orders","closedPositions","accounts"]){
+        void queryClient.cancelQueries({queryKey:[key]}).then(()=>queryClient.invalidateQueries({queryKey:[key]}));
+      }
+    };
+    window.addEventListener("axionex-paper-snapshot-restored",onRestore);
+    return()=>window.removeEventListener("axionex-paper-snapshot-restored",onRestore);
+  },[loadAccounts,queryClient]);
+
   // Market-data: ticks and candles.
   useEffect(() => {
     const unsub = wsClient.subscribe("market-data", (event) => {

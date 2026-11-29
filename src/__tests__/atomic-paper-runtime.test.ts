@@ -61,6 +61,28 @@ describe("atomic paper runtime", () => {
     expect(place).toThrow(/awaiting confirmation|synchronizing/);
   });
 
+  it("checks a fresh protective-order quote after the account is confirmed",async()=>{
+    setup();
+    let finishRead:((value:unknown)=>void)|undefined;
+    let operations: Array<{table:string;expected_revision:number;row:Record<string,unknown>}>=[];
+    const positionId="44444444-4444-4444-8444-444444444444";
+    const protectedSnapshot={...snapshot,positions:[{id:positionId,user_id:owner,account_id:accountId,symbol:"BTCUSD",side:"LONG",
+      quantity:1,entry_price:50000,current_price:50000,unrealized_pnl:0,margin:500,stop_loss:49500,take_profit:null,
+      opened_at:"2026-01-01T00:00:00Z",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z",revision:3,deleted_at:null}]};
+    vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
+      if(url.endsWith("/rpc/axionex_read_paper_snapshot"))return {ok:true,status:200,json:()=>new Promise(resolve=>{finishRead=resolve;})};
+      operations=JSON.parse(String(init.body)).p_operations;
+      return {ok:true,status:200,json:async()=>operations.map(o=>({table:o.table,revision:o.expected_revision+1}))};
+    }));
+    initPaperPersistence();
+    engine.mark("BTCUSD",49000);
+    await waitFor(()=>expect(finishRead).toBeDefined());
+    finishRead!(protectedSnapshot);
+    await waitFor(()=>expect(operations.some(op=>op.table==="paper_history")).toBe(true));
+    expect(engine.getPositions()).toHaveLength(0);
+    expect(operations.find(op=>op.table==="paper_positions")).toMatchObject({expected_revision:3,row:{id:positionId,deleted_at:expect.any(String)}});
+  });
+
   it("does not trade or fall back when the snapshot RPC is unavailable",async()=>{
     setup();
     const fetcher=vi.fn(async()=>({ok:false,status:404}));
