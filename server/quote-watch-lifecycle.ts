@@ -49,8 +49,13 @@ export function createQuoteWatchLifecycle(
         if (!isCurrent()) { await stop(watch); return; }
         active = { generation: current, watch };
       } catch {
+        // A rejected open may still have callbacks queued by the provider.
+        // Retire this attempt, but never invalidate a newer desired set.
+        if (generation === current) {
+          generation++;
+          retry = true;
+        }
         reportError();
-        retry = true;
       }
     } finally {
       busy = false;

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chartRoute, fixtureAuthHost, mockHosted, openHosted } from "./hosted-fixtures";
+import { chartRoute, fixtureAuthHost, fixtureOwnerId, mockHosted, openHosted } from "./hosted-fixtures";
 
 test.skip(process.env.NEXUS_BROWSER_HOSTED !== "1", "Requires the local owner-enabled fixture build");
 
@@ -34,15 +34,18 @@ test("renews a fixture owner session, reopens on the same origin and denies a no
   try {
     await mockHosted(denied, baseURL!, false);
     const rejected = await denied.newPage();
-    const workstationRequests: string[] = [];
+    const privateRequests: string[] = [];
     rejected.on("request", request => {
-      const url = request.url();
-      if (/\/assets\/Workstation-[^/]+\.js$/.test(url)) workstationRequests.push(url);
+      const url = new URL(request.url());
+      // The public JS chunk can preload during auth. The security boundary is
+      // owner-only mounting and access to private data, not static assets.
+      if ((url.origin === fixtureAuthHost && url.pathname.startsWith("/rest/v1/")) ||
+          (url.origin === baseURL && url.pathname.startsWith("/api/market/tv/"))) privateRequests.push(url.pathname);
     });
     await rejected.goto(chartRoute);
     await expect(rejected.getByRole("alert")).toContainText("no workstation access");
     await expect(rejected.locator(".nexus-shell")).toHaveCount(0);
-    expect(workstationRequests).toHaveLength(0);
+    expect(privateRequests).toHaveLength(0);
   } finally {
     await denied.close();
   }
@@ -64,7 +67,7 @@ test("data window shows the latest bar immediately and follows the crosshair", a
   await expect(close).toHaveText(latest!);
 });
 
-test("an in-place account switch hides the first owner's drawings and restores them on return", async ({ page, context, baseURL }) => {
+test("an in-place non-owner account switch denies access and restores owner drawings on return", async ({ page, context, baseURL }) => {
   const fixture = await mockHosted(context, baseURL!);
   await openHosted(page);
   const chart = page.locator(".nexus-chart-surface canvas").first();
@@ -78,13 +81,11 @@ test("an in-place account switch hides the first owner's drawings and restores t
 
   await fixture.switchOwner(page, "22222222-2222-4222-8222-222222222222");
   await expect.poll(() => firstChart!.evaluate(element => element.isConnected)).toBe(false);
-  await waitHostedReady(page);
-  await runCommand(page, "Object inspector");
+  await expect(page.getByRole("alert")).toContainText("no workstation access");
+  await expect(page.locator(".nexus-shell")).toHaveCount(0);
   await expect(drawing).toHaveCount(0);
-  const secondChart = await chart.elementHandle();
 
-  await fixture.switchOwner(page, "11111111-1111-4111-8111-111111111111");
-  await expect.poll(() => secondChart!.evaluate(element => element.isConnected)).toBe(false);
+  await fixture.switchOwner(page, fixtureOwnerId);
   await waitHostedReady(page);
   await runCommand(page, "Object inspector");
   await expect(drawing).toBeVisible();
@@ -296,14 +297,14 @@ test("keeps a failed drawing write in the owner outbox and acknowledges a retry"
   // Per-entry outbox keys (Issue #19): each entry lives under its own
   // `...:entry:<seq>:<id>` key — scan the entry prefix, not the old
   // single-array key.
-  const pendingDrawing = () => page.evaluate(() => Object.keys(localStorage).some(key =>
-    key.startsWith("nexus-sync-v1:") && key.includes(":entry:") && key.includes("11111111-1111-4111-8111-111111111111") && (localStorage.getItem(key)?.includes("drawing_id") ?? false)));
+  const pendingDrawing = () => page.evaluate((owner) => Object.keys(localStorage).some(key =>
+    key.startsWith("nexus-sync-v1:") && key.includes(`:${owner}:entry:`) && (localStorage.getItem(key)?.includes("drawing_id") ?? false)), fixtureOwnerId);
   await expect.poll(pendingDrawing).toBe(true);
   fixture.setWritable(true);
   await runCommand(page, "Cloud synchronization status");
   await page.getByRole("button", { name: "Retry now" }).click();
   await expect.poll(pendingDrawing).toBe(false);
-  expect(fixture.writes.some(write => write.path.endsWith("/drawings") && JSON.stringify(write.body).includes("11111111-1111-4111-8111-111111111111"))).toBe(true);
+  expect(fixture.writes.some(write => write.path.endsWith("/drawings") && Array.isArray(write.body) && write.body.some(row => row.user_id === fixtureOwnerId))).toBe(true);
 });
 
 test("reports a rejected browser outbox write without acknowledging cloud sync", async ({ page, context, baseURL }) => {
@@ -320,7 +321,7 @@ test("reports a rejected browser outbox write without acknowledging cloud sync",
     };
     window.addEventListener("supabase-sync-status", (event) => {
       const { state, detail } = (event as CustomEvent<{ state: string; detail: string }>).detail;
-      if (detail.includes("Supabase sync failed") || state === "supabase") {
+      if ((state === "offline" && detail.includes("queued batch could not be stored")) || state === "supabase") {
         document.documentElement.dataset.fixtureSyncState = state;
       }
     });
@@ -488,15 +489,15 @@ test("two tabs, one crossing: exactly one alarm sounds and trigger_count is 1", 
   await expect.poll(async () => (await alarm1.count()) + (await alarm2.count())).toBe(1);
 
   // Exactly one trigger recorded: the alert row is disabled with trigger_count 1.
-  const fired = await page.evaluate(() => {
+  const fired = await page.evaluate((owner) => {
     const key = Object.keys(localStorage).find((name) =>
-      name.startsWith("nexus:alerts:v1:scope:") && name.endsWith(":11111111-1111-4111-8111-111111111111"),
+      name.startsWith("nexus:alerts:v1:scope:") && name.endsWith(":" + owner),
     );
     const raw = key ? localStorage.getItem(key) : null;
     if (!raw) return null;
     const rows = (JSON.parse(raw) as { rows?: Array<{ enabled: boolean; trigger_count: number }> }).rows ?? [];
     return rows.filter((r) => !r.enabled && r.trigger_count === 1).length;
-  });
+  }, fixtureOwnerId);
   expect(fired).toBe(1);
 
   // Clean up: stop the alarm so it does not leak into the next test.
@@ -566,7 +567,7 @@ test("cloud ack is recorded in the diagnostics ledger with latency", async ({ pa
   await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
   await expect.poll(() => fixture.writes.some(write => write.path.endsWith("/drawings"))).toBe(true);
   // The per-table ledger key is scoped to the verified project and owner.
-  const scope = "nexus-sync-v1:" + encodeURIComponent(fixtureAuthHost) + ":11111111-1111-4111-8111-111111111111";
+  const scope = "nexus-sync-v1:" + encodeURIComponent(fixtureAuthHost) + ":" + fixtureOwnerId;
   const key = "nexus:sync:ack:v1:" + encodeURIComponent(scope) + ":drawings";
   const readLatency = () => page.evaluate((storageKey) => {
     const raw = localStorage.getItem(storageKey);

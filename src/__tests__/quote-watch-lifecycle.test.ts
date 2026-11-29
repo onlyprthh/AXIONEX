@@ -64,6 +64,42 @@ describe("single-flight quote watcher",()=>{
     lifecycle.setSymbols([]);
     await vi.advanceTimersByTimeAsync(0);
   });
+  it("retires rejected attempts and does not accept their late callbacks after retry",async()=>{
+    vi.useFakeTimers();
+    const a=watch();
+    const open=vi.fn<(symbols:string[], current:()=>boolean)=>Promise<QuoteWatch>>()
+      .mockRejectedValueOnce(new Error("partial open")).mockResolvedValueOnce(a);
+    const lifecycle=createQuoteWatchLifecycle(open,vi.fn());
+    lifecycle.setSymbols(["A"]);
+    await vi.advanceTimersByTimeAsync(150);
+    const failedCurrent=open.mock.calls[0]![1];
+    expect(failedCurrent()).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(failedCurrent()).toBe(false);
+    expect(open.mock.calls[1]![1]()).toBe(true);
+    lifecycle.setSymbols([]);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  it("does not delay a new desired set behind a superseded failed open",async()=>{
+    vi.useFakeTimers();
+    let reject!: (reason: Error)=>void;
+    const failed=new Promise<QuoteWatch>((_resolve,r)=>{reject=r;});
+    const a=watch();
+    const open=vi.fn<(symbols:string[], current:()=>boolean)=>Promise<QuoteWatch>>()
+      .mockReturnValueOnce(failed).mockResolvedValueOnce(a);
+    const lifecycle=createQuoteWatchLifecycle(open,vi.fn());
+    lifecycle.setSymbols(["A"]);
+    await vi.advanceTimersByTimeAsync(150);
+    lifecycle.setSymbols(["B"]);
+    reject(new Error("obsolete open"));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]![0]).toEqual(["B"]);
+    expect(open.mock.calls[1]![1]()).toBe(true);
+    lifecycle.setSymbols([]);
+    await vi.advanceTimersByTimeAsync(0);
+  });
   it("retries failures without overlapping and cancels retries after last listener",async()=>{
     vi.useFakeTimers();
     const a=watch();
