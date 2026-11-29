@@ -1,4 +1,4 @@
-import type { Quote } from "../adapter/types.ts";
+import type { Quote, StorageDriver } from "../adapter/types.ts";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import type {
   OrderModification,
@@ -70,69 +70,121 @@ function trading() {
 // Drawings, chart templates and journal entries go through the adapter's
 // storage driver so an integrator can keep them with the user's account.
 
-async function readJSON<T>(key: string, fallback: T): Promise<T> {
-  const storage = getAdapter().storage;
-  if (!storage) return fallback;
+type DrawingStorageFailure = "corrupted" | "unavailable" | "permission-denied" | "capacity-exhausted";
+type DrawingRead =
+  | { status: "found"; rows: DrawingLine[] }
+  | { status: "not-found" }
+  | { status: DrawingStorageFailure };
+
+const drawingStorageMessages: Record<DrawingStorageFailure, string> = {
+  corrupted: "Drawing storage is corrupted",
+  unavailable: "Drawing storage is unavailable",
+  "permission-denied": "Access to drawing storage was denied",
+  "capacity-exhausted": "Drawing storage capacity was exhausted",
+};
+
+function storageFailure(error: unknown): DrawingStorageFailure {
+  if (typeof error === "object" && error && "name" in error) {
+    if (error.name === "SecurityError" || error.name === "NotAllowedError") return "permission-denied";
+    if (error.name === "QuotaExceededError") return "capacity-exhausted";
+  }
+  return "unavailable";
+}
+
+function isStoredDrawing(value: unknown): value is DrawingLine {
+  if (!value || typeof value !== "object") return false;
+  const drawing = value as Partial<DrawingLine>;
+  return typeof drawing.id === "string" && typeof drawing.type === "string";
+}
+
+async function readDrawingList(storage: StorageDriver | undefined, key: string): Promise<DrawingRead> {
+  if (!storage) return { status: "unavailable" };
+  let raw: string | null;
   try {
-    const raw = await storage.get(key);
-    if (raw == null) return fallback;
-    const parsed: unknown = JSON.parse(raw);
-    return (parsed ?? fallback) as T;
+    raw = await storage.get(key);
+  } catch (error) {
+    return { status: storageFailure(error) };
+  }
+  if (raw === null) return { status: "not-found" };
+  try {
+    const rows: unknown = JSON.parse(raw);
+    return Array.isArray(rows) && rows.every(isStoredDrawing)
+      ? { status: "found", rows }
+      : { status: "corrupted" };
   } catch {
-    return fallback;
+    return { status: "corrupted" };
   }
 }
 
-async function writeJSON(key: string, value: unknown): Promise<boolean> {
-  const storage = getAdapter().storage;
-  if (!storage) return false;
-  try {
-    await storage.set(key, JSON.stringify(value));
-    return true;
-  } catch {
-    return false;
-  }
-}
+const drawingWrites = new Map<string, Promise<void>>();
+type DrawingMutation = {
+  update: (rows: DrawingLine[]) => DrawingLine[] | null;
+  resolve: (ok: boolean) => void;
+};
+const drawingBatches = new Map<string, { storage: StorageDriver | undefined; jobs: DrawingMutation[] }>();
 
-const drawingWrites=new Map<string,Promise<unknown>>();
-type DrawingMutation={update:(rows:DrawingLine[])=>DrawingLine[]|null;resolve:(ok:boolean)=>void};
-const drawingBatches=new Map<string,DrawingMutation[]>();
-/** Coalesce same-turn mutations under a single cross-tab lock and storage commit.
- * Resolve each caller only after the combined snapshot has been persisted. */
-function mutateDrawingList(key:string,update:DrawingMutation["update"]):Promise<boolean>{
-  return new Promise(resolve=>{
-    const queued=drawingBatches.get(key);
-    if(queued){queued.push({update,resolve});return;}
-    const batch:DrawingMutation[]=[{update,resolve}];
-    drawingBatches.set(key,batch);
-    const prior=drawingWrites.get(key)??Promise.resolve();
-    const apply=async()=>{
-      if(drawingBatches.get(key)===batch)drawingBatches.delete(key);
-      const list=await readJSON<DrawingLine[]|null>(key,null);
-      if(list!==null&&!Array.isArray(list)){batch.forEach(job=>job.resolve(false));return;}
-      let rows=list??[];
-      const applied:DrawingMutation[]=[];
-      for(const job of batch){
-        try{const next=job.update(rows);if(next===null)job.resolve(false);else{rows=next;applied.push(job);}}
-        catch{job.resolve(false);}
-      }
-      const ok=applied.length>0&&await writeJSON(key,rows);
-      applied.forEach(job=>job.resolve(ok));
+/** Coalesce same-turn mutations under a single cross-tab lock and storage commit. */
+function mutateDrawingList(key: string, update: DrawingMutation["update"]): Promise<boolean> {
+  const storage = getAdapter().storage;
+  return new Promise((resolve) => {
+    const queued = drawingBatches.get(key);
+    if (queued && queued.storage === storage) {
+      queued.jobs.push({ update, resolve });
+      return;
+    }
+    const jobs: DrawingMutation[] = [{ update, resolve }];
+    const batch = { storage, jobs };
+    drawingBatches.set(key, batch);
+    const removeBatch = () => {
+      if (drawingBatches.get(key) === batch) drawingBatches.delete(key);
     };
-    const next=prior.catch(()=>undefined).then(()=>{
-      const locks=getLockManager();
-      return locks?locks.request(key,apply):apply();
-    }).catch(()=>{if(drawingBatches.get(key)===batch)drawingBatches.delete(key);batch.forEach(job=>job.resolve(false));});
-    drawingWrites.set(key,next);
-    void next.then(()=>{if(drawingWrites.get(key)===next)drawingWrites.delete(key);});
+    const apply = async () => {
+      removeBatch();
+      const result = await readDrawingList(storage, key);
+      if (!storage || (result.status !== "found" && result.status !== "not-found")) {
+        jobs.forEach((job) => job.resolve(false));
+        return;
+      }
+      let rows = result.status === "found" ? result.rows : [];
+      const applied: DrawingMutation[] = [];
+      for (const job of jobs) {
+        try {
+          const next = job.update(rows);
+          if (next === null) job.resolve(false);
+          else {
+            rows = next;
+            applied.push(job);
+          }
+        } catch {
+          job.resolve(false);
+        }
+      }
+      if (!applied.length) return;
+      await storage.set(key, JSON.stringify(rows));
+      applied.forEach((job) => job.resolve(true));
+    };
+    const next = (drawingWrites.get(key) ?? Promise.resolve()).then(() => {
+      const locks = getLockManager();
+      return locks ? locks.request(key, apply) : apply();
+    }).catch(() => {
+      removeBatch();
+      jobs.forEach((job) => job.resolve(false));
+    });
+    drawingWrites.set(key, next);
+    void next.then(() => {
+      if (drawingWrites.get(key) === next) drawingWrites.delete(key);
+    });
   });
 }
 const chartDrawings = {
   list: async (symbol: string): Promise<DrawingLine[]> => {
     const key = workspaceDrawingKey(symbol);
+    const storage = getAdapter().storage;
     await drawingWrites.get(key);
-    const list = await readJSON<DrawingLine[]>(key, []);
-    return Array.isArray(list) ? list : [];
+    const result = await readDrawingList(storage, key);
+    if (result.status === "found") return result.rows;
+    if (result.status === "not-found") return [];
+    throw new ApiError(drawingStorageMessages[result.status], 0, result.status);
   },
   save: async (symbol: string, _timeframe: string, drawing: DrawingLine) => {
     const saved = await mutateDrawingList(workspaceDrawingKey(symbol), (rows) => [...rows.filter((d) => d.id !== drawing.id), drawing]);

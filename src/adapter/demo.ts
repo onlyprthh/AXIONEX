@@ -1,4 +1,3 @@
-import { safeStorage } from "../lib/safe-storage.ts";
 import { DEMO_CHANNELS, subscribeChannel } from "../services/demo/bus.ts";
 import { DEMO_TIMEFRAMES, getHistory } from "../services/demo/candles.ts";
 import { baseTimeframe } from "../market/timeframes.ts";
@@ -214,13 +213,11 @@ export function createDemoAdapter(): OpenChartsAdapter {
     // Drawings, templates and journal entries persist to this device. Swap in
     // your own driver to keep them with the user's account instead.
     storage: {
-      get: (key: string) => safeStorage.getItem(key),
-      set: (key: string, value: string) => {
-        if (!safeStorage.setItem(key, value)) throw new Error("Browser storage write failed");
-      },
-      remove: (key: string) => {
-        if (!safeStorage.removeItem(key)) throw new Error("Browser storage removal failed");
-      },
+      // The drawing facade distinguishes absence from denied or failed
+      // reads. Do not collapse those errors into an empty workspace.
+      get: (key: string) => window.localStorage.getItem(key),
+      set: (key: string, value: string) => window.localStorage.setItem(key, value),
+      remove: (key: string) => window.localStorage.removeItem(key),
     },
   };
 }

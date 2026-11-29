@@ -173,6 +173,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // Only ever touched from event handlers and async callbacks, never render.
   const drawingsRef = useRef<DrawingLine[]>([]);
   const localReadyRef = useRef(false);
+  const localReadFailedRef = useRef(false);
   // M1: one undo/redo stack per symbol — switching symbols used to wipe
   // both stacks, so coming back lost the whole history for the first
   // symbol. The live refs always point at the current symbol's stacks.
@@ -207,6 +208,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         stagedBySymbolRef.current.clear();
         drawingsRef.current = [];
         localReadyRef.current = false;
+      localReadFailedRef.current = false;
         lastPushRef.current = null;
       }
       ownerRef.current = scope;
@@ -320,13 +322,22 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       currentSymbolRef.current = symbol;
       drawingsRef.current = [];
       localReadyRef.current = false;
+      localReadFailedRef.current = false;
       lastPushRef.current = null;
     }
     let cancelled = false;
     let version = mutationRef.current;
     const owner = workspaceScope();
     void (async () => {
-      const local = await api.chartDrawings.list(symbol).catch(() => [] as DrawingLine[]);
+      const local = await api.chartDrawings.list(symbol).catch(() => null);
+      if (local === null) {
+        if (!cancelled && owner === workspaceScope() && ownerRef.current === owner) {
+          localReadyRef.current = false;
+          localReadFailedRef.current = true;
+          dispatchSyncStatus("offline", "Drawing storage unavailable or damaged; existing data preserved");
+        }
+        return;
+      }
       if (cancelled || owner !== workspaceScope() || ownerRef.current !== owner) return;
       if (version !== mutationRef.current && localReadyRef.current) return;
       // A drawing can be added while the local snapshot is loading.
@@ -337,6 +348,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       const sortedLocal = sortByZ([...mergedLocal.values()]);
       drawingsRef.current = sortedLocal;
       localReadyRef.current = true;
+      localReadFailedRef.current = false;
       version = mutationRef.current;
       setLoaded({ symbol, scope: workspaceScope(), list: sortedLocal });publishDrawingSnapshot(symbol,sortedLocal);
 
@@ -620,7 +632,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
 
   const addDrawing = useCallback(
     (d: DrawingLine) => {
-      if (ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol || drawingsRef.current.some(x => x.id === d.id)) return;
+      if (localReadFailedRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol || drawingsRef.current.some(x => x.id === d.id)) return;
       pushHistory({ kind: "add", drawing: d });
       applyAdd(d);
     },
