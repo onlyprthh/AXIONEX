@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
-  isOutboxFull,
   listDeadLetters,
   pendingSupabaseWrites,
   resetRetryState,
@@ -51,6 +50,27 @@ describe("drain-ack baselines (M6-sync)", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
     expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(true);
     expect(getWritten(SCOPE)).toMatchObject({ revision: 1, hash: JSON.stringify(d1) });
+    expect(getPending(SCOPE)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+
+  it("retains a database-accepted operation until its local acknowledgement is durable", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
+    const set = localStorage.setItem.bind(localStorage);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key.endsWith("nexus:revisions:written:v1")) throw new DOMException("Fixture quota exhausted", "QuotaExceededError");
+      set(key, value);
+    });
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getWritten(SCOPE)).toBeNull();
+    expect(getPending(SCOPE)?.revision).toBe(1);
+
+    write.mockRestore();
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(getWritten(SCOPE)?.revision).toBe(1);
     expect(getPending(SCOPE)).toBeNull();
     expect(pendingSupabaseWrites()).toBe(0);
   });
@@ -126,31 +146,50 @@ describe("409 reconciliation without lost updates (M9)", () => {
     expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
     expect(listDeadLetters()).toEqual([]);
     expect(pendingSupabaseWrites()).toBe(1);
-    expect(isOutboxFull()).toBe(false);
   });
 });
 
 describe("outbox capacity and loss prevention (M8)", () => {
-  it("a full outbox preserves prior writes and reports the rejected enqueue", async () => {
+  it("retries a drawing batch rejected for size as smaller durable requests", async () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }));
-    for (let i = 0; i < 256; i++) {
-      const d = { id: `d${i}`, type: "trendline", price: 100 + i } as DrawingLine;
-      expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d, revision: 1 }])).toBe(true);
-    }
-    expect(pendingSupabaseWrites()).toBe(256);
-    const extra = { id: "d-extra", type: "trendline", price: 1 } as DrawingLine;
-    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: extra, revision: 1 }])).toBe(false);
-    expect(isOutboxFull()).toBe(true);
-    // Do not delete an older durable entry before its replacement has
-    // been durably stored. A full queue must reject explicitly.
-    const d0 = { id: "d0", type: "trendline", price: 999 } as DrawingLine;
-    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d0, revision: 2 }])).toBe(false);
-    expect(pendingSupabaseWrites()).toBe(256);
-    // The queue remains at its actual hard limit.
-    expect(isOutboxFull()).toBe(true);
+    const delivered: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const rows: { drawing_id: string }[] = JSON.parse(String(init.body));
+      if (rows.length > 1) return { ok: false, status: 413 };
+      delivered.push(rows[0]!.drawing_id);
+      return { ok: true, status: 200, json: async () => [] };
+    }));
+    expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [
+      { drawing: d1, revision: 1 }, { drawing: { ...d1, id: "d2" }, revision: 1 },
+    ])).toBe(true);
+    expect(delivered).toEqual(["d1", "d2"]);
+    expect(pendingSupabaseWrites()).toBe(0);
   });
+
+  it("accepts more than 256 offline writes and preserves them when browser storage is exhausted", () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    const pending = 300;
+    for (let i = 0; i < pending; i++) {
+      const drawing = { ...d1, id: `d${i}` };
+      expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing, revision: 1 }])).toBe(true);
+    }
+    const snapshot = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+      .filter((key): key is string => !!key?.includes(":entry:"))
+      .map((key) => [key, localStorage.getItem(key)]);
+    const originalEntries = snapshot();
+    const set = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key.includes(":entry:")) throw new DOMException("Fixture quota exhausted", "QuotaExceededError");
+      set(key, value);
+    });
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d1, revision: 2 }])).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(pending);
+    expect(snapshot()).toEqual(originalEntries);
+  });
+
 });
 
 describe("conflict registry (L11)", () => {

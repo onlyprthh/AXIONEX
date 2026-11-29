@@ -45,12 +45,8 @@ function readMap(): RevisionMap {
   }
 }
 
-function writeMap(map: RevisionMap): void {
-  try {
-    safeStorage.setItem(workspaceKey(REVISIONS_KEY), JSON.stringify(map));
-  } catch {
-    // Revision tracking is best-effort; a full store must not break sync.
-  }
+function writeMap(map: RevisionMap): boolean {
+  return safeStorage.setJSON(workspaceKey(REVISIONS_KEY), map);
 }
 
 /** The revision to stamp on the next write for a scope (max seen + 1). */
@@ -193,12 +189,8 @@ function readPendingMap(): Record<string, WrittenState> {
   }
 }
 
-function writePendingMap(map: Record<string, WrittenState>): void {
-  try {
-    safeStorage.setItem(workspaceKey(PENDING_KEY), JSON.stringify(map));
-  } catch {
-    // Best-effort; a full store must not break sync.
-  }
+function writePendingMap(map: Record<string, WrittenState>): boolean {
+  return safeStorage.setJSON(workspaceKey(PENDING_KEY), map);
 }
 
 /** Record a write that is durably queued but not yet database-acked. */
@@ -227,8 +219,8 @@ export function clearPending(scope: string, acknowledgedRevision = Infinity): vo
  * the complete acknowledgement ledger for every row. */
 export function getDrawingWrittenSnapshot():Readonly<Record<string,WrittenState>>{return readWrittenMap();}
 
-export function recordRevisionBatch(rows:ReadonlyArray<{scope:string;revision:number;content:unknown;deleted:boolean}>,ack:boolean):void{
-  if(!rows.length)return;
+export function recordRevisionBatch(rows:ReadonlyArray<{scope:string;revision:number;content:unknown;deleted:boolean}>,ack:boolean):boolean{
+  if(!rows.length)return true;
   const revisions=readMap(),pending=readPendingMap(),written=ack?readWrittenMap():null;
   let revisionChanged=false,pendingChanged=false,writtenChanged=false;
   for(const row of rows){
@@ -240,7 +232,7 @@ export function recordRevisionBatch(rows:ReadonlyArray<{scope:string;revision:nu
       if(pending[scope]&&pending[scope]!.revision<=revision){delete pending[scope];pendingChanged=true;}
     }else if((pending[scope]?.revision??0)<=revision){pending[scope]={revision,hash:JSON.stringify(deleted?{deleted:true}:content)};pendingChanged=true;}
   }
-  if(revisionChanged)writeMap(revisions);
-  if(writtenChanged&&written)safeStorage.setJSON(workspaceKey(WRITTEN_KEY),written);
-  if(pendingChanged)writePendingMap(pending);
+  if (revisionChanged && !writeMap(revisions)) return false;
+  if (writtenChanged && written && !safeStorage.setJSON(workspaceKey(WRITTEN_KEY), written)) return false;
+  return !pendingChanged || writePendingMap(pending);
 }

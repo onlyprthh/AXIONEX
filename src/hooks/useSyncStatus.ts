@@ -10,7 +10,7 @@ export function deriveSyncStatus(raw:SyncStatus):SyncStatus{
   const health=getOutboxHealth();
   const queued=pendingSupabaseWrites();
   if(conflicts)return {state:"conflict",detail:conflicts+" unresolved sync conflicts"};
-  if(dead||health.status==="corrupt"||health.status==="oversized"||getRetryState().stuck)return {state:"stuck",detail:"Sync needs recovery; open diagnostics"};
+  if(dead||health.status==="corrupt"||getRetryState().stuck)return {state:"stuck",detail:"Sync needs recovery; open diagnostics"};
   if(queued)return {state:raw.state==="offline"?"offline":"saving",detail:queued+" queued writes waiting for database acknowledgement"};
   return raw;
 }

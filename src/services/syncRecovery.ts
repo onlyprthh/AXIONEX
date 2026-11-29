@@ -1,7 +1,7 @@
 /**
  * Outbox recovery (Phase 4).
  *
- * A corrupt or oversized outbox used to be stuck forever with no
+ * A corrupt outbox used to be stuck forever with no
  * recovery UI. These functions detect it and quarantine it — the raw
  * queue is preserved under a timestamped key and the live queue is
  * cleared, so sync can resume. Nothing is silently dropped.
@@ -12,15 +12,13 @@
 
 import { safeStorage } from "../lib/safe-storage.ts";
 import {
-  MAX_OUTBOX_BYTES,
-  MAX_OUTBOX_WRITES,
   getStoredSupabaseUserId,
   isValidOutboxEntry,
   outboxKeyFor,
   resetRetryState,
 } from "./supabase.ts";
 
-export type OutboxHealthStatus = "empty" | "ok" | "corrupt" | "oversized";
+export type OutboxHealthStatus = "empty" | "ok" | "corrupt";
 
 export interface OutboxHealth {
   status: OutboxHealthStatus;
@@ -28,7 +26,7 @@ export interface OutboxHealth {
   count: number;
   /** Serialised size in bytes. */
   bytes: number;
-  /** Human-readable cause for corrupt/oversized. */
+  /** Human-readable cause for corrupt. */
   reason?: string;
   /** The first few queued op paths (for the diagnostics panel). */
   preview: string[];
@@ -36,7 +34,7 @@ export interface OutboxHealth {
 
 /**
  * Inspect the live outbox without draining it. A corrupt (unparseable or
- * wrong-shaped) or oversized queue is reported, never silently treated as
+ * wrong-shaped) queue is reported, never silently treated as
  * empty. Per-entry keys (Issue #19) are scanned and summed; a legacy
  * single-array key is reported as "ok to migrate, not corrupt" only when
  * it parses as a valid array — the drain migrates it on its next listing.
@@ -72,7 +70,7 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
       }
     }
     // Legacy single-array key, if present: valid arrays migrate on the
-    // next drain listing; only corrupt/oversized ones are a health issue.
+    // next drain listing; only corrupt ones are a health issue.
     const legacyRaw = safeStorage.getItem(legacyKey);
     if (legacyRaw) {
       bytes += legacyRaw.length;
@@ -99,12 +97,6 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
     return { status: "corrupt", count: 0, bytes: 0, reason: "localStorage unreadable", preview: [] };
   }
   if (count === 0) return { status: "empty", count: 0, bytes: 0, preview: [] };
-  if (count > MAX_OUTBOX_WRITES) {
-    return { status: "oversized", count, bytes, reason: `more than ${MAX_OUTBOX_WRITES} queued writes`, preview };
-  }
-  if (bytes > MAX_OUTBOX_BYTES) {
-    return { status: "oversized", count, bytes, reason: `larger than ${MAX_OUTBOX_BYTES} bytes`, preview };
-  }
   return { status: "ok", count, bytes, preview };
 }
 
@@ -124,7 +116,7 @@ export interface QuarantineResult {
 }
 
 /**
- * Quarantine a corrupt or oversized outbox: the raw queue is preserved
+ * Quarantine a corrupt outbox: the raw queue is preserved
  * under a timestamped quarantine key and the live queue is cleared, so
  * sync can resume. Nothing is silently dropped — the quarantined queue
  * stays available for inspection/download. Returns what was preserved.

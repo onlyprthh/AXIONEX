@@ -412,16 +412,15 @@ describe("outbox recovery", () => {
     expect(listQuarantines().map((item) => item.key)).toEqual([result.quarantineKey]);
   });
 
-  it("detects an oversized outbox", () => {
+  it("keeps a valid legacy queue above both former size thresholds eligible for migration", () => {
     signIn();
-    const rows = Array.from({ length: 300 }, (_, i) => ({ id: `w${i}`, path: "/watchlists?on_conflict=user_id,name", method: "POST", body: "{}" }));
+    const body = JSON.stringify([{ name: "a".repeat(6_000) }]);
+    const rows = Array.from({ length: 300 }, (_, i) => ({ id: `w${i}`, path: "/watchlists?on_conflict=user_id,name", method: "POST", body }));
     localStorage.setItem(outboxKey(), JSON.stringify(rows));
-    const health = getOutboxHealth();
-    expect(health.status).toBe("oversized");
-    expect(health.count).toBe(300);
-    const result = quarantineOutbox();
-    expect(result.quarantined).toBe(true);
-    expect(result.count).toBe(300);
+    expect(getOutboxHealth()).toMatchObject({ status: "ok", count: 300 });
+    expect(getOutboxHealth().bytes).toBeGreaterThan(1_500_000);
+    expect(quarantineOutbox().quarantined).toBe(false);
+    expect(JSON.parse(localStorage.getItem(outboxKey())!)).toEqual(rows);
   });
 
   it("does not quarantine a healthy outbox", () => {

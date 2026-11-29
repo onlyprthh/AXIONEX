@@ -274,7 +274,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
               >
                 {retrying ? "Retrying…" : "Retry now"}
               </button>
-              {(diag.outbox.status === "corrupt" || diag.outbox.status === "oversized") && (
+              {diag.outbox.status === "corrupt" && (
                 <button
                   type="button"
                   onClick={quarantine}
