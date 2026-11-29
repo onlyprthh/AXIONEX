@@ -16,11 +16,16 @@ export function getTraderPrefsStorageKey(userId?: string | null): string {
   return userId ? `${LEGACY_TRADER_PREFS_KEY}:${userId}` : LEGACY_TRADER_PREFS_KEY;
 }
 
+function normalizePrefs(value: unknown): TraderPrefs {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([key, entry]) =>
+    typeof entry === "string" && !["__proto__", "constructor", "prototype"].includes(key)));
+}
+
 function parsePrefs(raw: string | null): TraderPrefs {
   if (!raw) return {};
   try {
-    const parsed = JSON.parse(raw) as TraderPrefs;
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return normalizePrefs(JSON.parse(raw));
   } catch {
     return {};
   }
@@ -72,7 +77,7 @@ export function useTraderPreferences() {
       .then((serverPrefs: TraderPrefs | null) => {
         if (!active || getTraderPrefsStorageKey(useAuthStore.getState().user?.id) !== storageKey) return;
         if (serverPrefs && typeof serverPrefs === "object") {
-          const merged = { ...serverPrefs, ...local };
+          const merged = { ...normalizePrefs(serverPrefs), ...readTraderPrefs(userId) };
           setStored({ storageKey, prefs: merged });
           writeTraderPrefs(merged, userId);
           applyAccentColorFromPrefs(merged);
@@ -100,10 +105,13 @@ export function useTraderPreferences() {
 
   const savePreference = useMemo(
     () => (key: string, value: string) => {
-      const next = { ...prefs, [key]: value };
+      // Other dialogs and hook instances can write the same store; merge
+      // against the latest persisted snapshot rather than a render closure.
+      if (getTraderPrefsStorageKey(useAuthStore.getState().user?.id) !== storageKey) return;
+      const next = { ...readTraderPrefs(userId), [key]: value };
       savePreferences(next);
     },
-    [prefs, savePreferences],
+    [storageKey, userId, savePreferences],
   );
 
   return {

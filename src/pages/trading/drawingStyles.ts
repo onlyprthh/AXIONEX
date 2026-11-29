@@ -76,10 +76,12 @@ export function pickStyle(d: DrawingLine): StylePatch {
 }
 
 export function getStyleDefaults(): Record<string, StylePatch> {
-  const raw = parse<Record<string, unknown>>(readTraderPrefs(userId())[DEFAULTS_KEY], {});
+  const raw = parse<unknown>(readTraderPrefs(userId())[DEFAULTS_KEY], {});
   const out: Record<string, StylePatch> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   for (const [tool, style] of Object.entries(raw)) {
-    if (!style || typeof style !== "object") continue;
+    if (["__proto__", "constructor", "prototype"].includes(tool)) continue;
+    if (!style || typeof style !== "object" || Array.isArray(style)) continue;
     const validated = validateStylePatch(tool === "position:long" || tool === "position:short" ? "position" : tool, style as Record<string, unknown>);
     if (Object.keys(validated).length) out[tool] = validated as StylePatch;
   }
@@ -127,10 +129,11 @@ export function getTemplates(): DrawingTemplate[] {
     if (!t || typeof t !== "object") continue;
     const rec = t as Partial<DrawingTemplate>;
     if (typeof rec.name !== "string" || !rec.name) continue;
-    if (!rec.style || typeof rec.style !== "object") continue;
+    if (!rec.style || typeof rec.style !== "object" || Array.isArray(rec.style)) continue;
     // Templates saved before tool scoping have no tool: they cannot be
     // trusted to a tool, so they are dropped rather than applied anywhere.
-    if (typeof rec.tool !== "string" || !rec.tool) continue;
+    if (typeof rec.tool !== "string" || !rec.tool || ["__proto__", "constructor", "prototype"].includes(rec.tool)) continue;
+    if (rec.side !== undefined && rec.side !== "long" && rec.side !== "short") continue;
     const style = validateStylePatch(rec.tool, rec.style as Record<string, unknown>) as StylePatch;
     out.push({ name: rec.name, style, tool: rec.tool, side: rec.side, schemaVersion: rec.schemaVersion ?? SCHEMA_VERSION });
   }

@@ -646,7 +646,7 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
 
 /** Generic fallback schema for tools without a dedicated schema yet. */
 export function getToolSchema(type: DrawingType): ToolSettingsSchema {
-  const known = TOOL_SCHEMAS[type];
+  const known = Object.hasOwn(TOOL_SCHEMAS, type) ? TOOL_SCHEMAS[type] : undefined;
   if (known) return known;
   const hasText = TEXT_TOOLS.has(type);
   return schema(type, [...lineFields("#2962ff", 2, "renderers.ts:renderEntry"), ...(hasText ? textFields("drawingtext.ts:renderDrawingLabel", undefined, undefined, "#2962ff") : [])], {
