@@ -15,7 +15,7 @@ import { type ResolveCtx, timeToX, xToTime } from "./resolve";
 import type { DataPoint, DrawingCallbacks, Hit, ResolvedEntry } from "./types";
 import { uid } from "../../uid.ts";
 import { ANNOTATION_TOOLS, textBoxes, type AnnotationToolType } from "./annotationtools";
-import { rememberTrendlineTextClick, trendlineTextClicks } from "./drawingtext";
+import { rememberTrendlineTextClick, trendlineTextClicks, rememberRectangleTextClick, rectangleTextClicks } from "./drawingtext";
 import { pointToolSpec } from "./point-tools";
 import { DemonstrationPrimitive } from "./demonstration";
 import { MeasurePrimitive, type MeasurePoint } from "./measure";
@@ -1581,7 +1581,10 @@ export class DrawingToolsManager {
     }
     if (!this.selectedIds.includes(hit.id)) this.select([hit.id]);
     const selectedEntry = entries.find(entry => entry.d.id === hit.id);
-    if (selectedEntry && !selectedEntry.d.text && (selectedEntry.d.type === "horizontal" || ((selectedEntry.d.type === "trendline" || selectedEntry.d.type === "horzray") && hit.region.kind === "body"))) {
+    if (selectedEntry?.d.type === "rectangle" && !selectedEntry.d.text && hit.region.kind === "body") {
+      rememberRectangleTextClick(selectedEntry, pos);
+      this.primitive.setSelected(this.selectedIds);
+    } else if (selectedEntry && !selectedEntry.d.text && (selectedEntry.d.type === "horizontal" || ((selectedEntry.d.type === "trendline" || selectedEntry.d.type === "horzray") && hit.region.kind === "body"))) {
       rememberTrendlineTextClick(selectedEntry, pos, this.container.clientWidth);
       this.primitive.setSelected(this.selectedIds);
     }
@@ -2126,7 +2129,10 @@ export class DrawingToolsManager {
       ids.length === this.selectedIds.length && ids.every((id, i) => id === this.selectedIds[i]);
     if (same) return;
     this.cancelPendingTextEdit();
-    for (const id of this.selectedIds) if (!ids.includes(id)) trendlineTextClicks.delete(id);
+    for (const id of this.selectedIds) if (!ids.includes(id)) {
+      trendlineTextClicks.delete(id);
+      rectangleTextClicks.delete(id);
+    }
     this.selectedIds = ids;
     this.primitive.setSelected(ids);
     this.cb.onSelectionChange?.([...ids]);

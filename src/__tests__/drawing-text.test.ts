@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
-import { horizontalTextGap, labelPlacement, renderDrawingLabel, rememberTrendlineTextClick, trendlineTextClicks, trendlineTextGap } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
+import { horizontalTextGap, labelPlacement, renderDrawingLabel, rememberTrendlineTextClick, trendlineTextClicks, trendlineTextGap, rememberRectangleTextClick, rectangleTextClicks } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
 import { isDrawingVisibleOn } from "../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -172,7 +172,7 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     return { fillText, scope };
   }
 
-  beforeEach(() => { textBoxes.clear(); trendlineTextClicks.clear(); });
+  beforeEach(() => { textBoxes.clear(); trendlineTextClicks.clear(); rectangleTextClicks.clear(); });
 
   it("shows '+ Add text' for a selected rectangle without text", () => {
     const { fillText, scope } = mockScope();
@@ -180,6 +180,31 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     expect(fillText).toHaveBeenCalledWith(expect.stringContaining("+ Add text"), expect.any(Number), expect.any(Number));
     // The placeholder registers the click box that opens the inline editor.
     expect(textBoxes.has("d1")).toBe(true);
+  });
+
+  it("positions rectangle placeholders by click, follows resize and keeps the selected colour", () => {
+    const { scope, fillText } = mockScope();
+    const e = entry({ type: "rectangle", textColor: "#aabbcc80", textAlignH: "right", textAlignV: "top" });
+    for (const point of [{ x: 130, y: 120 }, { x: 270, y: 180 }]) {
+      rememberRectangleTextClick(e, point);
+      renderDrawingLabel(scope, e);
+      const box = textBoxes.get("d1")!;
+      expect(box.x + box.w / 2).toBeCloseTo(point.x);
+      expect(box.y + box.h / 2).toBeCloseTo(point.y);
+      expect(scope.context.fillStyle).toBe("#aabbcc80");
+      expect(fillText).toHaveBeenCalledWith("+ Add text", expect.any(Number), expect.any(Number));
+    }
+    renderDrawingLabel(scope, { ...e, x1: 300, y1: 200, x2: 100, y2: 100 });
+    expect(textBoxes.get("d1")!.x + textBoxes.get("d1")!.w / 2).toBeCloseTo(270);
+    renderDrawingLabel(scope, { ...e, x2: 500, y2: 300 });
+    const resized = textBoxes.get("d1")!;
+    expect(resized.x + resized.w / 2).toBeCloseTo(440);
+    expect(resized.y + resized.h / 2).toBeCloseTo(260);
+    renderDrawingLabel(scope, { ...e, state: "hovered" });
+    expect(textBoxes.has("d1")).toBe(false);
+    renderDrawingLabel(scope, { ...e, d: { ...e.d, text: "QM" } });
+    const saved = textBoxes.get("d1")!;
+    expect(saved.y + saved.h).toBeLessThan(100);
   });
 
   it("places the complete rectangle text box outside the top and bottom borders", () => {

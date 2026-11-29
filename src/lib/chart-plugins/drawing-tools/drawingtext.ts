@@ -183,6 +183,40 @@ export function horizontalTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntr
 
 /** Transient click position for an empty selected line; never persisted. */
 export const trendlineTextClicks = new Map<string, number>();
+/** Rectangle-local selection coordinates, independent of chart zoom and resize. */
+export const rectangleTextClicks = new Map<string, { u: number; v: number }>();
+
+function rectangleBounds(e: ResolvedEntry) {
+  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
+  const left = Math.min(e.x1, e.x2), right = Math.max(e.x1, e.x2);
+  const top = Math.min(e.y1, e.y2), bottom = Math.max(e.y1, e.y2);
+  if (![left, right, top, bottom].every(Number.isFinite)) return null;
+  return { left, right, top, bottom };
+}
+
+export function rememberRectangleTextClick(e: ResolvedEntry, point: { x: number; y: number }): void {
+  const box = rectangleBounds(e);
+  if (!box || e.d.type !== "rectangle") return;
+  const fraction = (p: number, a: number, b: number) => b > a ? Math.max(0, Math.min(1, (p - a) / (b - a))) : 0.5;
+  rectangleTextClicks.set(e.d.id, { u: fraction(point.x, box.left, box.right), v: fraction(point.y, box.top, box.bottom) });
+}
+
+/** Keep a readable placeholder inside the visible box if it fits, or
+ * inside the pane if the drawing is too small to contain the text. */
+function rectanglePlaceholderPlacement(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number, paneH: number): LabelPlacement | null {
+  const box = rectangleBounds(e);
+  if (!box) return null;
+  const anchor = rectangleTextClicks.get(e.d.id) ?? { u: 0.5, v: 0.5 };
+  const width = labelWidth(ctx, { ...e.d, text: "+ Add text" });
+  const height = (e.d.fontSize ?? 12) + 4;
+  const fit = (point: number, a: number, b: number, size: number, pane: number) => {
+    const half = size / 2;
+    const lo = Math.max(0, a) + half, hi = Math.min(pane, b) - half;
+    if (lo <= hi) return Math.max(lo, Math.min(hi, point));
+    return pane >= size ? Math.max(half, Math.min(pane - half, point)) : pane / 2;
+  };
+  return { x: fit(box.left + (box.right - box.left) * anchor.u, box.left, box.right, width, paneW), y: fit(box.top + (box.bottom - box.top) * anchor.v, box.top, box.bottom, height, paneH), angle: 0, h: "center", v: "middle" };
+}
 
 function trendlineLabelSegment(e: ResolvedEntry, paneW: number) {
   if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
@@ -281,7 +315,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   if (!TEXT_TOOLS.has(d.type)) return;
   if (editingText.has(d.id)) return;
   const inlineLine = d.type === "trendline" || d.type === "horizontal" || d.type === "horzray";
-  if (inlineLine) textBoxes.delete(d.id);
+  if (inlineLine || d.type === "rectangle") textBoxes.delete(d.id);
   const paneW = scope.mediaSize.width;
   const placed = labelPlacement(e, paneW);
   if (!placed) return;
@@ -314,9 +348,9 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       at = { ...placed, x: Math.min(Math.max(placed.x, 4), paneW - 4) };
     }
   } else if (d.type === "rectangle") {
-    // The "+ Add text" placeholder stays centred in the box on TV,
-    // whatever the Text-tab alignment says for real text.
-    at = { ...placed, x: (e.x1! + e.x2!) / 2, y: (e.y1! + e.y2!) / 2, h: "center", v: "middle" };
+    const anchor = rectanglePlaceholderPlacement(ctx, e, paneW, scope.mediaSize.height);
+    if (!anchor) return;
+    at = anchor;
   }
   ctx.save();
   ctx.scale(scope.horizontalPixelRatio, scope.verticalPixelRatio);
@@ -362,10 +396,10 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       italic: d.italic,
     });
     if (d.type === "rectangle" || d.type === "arrow" || inlineLine) registerBox(box);
-  } else if (((d.type === "rectangle" || d.type === "arrow") && (e.state === "selected" || e.state === "hovered")) || (inlineLine && e.state === "selected")) {
-    // The placeholder sits at the label's own anchor (the rectangle's box
-    // centre, the arrow's mid-line anchor) and keeps the label's vertical
-    // alignment, so it lands where the real text will.
+  } else if ((d.type === "arrow" && (e.state === "selected" || e.state === "hovered")) || ((inlineLine || d.type === "rectangle") && e.state === "selected")) {
+    // A selected empty rectangle uses the click anchor; saved text still
+    // obeys its explicit Text-tab alignment. The registered box is also
+    // the inline editor target.
     const box = textLabel(ctx, { x: 0, y: 0 }, "+ Add text", {
       size,
       color,
