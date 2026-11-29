@@ -336,8 +336,8 @@ describe("range Style tab checklist and Label rows (live-TV settings test, 29 No
     expect(screen.getByLabelText("Label font size")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Label background" })).toBeChecked();
     for (const name of ["Label", "Label background color"]) {
-      await user.click(screen.getByRole("button", { name, exact: true }));
-      const palette = within(screen.getByRole("menu", { name, exact: true }));
+      await user.click(screen.getByRole("button", { name }));
+      const palette = within(screen.getByRole("menu", { name }));
       expect(palette.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", "100");
     }
   });

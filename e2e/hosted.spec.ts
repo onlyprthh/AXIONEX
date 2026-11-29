@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chartRoute, fixtureAuthHost, mockHosted, openHosted } from "./hosted-fixtures";
+import { chartRoute, fixtureAuthHost, fixtureOwnerId, mockHosted, openHosted } from "./hosted-fixtures";
 
 test.skip(process.env.NEXUS_BROWSER_HOSTED !== "1", "Requires the local owner-enabled fixture build");
 
@@ -64,7 +64,7 @@ test("data window shows the latest bar immediately and follows the crosshair", a
   await expect(close).toHaveText(latest!);
 });
 
-test("an in-place account switch hides the first owner's drawings and restores them on return", async ({ page, context, baseURL }) => {
+test("an in-place account switch denies the other identity and restores the owner drawings on return", async ({ page, context, baseURL }) => {
   const fixture = await mockHosted(context, baseURL!);
   await openHosted(page);
   const chart = page.locator(".nexus-chart-surface canvas").first();
@@ -78,13 +78,11 @@ test("an in-place account switch hides the first owner's drawings and restores t
 
   await fixture.switchOwner(page, "22222222-2222-4222-8222-222222222222");
   await expect.poll(() => firstChart!.evaluate(element => element.isConnected)).toBe(false);
-  await waitHostedReady(page);
-  await runCommand(page, "Object inspector");
+  await expect(page.getByRole("alert")).toHaveText("This Google account has no workstation access. Use the authorized owner account.");
+  await expect(page.locator(".nexus-shell")).toHaveCount(0);
   await expect(drawing).toHaveCount(0);
-  const secondChart = await chart.elementHandle();
 
-  await fixture.switchOwner(page, "11111111-1111-4111-8111-111111111111");
-  await expect.poll(() => secondChart!.evaluate(element => element.isConnected)).toBe(false);
+  await fixture.switchOwner(page, fixtureOwnerId);
   await waitHostedReady(page);
   await runCommand(page, "Object inspector");
   await expect(drawing).toBeVisible();
@@ -296,14 +294,14 @@ test("keeps a failed drawing write in the owner outbox and acknowledges a retry"
   // Per-entry outbox keys (Issue #19): each entry lives under its own
   // `...:entry:<seq>:<id>` key — scan the entry prefix, not the old
   // single-array key.
-  const pendingDrawing = () => page.evaluate(() => Object.keys(localStorage).some(key =>
-    key.startsWith("nexus-sync-v1:") && key.includes(":entry:") && key.includes("11111111-1111-4111-8111-111111111111") && (localStorage.getItem(key)?.includes("drawing_id") ?? false)));
+  const pendingDrawing = () => page.evaluate((owner) => Object.keys(localStorage).some(key =>
+    key.startsWith("nexus-sync-v1:") && key.includes(":entry:") && key.includes(`:${owner}:entry:`) && (localStorage.getItem(key)?.includes("drawing_id") ?? false)), fixtureOwnerId);
   await expect.poll(pendingDrawing).toBe(true);
   fixture.setWritable(true);
   await runCommand(page, "Cloud synchronization status");
   await page.getByRole("button", { name: "Retry now" }).click();
   await expect.poll(pendingDrawing).toBe(false);
-  expect(fixture.writes.some(write => write.path.endsWith("/drawings") && JSON.stringify(write.body).includes("11111111-1111-4111-8111-111111111111"))).toBe(true);
+  expect(fixture.writes.some(write => write.path.endsWith("/drawings") && Array.isArray(write.body) && write.body.some((row) => row.user_id === fixtureOwnerId))).toBe(true);
 });
 
 test("reports a rejected browser outbox write without acknowledging cloud sync", async ({ page, context, baseURL }) => {
@@ -320,7 +318,7 @@ test("reports a rejected browser outbox write without acknowledging cloud sync",
     };
     window.addEventListener("supabase-sync-status", (event) => {
       const { state, detail } = (event as CustomEvent<{ state: string; detail: string }>).detail;
-      if (detail.includes("Supabase sync failed") || state === "supabase") {
+      if (detail.includes("Cloud queue storage") || state === "supabase") {
         document.documentElement.dataset.fixtureSyncState = state;
       }
     });
@@ -477,15 +475,15 @@ test("two tabs, one crossing: exactly one alarm sounds and trigger_count is 1", 
   await expect.poll(async () => (await alarm1.count()) + (await alarm2.count())).toBe(1);
 
   // Exactly one trigger recorded: the alert row is disabled with trigger_count 1.
-  const fired = await page.evaluate(() => {
+  const fired = await page.evaluate((owner) => {
     const key = Object.keys(localStorage).find((name) =>
-      name.startsWith("nexus:alerts:v1:scope:") && name.endsWith(":11111111-1111-4111-8111-111111111111"),
+      name.startsWith("nexus:alerts:v1:scope:") && name.endsWith(":" + owner),
     );
     const raw = key ? localStorage.getItem(key) : null;
     if (!raw) return null;
     const rows = (JSON.parse(raw) as { rows?: Array<{ enabled: boolean; trigger_count: number }> }).rows ?? [];
     return rows.filter((r) => !r.enabled && r.trigger_count === 1).length;
-  });
+  }, fixtureOwnerId);
   expect(fired).toBe(1);
 
   // Clean up: stop the alarm so it does not leak into the next test.
@@ -522,6 +520,39 @@ test("interrupted autosave survives reload (drawing + prefs)", async ({ page, co
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("checkbox", { name: "Wick", exact: true })).not.toBeChecked();
 });
 
+test("chunk recovery waits for a completed gesture to reach browser storage", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  const symbol = "BYBIT:BTCUSDT";
+  const scope = "nexus-sync-v1:" + encodeURIComponent(fixtureAuthHost) + ":" + fixtureOwnerId;
+  const drawingKey = `nexus:workspace:${encodeURIComponent(scope)}:oc_drawings_${symbol}`;
+  await page.evaluate((key) => {
+    void navigator.locks.request(key, () => new Promise<void>((resolve) => {
+      window.addEventListener("fixture:release-drawing", () => resolve(), { once: true });
+      document.documentElement.dataset.fixtureDrawingLock = "held";
+    }));
+  }, drawingKey);
+  await expect(page.locator("html")).toHaveAttribute("data-fixture-drawing-lock", "held");
+  const plot = (await page.locator(".nexus-chart-surface canvas").first().boundingBox())!;
+  await page.keyboard.press("Alt+h");
+  await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
+  await runCommand(page, "Object inspector");
+  await expect(page.locator(".nexus-inspector-panel").getByText("Horizontal line", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const error = new Error("Failed to fetch dynamically imported module: /assets/fixture-missing.js");
+    window.dispatchEvent(new ErrorEvent("error", { error }));
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-fixture-drawing-lock", "held");
+  expect(await page.evaluate((key) => localStorage.getItem(key), drawingKey)).toBeNull();
+
+  const navigation = page.waitForEvent("framenavigated", { predicate: (frame) => frame === page.mainFrame() });
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture:release-drawing")));
+  await navigation;
+  await waitHostedReady(page);
+  await expect.poll(() => fixture.writes.some((write) => write.path.endsWith("/drawings"))).toBe(true);
+  expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, drawingKey)).toBe(1);
+});
+
 test("reconnect re-arms alerts (browser)", async ({ page, context, baseURL }) => {
   const fixture = await mockHosted(context, baseURL!);
   await openHosted(page);
@@ -555,7 +586,7 @@ test("cloud ack is recorded in the diagnostics ledger with latency", async ({ pa
   await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
   await expect.poll(() => fixture.writes.some(write => write.path.endsWith("/drawings"))).toBe(true);
   // The per-table ledger key is scoped to the verified project and owner.
-  const scope = "nexus-sync-v1:" + encodeURIComponent(fixtureAuthHost) + ":11111111-1111-4111-8111-111111111111";
+  const scope = "nexus-sync-v1:" + encodeURIComponent(fixtureAuthHost) + ":" + fixtureOwnerId;
   const key = "nexus:sync:ack:v1:" + encodeURIComponent(scope) + ":drawings";
   const readLatency = () => page.evaluate((storageKey) => {
     const raw = localStorage.getItem(storageKey);
@@ -569,6 +600,21 @@ test("cloud ack is recorded in the diagnostics ledger with latency", async ({ pa
   const drawingsRow = page.getByRole("dialog", { name: "Sync diagnostics" })
     .locator("div.rounded.border", { hasText: "Drawings" });
   await expect(drawingsRow.getByText(/Ack took \d+ ms/)).toBeVisible();
+});
+
+test("drawing verification checks durable copies and expires when a remote change is reported", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  await openHosted(page);
+  const plot = (await page.locator(".nexus-chart-surface canvas").first().boundingBox())!;
+  await page.keyboard.press("Alt+h");
+  await page.mouse.click(plot.x + plot.width * 0.55, plot.y + plot.height * 0.4);
+  await expect.poll(() => fixture.writes.some((write) => write.path.endsWith("/drawings"))).toBe(true);
+  await runCommand(page, "Cloud synchronization status");
+  const integrity = page.getByRole("region", { name: "Drawing verification" });
+  await integrity.getByRole("button", { name: "Verify drawings against database" }).click();
+  await expect(integrity.getByRole("status")).toContainText("1/1 stored drawings match the database");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("nexus-sync-remote", { detail: { table: "drawings" } })));
+  await expect(integrity.getByText("Drawings changed since the check. Verify again.")).toBeVisible();
 });
 
 test("session restore keeps alarms", async ({ page, context, baseURL }) => {
