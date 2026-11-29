@@ -276,6 +276,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   const resumeHistory = new Map<string, { at: number; bars: Candle[] }>();
   const RESUME_TTL_MS = 180_000;
   const RESUME_MAX_BARS = 64_000;
+  // A provider that ignores explicit bounds must not be probed with more
+  // parallel windows on every interval switch. Remember this per instrument
+  // and native granularity, with a bounded lifetime and capacity.
+  const sequentialHistoryUntil = new Map<string, number>();
+  const sequentialKey = (symbol: string, sec: number) => JSON.stringify([symbol, sec]);
+  function preferSequential(symbol: string, sec: number): void {
+    const key = sequentialKey(symbol, sec);
+    sequentialHistoryUntil.delete(key);
+    sequentialHistoryUntil.set(key, Date.now() + RESUME_TTL_MS);
+    while (sequentialHistoryUntil.size > 64) sequentialHistoryUntil.delete(sequentialHistoryUntil.keys().next().value!);
+  }
   function rememberHistory(key: string, bars: Candle[]): void {
     if (!bars.length) return;
     resumeHistory.delete(key);
@@ -637,6 +648,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     historyPool?.dispose();
     historyPool = null;
     resumeHistory.clear();
+    sequentialHistoryUntil.clear();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;
     reconnectAttempts = 0;
@@ -936,7 +948,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     deadline = Date.now() + HISTORY_BUDGET_MS,
   ): Promise<HistoryWalk> {
     const startedAt = Date.now();
-    const resumeKey = want > PAGE * 2 && endMs == null && startMs == null ? JSON.stringify([symbol, sec]) : null;
+    const resumeKey = want >= PAGE * 2 && endMs == null && startMs == null ? sequentialKey(symbol, sec) : null;
     const cached = resumeKey ? resumeHistory.get(resumeKey) : undefined;
     const finish = (walk: HistoryWalk): HistoryWalk => {
       lastWalk = { stopReason: walk.stopReason, pagesTried: walk.pagesTried, errorMessage: walk.errorMessage, budgetMs: deadline - startedAt };
@@ -982,7 +994,12 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const bounded = batch.filter(bar => (end === "latest" || bar.time <= end)
         && (startMs == null || bar.time * 1000 >= startMs));
       if (!bounded.length) {
-        return finish({ rows: cleanCandles([...rows.values()]).slice(-want), stopReason: "ended-empty-page", pagesTried });
+        // A nonempty response that never reaches the requested older end
+        // is not evidence that the requested history was exhausted.
+        const requestedEnd = end;
+        const wrongEnd = requestedEnd !== "latest" && batch.length > 0 && batch.every(bar => bar.time > requestedEnd);
+        return finish({ rows: cleanCandles([...rows.values()]).slice(-want), stopReason: wrongEnd ? "ended-error" : "ended-empty-page",
+          ...(wrongEnd ? { errorMessage: "Deriv did not return candles before the requested cursor" } : {}), pagesTried });
       }
       let added = 0;
       for (const bar of bounded) if (!rows.has(bar.time)) { rows.set(bar.time, bar); added++; }
@@ -1001,7 +1018,8 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       // Short pages are normal across session gaps or provider-side limits.
       // Continue only backwards, with a strictly decreasing exclusive cursor.
       end = oldest - 1;
-      if (want >= PAGE * 2 && startMs == null && rows.size < want && (observedPageSize >= PAGE || i >= 1)) {
+      if (want >= PAGE * 2 && startMs == null && rows.size < want && (observedPageSize >= PAGE || i >= 1) &&
+          (sequentialHistoryUntil.get(sequentialKey(symbol, sec)) ?? 0) <= Date.now()) {
         // A successful recent page anchors older disjoint windows. Unlike
         // count-only guesses, explicit bounds prevent weekend adjustment
         // from shifting a window into its neighbour. Never jump across a
@@ -1026,6 +1044,44 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     });
   }
 
+  /** Recover from an ignored/empty exact window with the documented count +
+   * end request. Re-anchor at the oldest accepted candle, not the speculative
+   * parallel cursor. Only verified older timestamps enter the map. A provider
+   * that still returns newer data stops honestly; no gaps are manufactured. */
+  async function fetchOlderByCursor(
+    symbol: string, sec: number, want: number, rows: Map<number, Candle>,
+    signal: AbortSignal | undefined, deadline: number, pagesLeft: number,
+    countPage: () => void,
+  ): Promise<{ stopReason: HistoryStopReason; errorMessage?: string }> {
+    preferSequential(symbol, sec);
+    let cursor = Infinity;
+    for (const time of rows.keys()) cursor = Math.min(cursor, time - 1);
+    while (rows.size < want && pagesLeft > 0 && cursor > 0 && Number.isFinite(cursor)) {
+      signal?.throwIfAborted();
+      const remaining = Math.min(deadline - Date.now(), HISTORY_BUDGET_MS);
+      if (remaining <= 0) return { stopReason: "ended-deadline" };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), remaining);
+      let batch: Candle[];
+      try {
+        pagesLeft--;
+        countPage();
+        batch = cleanCandles(await fetchCandles(symbol, sec, Math.min(PAGE, want - rows.size), cursor, undefined, combineSignals(signal, controller.signal)));
+      } catch (error) {
+        signal?.throwIfAborted();
+        return controller.signal.aborted ? { stopReason: "ended-deadline" } : walkErrorReason(error);
+      } finally { clearTimeout(timer); controller.abort(); }
+      signal?.throwIfAborted();
+      const valid = batch.filter(bar => bar.time <= cursor && !rows.has(bar.time));
+      if (!valid.length) return batch.length
+        ? { stopReason: "ended-error", errorMessage: "Deriv did not return candles before the requested cursor" }
+        : { stopReason: "ended-empty-page" };
+      for (const bar of valid) rows.set(bar.time, bar);
+      cursor = valid[0]!.time - 1;
+    }
+    return { stopReason: rows.size >= want ? "completed" : pagesLeft <= 0 ? "ended-budget" : "ended-empty-page" };
+  }
+
   async function fetchOlderWindows(
     symbol: string,
     sec: number,
@@ -1038,7 +1094,6 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     width: number,
     countPage: () => void,
   ): Promise<{ stopReason: HistoryStopReason; errorMessage?: string }> {
-    let emptyBatches = 0;
     while (pagesLeft > 0 && rows.size < want && cursor > 0) {
       signal?.throwIfAborted();
       const remaining = deadline - Date.now();
@@ -1069,8 +1124,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       signal?.throwIfAborted();
       // Commit newest-to-oldest regardless of response order. Failed windows
       // stop the backfill; no non-contiguous older page is stitched past them.
-      const before = rows.size;
-      for (let i = 0; i < results.length; i++) {
+      for (let i = 0; i < results.length && rows.size < want; i++) {
         let result = results[i]!;
         const window = windows[i]!;
         if (result.status === "rejected") {
@@ -1091,15 +1145,17 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           } finally { clearTimeout(retryTimer); retry.abort(); }
         }
         const valid = cleanCandles(result.value).filter(bar => bar.time >= window.start && bar.time <= window.end);
-        // An upstream response outside its explicit bounds is not proof of
-        // an empty session. Stop instead of skipping a potentially valid gap.
-        if (!valid.length && result.value.length) {
-          return { stopReason: "ended-error", errorMessage: "Deriv returned bars outside the requested window" };
+        // Do not jump past a failed or empty explicit window. Discard its
+        // speculative older siblings and retry with a strictly older cursor.
+        // Closed sessions can legitimately have no bars in the exact range;
+        // count-based history can cross that closure without assuming a gap.
+        if (!valid.length) {
+          const limited = results.slice(i + 1).find(r => r.status === "rejected" && walkErrorReason(r.reason).stopReason === "ended-rate-limit");
+          if (limited?.status === "rejected") return walkErrorReason(limited.reason);
+          return fetchOlderByCursor(symbol, sec, want, rows, signal, deadline, pagesLeft, countPage);
         }
         for (const bar of valid) if (!rows.has(bar.time)) rows.set(bar.time, bar);
       }
-      emptyBatches = rows.size === before ? emptyBatches + 1 : 0;
-      if (emptyBatches >= 4) return { stopReason: "ended-empty-page" };
     }
     if (rows.size >= want) return { stopReason: "completed" };
     return { stopReason: pagesLeft <= 0 ? "ended-budget" : "ended-empty-page" };

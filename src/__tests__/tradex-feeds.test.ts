@@ -753,6 +753,58 @@ describe("deriv provider over a fake socket", () => {
     } finally { p.dispose?.(); }
   });
 
+  it.each(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"])("recovers ignored exact windows with a strict older cursor for %s", async (symbol) => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+    try {
+      const result = p.getCandles({ symbol, timeframe: "1h", limit: 2000 });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      await flush();
+      const bar = (epoch: number) => ({ epoch, open: 100, high: 101, low: 99, close: 100 });
+      const latest = 1760000400;
+      const recent = Array.from({ length: 1000 }, (_, i) => bar(latest - i * 3600));
+      const cursor = recent.at(-1)!.epoch - 1;
+      ws.receive({ req_id: lastSent(ws).req_id, candles: recent });
+      await flush();
+      const exact = lastSent(ws);
+      expect(exact.start).toBeDefined();
+      expect(Number(exact.end)).toBe(cursor);
+      // Upstream ignores the older bounds and repeats the latest page.
+      ws.receive({ req_id: exact.req_id, candles: recent });
+      await flush();
+      const recovery = lastSent(ws);
+      expect(recovery.req_id).not.toBe(exact.req_id);
+      expect(recovery.start).toBeUndefined();
+      expect(Number(recovery.end)).toBe(cursor);
+      const older = Array.from({ length: 1000 }, (_, i) => bar(cursor - 3599 - i * 3600));
+      ws.receive({ req_id: recovery.req_id, candles: [...older, recent.at(-1)!] });
+      const rows = await result;
+      expect(rows).toHaveLength(2000);
+      expect(new Set(rows.map(b => b.time)).size).toBe(2000);
+      expect(rows[0]!.time).toBe(older.at(-1)!.epoch);
+      expect(rows.at(-1)!.time).toBe(latest);
+      expect(p.lastHistoryWalk?.(rows)?.stopReason).toBe("completed");
+    } finally { p.dispose?.(); }
+  });
+
+  it("does not invent older candles when the count-based recovery also ignores the cursor", async () => {
+    const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket, transport: "public" });
+    try {
+      const pending = p.getCandles({ symbol: "FX:GBPUSD", timeframe: "2h", limit: 2000 });
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      await flush();
+      const recent = Array.from({ length: 1000 }, (_, i) => ({ epoch: 1760000400 - i * 7200, open: 1, high: 2, low: 1, close: 2 }));
+      for (let i = 0; i < 3; i++) {
+        ws.receive({ req_id: lastSent(ws).req_id, candles: recent });
+        await flush();
+      }
+      const rows = await pending;
+      expect(rows).toHaveLength(1000);
+      expect(p.lastHistoryWalk?.(rows)).toMatchObject({ stopReason: "ended-error", pagesTried: 3 });
+    } finally { p.dispose?.(); }
+  });
+
   it("continues past a short history page and keeps strictly older unique bars", async () => {
     const p = createDerivProvider({ webSocketImpl: FakeWS as unknown as typeof WebSocket });
     try {
