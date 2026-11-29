@@ -20,6 +20,7 @@ import { POSITION_DEFAULTS, POSITION_STATS, levelFromTicks, levelTicks, validate
 import { cn } from "../../lib/utils.ts";
 import {
   DEFAULT_FILL_OPACITY,
+  FINE_STROKE_TOOLS,
   type DrawingLine,
   type VisibilityRanges,
 } from "./constants.ts";
@@ -89,6 +90,8 @@ export interface DrawingSettingsProps {
    * to the original drawing. Ok commits via onUpdate instead.
    */
   onPreview?: (d: DrawingLine | null) => void;
+  initialTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
 }
 
 // Tool-specific settings: only expose controls the renderer consumes.
@@ -799,7 +802,7 @@ function LineStyleSection({
   // Toggle + colour share a TV row; this layout uses distinct labels
   // ("VAH" toggle, "VAH color") so each control stays addressable.
   if (drawing.type === "frvp" || drawing.type === "avp") {
-    const widthPct = Math.round((drawing.profileWidth ?? (drawing.type === "avp" ? 0.96 : 0.3)) * 100);
+    const widthPct = Math.round((drawing.profileWidth ?? 0.3) * 100);
     return (
       <>
         <ToggleRow label="Volume profile" checked={drawing.profileShowHistogram !== false} onChange={(profileShowHistogram) => patch({ profileShowHistogram })} />
@@ -841,7 +844,7 @@ function LineStyleSection({
         </div>
       </SettingsRow>
       <SettingsRow label="Width">
-        <WidthButtons current={drawing.width ?? 2} onPick={(width) => patch({ width })} />
+        <WidthButtons fine={FINE_STROKE_TOOLS.has(drawing.type)} current={drawing.width ?? 2} onPick={(width) => patch({ width })} />
       </SettingsRow>
       <SettingsRow label="Style">
         <LineStyleButtons
@@ -1249,7 +1252,7 @@ function TextTab({
             {/* Live TV calls the rectangle's middle position "Inside"
               (28 Nov 2026); every other tool calls it "Middle". The
               stored value stays "middle" either way. */}
-            <option value="middle">{drawing.type === "rectangle" ? "Inside" : "Middle"}</option>
+            <option value="middle">{["rectangle", "horizontal", "horzray"].includes(drawing.type) ? "Inside" : "Middle"}</option>
             <option value="bottom">Bottom</option>
           </select>
           <select
@@ -1367,6 +1370,8 @@ export function DrawingSettingsDialog({
   onRemove,
   onClose,
   onPreview,
+  initialTab,
+  onTabChange,
 }: DrawingSettingsProps) {
   const drag = useDragOffset();
   const isText = drawing.type === "text";
@@ -1387,7 +1392,7 @@ export function DrawingSettingsDialog({
   // TradingView. The chart live-previews the draft via onPreview while the
   // dialog is open; closing without Ok sends onPreview(null) to revert.
   const [draft, setDraft] = useState(drawing);
-  const [tab, setTab] = useState<SettingsTab>(schema.defaultTab);
+  const [tab, setTab] = useState<SettingsTab>(initialTab && schema.tabs.includes(initialTab) ? initialTab : schema.defaultTab);
   const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplatesFor(drawing.type, drawing.side));
   const [selectedTemplate, setSelectedTemplate] = useState("");
   const [pendingDefault, setPendingDefault] = useState(false);
@@ -1456,16 +1461,16 @@ export function DrawingSettingsDialog({
           </button>
         </div>
 
-        <div className="mt-2 flex gap-1 border-b border-border" role="tablist">
+        <div className="mt-2 flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Drawing settings sections">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               role="tab"
               aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
+              onClick={() => { setTab(t.id); onTabChange?.(t.id); }}
               className={cn(
-                "px-2.5 py-1.5 text-xs border-b-2 -mb-px",
+                "shrink-0 px-3 py-2 text-xs border-b-2 -mb-px",
                 tab === t.id
                   ? "border-primary text-foreground font-medium"
                   : "border-transparent text-muted-foreground hover:text-foreground",

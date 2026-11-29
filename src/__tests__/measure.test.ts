@@ -341,6 +341,8 @@ describe("volume profile drawing settings", () => {
     const ctx = primitive.resolveContext();
     const entry = primitive.resolveDrawing(drawing, ctx, "normal");
     const area = entry.volumeProfile!;
+    expect(area.left).toBe(20);
+    expect(area.right).toBe(40);
     expect(hitTest([entry], { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 })).toMatchObject({
       id: drawing.id, region: { kind: "body" },
     });

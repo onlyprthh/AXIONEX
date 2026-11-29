@@ -1890,10 +1890,11 @@ export class DrawingToolsManager {
     const moved: DataPoint[] = [];
     for (const p of pts) {
       const x = timeToX(ctx, p.time);
-      const y = this.series.priceToCoordinate(p.price);
-      const m = this.shiftPoint(x, y, dx, 0);
-      if (!m) return null;
-      moved.push(m);
+      // Profile geometry is time-only. Avoid the lossy price round trip,
+      // which can fail for an off-scale anchor or alter a saved price.
+      const time = x === null ? null : xToTime(ctx, x + dx);
+      if (time === null) return null;
+      moved.push({ time, price: p.price });
     }
     if (moved.length === 0) return null;
     const first = moved[0]!;

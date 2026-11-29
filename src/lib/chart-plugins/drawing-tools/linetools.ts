@@ -1,4 +1,5 @@
-import { tvDash } from "./geometry";
+import { crispStrokeCenter, tvDash } from "./geometry";
+import { horizontalTextGap } from "./drawingtext";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawCtxInfo, ResolvedEntry } from "./types";
 
@@ -239,7 +240,12 @@ export function renderLineTool(scope: BitmapCoordinatesRenderingScope, e: Resolv
   switch (type) {
     case "horzray": {
       const p = pts[0]!;
-      line(p, { x: W, y: p.y });
+      const y = crispStrokeCenter(p.y * scope.verticalPixelRatio, width * scope.verticalPixelRatio) / scope.verticalPixelRatio;
+      const gap = horizontalTextGap(ctx, e, W);
+      if (gap) {
+        if (gap.left > p.x) line({ x: p.x, y }, { x: Math.min(W, gap.left), y });
+        if (gap.right < W) line({ x: Math.max(p.x, gap.right), y }, { x: W, y });
+      } else line({ x: p.x, y }, { x: W, y });
       break;
     }
     case "crossline": {

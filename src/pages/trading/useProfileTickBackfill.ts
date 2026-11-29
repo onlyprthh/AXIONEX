@@ -75,12 +75,31 @@ function barTimeSec(c: Candle): number {
   return Math.floor(raw > 1e11 ? raw / 1000 : raw);
 }
 
+/** Normalize merged history before deriving the profile's bar coverage.
+ * Older-page overlap must not double-count a candle or distort the grid.
+ * Newer observations for the same time take precedence. */
+type VolumeProfileBar = ProfileBar & { volume?: number };
+
+function normalizedProfileBars(candles: Candle[]): VolumeProfileBar[] {
+  const unique = new Map<number, VolumeProfileBar>();
+  for (const c of candles) {
+    const time = barTimeSec(c);
+    const open = Number(c.open), high = Number(c.high), low = Number(c.low), close = Number(c.close);
+    if (!Number.isFinite(time) || time <= 0 || ![open, high, low, close].every(Number.isFinite) ||
+        high < Math.max(open, close) || low > Math.min(open, close)) continue;
+    unique.set(time, { time, open, high, low, close, volume: typeof c.volume === "number" && Number.isFinite(c.volume) && c.volume >= 0 ? c.volume : undefined });
+  }
+  return [...unique.values()].sort((a,b) => a.time - b.time);
+}
+
+type ActiveJob = Job & { key: [string, string, number, number]; grid?: { bars: readonly ProfileBar[]; timeframe: string } };
+
 export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
   const { drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd } = input;
   const snapshotsRef = useRef(new Map<string, TickProfileSnapshot>());
   const prevViewRef = useRef("");
   /** Last backfill job per drawing id, for the incremental live-tick path. */
-  const jobsRef = useRef(new Map<string, Job & { key: [string, string, number, number] }>());
+  const jobsRef = useRef(new Map<string, ActiveJob>());
   const setSnap = useCallback((id: string, snap: TickProfileSnapshot | null): void => {
     if (snap === null) snapshotsRef.current.delete(id);
     else snapshotsRef.current.set(id, snap);
@@ -150,20 +169,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       return;
     }
 
-    const bars = candles
-      .map((c) => ({
-        time: barTimeSec(c),
-        open: Number(c.open),
-        high: Number(c.high),
-        low: Number(c.low),
-        close: Number(c.close),
-        volume:
-          typeof c.volume === "number" && Number.isFinite(c.volume) && c.volume >= 0
-            ? c.volume
-            : undefined,
-      }))
-      .filter((b) => Number.isFinite(b.time) && b.time > 0)
-      .sort((a, b) => a.time - b.time);
+    const bars = normalizedProfileBars(candles);
     const lastBarTime = bars.length ? bars[bars.length - 1]!.time : null;
 
     const md = getAdapter().marketData as Partial<LiveMarketData>;
@@ -188,21 +194,6 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         toMs: (job.end + 1) * 1000,
         signal,
       });
-    const toGridBars = (candlesIn: Candle[]): ProfileBar[] =>
-      candlesIn
-        .map((c) => ({
-          time: barTimeSec(c),
-          open: Number(c.open),
-          high: Number(c.high),
-          low: Number(c.low),
-          close: Number(c.close),
-          volume:
-            typeof c.volume === "number" && Number.isFinite(c.volume) && c.volume >= 0
-              ? c.volume
-              : undefined,
-        }))
-        .filter((b) => Number.isFinite(b.time) && b.time > 0)
-        .sort((a, b) => a.time - b.time);
     const ltfProvenance = (job: LtfJob, barCount: number): LtfProvenance => ({
       source: "ltf-candles",
       provider: activeProvider ?? "deriv",
@@ -325,6 +316,9 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       return;
     }
     for (const job of jobs) {
+      const previous = jobsRef.current.get(job.id);
+      // Do not display old price bins at a new anchor or time range.
+      if (previous && (previous.start !== job.start || previous.end !== job.end)) setSnap(job.id, null);
       jobsRef.current.set(job.id, {
         ...job,
         key: [activeProvider ?? "deriv", job.derivSymbol, job.start, job.end],
@@ -348,7 +342,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
           try {
             const fetched = await fetchLtf(ltfJob, controller.signal);
             if (controller.signal.aborted) return;
-            const gridBars = toGridBars(fetched);
+            const gridBars = normalizedProfileBars(fetched);
             if (gridBars.length === 0) {
               setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: "no lower-timeframe bars returned" });
               return;
@@ -388,7 +382,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             const ltfGridPromise =
               job.ltf != null && fetchCandlesFn !== undefined
                 ? fetchLtf({ symbol: selectedSymbol, ...job.ltf }, controller.signal)
-                    .then(toGridBars)
+                    .then(normalizedProfileBars)
                     .catch(() => null)
                 : Promise.resolve(null);
             const backfill = await profileTickCache.read(
@@ -430,6 +424,8 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               uncertainBoundarySeconds: backfill.uncertainBoundarySeconds,
               fetchedAt: Date.now(),
             });
+            const current = jobsRef.current.get(job.id);
+            if (current) jobsRef.current.set(job.id, { ...current, grid: { bars: gridBars, timeframe: gridTimeframe } });
             setSnap(job.id, { status: "ready", profile, provenance });
           } catch (err) {
             // An abort means a newer range already superseded this fetch.
@@ -469,16 +465,19 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       const price = event.bid;
       const time = Math.floor(event.timestamp / 1000);
       if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time)) return;
+      const appended = new Map<string, ReturnType<typeof profileTickCache.appendTicks>>();
       for (const [id, job] of jobsRef.current) {
         if (time < job.start || time > job.end) continue;
         const snap = snapshotsRef.current.get(id);
         if (!snap || snap.status !== "ready" || !snap.profile) continue;
-        const merged = profileTickCache.appendTicks(job.key, [{ time, price }]);
+        const cacheKey = JSON.stringify(job.key);
+        if (!appended.has(cacheKey)) appended.set(cacheKey, profileTickCache.appendTicks(job.key, [{ time, price }]));
+        const merged = appended.get(cacheKey);
         if (!merged) continue;
         const { profile, provenance } = tickVolumeProfile({
           ticks: merged.ticks,
-          bars: job.rangeBars,
-          timeframe,
+          bars: job.grid?.bars ?? job.rangeBars,
+          timeframe: job.grid?.timeframe ?? timeframe,
           rows: job.rows,
           valueArea: job.valueArea,
           rowLayout: job.rowLayout,

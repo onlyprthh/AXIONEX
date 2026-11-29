@@ -1293,3 +1293,15 @@ describe("stale row state (L1/L2)", () => {
     expect(screen.queryByLabelText("Show level 0.75")).not.toBeInTheDocument();
   });
 });
+
+
+it("restores a valid remembered tab and emits navigation without mutating drawing data", async () => {
+  const user = userEvent.setup();
+  const onUpdate = vi.fn();
+  const onTabChange = vi.fn();
+  render(<DrawingSettingsDialog drawing={{...trendline,type:"rectangle"}} currentTf="15m" initialTab="text" onTabChange={onTabChange} onUpdate={onUpdate} onRemove={vi.fn()} onClose={vi.fn()}/>);
+  expect(screen.getByRole("tab",{name:"Text"})).toHaveAttribute("aria-selected","true");
+  await user.click(screen.getByRole("tab",{name:"Coordinates"}));
+  expect(onTabChange).toHaveBeenCalledWith("coordinates");
+  expect(onUpdate).not.toHaveBeenCalled();
+});

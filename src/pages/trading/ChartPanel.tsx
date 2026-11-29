@@ -1,3 +1,4 @@
+import type { SettingsTab } from "./drawing-settings-schema.ts";
 import { type HistoricalExtra } from "../../replay/useReplay.ts";
 import { displayTicker } from "../../market/symbols.ts";
 import { type DraftExits, DRAFT_POSITION_ID } from "./draft-exits.ts";
@@ -1596,11 +1597,23 @@ function DrawingOverlays({
   /** Live-preview the settings draft on the chart (never persists). */
   onPreview?: (d: DrawingLine | null) => void;
 }) {
+  // UI-only, bounded per drawing ID; reopening must not alter drawing data.
+  const [lastTabs, setLastTabs] = useState<Record<string, SettingsTab>>({});
   if (!drawing) return null;
+  const tabKey = `${drawing.type}:${drawing.id}`;
   if (showSettings) {
     return (
       <Suspense fallback={null}><DrawingSettingsDialog
         key={drawing.id}
+        initialTab={lastTabs[tabKey]}
+        onTabChange={(tab) => setLastTabs(previous => {
+          const next = { ...previous };
+          delete next[tabKey];
+          next[tabKey] = tab;
+          const keys = Object.keys(next);
+          if (keys.length > 256) delete next[keys[0]!];
+          return next;
+        })}
         drawing={drawing}
         currentTf={currentTf}
         tickSize={tickSize}

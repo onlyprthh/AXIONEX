@@ -1,4 +1,4 @@
-import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
+import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, minimumDrawingWidth, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
 
 /** Line-style samples for the dialog's style buttons. */
 export const LINE_STYLES: Array<{ style: DrawingLineStyle; dash: string }> = [
@@ -187,7 +187,7 @@ function schema(tool: DrawingType, fields: SettingsField[], opts: Partial<ToolSe
     title: (d) => d.type.charAt(0).toUpperCase() + d.type.slice(1),
     tabs,
     defaultTab,
-    fields,
+    fields: fields.map(f => f.key === "width" ? { ...f, clamp: numericClampFor(tool, "width")! } : f),
     inlineText: false,
     templateScope: "tool",
     ...rest,
@@ -634,6 +634,11 @@ export function styleFieldKeysFor(type: string): string[] {
   return getToolSchema(type as DrawingType).fields.map((f) => f.key);
 }
 
+/** The effective clamp is tool-aware; the generic table remains the fallback. */
+export function numericClampFor(tool: string, key: string): [number, number] | undefined {
+  return key === "width" ? [minimumDrawingWidth(tool), 4] : NUMERIC_CLAMPS[key];
+}
+
 export const NUMERIC_CLAMPS: Record<string, [number, number]> = {
   width: [1, 4],
   fillOpacity: [0, 1],
@@ -713,9 +718,10 @@ export function validateStylePatch(
       if (value !== null && typeof value === "object" && !Array.isArray(value)) out[key] = value;
       continue;
     }
-    const clamp = NUMERIC_CLAMPS[key];
+    const clamp = numericClampFor(tool, key);
     if (clamp && typeof value === "number") {
-      out[key] = Math.min(clamp[1], Math.max(clamp[0], value));
+      if (!Number.isFinite(value)) continue;
+      out[key] = Math.min(clamp[1]!, Math.max(clamp[0]!, value));
       continue;
     }
     // Kind-driven shape checks for the remaining fields.

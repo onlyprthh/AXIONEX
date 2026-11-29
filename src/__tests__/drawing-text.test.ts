@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
-import { labelPlacement, renderDrawingLabel } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
+import { horizontalTextGap, labelPlacement, renderDrawingLabel } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
 import { isDrawingVisibleOn } from "../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -50,27 +50,27 @@ describe("drawing label placement", () => {
     expect(at).toMatchObject({ h: "left", v: "top" });
   });
 
-  it("positions a rectangle's label inside the box by its Text-tab alignment (rectangle recon)", () => {
+  it("positions rectangle top and bottom labels outside the box, keeping middle inside", () => {
     // Defaults (Inside, Center) stay at the box centre.
     expect(labelPlacement(entry({ type: "rectangle" }), 800)).toMatchObject({ x: 200, y: 150, h: "center", v: "middle" });
     // Top + Left: inset 4px from the top-left corner.
     expect(labelPlacement(entry({ type: "rectangle", textAlignH: "left", textAlignV: "top" }), 800)).toMatchObject({
       x: 104,
-      y: 104,
+      y: 95.5,
       h: "left",
       v: "top",
     });
     // Bottom + Right: inset 4px from the bottom-right corner.
     expect(labelPlacement(entry({ type: "rectangle", textAlignH: "right", textAlignV: "bottom" }), 800)).toMatchObject({
       x: 296,
-      y: 196,
+      y: 204.5,
       h: "right",
       v: "bottom",
     });
     // Drawn right-to-left: the edges are still the drawn box's edges.
     expect(labelPlacement(entry({ type: "rectangle", textAlignH: "left", textAlignV: "top" }, 300, 200, 100, 100), 800)).toMatchObject({
       x: 104,
-      y: 104,
+      y: 95.5,
     });
   });
 
@@ -181,6 +181,25 @@ describe("inline text placeholder — rectangle and arrow, never the trendline",
     expect(textBoxes.has("d1")).toBe(true);
   });
 
+  it("places the complete rectangle text box outside the top and bottom borders", () => {
+    const { scope } = mockScope();
+    for (const h of ["left","center","right"] as const) {
+      renderDrawingLabel(scope,entry({type:"rectangle",text:"QM",textAlignH:h,textAlignV:"top"}));
+      const top = textBoxes.get("d1")!;
+      expect(top.y+top.h).toBeLessThan(100);
+      renderDrawingLabel(scope,entry({type:"rectangle",text:"QM",textAlignH:h,textAlignV:"bottom"}));
+      expect(textBoxes.get("d1")!.y).toBeGreaterThan(200);
+    }
+  });
+  it("leaves a transparent gap around inside horizontal text only", () => {
+    const { scope } = mockScope();
+    const e = entry({type:"horzray",text:"QM",textAlignH:"left",textAlignV:"middle"});
+    const gap = horizontalTextGap(scope.context,e,800)!;
+    expect(gap.left).toBeGreaterThan(100);
+    expect(gap.right-gap.left).toBe(24);
+    expect(horizontalTextGap(scope.context,entry({...e.d,textAlignV:"top"}),800)).toBeNull();
+  });
+
   it("shows no '+ Add text' for a selected trendline without text (live TV 28 Nov 2026)", () => {
     const { fillText, scope } = mockScope();
     renderDrawingLabel(scope, entry({ type: "trendline" }));
@@ -206,5 +225,18 @@ describe("inline text placeholder — rectangle and arrow, never the trendline",
     const { fillText, scope } = mockScope();
     renderDrawingLabel(scope, entry({ type: "arrow", text: "Hi" }));
     expect(fillText).toHaveBeenCalledWith("Hi", expect.any(Number), expect.any(Number));
+  });
+});
+
+
+describe("horizontal text alignment", () => {
+  it("uses the visible ray start, midpoint and price-scale edge", () => {
+    for (const v of ["top","middle","bottom"] as const) {
+      expect(labelPlacement(entry({type:"horzray",textAlignH:"left",textAlignV:v}),800)).toMatchObject({x:108,y:100,h:"left",v});
+      expect(labelPlacement(entry({type:"horzray",textAlignH:"center",textAlignV:v}),800)).toMatchObject({x:450,y:100,h:"center",v});
+      expect(labelPlacement(entry({type:"horzray",textAlignH:"right",textAlignV:v}),800)).toMatchObject({x:792,y:100,h:"right",v});
+    }
+    expect(labelPlacement(entry({type:"horizontal",textAlignH:"left"}),800)?.x).toBe(8);
+    expect(labelPlacement(entry({type:"horzray",textAlignH:"center"},900),800)).toBeNull();
   });
 });

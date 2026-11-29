@@ -276,7 +276,7 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
         ctx.moveTo(a!.x, a!.y);
         ctx.lineTo(b.x, b.y);
       }
-      ctx.lineCap = "round";
+      ctx.lineCap = "butt";
       stroke();
       // End markers sit at the ends of the DRAWN path (pane-edge ends when
       // extended, anchors otherwise), pointing along the path — the same

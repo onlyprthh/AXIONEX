@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   NUMERIC_CLAMPS,
+  numericClampFor,
   TOOL_SCHEMAS,
   getToolSchema,
   schemaDefaultsFor,
@@ -92,11 +93,11 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
     );
   });
 
-  it("M11: every schema clamp equals its NUMERIC_CLAMPS entry; font sizes top at 40", () => {
+  it("M11: every schema clamp equals its effective tool-aware clamp; font sizes top at 40", () => {
     for (const schema of Object.values(TOOL_SCHEMAS)) {
       for (const field of schema.fields) {
         if (!field.clamp) continue;
-        const numeric = NUMERIC_CLAMPS[field.key];
+        const numeric = numericClampFor(schema.tool, field.key);
         if (numeric) expect(field.clamp, `${schema.tool}.${field.key}`).toEqual(numeric);
       }
     }

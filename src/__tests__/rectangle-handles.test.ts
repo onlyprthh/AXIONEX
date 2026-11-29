@@ -257,7 +257,7 @@ describe("rectangle background and middle line rendering (rectangle recon)", () 
     e.d.showMiddleLine = true;
     renderRectangle(scope, e);
     // One dashed segment, horizontal at the mid price (y=150), spanning the box.
-    expect(calls.segments).toEqual([[100, 150, 300, 150]]);
+    expect(calls.segments).toEqual([[100, 150.5, 300, 150.5]]);
     expect(calls.setLineDash.some((d) => d.length > 0)).toBe(true);
   });
 
@@ -305,4 +305,21 @@ describe("rectangle fill rendering (R1)", () => {
     // The first fillStyle is the rectangle fill; handles re-set it after.
     expect(seen[0]).toBe("rgba(0, 255, 0, 0.5)");
   });
+});
+
+
+it("renders a 0.5px rectangle at its exact width on 1x and 2x screens", () => {
+  for (const ratio of [1,2]) {
+    const strokes: number[][] = [];
+    const mockContext = {save(){},restore(){},fillRect(){},setLineDash(){},lineWidth:0,strokeRect(x:number,y:number,w:number,h:number){strokes.push([mockContext.lineWidth,x,y,w,h]);}};
+    const ctx = mockContext as unknown as CanvasRenderingContext2D;
+    const e = rect();
+    e.state = "normal";
+    e.d.width = 0.5;
+    renderRectangle({context:ctx,horizontalPixelRatio:ratio,verticalPixelRatio:ratio} as Parameters<typeof renderRectangle>[0],e);
+    expect(strokes).toHaveLength(1);
+    expect(strokes[0]![0]).toBe(0.5*ratio);
+    expect(strokes[0]![1]! % 1).toBe(0.5);
+    expect(strokes[0]![2]! % 1).toBe(0.5);
+  }
 });

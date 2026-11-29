@@ -53,3 +53,10 @@ export function tvDash(style: string | undefined, width: number): number[] {
   if (style === "dashed") return [5 * width, 6 * width];
   return [];
 }
+
+/** Align a stroke centre to the device-pixel grid. Odd (or subpixel) widths
+ * sit at half pixels, even widths at integers, without inflating the width. */
+export function crispStrokeCenter(coordinate: number, bitmapWidth: number): number {
+  const offset = Math.max(1, Math.round(bitmapWidth)) % 2 / 2;
+  return Math.round(coordinate - offset) + offset;
+}

@@ -75,7 +75,11 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
     case "horizontal":
     case "horzray": {
       if (e.y1 === null) return null;
-      return { x: paneW - 8, y: e.y1, angle: 0, h: h("right"), v: v("middle") };
+      const start = d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 : 0;
+      if (start == null || start >= paneW) return null;
+      const left = Math.max(0, start);
+      const hh = h("right");
+      return { x: hh === "left" ? left + 8 : hh === "right" ? paneW - 8 : (left + paneW) / 2, y: e.y1, angle: 0, h: hh, v: v("middle") };
     }
     case "vertical": {
       if (e.x1 === null) return null;
@@ -87,11 +91,7 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
     }
     case "rectangle": {
       if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
-      // TradingView's Text-tab alignment positions the text INSIDE the
-      // box: Top / Inside / Bottom vertically, Left / Center / Right
-      // horizontally (live TV 28 Nov 2026). The default (Inside, Center)
-      // is the box centre, as before; the anchor is inset 4px from the
-      // edge it sits against so the label's padding clears the border.
+      // Top and bottom sit outside the box; Inside retains the centre row.
       const left = Math.min(e.x1, e.x2);
       const right = Math.max(e.x1, e.x2);
       const top = Math.min(e.y1, e.y2);
@@ -100,7 +100,7 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
       const vv = v("middle");
       return {
         x: hh === "left" ? left + 4 : hh === "right" ? right - 4 : (left + right) / 2,
-        y: vv === "top" ? top + 4 : vv === "bottom" ? bottom - 4 : (top + bottom) / 2,
+        y: vv === "top" ? top - 4 - (d.width ?? 1) / 2 : vv === "bottom" ? bottom + 4 + (d.width ?? 1) / 2 : (top + bottom) / 2,
         angle: 0,
         h: hh,
         v: vv,
@@ -158,6 +158,32 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
   }
 }
 
+/** Shared label measurement in CSS pixels, independent of device pixel ratio. */
+function labelWidth(ctx: CanvasRenderingContext2D, d: DrawingLine): number {
+  ctx.save();
+  ctx.font = `${d.italic ? "italic " : ""}${d.bold ? "bold " : ""}${d.fontSize ?? 12}px -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif`;
+  const w = Math.ceil(Math.max(...(d.text ?? "").split("\n").map(l => ctx.measureText(l).width))) + 8;
+  ctx.restore();
+  return w;
+}
+function fitHorizontalLabel(at: LabelPlacement, width: number, left: number, right: number): LabelPlacement {
+  const lo = left + 4 + (at.h === "right" ? width : at.h === "center" ? width / 2 : 0);
+  const hi = right - 4 - (at.h === "left" ? width : at.h === "center" ? width / 2 : 0);
+  return { ...at, x: lo <= hi ? Math.max(lo, Math.min(hi, at.x)) : (lo + hi) / 2 };
+}
+/** Split the actual line around an inside label, not an opaque background
+ * rectangle: candles remain visible beneath transparent text. */
+export function horizontalTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number): { left: number; right: number } | null {
+  if (!e.d.text || (e.d.textAlignV ?? "middle") !== "middle") return null;
+  const placed = labelPlacement(e, paneW);
+  if (!placed) return null;
+  const start = e.d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0;
+  const width = labelWidth(ctx, e.d);
+  const at = fitHorizontalLabel(placed, width, Math.max(0, start), paneW);
+  const x = at.h === "right" ? at.x - width : at.h === "center" ? at.x - width / 2 : at.x;
+  return { left: x - 3, right: x + width + 3 };
+}
+
 const PLACEHOLDER_COLOR = "#787b86";
 
 /**
@@ -186,19 +212,15 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   // right-aligned trendline label or a long rectangle label cannot run
   // off the right edge (or a centred one off the left).
   const text = d.text ?? "";
-  const measureW = (s: string) => {
-    ctx.save();
-    ctx.font = `${d.italic ? "italic " : ""}${d.bold ? "bold " : ""}${size}px -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif`;
-    const w = Math.max(...s.split("\n").map((l) => ctx.measureText(l).width)) + 8;
-    ctx.restore();
-    return w;
-  };
   let at = placed;
   if (text) {
-    const w = measureW(text);
+    const w = labelWidth(ctx, d);
     if (d.type === "trendline" && placed.h === "right") {
       at = { ...placed, x: Math.min(placed.x, paneW - 4), y: placed.y };
       if (at.x - w < 4) at = { ...at, x: Math.min(paneW - 4, w + 4) };
+    } else if (d.type === "horizontal" || d.type === "horzray") {
+      const start = d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0;
+      at = fitHorizontalLabel(placed, w, Math.max(0, start), paneW);
     } else if (d.type === "rectangle") {
       // Keep the whole label in the pane, honouring its alignment: a
       // left-aligned label's box starts at the anchor, a right-aligned
@@ -219,9 +241,13 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   ctx.translate(at.x, at.y);
   if (at.angle) ctx.rotate(at.angle);
   // Offset line labels from the stroke, without moving shape-centred labels.
-  const lineLabel = ["trendline", "arrow", "horizontal", "horzray", "vertical", "crossline", "channel", "flatbottom", "disjointchannel"].includes(d.type);
-  const yOff = lineLabel ? (at.v === "top" ? 5 : -5) : 0;
-  if (lineLabel) ctx.translate(0, yOff);
+  const horizontal = d.type === "horizontal" || d.type === "horzray";
+  const lineLabel = ["trendline", "arrow", "vertical", "crossline", "channel", "flatbottom", "disjointchannel"].includes(d.type);
+  const gap = 4 + (d.width ?? 1) / 2;
+  const yOff = horizontal ? (at.v === "top" ? -gap : at.v === "bottom" ? gap : 0) : lineLabel ? (at.v === "top" ? 5 : -5) : 0;
+  if (yOff) ctx.translate(0, yOff);
+  const outside = horizontal || d.type === "rectangle";
+  const boxV = outside ? (at.v === "top" ? "bottom" : at.v === "bottom" ? "top" : "middle") : lineLabel && at.v === "middle" ? "bottom" : at.v;
   // Register the label's pane-space box (axis-aligned bounding box of the
   // rotated label) so a click on it opens the inline editor.
   const registerBox = (box: { x: number; y: number; w: number; h: number }) => {
@@ -249,7 +275,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       padY: 2,
       radius: 2,
       h: at.h,
-      v: lineLabel && at.v === "middle" ? "bottom" : at.v,
+      v: boxV,
       bold: d.bold,
       italic: d.italic,
     });
@@ -265,7 +291,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       padY: 2,
       radius: 2,
       h: "center",
-      v: lineLabel && at.v === "middle" ? "bottom" : at.v,
+      v: boxV,
     });
     registerBox(box);
   }

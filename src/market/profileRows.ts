@@ -15,7 +15,17 @@ export function tickAlignedRows(
 ): { rows: number; rowH: number } | null {
   if (!(Number.isFinite(tickSize) && tickSize > 0) || !(hi > lo) || !(rows > 0)) return null;
   const totalTicks = (hi - lo) / tickSize;
-  const ticksPerRow = Math.max(1, Math.round(totalTicks / rows));
+  // Increase the row step before capping the count, otherwise the final
+  // bin silently swallows all prices beyond the grid's upper boundary.
+  const ticksPerRow = Math.max(1, Math.round(totalTicks / rows), Math.ceil(totalTicks / 500 - 1e-9));
   const aligned = Math.max(1, Math.min(500, Math.ceil(totalTicks / ticksPerRow - 1e-9)));
   return { rows: aligned, rowH: ticksPerRow * tickSize };
+}
+
+/** Requested row size stays exact until the safety cap requires a wider,
+ * whole multiple of that size. Always covers the full price range. */
+export function fixedSizeRows(hi: number, lo: number, size: number): { rows: number; rowH: number } {
+  const count = Math.max(1, Math.ceil((hi - lo) / size - 1e-9));
+  const rowH = size * Math.max(1, Math.ceil(count / 500));
+  return { rows: Math.max(1, Math.min(500, Math.ceil((hi - lo) / rowH - 1e-9))), rowH };
 }

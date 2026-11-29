@@ -279,3 +279,14 @@ describe("lower-timeframe ladder selection (profile-depth P2)", () => {
     );
   });
 });
+
+
+it("keeps ticks-per-row exact for a non-divisible range and covers the entire grid", () => {
+  const result = calculateVolumeProfile([{open:1,low:1,high:2,close:2,volume:100}], 24,70,0.01,{rowLayout:"ticksPerRow",rowSize:0.3});
+  expect(result.kind).toBe("profile");
+  if (result.kind === "profile") {
+    expect(result.profile.rowH).toBeCloseTo(0.3);
+    expect(result.profile.up.length).toBe(4);
+    expect(result.profile.up.reduce((a,b)=>a+b,0)).toBeCloseTo(100);
+  }
+});
