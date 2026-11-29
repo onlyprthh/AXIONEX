@@ -462,7 +462,8 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       const vaDownColor = d.profileVaDownColor ?? downColor;
       const mode = d.profileVolumeMode === "delta" ? "delta" : d.profileVolumeMode === "total" ? "total" : "upDown";
       const { rows: rowValues, scale } = profileRowValues(vp, mode);
-      const placeRight = d.profilePlacement === "right";
+      const placeRight = (d.profilePlacement ?? (type === "avp" ? "right" : "left")) === "right";
+      const histogramRight = type === "avp" && placeRight ? scope.mediaSize.width : right;
       const showValues = d.profileShowValues !== false;
       const valuesColor = d.profileValuesColor ?? "#d1d4dc";
       if (d.profileShowHistogram !== false) {
@@ -484,21 +485,19 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           // right (mirrored — up stays on the outside edge).
           const seg = (offset: number, len: number, color: string) => {
             if (len <= 0) return;
-            const x = placeRight ? right - offset - len : left + offset;
-            ctx.fillStyle = rgba(color, alpha);
+            const x = placeRight ? histogramRight - offset - len : left + offset;
+            ctx.fillStyle = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
             ctx.fillRect(x, y, len, h);
           };
-          let barLen = 0;
           if (mode === "delta") {
-            barLen = scale > 0 ? (Math.abs(rv.delta) / scale) * width : 0;
+            const barLen = scale > 0 ? (Math.abs(rv.delta) / scale) * width : 0;
             seg(0, barLen, rv.delta >= 0 ? upC : downC);
           } else if (mode === "total") {
-            barLen = scale > 0 ? (rv.total / scale) * width : 0;
+            const barLen = scale > 0 ? (rv.total / scale) * width : 0;
             seg(0, barLen, upC);
           } else {
             const upLen = scale > 0 ? (rv.up / scale) * width : 0;
             const downLen = scale > 0 ? (rv.down / scale) * width : 0;
-            barLen = upLen + downLen;
             seg(0, upLen, upC);
             seg(upLen, downLen, downC);
           }
@@ -508,13 +507,11 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
             const text =
               mode === "delta" ? tvVolume(rv.delta)
               : mode === "total" ? tvVolume(rv.total)
-              : `${tvVolume(rv.up)}, ${tvVolume(rv.down)}`;
-            const tw = typeof ctx.measureText === "function" ? ctx.measureText(text).width : text.length * 6;
-            const x = placeRight
-              ? Math.max(left + 2, right - barLen - tw - 3)
-              : Math.min(left + barLen + 3, right - tw - 2);
+              : `${tvVolume(rv.up)} × ${tvVolume(rv.down)}`;
             ctx.save();
             ctx.font = `10px ${FONT}`;
+            const tw = typeof ctx.measureText === "function" ? ctx.measureText(text).width : text.length * 6;
+            const x = placeRight ? Math.max(2, histogramRight - tw - 3) : Math.max(2, Math.min(left + 3, scope.mediaSize.width - tw - 2));
             ctx.fillStyle = valuesColor;
             ctx.textAlign = "left";
             ctx.textBaseline = "middle";
@@ -526,22 +523,33 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       // POC / VAH / VAL lines (D5), each with a price label at the right
       // end; extend-right stretches them to the pane edge when enabled.
       // The labels ride with their line's toggle, as on TradingView.
-      const lineEnd = d.profileExtendRight ? scope.mediaSize.width : right;
-      const levelLine = (price: number, color: string, labelText: string) => {
+      const lineEnd = d.profileExtendRight || (type === "avp" && placeRight) ? scope.mediaSize.width : right;
+      const dash = (style: string | undefined, width: number) => style === "dashed" ? [width * 5, width * 3] : style === "dotted" ? [width, width * 2] : [];
+      const levelLine = (price: number, color: string, width: number, style?: string) => {
         const y = yOf(price);
         if (y === null) return;
-        line({ x: left, y }, { x: lineEnd, y }, color, 1.5);
-        ctx.save();
-        ctx.font = `11px ${FONT}`;
-        ctx.fillStyle = color;
-        ctx.textAlign = "right";
-        ctx.textBaseline = "middle";
-        ctx.fillText(`${labelText} ${info.priceFormat(price)}`, lineEnd - 2, y - 8);
-        ctx.restore();
+        line({ x: left, y }, { x: lineEnd, y }, color, width, dash(style, width));
       };
-      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#000000", "POC");
-      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? "#089981", "VAH");
-      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? "#f23645", "VAL");
+      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#000000", d.profilePocWidth ?? 1.5, d.profilePocLineStyle);
+      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? "#089981", d.profileVahWidth ?? 1.5, d.profileVahLineStyle);
+      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? "#f23645", d.profileValWidth ?? 1.5, d.profileValLineStyle);
+      const developingLine = (key: "pocPrice" | "vaHighPrice" | "vaLowPrice", color: string, width: number, style?: string) => {
+        let previous: P | null = null;
+        for (const point of vp.developing ?? []) {
+          const x = info.timeToX(point.time), y = yOf(point[key]);
+          if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) { previous = null; continue; }
+          if (previous) {
+            line(previous, { x, y: previous.y }, color, width, dash(style, width));
+            if (previous.y !== y) line({ x, y: previous.y }, { x, y }, color, width, dash(style, width));
+          }
+          previous = { x, y };
+        }
+      };
+      if (d.profileShowDevelopingPoc) developingLine("pocPrice", d.profileDevelopingPocColor ?? "#000000", d.profileDevelopingPocWidth ?? 1, d.profileDevelopingPocLineStyle);
+      if (d.profileShowDevelopingVa) {
+        developingLine("vaHighPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 1, d.profileDevelopingVaLineStyle);
+        developingLine("vaLowPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 1, d.profileDevelopingVaLineStyle);
+      }
       if (tickLines) {
         // Tick-derived: the exact "Tick volume · N ticks" lines are the
         // label — never "Volume", never the OHLCV-estimate note, and never

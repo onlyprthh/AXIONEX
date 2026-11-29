@@ -405,11 +405,26 @@ export interface DrawingLine {
   profileVaUpColor?: string;
   profileVaDownColor?: string;
   profilePocColor?: string;
+  profilePocWidth?: number;
+  profilePocLineStyle?: DrawingLineStyle;
   profileVahColor?: string;
+  profileVahWidth?: number;
+  profileVahLineStyle?: DrawingLineStyle;
   profileValColor?: string;
+  profileValWidth?: number;
+  profileValLineStyle?: DrawingLineStyle;
   profileShowPoc?: boolean;
   profileShowVah?: boolean;
   profileShowVal?: boolean;
+  profileShowDevelopingPoc?: boolean;
+  profileDevelopingPocColor?: string;
+  profileDevelopingPocWidth?: number;
+  profileDevelopingPocLineStyle?: DrawingLineStyle;
+  profileShowDevelopingVa?: boolean;
+  profileDevelopingVaColor?: string;
+  profileDevelopingVaWidth?: number;
+  profileDevelopingVaLineStyle?: DrawingLineStyle;
+  profileShowPriceScaleLabels?: boolean;
   /** Always show the provenance label (default true); previously only on hover/select. */
   profileShowLabels?: boolean;
   profileShowHistogram?: boolean;

@@ -433,8 +433,10 @@ describe("per-tool defaults and templates", () => {
     expect(byTab("style")).toEqual([
       "profileShowHistogram", "profileShowValues", "profileValuesColor", "profileWidth", "profilePlacement",
       "profileUpColor", "profileDownColor", "profileVaUpColor", "profileVaDownColor",
-      "profileShowVah", "profileVahColor", "profileShowVal", "profileValColor",
-      "profileShowPoc", "profilePocColor", "profileBoxColor", "profileBoxOpacity",
+      "profileShowVah", "profileVahColor", "profileVahWidth", "profileVahLineStyle", "profileShowVal", "profileValColor", "profileValWidth", "profileValLineStyle",
+      "profileShowPoc", "profilePocColor", "profilePocWidth", "profilePocLineStyle",
+      "profileShowDevelopingPoc", "profileDevelopingPocColor", "profileDevelopingPocWidth", "profileDevelopingPocLineStyle",
+      "profileShowDevelopingVa", "profileDevelopingVaColor", "profileDevelopingVaWidth", "profileDevelopingVaLineStyle", "profileBoxColor", "profileBoxOpacity",
     ]);
     expect(s.fields.map((f) => f.key)).not.toContain("text");
     expect(s.fields.map((f) => f.key)).not.toContain("profileShowLabels");

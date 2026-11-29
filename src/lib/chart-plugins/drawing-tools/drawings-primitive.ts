@@ -314,7 +314,7 @@ export class DrawingsPrimitive extends PluginBase {
   private readonly _priceBand = [new AxisBandView(this, "price")];
   private readonly _timeBand = [new AxisBandView(this, "time")];
   private _axisViews: PriceAxisLabelView[] = [];
-  private _profileAxisKey = "";
+  private _profileAxisKeys = new Map<string, string>();
   private _timeAxisViews: TimeAxisLabelView[] = [];
 
   get intervalSec(): number {
@@ -349,6 +349,8 @@ export class DrawingsPrimitive extends PluginBase {
 
   setDrawings(drawings: DrawingLine[]): void {
     this._drawings = drawings;
+    const currentIds = new Set(drawings.map(d => d.id));
+    for (const id of this._profileAxisKeys.keys()) if (!currentIds.has(id)) this._profileAxisKeys.delete(id);
     // R6: drop text boxes for drawings that are gone (deleted / hidden).
     pruneTextBoxes(new Set(drawings.map((d) => d.id)));
     if (this._profiles.size) {
@@ -662,12 +664,10 @@ export class DrawingsPrimitive extends PluginBase {
     entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory, tickLines, ltfLines };
     // POC/VAH/VAL axis labels only exist once the profile is resolved,
     // which happens after selection — rebuild them when the levels move.
-    if (profile && this._selectedIds.has(drawing.id)) {
-      const key = `${drawing.id}:${profile.pocPrice}:${profile.vaHighPrice}:${profile.vaLowPrice}`;
-      if (key !== this._profileAxisKey) {
-        this._profileAxisKey = key;
-        this._rebuildAxisViews();
-      }
+    const key = profile ? `${profile.pocPrice}:${profile.vaHighPrice}:${profile.vaLowPrice}` : "";
+    if (this._profileAxisKeys.get(drawing.id) !== key) {
+      this._profileAxisKeys.set(drawing.id, key);
+      this._rebuildAxisViews();
     }
     return entry;
   }
@@ -729,20 +729,19 @@ export class DrawingsPrimitive extends PluginBase {
 
   private _rebuildAxisViews(): void {
     const views: PriceAxisLabelView[] = [];
-    for (const d of this._drawings) appendAxisViews(views, d, this._selectedIds, this);
+    for (const d of this._drawings) if (!d.hidden && !isVolumeProfile(d)) appendAxisViews(views, d, this._selectedIds, this);
     // Selected volume profile: POC / VAH / VAL axis labels (P3 step 11),
     // in the profile's own colours.
     const one = this._selectedOne();
-    if (one && isVolumeProfile(one)) {
-      const cached = this._profiles.get(one.id);
+    for (const drawing of this._drawings) {
+      if (drawing.hidden || !isVolumeProfile(drawing)) continue;
+      if (drawing.type === "avp" ? drawing.profileShowPriceScaleLabels === false : !this._selectedIds.has(drawing.id)) continue;
+      const cached = this._profiles.get(drawing.id);
       const profile = cached?.result.kind === "profile" ? cached.result.profile : null;
-      if (profile) {
-        views.push(
-          new PriceAxisLabelView(this, profile.vaHighPrice, one.profileVahColor ?? "#089981"),
-          new PriceAxisLabelView(this, profile.pocPrice, one.profilePocColor ?? "#000000"),
-          new PriceAxisLabelView(this, profile.vaLowPrice, one.profileValColor ?? "#f23645"),
-        );
-      }
+      if (!profile) continue;
+      if (drawing.profileShowVah !== false) views.push(new PriceAxisLabelView(this, profile.vaHighPrice, drawing.profileVahColor ?? "#089981"));
+      if (drawing.profileShowPoc !== false) views.push(new PriceAxisLabelView(this, profile.pocPrice, drawing.profilePocColor ?? "#000000"));
+      if (drawing.profileShowVal !== false) views.push(new PriceAxisLabelView(this, profile.vaLowPrice, drawing.profileValColor ?? "#f23645"));
     }
     this._axisViews = views;
     const selectedTimes = one ? spanTimes(one).map((t) => new TimeAxisLabelView(this, t, AXIS_LABEL_BLUE)) : [];
