@@ -105,6 +105,7 @@ export function useWatchlist() {
     catalogRef.current = catalog;
   });
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncInFlight = useRef(0);
   const renamingRef = useRef(false);
   const save = (next: WatchlistCatalog, sync = true) => {
     catalogRef.current = next;
@@ -115,8 +116,12 @@ export function useWatchlist() {
     // Sync the user's own lists to the cloud (debounced; hotlists never upload).
     if (sync && isPersistenceActive()) {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      const owner = ownerId();
       syncTimerRef.current = setTimeout(() => {
-        void syncCatalogToCloud(next);
+        syncTimerRef.current = null;
+        if (ownerId() !== owner || catalogRef.current !== next) return;
+        syncInFlight.current++;
+        void syncCatalogToCloud(next).finally(() => { syncInFlight.current--; });
       }, CATALOG_SYNC_DEBOUNCE_MS);
     }
   };
@@ -126,14 +131,18 @@ export function useWatchlist() {
     if (!isPersistenceActive()) return;
     let cancelled = false;
     void (async () => {
-      const merged = await loadCatalogFromCloud(catalogRef.current);
-      if (cancelled || renamingRef.current) return;
+      const before = catalogRef.current;
+      const owner = ownerId();
+      const merged = await loadCatalogFromCloud(before);
+      if (cancelled || ownerId() !== owner || renamingRef.current || catalogRef.current !== before || syncTimerRef.current || syncInFlight.current) return;
       if (JSON.stringify(merged) !== JSON.stringify(catalogRef.current)) {
+        catalogRef.current = merged;
         setCatalog(merged);
         writeCatalog(merged);
         safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(merged).sections));
       }
-      void syncCatalogToCloud(merged);
+      syncInFlight.current++;
+      void syncCatalogToCloud(merged).finally(() => { syncInFlight.current--; });
     })();
     return () => {
       cancelled = true;
@@ -145,11 +154,13 @@ export function useWatchlist() {
     const onRemote = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
       if (detail?.table !== "watchlists" && !detail?.poll) return;
-      if (!isPersistenceActive() || renamingRef.current) return;
+      if (!isPersistenceActive() || renamingRef.current || syncTimerRef.current || syncInFlight.current) return;
       const before = catalogRef.current;
+      const owner = ownerId();
       void loadCatalogFromCloud(before).then((merged) => {
-        if (renamingRef.current || catalogRef.current !== before) return;
+        if (ownerId() !== owner || renamingRef.current || catalogRef.current !== before || syncTimerRef.current || syncInFlight.current) return;
         if (JSON.stringify(merged) === JSON.stringify(catalogRef.current)) return;
+        catalogRef.current = merged;
         setCatalog(merged);
         writeCatalog(merged);
         safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(merged).sections));
@@ -162,9 +173,10 @@ export function useWatchlist() {
   const sections = list.sections;
   const symbols = useMemo(() => sections.flatMap((s) => s.symbols), [sections]);
   const saveSections = (nextSections: WatchlistSection[]) => {
+    const latest = catalogRef.current;
     save({
-      ...catalog,
-      lists: catalog.lists.map((l) => (l.id === list.id ? { ...l, sections: nextSections } : l)),
+      ...latest,
+      lists: latest.lists.map((l) => (l.id === list.id ? { ...l, sections: nextSections } : l)),
     });
   };
   return {
@@ -206,7 +218,7 @@ export function useWatchlist() {
       if (previous.name === renamed.name) return true;
       const owner = ownerId();
       if (!owner) { save(next); return true; }
-      if (!isPersistenceActive()) return false;
+      if (!isPersistenceActive() || syncInFlight.current) return false;
       renamingRef.current = true;
       try {
         if (syncTimerRef.current) { clearTimeout(syncTimerRef.current); syncTimerRef.current = null; }
@@ -214,7 +226,17 @@ export function useWatchlist() {
         const flushed = await syncCatalogToCloud(before);
         if (!flushed || ownerId() !== owner) return false;
         const ok = await renameCloudWatchlist(previous, renamed, before.activeId === id);
-        if (!ok || ownerId() !== owner) return false;
+        if (!ok || ownerId() !== owner) {
+          // An unacknowledged rename may already have a durable outbox
+          // entry and local tombstone. Reconcile the actual collection
+          // before another UI save can resurrect its previous name.
+          if (ownerId() === owner) {
+            const current = catalogRef.current;
+            const reconciled = await loadCatalogFromCloud(current);
+            if (ownerId() === owner && catalogRef.current === current) save(reconciled, false);
+          }
+          return false;
+        }
         const current = catalogRef.current;
         const updated = renameCatalogList(current, id, name);
         if (!updated) return false;

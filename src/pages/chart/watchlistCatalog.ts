@@ -196,16 +196,29 @@ export async function loadCatalogFromCloud(local: WatchlistCatalog): Promise<Wat
   if (!ownerId()) return local;
   const rows = await watchlistsCollection.load();
   const deleted = new Set(watchlistsCollection.deletedKeys());
+  return mergeCatalogRows(local, rows, deleted);
+}
+
+/** Keep local editor identities stable when a cloud row acquires a UUID.
+ * The database still merges by (user_id, name); an incoming server UUID
+ * must not unmount an open watchlist/section name editor.
+ */
+export function mergeCatalogRows(local: WatchlistCatalog, rows: readonly WatchlistRow[], deleted: ReadonlySet<string>): WatchlistCatalog {
   if (!rows.length && !deleted.size) return local;
-  const cloudLists = rows.map(rowToList);
-  const cloudNames = new Set(cloudLists.map((l) => l.name));
-  const hotlists = local.lists.filter((l) => l.kind === "hotlist");
-  const cloudIds = new Set(cloudLists.map(l => l.id));
-  const localOnly = local.lists.filter((l) => l.kind !== "hotlist" && !cloudNames.has(l.name) && !cloudIds.has(l.id) && !deleted.has(`name:${l.name}`));
-  const lists = [...cloudLists, ...localOnly, ...hotlists];
-  const defaultRow = rows.find((r) => r.is_default);
-  const activeId = defaultRow && lists.some((l) => l.id === defaultRow.id) ? defaultRow.id : local.activeId;
-  return { lists, activeId: lists.some((l) => l.id === activeId) ? activeId : (lists[0]?.id ?? local.activeId) };
+  const cloudIds = new Set(rows.map(row => row.id));
+  const cloudLists = rows.map(row => {
+    const list = rowToList(row);
+    const same = local.lists.find(l => l.kind !== "hotlist" && l.name === row.name);
+    // Do not reuse an id belonging to another live cloud row.
+    const id = same && (same.id === row.id || !cloudIds.has(same.id)) ? same.id : row.id;
+    return { ...list, id };
+  });
+  const cloudNames = new Set(cloudLists.map(l => l.name));
+  const localOnly = local.lists.filter(l => l.kind !== "hotlist" && !cloudNames.has(l.name) && !cloudIds.has(l.id) && !deleted.has(`name:${l.name}`));
+  const lists = [...cloudLists, ...localOnly, ...local.lists.filter(l => l.kind === "hotlist")];
+  const defaultRow = rows.find(r => r.is_default);
+  const activeId = (defaultRow && cloudLists.find(l => l.name === defaultRow.name)?.id) || local.activeId;
+  return { lists, activeId: lists.some(l => l.id === activeId) ? activeId : (lists[0]?.id ?? local.activeId) };
 }
 
 /** Immutable rename operations; duplicate and blank names are rejected. */
