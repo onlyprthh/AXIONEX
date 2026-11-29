@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
+import { inlineTextDrafts, textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { InlineTextEditor } from "../pages/trading/InlineTextEditor.tsx";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
@@ -109,4 +109,23 @@ describe("inline text editor commit boundary (H1)", () => {
     expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ text: "R1" }));
     clock.restore();
   });
+});
+
+
+it("uses the renderer's rotated local box and keeps edits local until close", () => {
+  const onChange = vi.fn(), onClose = vi.fn(), onRepaint = vi.fn();
+  const line = { ...drawing, id: "t1", type: "trendline" as const };
+  textBoxes.set("t1", { x: 90, y: 80, w: 110, h: 50, fontSize: 12, editor: {x:100,y:120,w:80,h:16,angle:-0.35} });
+  const { unmount } = render(<InlineTextEditor drawing={line} onChange={onChange} onClose={onClose} onRepaint={onRepaint}/>);
+  const area = screen.getByDisplayValue("R1");
+  expect(area).toHaveStyle({left:"100px",top:"120px",transform:"rotate(-0.35rad)",transformOrigin:"0 0"});
+  expect(area).toHaveAttribute("wrap","off");
+  fireEvent.change(area,{target:{value:"Longer draft"}});
+  expect(inlineTextDrafts.get("t1")).toBe("Longer draft");
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onRepaint).toHaveBeenCalled();
+  fireEvent.keyDown(area,{key:"Escape"});
+  expect(onChange).toHaveBeenCalledTimes(1);
+  unmount();
+  expect(inlineTextDrafts.has("t1")).toBe(false);
 });

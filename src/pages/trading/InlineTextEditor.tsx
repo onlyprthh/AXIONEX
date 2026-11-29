@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { editingText, tableEdit, textBoxes } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { editingText, inlineTextDrafts, tableEdit, textBoxes } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import type { DrawingLine } from "./constants.ts";
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
@@ -58,6 +58,7 @@ export function InlineTextEditor({
   const cells = drawing.cells ?? [["", "", ""], ["", "", ""], ["", "", ""]];
   const initialValue = row >= 0 ? (cells[row]?.[col] ?? "") : (drawing.text ?? "");
   const [draft, setDraft] = useState(initialValue);
+  const inlineLine = drawing.type === "trendline" || drawing.type === "horizontal" || drawing.type === "horzray";
   // Committed at most once: blur, Escape and double-click all funnel
   // through `finish`, and the parent unmounts the editor on close.
   const committedRef = useRef(false);
@@ -87,13 +88,19 @@ export function InlineTextEditor({
     let raf = 0;
     const follow = () => {
       const b = textBoxes.get(id) ?? null;
-      setBox((prev) => (prev && b && prev.x === b.x && prev.y === b.y && prev.w === b.w && prev.h === b.h ? prev : b));
+      setBox((prev) => {
+        if (!prev || !b) return b;
+        const a = prev.editor, next = b.editor;
+        const sameEditor = !a && !next || !!a && !!next && a.x === next.x && a.y === next.y && a.w === next.w && a.h === next.h && a.angle === next.angle;
+        return prev.x === b.x && prev.y === b.y && prev.w === b.w && prev.h === b.h && prev.fontSize === b.fontSize && sameEditor ? prev : b;
+      });
       raf = requestAnimationFrame(follow);
     };
     follow();
     return () => {
       cancelAnimationFrame(raf);
       editingText.delete(id);
+      inlineTextDrafts.delete(id);
       tableEdit.delete(id);
       onRepaint();
     };
@@ -101,12 +108,22 @@ export function InlineTextEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, row, col]);
 
+  useLayoutEffect(() => {
+    if (!inlineLine) return;
+    inlineTextDrafts.set(id, draft);
+    onRepaint();
+    // The parent provides a fresh callback on render; draft changes alone
+    // should invalidate the canvas, not every geometry-follow update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, draft, inlineLine]);
+
   const value = draft;
   const setValue = (text: string) => setDraft(text);
   // The box is known only once the canvas has drawn the new text drawing.
   if (!box) return null;
   const size = box.fontSize;
   const lines = Math.max(1, value.split("\n").length);
+  const geometry = inlineLine ? box.editor : undefined;
   return (
     <textarea
       ref={ref}
@@ -131,12 +148,14 @@ export function InlineTextEditor({
         finish();
       }}
       spellCheck={false}
+      wrap={geometry ? "off" : "soft"}
       className="absolute z-20 resize-none overflow-hidden border-0 bg-transparent p-0 outline-none"
       style={{
-        left: box.x,
-        top: box.y,
-        width: Math.max(box.w, 8) + size,
-        height: Math.max(box.h, lines * size),
+        left: geometry?.x ?? box.x,
+        top: geometry?.y ?? box.y,
+        width: geometry ? Math.max(geometry.w + 1, 12) : Math.max(box.w, 8) + size,
+        height: geometry ? Math.max(geometry.h, lines * size + 4) : Math.max(box.h, lines * size),
+        ...(geometry ? { transform: `rotate(${geometry.angle}rad)`, transformOrigin: "0 0", boxSizing: "border-box", padding: "2px 4px", whiteSpace: "pre" } : {}),
         font: `${drawing.italic ? "italic " : ""}${drawing.bold ? "bold " : ""}${size}px ${FONT}`,
         lineHeight: `${size}px`,
         // R5: fall back to the drawing's own colour (the renderer's

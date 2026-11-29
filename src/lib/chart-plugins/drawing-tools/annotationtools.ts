@@ -72,7 +72,13 @@ export const tableEdit = new Map<string, [number, number]>();
 /** Where each drawing's editable text box was last drawn (pane CSS px —
  * label placement is computed from CSS-px anchors; InlineTextEditor and
  * inTextBox both consume CSS px). */
-export const textBoxes = new Map<string, { x: number; y: number; w: number; h: number; fontSize: number }>();
+export interface TextEditorGeometry {
+  /** Unrotated box origin transformed into chart coordinates. */
+  x: number; y: number; w: number; h: number; angle: number;
+}
+export const textBoxes = new Map<string, { x: number; y: number; w: number; h: number; fontSize: number; editor?: TextEditorGeometry }>();
+/** Ephemeral inline text, never sent to persistence or the undo stack. */
+export const inlineTextDrafts = new Map<string, string>();
 
 /** Drop one drawing's stale text box (on remove / hide). */
 export function pruneTextBox(id: string): void {

@@ -1,6 +1,6 @@
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { TEXT_TOOLS, type DrawingLine } from "../../../pages/trading/constants.ts";
-import { editingText, textBoxes, textLabel } from "./annotationtools.ts";
+import { editingText, inlineTextDrafts, textBoxes, textLabel } from "./annotationtools.ts";
 import type { ResolvedEntry } from "./types";
 
 export interface LabelPlacement {
@@ -160,9 +160,16 @@ function fitHorizontalLabel(at: LabelPlacement, width: number, left: number, rig
   const hi = right - 4 - (at.h === "left" ? width : at.h === "center" ? width / 2 : 0);
   return { ...at, x: lo <= hi ? Math.max(lo, Math.min(hi, at.x)) : (lo + hi) / 2 };
 }
+/** Use the same draft for text geometry and the gap in its underlying line. */
+function withInlineDraft(e: ResolvedEntry): ResolvedEntry {
+  if (!editingText.has(e.d.id) || !inlineTextDrafts.has(e.d.id)) return e;
+  return { ...e, d: { ...e.d, text: inlineTextDrafts.get(e.d.id)! } };
+}
+
 function horizontalTextLayout(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number) {
+  e = withInlineDraft(e);
   const placed = labelPlacement(e, paneW);
-  const placeholder = !e.d.text && e.state === "selected";
+  const placeholder = !e.d.text && (e.state === "selected" || editingText.has(e.d.id));
   if (!placed || (!e.d.text && !placeholder)) return null;
   const left = Math.max(0, e.d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0);
   const width = labelWidth(ctx, placeholder ? { ...e.d, text: "+ Add text" } : e.d);
@@ -247,9 +254,10 @@ export function rememberTrendlineTextClick(e: ResolvedEntry, point: { x: number;
 }
 
 function trendlineTextLayout(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number) {
+  e = withInlineDraft(e);
   const seg = trendlineLabelSegment(e, paneW);
   const placed = labelPlacement(e, paneW);
-  const placeholder = !e.d.text && e.state === "selected";
+  const placeholder = !e.d.text && (e.state === "selected" || editingText.has(e.d.id));
   if (!seg || !placed || (!e.d.text && !placeholder)) return null;
   const width = labelWidth(ctx, placeholder ? { ...e.d, text: "+ Add text" } : e.d);
   const alignment = placed.h;
@@ -300,10 +308,12 @@ export function trendlineTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry
  * mid-line anchor. Selected trendlines use the same inline text affordance.
  */
 export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
+  const inlineLine = e.d.type === "trendline" || e.d.type === "horizontal" || e.d.type === "horzray";
+  const editing = editingText.has(e.d.id);
+  if (!TEXT_TOOLS.has(e.d.type)) return;
+  if (editing && !inlineLine) return;
+  if (inlineLine) e = withInlineDraft(e);
   const d: DrawingLine = e.d;
-  if (!TEXT_TOOLS.has(d.type)) return;
-  if (editingText.has(d.id)) return;
-  const inlineLine = d.type === "trendline" || d.type === "horizontal" || d.type === "horzray";
   if (inlineLine || d.type === "rectangle") textBoxes.delete(d.id);
   const paneW = scope.mediaSize.width;
   const placed = labelPlacement(e, paneW);
@@ -368,7 +378,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
     const ys = corners.map((p) => p.y);
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
-    textBoxes.set(d.id, { x: minX, y: minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY, fontSize: size });
+    textBoxes.set(d.id, { x: minX, y: minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY, fontSize: size, ...(inlineLine ? { editor: { x: corners[0]!.x, y: corners[0]!.y, w: box.w, h: box.h, angle: at.angle } } : {}) });
   };
   if (d.text) {
     const box = textLabel(ctx, { x: 0, y: 0 }, d.text, {
@@ -383,9 +393,10 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       v: boxV,
       bold: d.bold,
       italic: d.italic,
+      hideText: editing,
     });
     if (d.type === "rectangle" || d.type === "arrow" || inlineLine) registerBox(box);
-  } else if ((d.type === "arrow" && (e.state === "selected" || e.state === "hovered")) || ((inlineLine || d.type === "rectangle") && e.state === "selected")) {
+  } else if ((d.type === "arrow" && (e.state === "selected" || e.state === "hovered")) || ((inlineLine || d.type === "rectangle") && (e.state === "selected" || editing))) {
     // A selected empty rectangle uses the click anchor; saved text still
     // obeys its explicit Text-tab alignment. The registered box is also
     // the inline editor target.
@@ -397,6 +408,9 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       radius: 2,
       h: inlineLine ? at.h : "center",
       v: boxV,
+      hideText: editing,
+      bold: d.bold,
+      italic: d.italic,
     });
     registerBox(box);
   }

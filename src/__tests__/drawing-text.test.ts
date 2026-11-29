@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
-import { textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
+import { editingText, inlineTextDrafts, textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { horizontalTextGap, labelPlacement, renderDrawingLabel, rememberTrendlineTextClick, trendlineTextClicks, trendlineTextGap, rememberRectangleTextClick, rectangleTextClicks } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
 import { isDrawingVisibleOn } from "../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
@@ -180,7 +180,7 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     return { fillText, scope };
   }
 
-  beforeEach(() => { textBoxes.clear(); trendlineTextClicks.clear(); rectangleTextClicks.clear(); });
+  beforeEach(() => { textBoxes.clear(); trendlineTextClicks.clear(); rectangleTextClicks.clear(); editingText.clear(); inlineTextDrafts.clear(); });
 
   it("shows '+ Add text' for a selected rectangle without text", () => {
     const { fillText, scope } = mockScope();
@@ -264,6 +264,36 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     renderDrawingLabel(scope, right);
     expect(textBoxes.get("d1")!.x + textBoxes.get("d1")!.w).toBeLessThan(300);
     expect(trendlineTextGap(scope.context, right, 800)).not.toBeNull();
+  });
+
+  it("updates rotated edit geometry and the transparent gap from the local draft", () => {
+    const { scope, fillText } = mockScope();
+    scope.context.measureText = (text: string) => ({ width: text.length * 7 }) as TextMetrics;
+    const e = entry({ type: "trendline", text: "QM", textAlignH: "center", textAlignV: "middle" }, 100, 200, 300, 100);
+    renderDrawingLabel(scope, e);
+    const before = textBoxes.get("d1")!.editor!;
+    expect(before.angle).toBeCloseTo(Math.atan2(-100,200));
+    const gapBefore = trendlineTextGap(scope.context,e,800)!;
+    editingText.add("d1");
+    inlineTextDrafts.set("d1","Longer draft");
+    fillText.mockClear();
+    renderDrawingLabel(scope,e);
+    const edited = textBoxes.get("d1")!.editor!;
+    expect(fillText).not.toHaveBeenCalled();
+    expect(edited.angle).toBeCloseTo(before.angle);
+    expect(edited.w).toBeGreaterThan(before.w);
+    const centerX = edited.x + Math.cos(edited.angle)*edited.w/2 - Math.sin(edited.angle)*edited.h/2;
+    const centerY = edited.y + Math.sin(edited.angle)*edited.w/2 + Math.cos(edited.angle)*edited.h/2;
+    expect(centerX).toBeCloseTo(200);
+    expect(centerY).toBeCloseTo(150);
+    const gap = trendlineTextGap(scope.context,e,800)!;
+    expect(gap.end-gap.start).toBeGreaterThan(gapBefore.end-gapBefore.start);
+    expect((gap.start+gap.end)/2).toBeCloseTo(0.5);
+    renderDrawingLabel(scope,{...e,x1:150,x2:350});
+    expect(textBoxes.get("d1")!.editor!.x).toBeCloseTo(edited.x+50);
+    editingText.delete("d1");
+    inlineTextDrafts.delete("d1");
+    expect(e.d.text).toBe("QM");
   });
 
   it("keeps flat trendline text between its endpoints with a matching transparent gap", () => {
