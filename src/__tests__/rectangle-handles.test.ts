@@ -308,10 +308,11 @@ describe("rectangle fill rendering (R1)", () => {
 });
 
 
-it("renders a selected 0.5px rectangle at its exact width on 1x and 2x screens", () => {
+it("renders a 0.5px rectangle at its exact width on 1x and 2x screens", () => {
   for (const ratio of [1,2]) {
     const strokes: number[][] = [];
-    const ctx = {save(){},restore(){},fillRect(){},setLineDash(){},lineWidth:0,strokeRect(x:number,y:number,w:number,h:number){strokes.push([this.lineWidth,x,y,w,h]);}} as unknown as CanvasRenderingContext2D;
+    const mockContext = {save(){},restore(){},fillRect(){},setLineDash(){},lineWidth:0,strokeRect(x:number,y:number,w:number,h:number){strokes.push([mockContext.lineWidth,x,y,w,h]);}};
+    const ctx = mockContext as unknown as CanvasRenderingContext2D;
     const e = rect();
     e.state = "normal";
     e.d.width = 0.5;

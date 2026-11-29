@@ -78,8 +78,10 @@ function barTimeSec(c: Candle): number {
 /** Normalize merged history before deriving the profile's bar coverage.
  * Older-page overlap must not double-count a candle or distort the grid.
  * Newer observations for the same time take precedence. */
-function normalizedProfileBars(candles: Candle[]): ProfileBar[] {
-  const unique = new Map<number, ProfileBar>();
+type VolumeProfileBar = ProfileBar & { volume?: number };
+
+function normalizedProfileBars(candles: Candle[]): VolumeProfileBar[] {
+  const unique = new Map<number, VolumeProfileBar>();
   for (const c of candles) {
     const time = barTimeSec(c);
     const open = Number(c.open), high = Number(c.high), low = Number(c.low), close = Number(c.close);
