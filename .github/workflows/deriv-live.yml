@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   live:
-    if: github.event_name == 'workflow_dispatch' || ((github.head_ref == 'fix/market-history-recovery' || github.head_ref == 'fix/main-integration-recovery') && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch' || ((github.head_ref == 'fix/market-history-recovery' || github.head_ref == 'fix/main-integration-recovery' || github.head_ref == 'fix/drawing-precision-profiles') && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:

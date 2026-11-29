@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { createDerivProvider } from "../market/feeds/deriv.ts";
 import { candlesFromMeta } from "../market/composite.ts";
+import { backfillTicks, effectiveTickRange, profileRange, tickVolumeProfile } from "../market/tickVolume.ts";
 
 const report = (label: string, value: unknown) => process.stdout.write(label + " " + JSON.stringify(value) + "\n");
 
@@ -45,6 +46,26 @@ describe.skipIf(process.env.NEXUS_DERIV_LIVE !== "1")("Deriv live market-data ve
         report("Deriv actual quote ticks", { symbol, count: ticks.ticks.length, start: complete.time });
         expect.soft(ticks.ticks.length).toBeGreaterThan(0);
         expect.soft(ticks.ticks.every(t => t.time >= complete.time && t.time <= complete.time + 59 && t.price > 0)).toBe(true);
+        if (symbol === "EURUSD") {
+          const sample = rows.slice(-4,-1);
+          const from = sample[0]!.time;
+          const to = sample.at(-1)!.time;
+          const bars = sample.map(b=>({time:b.time,open:b.open,high:b.high,low:b.low,close:b.close}));
+          const frvp = profileRange({type:"frvp",time:from,time2:to},to)!;
+          const avp = profileRange({type:"avp",time:from},to)!;
+          expect(frvp).toEqual(avp);
+          const range = effectiveTickRange(frvp,bars,"1m");
+          const started = Date.now();
+          const data = await backfillTicks((req,signal)=>p.fetchTicks!({...req,symbol:"FX:EURUSD",signal}),{symbol:"frxEURUSD",start:range.start,end:range.end});
+          const result = tickVolumeProfile({ticks:data.ticks,bars:range.rangeBars,timeframe:"1m",rows:24,tickSize:0.00001,derivSymbol:"frxEURUSD",provider:"deriv",rangeStart:range.start,rangeEnd:range.end,requestsUsed:data.requestsUsed,truncated:data.truncated,fetchedAt:Date.now()});
+          const vp = result.profile;
+          expect(vp).not.toBeNull();
+          expect(result.provenance.tickCount).toBeGreaterThan(0);
+          expect(vp!.up.reduce((a,b)=>a+b,0)+vp!.down.reduce((a,b)=>a+b,0)).toBe(result.provenance.tickCount);
+          expect(vp!.vaLowPrice).toBeLessThanOrEqual(vp!.pocPrice);
+          expect(vp!.vaHighPrice).toBeGreaterThanOrEqual(vp!.pocPrice);
+          report("Deriv actual profile", {symbol,ticks:result.provenance.tickCount,coveredBars:result.provenance.coveredBars,rangeBars:result.provenance.rangeBars,rows:vp!.up.length,elapsedMs:Date.now()-started,truncated:data.truncated});
+        }
       }
     } finally { p.dispose?.(); }
   }, 120_000);

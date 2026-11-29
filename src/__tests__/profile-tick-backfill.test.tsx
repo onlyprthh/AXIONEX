@@ -111,10 +111,10 @@ describe("useProfileTickBackfill (issue #20)", () => {
   }) => {
     const { manager, snaps, ltfSnaps } = managerStub();
     const hook = renderHook(
-      ({ activeProvider, replayEnd, drawings, timeframe }: typeof props) =>
+      ({ activeProvider, replayEnd, drawings, timeframe, candles }: typeof props) =>
         useProfileTickBackfill({
           drawings,
-          candles: props.candles ?? bars,
+          candles: candles ?? bars,
           selectedSymbol: "FX:EURUSD",
           timeframe: timeframe ?? "1h",
           tickSize: 0.00001,
@@ -131,6 +131,27 @@ describe("useProfileTickBackfill (issue #20)", () => {
     act(async () => {
       await new Promise((r) => setTimeout(r, 450));
     });
+
+  it("updates every profile sharing the same live tick cache and preserves deduplicated coverage", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const recent = Array.from({ length: 3 }, (_, i) => candle(nowSec - 2 * TF + i * TF));
+    const anchor = recent[0]!.time;
+    const { snaps } = render({ drawings: [avp("a",anchor),avp("b",anchor)], candles: [recent[0]!,...recent] });
+    await settle();
+    expect(fetchTicks).toHaveBeenCalledTimes(1);
+    expect(snaps.get("a")?.profile?.perBarTicks).toHaveLength(3);
+    expect(snaps.get("b")?.profile?.perBarTicks).toHaveLength(3);
+    const before = snaps.get("a")?.provenance?.tickCount ?? 0;
+    const md = getAdapter().marketData;
+    md.connect?.();
+    md.setSymbolInterest?.(["FX:EURUSD"]);
+    try {
+      await act(async () => { emitTick!({symbol:"FX:EURUSD",bid:1.1007,ask:1.1007,timestamp:(anchor+10)*1000}); });
+      expect(snaps.get("a")?.provenance?.tickCount).toBe(before+1);
+      expect(snaps.get("b")?.provenance?.tickCount).toBe(before+1);
+      expect(fetchTicks).toHaveBeenCalledTimes(1);
+    } finally { md.disconnect?.(); }
+  });
 
   it("provider switch clears the snapshot and refetches on switch back", async () => {
     const { rerender, snaps } = render({ drawings: [frvp("p1", T0, T0 + 3 * TF)] });
