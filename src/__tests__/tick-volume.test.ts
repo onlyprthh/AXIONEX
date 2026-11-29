@@ -13,6 +13,7 @@ import {
   profileRange,
   rangeHasTradedVolume,
   tickCoverageLine,
+  tickCoveredSpanLine,
   tickPartialLine,
   tickVolumeProfile,
   tickVolumeTitle,
@@ -166,6 +167,22 @@ describe("tick volume labelling", () => {
     expect(provenance.truncated).toBe(true);
     expect(tickPartialLine(provenance)).toBe("Partial — 1 ticks, 1 gaps");
   });
+
+  it("names the covered slice so a partial profile never reads as whole-range", () => {
+    const { provenance } = tickVolumeProfile(
+      profileInput([{ time: T0 + 10, price: 1.1 }]),
+    );
+    // T0 is 2023-11-14 22:13:20 UTC; the single tick covers that minute.
+    expect(tickCoveredSpanLine(provenance)).toBe("Covers 14 Nov 2023 22:13 → 14 Nov 2023 22:13 UTC");
+    // A fully covered range has no span line to add.
+    const full = tickVolumeProfile(
+      profileInput(bars.map((b) => ({ time: b.time + 5, price: 1.1 }))),
+    );
+    expect(tickCoveredSpanLine(full.provenance)).toBeNull();
+    // No ticks at all: no span either.
+    const empty = tickVolumeProfile(profileInput([]));
+    expect(tickCoveredSpanLine(empty.provenance)).toBeNull();
+  });
 });
 
 describe("profile ranges and the no-fetch gate", () => {
@@ -225,7 +242,9 @@ describe("profile ranges and the no-fetch gate", () => {
 });
 
 describe("backfillTicks paging", () => {
-  it("chains end = oldestTick − 1 and stops when a page returns less than asked", async () => {
+  it("chains end = oldestTick − 1 and keeps paging past a short page until an empty page", async () => {
+    // A short page is NOT exhaustion: Deriv caps responses at 2,000
+    // ticks, so only an empty page proves nothing older exists.
     const seen: TickHistoryRequest[] = [];
     const fetchPage = async (req: TickHistoryRequest) => {
       seen.push(req);
@@ -238,29 +257,61 @@ describe("backfillTicks paging", () => {
           })),
         };
       }
-      return { ticks: [{ time: req.end - 10, price: 1.1 }] };
+      if (seen.length === 2) return { ticks: [{ time: req.end - 10, price: 1.1 }] };
+      return { ticks: [] };
     };
     const out = await backfillTicks(fetchPage, {
       symbol: "frxEURUSD",
       start: T0,
       end: T0 + 10_000,
     });
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(3);
     expect(seen[0]).toEqual({ symbol: "frxEURUSD", start: T0, end: T0 + 10_000, count: TICK_PAGE_COUNT });
     expect(seen[0]).not.toHaveProperty("adjust_start_time");
     expect(seen[1]!.end).toBe(T0 + 10_000 - TICK_PAGE_COUNT);
     expect(seen[1]!.start).toBe(T0);
     expect(out.ticks).toHaveLength(TICK_PAGE_COUNT + 1);
     expect(out.truncated).toBe(false);
-    expect(out.requestsUsed).toBe(2);
+    expect(out.requestsUsed).toBe(3);
     // Ascending, and the page-2 tick (oldest) comes first.
     expect(out.ticks[0]!.time).toBeLessThan(out.ticks[1]!.time);
   });
 
+  it("pages past Deriv's 2,000-tick response cap until start is reached (live check 29 Nov 2026)", async () => {
+    // Deriv's new API silently caps a ticks_history response at 2,000
+    // ticks and returns the latest ticks before `end` — count=5000 and
+    // count=2000 over the same 31-day GBPUSD window both returned the
+    // latest 2,000 ticks (last 33 minutes). The walker must keep paging
+    // with end = oldest − 1 instead of stopping at the first short page.
+    const derivLike = async (req: TickHistoryRequest) => {
+      const count = Math.min(req.count ?? TICK_PAGE_COUNT, 2000);
+      const latest = Math.min(req.end, T0 + 3000);
+      const first = Math.max(req.start, latest - count + 1);
+      const ticks: DerivTick[] = [];
+      for (let t = latest; t >= first; t--) ticks.push({ time: t, price: 1.1 });
+      return { ticks: ticks.reverse() };
+    };
+    const out = await backfillTicks(derivLike, {
+      symbol: "frxGBPUSD",
+      start: T0,
+      end: T0 + 3000,
+    });
+    // 3,001 ticks in the window (one per second, inclusive): 2,000 on
+    // page 1, the remaining 1,001 on page 2 (oldest reaches start).
+    expect(out.ticks).toHaveLength(3001);
+    expect(out.requestsUsed).toBe(2);
+    expect(out.truncated).toBe(false);
+    expect(out.ticks[0]!.time).toBe(T0);
+    expect(out.ticks[out.ticks.length - 1]!.time).toBe(T0 + 3000);
+  });
+
   it("reports truncation at the page and tick budgets, never narrowing the range silently", async () => {
+    // Deriv-like pages (2,000 ticks each, never exhausted): 25 pages ×
+    // 2,000 reaches the 50,000-tick budget exactly, and the walk reports
+    // itself truncated instead of pretending the window was covered.
     const fetchPage = async (req: TickHistoryRequest) => ({
-      ticks: Array.from({ length: TICK_PAGE_COUNT }, (_, i) => ({
-        time: req.end - 4999 + i,
+      ticks: Array.from({ length: 2000 }, (_, i) => ({
+        time: req.end - 1999 + i,
         price: 1.1,
       })),
     });

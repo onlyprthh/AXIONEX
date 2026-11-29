@@ -15,7 +15,7 @@ import { renderEntry } from "./renderers";
 import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
 import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, type TimedVolumeBar } from "./volume-profile";
-import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
+import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickCoveredSpanLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
 import { ltfCappedLine, ltfTitle, type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
 
 class DrawingsPaneRenderer implements ISeriesPrimitivePaneRenderer {
@@ -592,6 +592,10 @@ export class DrawingsPrimitive extends PluginBase {
         tickLines = [tickVolumeTitle(prov), tickCoverageLine(prov)];
         const partial = tickPartialLine(prov);
         if (partial) tickLines.push(partial);
+        // Which slice the ticks actually cover, so a partial profile
+        // never reads as if its ticks spanned the whole drawn range.
+        const span = tickCoveredSpanLine(prov);
+        if (span) tickLines.push(span);
         if (tickSnap.status === "loading") tickLines.push("updating…");
         if (tickSnap.status === "error") tickLines.push("Tick volume unavailable — showing last fetch");
       } else if (result.kind !== "profile" && tickSnap) {

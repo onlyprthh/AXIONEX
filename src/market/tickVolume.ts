@@ -122,6 +122,27 @@ export function tickPartialLine(provenance: TickVolumeProvenance): string | null
   return `Partial — ${provenance.tickCount} ticks, ${provenance.gaps.length} gaps${tail}`;
 }
 
+const SPAN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * Which slice of the drawn range the ticks actually cover, e.g.
+ * "Covers 22 Oct 2026 23:26 → 23 Oct 2026 00:00 UTC". Null when the
+ * profile covers every bar (nothing is partial) or no tick was observed
+ * at all — the line exists so a partial profile never reads as if its
+ * ticks spanned the whole drawn range.
+ */
+export function tickCoveredSpanLine(provenance: TickVolumeProvenance): string | null {
+  const { firstTickTime, lastTickTime, coveredBars, rangeBars } = provenance;
+  if (firstTickTime == null || lastTickTime == null) return null;
+  if (coveredBars >= rangeBars && !provenance.truncated) return null;
+  const fmt = (sec: number): string => {
+    const d = new Date(sec * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getUTCDate()} ${SPAN_MONTHS[d.getUTCMonth()]!} ${d.getUTCFullYear()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  };
+  return `Covers ${fmt(firstTickTime)} → ${fmt(lastTickTime)} UTC`;
+}
+
 export interface ProfileBar {
   time: number;
   open: number;
@@ -247,9 +268,18 @@ export interface BackfillResult {
  *
  * No `adjust_start_time`: the window is requested exactly as given, so a
  * closed-market stretch comes back empty and is recorded as uncovered
- * instead of silently shifting the window. A page that returns fewer
- * ticks than asked for has returned everything in its window, so paging
- * stops; a page that returns none ends the walk the same way. Any
+ * instead of silently shifting the window.
+ *
+ * A short page is NEVER proof the window is exhausted. Deriv's new API
+ * silently caps a `ticks_history` response at 2,000 ticks and returns
+ * the latest ticks before `end` (verified live 29 Nov 2026: count=5000
+ * and count=2000 over a 31-day GBPUSD window both returned the latest
+ * 2,000 ticks, spanning only the last 33 minutes). The old code stopped
+ * after that first short page, so every long-range profile was built
+ * from ~2,000 ticks in the newest few bars and rendered 0 on every
+ * other row. Only a page that returns NO ticks proves there is nothing
+ * older in the window — so paging continues past short pages until an
+ * empty page, `start` is reached, or the budget runs out. Any
  * unreturned sub-range is missing coverage, never zero.
  */
 export async function backfillTicks(
@@ -288,12 +318,13 @@ export async function backfillTicks(
       truncated = true;
       break;
     }
-    if (ticks.length === 0) break;
+    if (ticks.length === 0) break; // empty page: nothing older in the window
     // The server returns the latest ticks in the window; keep the walk
-    // moving to strictly older ticks only.
+    // moving to strictly older ticks only. A short page does NOT end the
+    // walk (see the doc comment): Deriv caps responses at 2,000 ticks,
+    // so a 2,000-tick page is a full page at the server cap.
     const oldest = Math.min(...ticks.map((t) => t.time));
     all.push(...ticks);
-    if (ticks.length < TICK_PAGE_COUNT) break; // window exhausted: complete
     // Seconds are the finest cursor provided by this feed. Continuing at
     // oldest - 1 cannot recover further ticks at the boundary second.
     uncertainBoundarySeconds.push(oldest);

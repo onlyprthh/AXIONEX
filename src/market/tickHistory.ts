@@ -34,8 +34,16 @@ export type TickPageFetcher = (
 
 /** How many ticks one `ticks_history` page asks for (the legacy default). */
 export const TICK_PAGE_COUNT = 5000;
-/** At most this many pages per profile (mirrors the 10-page candle cap). */
-export const TICK_MAX_PAGES = 10;
+/**
+ * At most this many pages per profile. Deriv's new API silently caps a
+ * `ticks_history` response at 2,000 ticks (verified live 29 Nov 2026:
+ * count=5000 and count=2000 over the same window both returned the
+ * latest 2,000 ticks), so 10 pages could only ever fetch 20,000 ticks
+ * and the 50,000-tick budget below was unreachable. 25 pages × 2,000
+ * reaches it; a short page is never treated as exhaustion (see
+ * backfillTicks), so the page budget is the real backstop.
+ */
+export const TICK_MAX_PAGES = 25;
 /** At most this many ticks per profile; past it the result is truncated. */
 export const TICK_MAX_TICKS = 50_000;
 

@@ -503,7 +503,13 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           }
           // TradingView's "Values": the per-row number on the histogram —
           // total for Total, "up, down" for Up/Down, delta for Delta.
-          if (showValues && h >= 10) {
+          // On a tick-derived profile (tickLines present) a zero row
+          // means "no ticks observed", not zero volume — printing
+          // "0 × 0" on every uncovered row presents missing data as a
+          // measured zero, which is exactly how a partial profile reads
+          // as broken. Those rows stay blank; rows with ticks still
+          // show their counts.
+          if (showValues && h >= 10 && !(tickLines && rv.total === 0)) {
             const text =
               mode === "delta" ? tvVolume(rv.delta)
               : mode === "total" ? tvVolume(rv.total)

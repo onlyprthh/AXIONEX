@@ -6,6 +6,7 @@ import type { ISeriesApi, SeriesAttachedParameter, SeriesType, Time } from "ligh
 import { DrawingsPrimitive } from "../lib/chart-plugins/drawing-tools/drawings-primitive";
 import { hitTest } from "../lib/chart-plugins/drawing-tools/hit-test";
 import { toChartTime } from "../lib/chart-time.ts";
+import { tickVolumeProfile } from "../market/tickVolume.ts";
 import type { DrawingLine } from "../pages/trading/constants";
 
 describe("Measure", () => {
@@ -361,5 +362,91 @@ describe("volume profile drawing settings", () => {
     // (1 box tint + 10 rows × up/down = 21 fills), not the old exact 8.
     expect(fills).toHaveLength(21);
     expect(fills.slice(1).filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
+  });
+
+  it("never prints 0 × 0 for unobserved rows on a tick-derived profile", () => {
+    // The screenshot bug (29 Nov 2026): a partial tick profile printed
+    // "0 × 0" on every row, presenting missing data as measured zero.
+    // Bars carry no volume here, so the chart-bar profile is
+    // unavailable and the tick snapshot wins — three ticks in the first
+    // bar only, at prices 14.5–15.5.
+    const bars = [
+      { time: 1, open: 10, low: 10, high: 20, close: 20 },
+      { time: 2, open: 20, low: 10, high: 20, close: 10 },
+    ];
+    const getPriceY = (price: number) => 480 - price * 20;
+    const chart = {
+      timeScale: () => ({ timeToCoordinate: (time: number) => (time - toChartTime(0)) * 20 }),
+      paneSize: () => ({ width: 640, height: 480 }),
+      options: () => ({ layout: { background: { type: "solid", color: "#101113" } } }),
+    };
+    const series = {
+      subscribeDataChanged: vi.fn(),
+      data: () => bars.map(bar => ({ ...bar, time: toChartTime(bar.time) })),
+      options: () => ({ priceFormat: { minMove: 1 } }),
+      priceToCoordinate: getPriceY,
+      priceFormatter: () => ({ format: (v: number) => String(v) }),
+    };
+    const primitive = new DrawingsPrimitive();
+    primitive.attached({ chart, series, requestUpdate: vi.fn() } as unknown as SeriesAttachedParameter<Time>);
+    const { profile, provenance } = tickVolumeProfile({
+      ticks: [
+        { time: 100, price: 15 },
+        { time: 200, price: 15.5 },
+        { time: 300, price: 14.5 },
+      ],
+      bars,
+      timeframe: "1h",
+      rows: 4,
+      valueArea: 70,
+      tickSize: 1,
+      derivSymbol: "frxEURUSD",
+      provider: "deriv",
+      rangeStart: 1,
+      rangeEnd: 3599,
+      requestsUsed: 2,
+      truncated: true,
+      fetchedAt: 1_700_010_000_000,
+    });
+    expect(profile).not.toBeNull();
+    primitive.setTickProfile("profile", { status: "ready", profile, provenance });
+    const info = primitive.drawInfo();
+    const texts: string[] = [];
+    const context = {
+      fillStyle: "",
+      fillRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      beginPath: vi.fn(),
+      setLineDash: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      fillText: vi.fn((t: string) => texts.push(t)),
+      fill: vi.fn(),
+      roundRect: vi.fn(),
+      measureText: (t: string) => ({ width: t.length * 6 }),
+    };
+    const scope = {
+      context,
+      mediaSize: chart.paneSize(),
+      horizontalPixelRatio: 1,
+      verticalPixelRatio: 1,
+    } as unknown as BitmapCoordinatesRenderingScope;
+    const drawing: DrawingLine = {
+      id: "profile", type: "frvp", price: 20, color: "#2962ff",
+      points: [{ time: 1, price: 20 }, { time: 2, price: 10 }],
+      profileRows: 4, profileValueArea: 70,
+    };
+    const ctx = primitive.resolveContext();
+    const entry = primitive.resolveDrawing(drawing, ctx, "normal");
+    expect(entry.volumeProfile!.result.kind).toBe("profile");
+    renderMeasureTool(scope, entry, info);
+    expect(texts).not.toContain("0 × 0");
+    // The rows that do hold ticks still show their counts.
+    expect(texts.some((t) => /×/.test(t))).toBe(true);
+    // And the tooltip still says what the ticks are.
+    expect(texts).toContain("Tick volume · 3 ticks");
   });
 });
