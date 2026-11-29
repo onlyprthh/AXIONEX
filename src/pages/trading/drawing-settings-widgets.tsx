@@ -1,5 +1,5 @@
 import { cn } from "../../lib/utils.ts";
-import { DRAWING_WIDTHS, type DrawingLine, type DrawingLineStyle } from "./constants.ts";
+import { DRAWING_WIDTHS, FINE_DRAWING_WIDTHS, type DrawingLine, type DrawingLineStyle } from "./constants.ts";
 import { FONT_SIZES, LINE_STYLES } from "./drawing-settings-schema.ts";
 
 // Field widgets for the drawing settings dialog, extracted from
@@ -16,21 +16,23 @@ export function SettingsRow({ label, children }: { label: string; children: Reac
   );
 }
 
-export function WidthButtons({ current, onPick }: { current: number; onPick: (w: number) => void }) {
+export function WidthButtons({ current, onPick, fine = false }: { current: number; onPick: (w: number) => void; fine?: boolean }) {
   return (
     <div className="flex items-center gap-0.5">
-      {DRAWING_WIDTHS.map((w) => (
+      {(fine ? FINE_DRAWING_WIDTHS : DRAWING_WIDTHS).map((w) => (
         <button
           key={w}
           type="button"
           title={`${w}px`}
+          aria-label={`${w}px`}
+          aria-pressed={current === w}
           onClick={() => onPick(w)}
           className={cn(
             "px-1.5 py-1.5 rounded hover:bg-secondary",
             current === w ? "bg-primary/15 text-primary" : "text-muted-foreground",
           )}
         >
-          <span className="block w-4 rounded-full bg-current" style={{ height: w }} />
+          <span className="flex h-4 w-5 items-center justify-center"><svg width="20" height="12" viewBox="0 0 20 12" aria-hidden="true"><path d="M 1 6 H 19" stroke="currentColor" strokeWidth={w} /></svg></span>
         </button>
       ))}
     </div>

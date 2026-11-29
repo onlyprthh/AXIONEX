@@ -20,6 +20,7 @@ import { POSITION_DEFAULTS, POSITION_STATS, levelFromTicks, levelTicks, validate
 import { cn } from "../../lib/utils.ts";
 import {
   DEFAULT_FILL_OPACITY,
+  FINE_STROKE_TOOLS,
   type DrawingLine,
   type VisibilityRanges,
 } from "./constants.ts";
@@ -841,7 +842,7 @@ function LineStyleSection({
         </div>
       </SettingsRow>
       <SettingsRow label="Width">
-        <WidthButtons current={drawing.width ?? 2} onPick={(width) => patch({ width })} />
+        <WidthButtons fine={FINE_STROKE_TOOLS.has(drawing.type)} current={drawing.width ?? 2} onPick={(width) => patch({ width })} />
       </SettingsRow>
       <SettingsRow label="Style">
         <LineStyleButtons
@@ -1456,7 +1457,7 @@ export function DrawingSettingsDialog({
           </button>
         </div>
 
-        <div className="mt-2 flex gap-1 border-b border-border" role="tablist">
+        <div className="mt-2 flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Drawing settings sections">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -1465,7 +1466,7 @@ export function DrawingSettingsDialog({
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={cn(
-                "px-2.5 py-1.5 text-xs border-b-2 -mb-px",
+                "shrink-0 px-3 py-2 text-xs border-b-2 -mb-px",
                 tab === t.id
                   ? "border-primary text-foreground font-medium"
                   : "border-transparent text-muted-foreground hover:text-foreground",

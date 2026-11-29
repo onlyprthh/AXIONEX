@@ -1,4 +1,4 @@
-import { tvDash } from "./geometry";
+import { crispStrokeCenter, tvDash } from "./geometry";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawingLineStyle } from "../../../pages/trading/constants";
 import { POSITION_DEFAULTS, formatQty, positionOutcome, positionSizing, positionStatEnabled, trimNumber, type PositionStatKey } from "./position-math";
@@ -77,11 +77,15 @@ function strokeLine(
   const ctx = scope.context;
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = widthMedia * scope.verticalPixelRatio;
+  const vertical = a.x === b.x;
+  const horizontal = a.y === b.y;
+  ctx.lineWidth = widthMedia * (vertical ? scope.horizontalPixelRatio : scope.verticalPixelRatio);
   applyDash(scope, dash);
   ctx.beginPath();
-  ctx.moveTo(a.x, a.y);
-  ctx.lineTo(b.x, b.y);
+  const x = vertical ? crispStrokeCenter(a.x, ctx.lineWidth) : null;
+  const y = horizontal ? crispStrokeCenter(a.y, ctx.lineWidth) : null;
+  ctx.moveTo(x ?? a.x, y ?? a.y);
+  ctx.lineTo(x ?? b.x, y ?? b.y);
   ctx.stroke();
   ctx.restore();
 }
@@ -555,8 +559,8 @@ function renderPosition(
     }
   }
   // Level edges in the zone colours, then the entry line.
-  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha), 1);
-  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha), 1);
+  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha), d.width ?? 1);
+  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha), d.width ?? 1);
   strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xb, y1), d.color, d.width ?? 1, dashFor(d.lineStyle, d.width ?? 1));
 
   // Drawn in TradingView's order: lines, then the labels over them, then the
@@ -913,7 +917,12 @@ export function renderRectangle(scope: BitmapCoordinatesRenderingScope, e: Resol
   ctx.strokeStyle = e.d.color;
   ctx.lineWidth = (e.d.width ?? 1.5) * scope.verticalPixelRatio;
   applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
-  ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  const left = crispStrokeCenter(Math.min(a.x, b.x), ctx.lineWidth);
+  const right = crispStrokeCenter(Math.max(a.x, b.x), ctx.lineWidth);
+  const top = crispStrokeCenter(Math.min(a.y, b.y), ctx.lineWidth);
+  const bottom = crispStrokeCenter(Math.max(a.y, b.y), ctx.lineWidth);
+  ctx.lineJoin = "miter";
+  ctx.strokeRect(left, top, right - left, bottom - top);
   // Middle line (TV Style tab, default off): a horizontal line across the
   // box at the mid price, purple dashed unless the drawing says otherwise.
   if (e.d.showMiddleLine) {

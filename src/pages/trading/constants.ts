@@ -590,6 +590,9 @@ export const DRAWING_COLORS = [
 ] as const;
 
 export const DRAWING_WIDTHS = [1, 2, 3, 4] as const;
+export const FINE_DRAWING_WIDTHS = [0.5, 0.75, 1, 2, 3, 4] as const;
+export const FINE_STROKE_TOOLS: ReadonlySet<string> = new Set(["rectangle", "curve", "doublecurve", "daterange", "pricerange", "datepricerange", "position", "horizontal", "horzray"]);
+export function minimumDrawingWidth(type: string): number { return FINE_STROKE_TOOLS.has(type) ? 0.5 : 1; }
 
 /**
  * Single source of truth for a shape's default fill opacity (rectangle /

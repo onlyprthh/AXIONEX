@@ -137,6 +137,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       ctx.fillRect(left, topEdge, width, height);
       ctx.restore();
       if (d.rangeShowBorder) {
+        ctx.lineJoin = "miter";
         ctx.strokeStyle = d.color;
         ctx.lineWidth = lw;
         ctx.setLineDash(tvDash(d.lineStyle, lw));

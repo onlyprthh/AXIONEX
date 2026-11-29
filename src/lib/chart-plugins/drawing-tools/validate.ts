@@ -1,4 +1,4 @@
-import type { DrawingLine } from "../../../pages/trading/constants.ts";
+import { minimumDrawingWidth, type DrawingLine } from "../../../pages/trading/constants.ts";
 
 /**
  * Runtime validation + repair for stored drawings (drawings-recon 02,
@@ -67,9 +67,10 @@ export function validateDrawing(d: DrawingLine): DrawingLine {
     if (typeof console !== "undefined") console.warn(`[drawings] repairing ${d.id}: ${msg}`);
   };
   const maxWidth = WIDTH_MAX[out.type] ?? 4;
-  if (out.width != null && (out.width < 1 || out.width > maxWidth || !Number.isFinite(out.width))) {
-    warn(`width ${out.width} clamped to 1–${maxWidth}`);
-    out = { ...out, width: clampNum(out.width, 1, maxWidth, 2) };
+  const minWidth = minimumDrawingWidth(out.type);
+  if (out.width != null && (out.width < minWidth || out.width > maxWidth || !Number.isFinite(out.width))) {
+    warn(`width ${out.width} clamped to ${minWidth}–${maxWidth}`);
+    out = { ...out, width: clampNum(out.width, minWidth, maxWidth, 2) };
   }
   if (out.lineStyle != null && !["solid", "dashed", "dotted"].includes(out.lineStyle)) {
     warn(`lineStyle ${out.lineStyle} dropped`);

@@ -1,4 +1,4 @@
-import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
+import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, minimumDrawingWidth, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
 
 /** Line-style samples for the dialog's style buttons. */
 export const LINE_STYLES: Array<{ style: DrawingLineStyle; dash: string }> = [
@@ -187,7 +187,7 @@ function schema(tool: DrawingType, fields: SettingsField[], opts: Partial<ToolSe
     title: (d) => d.type.charAt(0).toUpperCase() + d.type.slice(1),
     tabs,
     defaultTab,
-    fields,
+    fields: fields.map(f => f.key === "width" ? { ...f, clamp: [minimumDrawingWidth(tool), 4] as [number, number] } : f),
     inlineText: false,
     templateScope: "tool",
     ...rest,
@@ -713,9 +713,10 @@ export function validateStylePatch(
       if (value !== null && typeof value === "object" && !Array.isArray(value)) out[key] = value;
       continue;
     }
-    const clamp = NUMERIC_CLAMPS[key];
+    const clamp = key === "width" ? [minimumDrawingWidth(tool), 4] : NUMERIC_CLAMPS[key];
     if (clamp && typeof value === "number") {
-      out[key] = Math.min(clamp[1], Math.max(clamp[0], value));
+      if (!Number.isFinite(value)) continue;
+      out[key] = Math.min(clamp[1]!, Math.max(clamp[0]!, value));
       continue;
     }
     // Kind-driven shape checks for the remaining fields.
