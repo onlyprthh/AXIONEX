@@ -230,12 +230,17 @@ describe("secondary click cancels an armed drawing tool",()=>{
       expect(b.onAdd).toHaveBeenCalledTimes(1);
     }finally{b.manager.destroy();b.container.remove();}
   });
-  it("deselects a completed drawing on empty-space right-click without deleting it",()=>{
+  it.each([[100,100],[110,110],[150,125],[500,400]])("deselects a completed drawing at (%i,%i) before opening either menu", (x,y)=>{
     const b=buildManager();
     try{
       const d=drawSelectedRectangle(b);
-      expect(rightClick(b,500,400).defaultPrevented).toBe(true);
+      expect(rightClick(b,x,y).defaultPrevented).toBe(true);
       expect(b.onSelectionChange).toHaveBeenLastCalledWith([]);
+      expect(b.onContextMenu).not.toHaveBeenCalled();
+      expect(b.onRequestSettings).not.toHaveBeenCalled();
+      expect(b.onAdd).toHaveBeenCalledTimes(1);
+      expect(b.onUpdate).not.toHaveBeenCalled();
+      // A new secondary click from the unselected state still opens its menu.
       expect(rightClick(b,110,110).defaultPrevented).toBe(true);
       expect(b.onContextMenu).toHaveBeenCalledWith(d.id,110,110);
     }finally{b.manager.destroy();b.container.remove();}

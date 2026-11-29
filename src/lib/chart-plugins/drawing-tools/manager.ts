@@ -886,17 +886,16 @@ export class DrawingToolsManager {
   private handleContextMenu = (e: MouseEvent): void => {
     const pos = this.eventPos(e);
     if (!pos) return;
-    // A touchpad two-finger tap generates contextmenu, not dblclick.
-    if (this.tool !== "none" || this.measure.startPoint()) {
-      e.preventDefault(); e.stopPropagation();
-      this.cancelContextGesture();
+    // Cancel selection before hit testing, even when the pointer is
+    // directly on a selected drawing, anchor, or another drawing.
+    // A touchpad secondary tap is the same contextmenu event as right-click.
+    if (this.cancelContextGesture()) {
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
     const hit = hitTest(this.resolveAll(), pos);
-    if (!hit) {
-      if (this.cancelContextGesture()) { e.preventDefault(); e.stopPropagation(); }
-      return;
-    }
+    if (!hit) return;
     e.preventDefault();
     e.stopPropagation();
     if (!this.selectedIds.includes(hit.id)) this.select([hit.id]);

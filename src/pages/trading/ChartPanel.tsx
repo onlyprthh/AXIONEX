@@ -2288,9 +2288,10 @@ export function ChartPanel({
     e.preventDefault();
     // The drawing manager normally handles this at the native container.
     // Also guard React's delegated route when it receives a secondary click.
-    if (drawingToolRef.current !== "none") {
-      if (!drawingManagerRef.current?.cancelContextGesture()) onDrawingCompleteRef.current?.();
+    if (drawingManagerRef.current?.cancelContextGesture() || drawingToolRef.current !== "none") {
+      if (drawingToolRef.current !== "none") onDrawingCompleteRef.current?.();
       setChartMenu(null);
+      setContextMenu(null);
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
@@ -2821,6 +2822,7 @@ export function ChartPanel({
         onSelectionChange: (ids) => {
           setSelectedDrawingIds(ids);
           setShowDrawingSettings(false);
+          if (!ids.length) { setContextMenu(null); setChartMenu(null); }
         },
         onRequestSettings: (id) => {
           setSelectedDrawingIds([id]);
