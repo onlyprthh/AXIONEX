@@ -19,8 +19,9 @@ export function nativeTvHeaders(): Record<string, string> {
   if (!nativeTvBridge()) return {};
   try {
     const url = new URL(import.meta.env.VITE_SUPABASE_URL as string);
-    const session = JSON.parse(localStorage.getItem("sb-" + url.hostname.split(".")[0] + "-auth-token") ?? "null") as { access_token?: string } | null;
-    return session?.access_token ? { Authorization: "Bearer " + session.access_token } : {};
+    const session = JSON.parse(localStorage.getItem("sb-" + url.hostname.split(".")[0] + "-auth-token") ?? "null") as { access_token?: unknown } | null;
+    const token = session?.access_token;
+    return typeof token === "string" && token.trim() && !/\s/.test(token) ? { Authorization: "Bearer " + token } : {};
   } catch { return {}; }
 }
 
@@ -34,9 +35,12 @@ export async function bridgeGet<T>(
 ): Promise<T> {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+  const needsOwner = provider === "tradingview" && nativeTvBridge();
+  const headers = needsOwner ? nativeTvHeaders() : undefined;
+  if (needsOwner && !headers?.Authorization) throw new ProviderError(provider, "Owner session required for native market bridge", 401);
   let res: Response;
   try {
-    res = await fetchImpl(`${bridgeUrl(path)}?${q.toString()}`, { signal, ...(provider === "tradingview" && nativeTvBridge() ? { headers: nativeTvHeaders() } : {}) });
+    res = await fetchImpl(`${bridgeUrl(path)}?${q.toString()}`, { signal, headers, redirect: needsOwner ? "error" : undefined });
   } catch (err) {
     if ((err as Error).name === "AbortError") throw err;
     throw new ProviderError(provider, `bridge unreachable (${(err as Error).message})`);

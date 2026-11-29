@@ -100,8 +100,12 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
     while (!signal.aborted) {
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       try {
+        const headers = nativeTvHeaders();
+        // Keep interest across auth renewal, but never open an anonymous
+        // request against the owner-only bridge.
+        if (!headers.Authorization) throw new Error("Owner session required");
         const response = await doFetch(bridgeUrl("tv/stream") + "?symbols=" + encodeURIComponent(key), {
-          headers: { ...nativeTvHeaders(), Accept: "text/event-stream" }, signal, cache: "no-store",
+          headers: { ...headers, Accept: "text/event-stream" }, signal, cache: "no-store", redirect: "error",
         });
         if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
           await response.body?.cancel().catch(() => undefined);
