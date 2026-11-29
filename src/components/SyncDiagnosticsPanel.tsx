@@ -6,6 +6,7 @@ import { supabaseDrawings } from "../services/supabase.ts";
 import { SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT, getDiagnosticResetAt, resetDiagnosticHistory } from "../services/persistence.ts";
 import { SUPABASE_SYNC_EVENT, SYNC_DEAD_LETTER_EVENT } from "../services/supabase.ts";
 import type { SyncDiagnostics, TableDiagnostic } from "../services/syncDiagnostics.ts";
+import { summarizeSync, HEALTH_TEXT, HEALTH_DOT } from "../lib/diagnostics-presentation.ts";
 
 /**
  * Persistence diagnostics (Phase 4, brief §13).
@@ -97,7 +98,8 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     let cancelled = false;
     void (async () => {
       try{const mod = await import("../services/syncDiagnostics.ts");
-      if (!cancelled) setDiag(mod.getSyncDiagnostics());}catch{if(!cancelled)setVerifyError("Diagnostics could not be loaded.");}
+      const realtime = await import("../services/realtime.ts").catch(()=>null);
+      if (!cancelled) setDiag(mod.getSyncDiagnostics(realtime?.getRealtimeState()));}catch{if(!cancelled)setVerifyError("Diagnostics could not be loaded.");}
     })();
     let scheduled:ReturnType<typeof setTimeout>|undefined;
     const onChange = () => {
@@ -206,6 +208,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     finally { setRechecking(false); void refresh(); }
   };
 
+  const summary = diag ? summarizeSync(diag) : null;
   const realtimeLabel =
     diag?.realtime.status === "connected"
       ? "Realtime — live"
@@ -221,30 +224,28 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     <div
       role="dialog"
       aria-label="Sync diagnostics"
-      className="pointer-events-auto absolute top-7 right-2 z-20 max-h-[70vh] w-96 overflow-y-auto rounded-md border border-border bg-card p-3 text-xs text-foreground shadow-lg"
+      className="pointer-events-auto absolute top-7 right-2 z-20 max-h-[80vh] w-[min(440px,calc(100vw-24px))] overflow-y-auto rounded-xl border border-border bg-card p-4 text-xs text-foreground shadow-lg"
     >
       <div className="flex items-center justify-between">
-        <span className="font-semibold">Sync diagnostics</span>
+        <div><span className="text-base font-semibold">Cloud sync</span><p className="mt-0.5 text-muted-foreground">Drawings, settings & devices</p></div>
         <button type="button" onClick={onClose} aria-label="Close" className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-muted">
           ✕
         </button>
       </div>
-      <div className="mt-2 space-y-1">
-        {getDiagnosticResetAt() && <p className="text-muted-foreground">Diagnostic baseline: {new Date(getDiagnosticResetAt()!).toLocaleString()}</p>}
-        <button type="button" disabled={resolving !== null || rechecking} onClick={() => {
-          if (!window.confirm("Clear historical sync logs and archive existing conflict copies? Actual drawings and pending writes will remain.")) return;
-          const ok = resetDiagnosticHistory();
-          setResetMessage(ok ? "History cleared. New conflicts will be recorded normally." : "Reset could not be completed; check browser storage.");
-          setRecheckResult(""); setResolutionError(""); void refresh();
-        }} className="rounded border border-border px-2 py-1">Reset diagnostic history</button>
-        {resetMessage && <p role="status">{resetMessage}</p>}
-      </div>
+      {diag && summary && <section className="mt-4 rounded-lg border border-border bg-secondary/30 p-3">
+        <div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${HEALTH_DOT[summary.tone]}`} /><span className={`text-sm font-semibold ${HEALTH_TEXT[summary.tone]}`}>{summary.title}</span></div>
+        <p className="mt-2 leading-relaxed text-muted-foreground">{summary.detail}</p>
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {[["Waiting to save",diag.pendingTotal],["Conflicts",diag.conflicts.length],["Failed saves",diag.deadLetters.length]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-2"><div className="text-lg font-semibold tabular-nums">{value}</div><div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div></div>)}
+        </div>
+        <p className="mt-3 border-t border-border pt-2">Other devices: <span className={diag.realtime.status==="connected"?"text-emerald-400":"text-muted-foreground"}>{diag.realtime.status==="connected"?"Live sync connected":diag.realtime.status==="polling"?"Periodic updates":diag.realtime.status==="connecting"?"Connecting…":"Live sync not confirmed"}</span></p>
+      </section>}
       {symbol&&<section className="mt-3 rounded-md border border-border p-2 space-y-2" aria-label="Drawing verification">
-        <p className="font-semibold">Drawing integrity · {symbol}</p>
-        <p>{drawings.length} on this chart · {matched} match last recorded cloud copy</p>
-        <p className="text-muted-foreground">{drawings.length-matched} not confirmed against last cloud copy. Counts are not a substitute for live readback.</p>
-        <button type="button" onClick={()=>void verify()} disabled={verifying} className="rounded border border-border px-2 py-1">{verifying?"Verifying…":"Verify all drawings against database"}</button>
-        {verification&&stillVerified&&<p role="status">{verification.matched}/{drawings.length} exact content matches · {verification.cloud} active cloud rows · {verification.extra} cloud-only · checked {formatTime(verification.at)}</p>}
+        <div className="flex items-center justify-between"><p className="text-sm font-semibold">Your drawings</p><span className="text-muted-foreground">{symbol}</span></div>
+        <div className="flex items-baseline gap-2"><span className="text-2xl font-semibold tabular-nums">{matched}/{drawings.length}</span><span className="text-muted-foreground">match last confirmed save</span></div>
+        <p className="leading-relaxed text-muted-foreground">{drawings.length-matched ? "Some drawings have not been confirmed against the last saved copy." : "No differences found against the last saved copy."} Check the database for a fresh result.</p>
+        <button type="button" onClick={()=>void verify()} disabled={verifying} className="rounded border border-border px-2 py-1">{verifying?"Checking…":"Check drawings in database"}</button>
+        {verification&&stillVerified&&<p role="status">{verification.matched===drawings.length && verification.extra===0 ? "All drawings match the database." : `${verification.matched}/${drawings.length} match; ${verification.extra} only in database.`} Checked {formatTime(verification.at)}</p>}
         {verification&&!stillVerified&&<p>Chart changed since last check. Verify again.</p>}
       </section>}
       {verifyError&&<p role="alert" className="mt-2 text-red-400">{verifyError}</p>}
@@ -252,25 +253,11 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
         <p className="mt-2 text-muted-foreground">Loading…</p>
       ) : (
         <div className="mt-2 space-y-3">
-          {/* Summary */}
-          <p className="text-muted-foreground">
-            {diag.deadLetters.length > 0
-              ? `${diag.deadLetters.length} write${diag.deadLetters.length === 1 ? "" : "s"} could not be delivered and ${diag.deadLetters.length === 1 ? "was" : "were"} set aside — retry or discard ${diag.deadLetters.length === 1 ? "it" : "them"} below.`
-              : diag.conflicts.length > 0
-              ? `${diag.conflicts.length} conflict${diag.conflicts.length === 1 ? "" : "s"} need${diag.conflicts.length === 1 ? "s" : ""} a decision.`
-              : diag.pendingTotal > 0
-                ? `${diag.pendingTotal} write${diag.pendingTotal === 1 ? "" : "s"} waiting for the database.`
-                : diag.retry.stuck
-                  ? "Sync is stuck — the retry gave up after 10 failures. Retry below."
-                  : !diag.tables.some((t) => t.lastAckAt)
-                    ? (getDiagnosticResetAt() ? "No writes acknowledged since the diagnostic reset. Existing cloud data is unchanged." : "No write acknowledgements recorded in this browser.")
-                    : "No queued writes or recorded conflicts. Verify the drawings above to check actual cloud content."}
-          </p>
           {recheckResult && <p role="status" className="text-muted-foreground">{recheckResult}</p>}
           {/* Conflicts */}
           {diag.conflicts.length > 0 && (
             <div>
-              <p className="font-semibold">Conflicts (all symbols and tables)</p>
+              <p className="text-sm font-semibold text-amber-400">Resolve competing edits</p>
               <p className="mt-1 text-muted-foreground">Saved competing versions, not necessarily failed current writes.</p>
               <button type="button" disabled={rechecking || resolving !== null} onClick={()=>void recheck()} className="mt-2 rounded border border-border px-2 py-1">{rechecking?"Checking database…":"Recheck all conflicts against database"}</button>
               {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
@@ -309,8 +296,9 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
 
 
           {/* Per-table state */}
-          <div>
-            <p className="font-semibold">Tables</p>
+          <details className="rounded-lg border border-border p-3" open={diag.tables.some(t=>t.state==="conflict"||t.state==="stuck"||t.state==="offline") ? true : undefined}>
+            <summary className="cursor-pointer font-medium">Saved data by category <span className="ml-1 font-normal text-muted-foreground">({diag.tables.filter(t=>t.state==="synced").length} with recorded saves)</span></summary>
+            <p className="mt-2 text-muted-foreground">No recent confirmation means no write was acknowledged since the reset; it does not mean cloud data was lost.</p>
             <div className="mt-1 space-y-1">
               {diag.tables.map((t) => (
                 <div key={t.table} className="rounded border border-border px-2 py-1.5">
@@ -320,23 +308,23 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                       {t.label}
                     </span>
                     <span className="text-muted-foreground">
-                      {t.state === "local" && getDiagnosticResetAt() ? "No new ack" : STATE_LABEL[t.state]}
+                      {t.state === "local" && getDiagnosticResetAt() ? "No recent save" : t.state==="local" ? "Not confirmed" : STATE_LABEL[t.state]}
                       {t.pending > 0 ? ` · ${t.pending} queued` : ""}
                     </span>
                   </div>
                   <p className="mt-0.5 text-muted-foreground">
-                    Last acknowledged write: {formatTime(t.lastAckAt)}
-                    {t.lastAckDurationMs != null ? ` · Ack took ${t.lastAckDurationMs} ms` : ""}
+                    Last confirmed save: {formatTime(t.lastAckAt)}
+                    {t.lastAckDurationMs != null ? ` · Save took ${t.lastAckDurationMs} ms` : ""}
                     {t.lastError ? ` · Last error: ${t.lastError}` : ""}
                   </p>
                 </div>
               ))}
             </div>
-          </div>
+          </details>
 
           {/* Outbox */}
-          <div>
-            <p className="font-semibold">Outbox</p>
+          <details className="rounded-lg border border-border p-3" open={diag.retry.stuck||diag.outbox.status==="corrupt"||diag.outbox.status==="oversized" ? true : undefined}>
+            <summary className="cursor-pointer font-medium">Save queue & recovery</summary>
             <p className="mt-1 text-muted-foreground">
               {diag.outbox.status === "empty"
                 ? "Empty — nothing waiting."
@@ -383,7 +371,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                 could send ({diag.repairs[0]!.reason}).
               </p>
             )}
-          </div>
+          </details>
 
           {/* Dead letters — permanently rejected writes, kept (never silently dropped) */}
           {diag.deadLetters.length > 0 && (
@@ -425,6 +413,9 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
             </div>
           )}
 
+          <details className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer font-medium">Advanced diagnostics & history</summary>
+            <div className="mt-3 space-y-3">
           {/* Realtime */}
           <div>
             <p className="font-semibold">Multi-device sync</p>
@@ -448,6 +439,18 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
               </p>
             )}
           </div>
+      <div className="mt-2 space-y-1">
+        {getDiagnosticResetAt() && <p className="text-muted-foreground">Diagnostic baseline: {new Date(getDiagnosticResetAt()!).toLocaleString()}</p>}
+        <button type="button" disabled={resolving !== null || rechecking} onClick={() => {
+          if (!window.confirm("Clear historical sync logs and archive existing conflict copies? Actual drawings and pending writes will remain.")) return;
+          const ok = resetDiagnosticHistory();
+          setResetMessage(ok ? "History cleared. New conflicts will be recorded normally." : "Reset could not be completed; check browser storage.");
+          setRecheckResult(""); setResolutionError(""); void refresh();
+        }} className="rounded border border-border px-2 py-1">Reset diagnostic history</button>
+        {resetMessage && <p role="status">{resetMessage}</p>}
+      </div>
+            </div>
+          </details>
         </div>
       )}
     </div>

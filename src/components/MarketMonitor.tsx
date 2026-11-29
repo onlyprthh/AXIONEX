@@ -4,12 +4,13 @@ import { displayTicker } from "../market/symbols.ts";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { diagnostics } from "../market/diagnostics.ts";
-import { feedStatus, feedDisplayLabel } from "../market/feeds/status.ts";
+import { feedStatus } from "../market/feeds/status.ts";
 import { FEED_MANIFESTS, FALLBACK_MANIFESTS } from "../market/feeds/manifest.ts";
 import { getConfiguredProviders } from "../market/config.ts";
 import { hostedTvBridge } from "../market/bridge-config.ts";
+import { describeProvider, summarizeSync, HEALTH_DOT, HEALTH_TEXT } from "../lib/diagnostics-presentation.ts";
 
-export function MarketMonitor({ onClose }: { onClose: () => void }) {
+export function MarketMonitor({ onClose, currentSource }: { onClose: () => void; currentSource?:string|null }) {
   const [snapshot, setSnapshot] = useState(() => diagnostics.snapshot());
   const [now, setNow] = useState(Date.now);
   const [cloud, setCloud] = useState(() => getSyncDiagnostics(getRealtimeState()));
@@ -24,30 +25,42 @@ export function MarketMonitor({ onClose }: { onClose: () => void }) {
   const enabled = getConfiguredProviders();
   const tvBridgeMissing = import.meta.env.MODE === "cloud" && import.meta.env.VITE_TV_NATIVE_BRIDGE !== "1" && !hostedTvBridge(import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
   const statuses = feedStatus.snapshot();
-  const entries = Object.values(snapshot.providers);
-  const recent = entries.filter((m) => m.lastTickAt != null && now - m.lastTickAt < 30_000).length;
-  const probes = entries.filter((m) => m.lastProbeOk && m.lastProbeMs != null).map((m) => m.lastProbeMs!);
-  const age = (t?: number) => t == null ? "—" : Math.max(0, Math.round((now - t) / 1000)) + "s";
-  const sum = (key: "received" | "rejected") => entries.reduce((n, m) => n + m[key], 0);
-  const problems = enabled.flatMap(id=>{const d=snapshot.providers[id],s=statuses[id];return s?.state==="offline"||s?.state==="reconnecting"||d?.lastProbeOk===false?[`${id}: ${s?.msg || d?.lastError || "Connection needs attention"}`]:[];});
-  if (cloud.retry.stuck) problems.push("Cloud writes paused: inspect outbox and retry status");
-  if (cloud.deadLetters.length) problems.push(`${cloud.deadLetters.length} rejected cloud writes`);
-  if (cloud.conflicts.length) problems.push(`${cloud.conflicts.length} synchronization conflicts`);
-  if (cloud.realtime.status==="failed") problems.push("Cloud realtime failed; inspect recovery status");
+  const manifests = [...FEED_MANIFESTS,...FALLBACK_MANIFESTS];
+  const providers = manifests.map(m=>({...m,metrics:snapshot.providers[m.id],view:describeProvider(enabled.includes(m.id),statuses[m.id],snapshot.providers[m.id],now,m.id==="tradingview"&&tvBridgeMissing)}));
+  const active = providers.find(p=>p.id===currentSource);
+  const enabledProviders=providers.filter(p=>enabled.includes(p.id));
+  const recent=enabledProviders.filter(p=>p.view.recent).length;
+  const reachable=enabledProviders.filter(p=>p.view.reachable).length;
+  const issues=enabledProviders.filter(p=>p.view.tone==="bad"||p.view.tone==="warn");
+  const entries=Object.values(snapshot.providers);
+  const probes=entries.filter(m=>m.lastProbeOk&&m.lastProbeMs!=null).map(m=>m.lastProbeMs!);
+  const mean=probes.length?Math.round(probes.reduce((a,b)=>a+b,0)/probes.length)+" ms":"—";
+  const age=(t?:number)=>t==null?"—":Math.max(0,Math.round((now-t)/1000))+"s";
+  const cloudSummary=summarizeSync(cloud);
+  const accepted=entries.reduce((n,m)=>n+m.accepted,0);
+  const rejected=entries.reduce((n,m)=>n+m.rejected,0);
   return createPortal(<div className="opencharts"><div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-    <section role="dialog" aria-modal="true" aria-label="Market Infrastructure Monitor" className="max-h-[85vh] w-full max-w-3xl overflow-auto rounded-lg border border-border bg-card p-5 text-foreground shadow-2xl" onClick={(e) => e.stopPropagation()}>
-      <header className="mb-4 flex items-center justify-between"><h2 className="text-base font-semibold">Infrastructure / live diagnostics</h2><button type="button" onClick={onClose} className="rounded border border-border px-3 py-1 text-xs">Close</button></header>
-      <p className="mb-3 text-xs text-muted-foreground">Observed in this browser session. Probe duration is not exchange-to-client latency. Quiet markets may have no recent ticks.</p>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        {[["Recent tick feeds", recent + " / " + enabled.length], ["Mean probe duration", probes.length ? Math.round(probes.reduce((a,b)=>a+b,0)/probes.length) + " ms" : "—"], ["Tick events", sum("received")], ["Rejected ticks", sum("rejected")]].map(([label,value]) => <div key={label} className="rounded bg-secondary p-3"><div className="text-xs text-muted-foreground">{label}</div><div className="mt-1 text-xl font-semibold tabular-nums">{value}</div></div>)}
-      </div>
-      <div className="mt-4 rounded border border-border p-3 text-xs"><div className="font-semibold">Pipeline health</div><div className="mt-2 grid grid-cols-2 gap-2"><span>Realtime: {cloud.realtime.status}</span><span>Pending writes: {cloud.pendingTotal}</span><span>Conflicts: {cloud.conflicts.length}</span><span>Rejected writes: {cloud.deadLetters.length}</span></div><div className="mt-3 font-semibold">Detected problems</div>{problems.length?problems.map(p=><p key={p} className="mt-1 break-words text-warning">{p}</p>):<p className="mt-1 text-muted-foreground">No active problems detected by available checks. Idle feeds are not proof of live traffic.</p>}</div>
-      <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="text-muted-foreground"><th>Provider</th><th>Status</th><th>Events/s</th><th>Accepted / rejected</th><th>Tick age</th><th>Probe</th><th>History ok / failed</th></tr></thead><tbody>
-        {[...FEED_MANIFESTS,...FALLBACK_MANIFESTS].map((m) => { const d = snapshot.providers[m.id]; return <tr key={m.id} className="border-b border-border"><td className="py-2">{m.name}</td><td title={d?.lastError ?? statuses[m.id]?.msg}>{!enabled.includes(m.id) ? (m.id === "tradingview" && tvBridgeMissing ? "No hosted bridge" : "Disabled") : statuses[m.id] ? feedDisplayLabel(statuses[m.id]!) : "Not contacted"}</td><td>{(rates[m.id]??0).toFixed(1)}</td><td>{d?.accepted??0} / {d?.rejected??0}</td><td>{age(d?.lastTickAt)}</td><td>{d?.lastProbeMs == null ? "—" : d.lastProbeMs + " ms"}</td><td>{d?.historyOk ?? 0} / {d?.historyFailed ?? 0}</td></tr>; })}
-      </tbody></table></div>
-      <h3 className="mt-5 text-sm font-medium">Instrument freshness</h3>
-      <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="text-muted-foreground"><th>Instrument</th><th>Source</th><th>Receipt age</th><th>Event age</th></tr></thead><tbody>{Object.entries(snapshot.instruments).map(([id,m]) => <tr key={id} className="border-b border-border"><td className="py-1.5">{displayTicker(id)}</td><td>{m.provider}</td><td>{age(m.receivedAt)}</td><td>{age(m.eventAt)}</td></tr>)}</tbody></table></div>
-      <h3 className="mt-5 text-sm font-medium">Recent successful health probes</h3>
-      {Object.entries(snapshot.providers).filter(([,m]) => m.probeSamples.length).map(([id,m]) => <div key={id} className="mt-2 flex items-center gap-3 text-xs"><span className="w-16">{id}</span><svg viewBox="0 0 240 32" className="h-8 flex-1" preserveAspectRatio="none"><polyline fill="none" stroke="#089981" strokeWidth="1.5" points={m.probeSamples.map((v,i)=>[i*240/Math.max(1,m.probeSamples.length-1),30-28*v/Math.max(1,...m.probeSamples)].join(",")).join(" ")} /></svg><span>{m.probeSamples.at(-1)} ms</span></div>)}
-    </section></div></div>, document.body);
+    <section role="dialog" aria-modal="true" aria-label="Market Infrastructure Monitor" className="max-h-[88vh] w-full max-w-3xl overflow-auto rounded-xl border border-border bg-card p-5 text-foreground shadow-2xl" onClick={e=>e.stopPropagation()}>
+      <header className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Market connections</h2><p className="mt-1 text-xs text-muted-foreground">Price delivery, provider availability and cloud sync</p></div><button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-secondary">Close</button></header>
+      <section className="rounded-lg border border-border bg-secondary/30 p-4">
+        <div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${HEALTH_DOT[issues.length?"warn":recent?"good":"neutral"]}`}/><h3 className="text-sm font-semibold">{issues.length?"Some connections need attention":recent?"Receiving market prices":"No recent price updates"}</h3></div>
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{issues.length?"Review the affected providers below.":recent?"At least one enabled provider delivered a valid price in the last 30 seconds.":"Services may be reachable without streaming. Closed markets and unused feeds can be idle; select a traded instrument to check price delivery."}</p>
+        <div className="mt-4 grid grid-cols-3 gap-2">
+          {[["Available services",reachable+" / "+enabled.length],["Receiving prices",recent+" / "+enabled.length],["Need attention",issues.length]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-3"><div className="text-xl font-semibold tabular-nums">{value}</div><div className="mt-1 text-[11px] text-muted-foreground">{label}</div></div>)}
+        </div>
+      </section>
+      {active&&<section className="mt-3 rounded-lg border border-border p-3"><p className="text-xs text-muted-foreground">Current chart source</p><div className="mt-1 flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{active.name}</span><span className={`text-xs font-medium ${HEALTH_TEXT[active.view.tone]}`}>{active.view.label}</span></div><p className="mt-1 text-xs text-muted-foreground">{active.view.detail} Provider status is not a guarantee of this instrument's freshness.</p></section>}
+      {issues.length>0&&<section className="mt-3 rounded-lg border border-border p-3"><h3 className="text-sm font-semibold text-amber-400">Needs attention</h3>{issues.map(p=><p key={p.id} className="mt-2 break-words text-xs"><strong>{p.name}:</strong> {p.view.detail}</p>)}</section>}
+      <section className="mt-4"><h3 className="mb-2 text-sm font-semibold">Data providers</h3><div className="divide-y divide-border rounded-lg border border-border">{providers.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div>{p.metrics?.lastProbeMs!=null&&<div className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">Check: {p.metrics.lastProbeMs} ms</div>}</div></div>)}</div></section>
+      <section className="mt-4 rounded-lg border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Cloud sync</h3><span className={`text-xs ${HEALTH_TEXT[cloudSummary.tone]}`}>{cloudSummary.title}</span></div><p className="mt-1 text-xs text-muted-foreground">{cloud.pendingTotal} waiting · {cloud.conflicts.length} conflicts · {cloud.deadLetters.length} failed saves</p><p className="mt-1 text-xs text-muted-foreground">{cloudSummary.detail}</p></section>
+      <details className="mt-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Advanced metrics & diagnostics</summary>
+        <p className="mt-2 text-xs text-muted-foreground">Browser-session totals. Health-check time is request duration, not exchange-to-client latency. A rejected tick is a filtered price event, not a failed save.</p>
+        <div className="mt-3 grid grid-cols-3 gap-2 text-xs"><div>Mean check: {mean}</div><div>Accepted ticks: {accepted}</div><div>Rejected ticks: {rejected}</div></div>
+        <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="text-muted-foreground"><th>Provider</th><th>Events/s</th><th>Accepted / rejected</th><th>Last tick</th><th>History ok / failed</th></tr></thead><tbody>{providers.map(p=><tr key={p.id} className="border-b border-border"><td className="py-2" title={p.metrics?.lastError??statuses[p.id]?.msg}>{p.name}</td><td>{(rates[p.id]??0).toFixed(1)}</td><td>{p.metrics?.accepted??0} / {p.metrics?.rejected??0}</td><td>{age(p.metrics?.lastTickAt)}</td><td>{p.metrics?.historyOk??0} / {p.metrics?.historyFailed??0}</td></tr>)}</tbody></table></div>
+        <h3 className="mt-4 text-sm font-medium">Instrument freshness</h3>
+        {Object.keys(snapshot.instruments).length===0?<p className="mt-2 text-xs text-muted-foreground">No accepted instrument ticks in this browser session yet.</p>:<div className="mt-2 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="text-muted-foreground"><th>Instrument</th><th>Source</th><th>Receipt age</th><th>Event age</th></tr></thead><tbody>{Object.entries(snapshot.instruments).map(([id,m])=><tr key={id} className="border-b border-border"><td className="py-1.5">{displayTicker(id)}</td><td>{m.provider}</td><td>{age(m.receivedAt)}</td><td>{age(m.eventAt)}</td></tr>)}</tbody></table></div>}
+        <h3 className="mt-4 text-sm font-medium">Recent health-check samples</h3>
+        {Object.entries(snapshot.providers).filter(([,m])=>m.probeSamples.length).map(([id,m])=><div key={id} className="mt-2 flex items-center gap-3 text-xs"><span className="w-20">{id}</span><svg viewBox="0 0 240 32" className="h-8 flex-1" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" className="text-muted-foreground" strokeWidth="1.5" points={m.probeSamples.map((v,i)=>[i*240/Math.max(1,m.probeSamples.length-1),30-28*v/Math.max(1,...m.probeSamples)].join(",")).join(" ")}/></svg><span>{m.probeSamples.at(-1)} ms</span></div>)}
+      </details>
+    </section></div></div>,document.body);
 }

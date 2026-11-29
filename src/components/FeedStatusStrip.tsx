@@ -124,7 +124,7 @@ export function FeedStatusStrip({
             Market infrastructure monitor
           </MenuItem>
         </Popover>
-        {monitor && <PanelBoundary fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></PanelBoundary>}
+        {monitor && <PanelBoundary fallback={null}><MarketMonitor currentSource={currentSource} onClose={() => setMonitor(false)} /></PanelBoundary>}
       </div>
     );
   }
@@ -136,7 +136,7 @@ export function FeedStatusStrip({
       aria-label="Market data source status"
     >
       <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
-      {monitor && <PanelBoundary fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></PanelBoundary>}
+      {monitor && <PanelBoundary fallback={null}><MarketMonitor currentSource={currentSource} onClose={() => setMonitor(false)} /></PanelBoundary>}
       {sources.map(sourceButton)}
     </div>
   );
