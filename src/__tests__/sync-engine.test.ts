@@ -309,6 +309,23 @@ describe("tombstone propagation", () => {
 });
 
 describe("outbox recovery", () => {
+  it("continues scheduling capped retries through an extended server outage", () => {
+    signIn();
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      for (let index = 0; index < 15; index++) notifyDrainResult(false, "HTTP 503", true);
+      const retry = getRetryState();
+      expect(retry.attempts).toBe(15);
+      expect(retry.stuck).toBe(false);
+      expect(retry.nextRetryAtMs).toBeGreaterThan(now);
+      expect(retry.nextRetryAtMs - now).toBeLessThanOrEqual(BACKOFF_MAX_MS);
+    } finally {
+      resetRetryState();
+      vi.useRealTimers();
+    }
+  });
+
   it("preserves a local account edit and queues it while the access token is expired", async () => {
     signIn();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });

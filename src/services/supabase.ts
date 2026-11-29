@@ -19,9 +19,9 @@ import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
  *
  * Phase 4 sync engine (this file):
  *  - EXPONENTIAL BACKOFF with jitter for the outbox retry (replaces the
- *    fixed 30 s interval). After MAX_RETRY_ATTEMPTS consecutive failures
- *    the outbox reports "stuck" and stops auto-retrying; a manual retry,
- *    a new write, or the browser coming back online resets it.
+ *    fixed 30 s interval). Temporary network and server failures keep
+ *    retrying at the capped delay. Repeated storage/protocol failures
+ *    surface as "stuck" for manual recovery.
  *  - ACK LEDGER: per-table last acknowledged DB write, last local change,
  *    and last error, persisted in localStorage so the diagnostics surface
  *    can label a table "Synced" only when an acknowledged write exists.
@@ -258,24 +258,26 @@ function updateLedger(userId: string, table: SyncTable, patch: Partial<TableAck>
   const prev = readTableAck(userId, table) ?? emptyTableAck();
   // The ledger is diagnostic; a full store must not break sync.
   safeStorage.setJSON(ackKeyFor(userId, table), { ...prev, ...patch });
-  if(typeof window!=="undefined")window.dispatchEvent(new Event("nexus-sync-ledger"));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("nexus-sync-ledger", { detail: { table } }));
+  }
 }
 
 // ── Exponential backoff ───────────────────────────────────────────────────
 // Replaces the old fixed 30 s retry. Delay doubles per consecutive failure
-// (1s, 2s, 4s, …) with ±25% jitter, capped at 5 minutes. After
-// MAX_RETRY_ATTEMPTS consecutive failures the outbox is "stuck": automatic
-// retries stop (a manual retry, a new write, or the browser coming back
-// online resets it) instead of spinning forever.
+// (1s, 2s, 4s, …) with jitter, capped at 5 minutes. Temporary
+// delivery failures keep retrying. Repeated failures requiring intervention
+// pause until a manual retry, new write, or reconnect.
 
 export const BACKOFF_BASE_MS = 1_000;
 export const BACKOFF_MAX_MS = 300_000;
 export const MAX_RETRY_ATTEMPTS = 10;
+const TEMPORARY_DELIVERY_FAILURE = "Cloud delivery is temporarily unavailable. Queued writes will retry.";
 
 /** Backoff delay for the Nth consecutive failure (0-based). Pure + testable. */
 export function backoffDelayMs(attempts: number, random: () => number = Math.random): number {
   const exp = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, attempts));
-  return Math.round(exp * (0.75 + random() * 0.5));
+  return Math.min(BACKOFF_MAX_MS, Math.round(exp * (0.75 + random() * 0.5)));
 }
 
 export interface RetryState {
@@ -331,17 +333,17 @@ function scheduleBackoffRetry(): void {
 
 /**
  * Feed a drain outcome into the backoff. A success resets the backoff; a
- * failure advances it and schedules the next attempt (or marks the outbox
- * stuck after MAX_RETRY_ATTEMPTS consecutive failures).
+ * failure advances it and schedules the next attempt. Storage or protocol
+ * failures can pause delivery for manual recovery.
  */
-export function notifyDrainResult(ok: boolean, error?: string): void {
+export function notifyDrainResult(ok: boolean, error?: string, temporary = false): void {
   if (ok) {
     resetRetryState();
     return;
   }
   retryAttempts += 1;
   lastRetryError = error ?? "sync failed";
-  if (retryAttempts >= MAX_RETRY_ATTEMPTS) {
+  if (!temporary && retryAttempts >= MAX_RETRY_ATTEMPTS) {
     retryStuck = true;
     clearRetryTimer();
     dispatchSyncStatus("stuck", `Sync paused after ${retryAttempts} failed attempts — retry from the sync panel`);
@@ -893,7 +895,8 @@ async function drainOutbox(userId: string): Promise<boolean> {
         return false;
       }
       notifyDrainResult(true);
-      if (getCurrentSyncStatus().state === "saving") {
+      const syncStatus = getCurrentSyncStatus();
+      if (syncStatus.state === "saving" || syncStatus.detail === TEMPORARY_DELIVERY_FAILURE) {
         if (readDeadLetters(userId).length) dispatchSyncStatus("offline","Some writes require recovery");
         else dispatchSyncStatus("supabase","Queued cloud writes acknowledged");
       }
@@ -961,7 +964,9 @@ async function drainOutbox(userId: string): Promise<boolean> {
           return false;
         }
       }
-      notifyDrainResult(false, status ? `HTTP ${status}` : "offline");
+      const temporary = status === 0 || status === 401 || status === 408 || status === 425 || status === 429 || status >= 500;
+      notifyDrainResult(false, status ? `HTTP ${status}` : "offline", temporary);
+      if (temporary) dispatchSyncStatus("offline", TEMPORARY_DELIVERY_FAILURE);
       return false;
     }
     if (!recordOutboxRevision(table, alreadyApplied ?? op, true)) {

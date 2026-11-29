@@ -70,6 +70,12 @@ export function bumpRevision(scope: string): number {
   return next;
 }
 
+/** Calculate the next revision per row. Durable enqueue records the allocation. */
+export function nextRevisions(scopes: Iterable<string>): Record<string, number> {
+  const known = readMap();
+  return Object.fromEntries(Array.from(scopes, (scope) => [scope, (known[scope] ?? 0) + 1]));
+}
+
 /** Allocate a whole mutation batch using one read and one write. */
 export function bumpRevisions(scopes:Iterable<string>):Record<string,number>{
   const map=readMap();const result:Record<string,number>={};

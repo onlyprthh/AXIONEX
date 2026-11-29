@@ -1,7 +1,7 @@
 import { drawingBatches } from "../lib/drawing-batches.ts";
 import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
-import { bumpRevisions, drawingScope } from "./revisions.ts";
+import { nextRevisions, drawingScope } from "./revisions.ts";
 import { dispatchSyncStatus, supabaseDrawings } from "./supabase.ts";
 import { workspaceDrawingKey, workspaceScope } from "./workspace-scope.ts";
 
@@ -81,14 +81,17 @@ export function flushDrawingWrites(): boolean {
       group.push(edit);
       groups.set(edit.timeframe, group);
     }
+    delivery:
     for (const [timeframe, edits] of groups) {
       for (const items of drawingBatches(edits.map(({ drawing, deleted }) => ({ drawing, deleted })))) {
-        const revisions = bumpRevisions(items.map(({ drawing }) => drawingScope(batch.symbol, drawing.id)));
+        const revisions = nextRevisions(items.map(({ drawing }) => drawingScope(batch.symbol, drawing.id)));
         const rows = items.map((item) => ({ ...item, revision: revisions[drawingScope(batch.symbol, item.drawing.id)]! }));
         if (!supabaseDrawings.upsertManySync(batch.symbol, timeframe, rows)) {
           dispatchSyncStatus("offline", "Drawings saved locally. Cloud queue storage will retry.");
           scheduleDrawingFlush(2_000);
-          return false;
+          complete = false;
+          // Keep ordering within a symbol. Other symbols may still fit.
+          break delivery;
         }
         for (const { drawing } of rows) batch.edits.delete(drawing.id);
       }
