@@ -150,7 +150,7 @@ describe("outbox capacity and loss prevention (M8)", () => {
       expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing, revision: 1 }])).toBe(true);
     }
     expect(pendingSupabaseWrites()).toBe(300);
-    const snapshot = () => Object.keys(localStorage).filter(key => key.includes(":entry:")).sort()
+    const snapshot = () => safeStorage.keys().filter(key => key.includes(":entry:")).sort()
       .map(key => [key, localStorage.getItem(key)]);
     const before = snapshot();
     expect(before).toHaveLength(300);

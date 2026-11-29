@@ -5,11 +5,7 @@ import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
-const OWNER_EMAIL = "cyberproggrame@gmail.com";
-const OWNER_ID = "7d25ea41-6e15-4047-b12c-6aa4f4e17dd7";
-function isApprovedOwner(user: Session["user"] | undefined): boolean {
-  return !!user && user.id === OWNER_ID && user.email?.trim().toLowerCase() === OWNER_EMAIL && user.app_metadata?.nexus_owner === true;
-}
+import { OWNER_EMAIL, isApprovedOwner } from "./owner-contract.js";
 
 type AccessState = "checking" | "authorized" | "required" | "denied" | "error";
 

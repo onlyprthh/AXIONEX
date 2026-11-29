@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createMarketMiddleware } from "../server/market-bridge.js";
+import { isApprovedOwner } from "../src/owner/owner-contract.js";
 
 const middleware = createMarketMiddleware({ providers: ["tradingview"], tvSession: process.env.TV_SESSIONID, tvSignature: process.env.TV_SESSIONID_SIGN });
 const actions = new Set(["search", "symbol", "candles", "quotes", "stream"]);
-const owner = "7d25ea41-6e15-4047-b12c-6aa4f4e17dd7";
+
 
 function error(res: ServerResponse, status: number, message: string): void {
   if (res.writableEnded || res.destroyed) return;
@@ -26,8 +27,7 @@ async function isOwner(req: IncomingMessage): Promise<boolean> {
   const response = await fetch(endpoint, { headers: { Authorization: authorization, apikey: key }, signal: AbortSignal.timeout(5000), redirect: "error" });
   if (response.status === 401 || response.status === 403) return false;
   if (!response.ok) throw new Error("Owner verification unavailable");
-  const user = await response.json() as { id?: string; app_metadata?: { nexus_owner?: boolean } };
-  return user.id === owner && user.app_metadata?.nexus_owner === true;
+  return isApprovedOwner(await response.json());
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
