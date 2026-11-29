@@ -57,9 +57,11 @@ export function usePriceAlerts() {
 
     const previous = new Map<string, AlertQuote & { source?: string }>();
     const firing = new Set<string>();
+    const effectOwner = ownerId();
+    let active = true;
     // G7: baseline kept across a feed/basis change so a flap back to the
     // old feed can still be judged; otherwise the alert re-arms on the new feed.
-    const pendingRearm = new Map<string, AlertQuote & { source?: string }>();
+    const pendingRearm = new Map<string, { baseline: AlertQuote; candidate: AlertQuote }>();
     for (const symbol of bySymbol.keys()) {
       const quote = useTradingStore.getState().ticks[symbol];
       if (quote && quoteIsFresh(quote)) previous.set(symbol, quote);
@@ -75,8 +77,10 @@ export function usePriceAlerts() {
       // G2 (corrected): hold the per-alert Web Lock for the whole
       // fire-and-save section. A competing tab waits, then re-reads
       // and finds the alert disabled — it never sounds.
+      if (!active || ownerId() !== effectOwner) return;
       firing.add(row.id);
       const fired = await withAlertFiring(row.id, tabId, async () => {
+        if (!active || ownerId() !== effectOwner) return;
         // Re-read immediately before firing: a deleted or paused alert must
         // not fire from an older in-memory definition.
         const current = alertsCollection.get(row.id);
@@ -99,6 +103,9 @@ export function usePriceAlerts() {
         // write retries from the outbox (see the sync panel's dead letters).
         const ok = await saved.catch(() => false);
         if (!ok) toast.warning(`${symbol} · Price alert`, "Alert fired, but the trigger could not be saved to the cloud yet — it will retry. Check the sync panel if it stays pending.");
+      }).catch(() => {
+        if (active && ownerId() === effectOwner) toast.warning("Price alert", "Alert firing could not be coordinated; waiting for the next valid crossing.");
+        return false;
       });
       if (!fired) firing.delete(row.id);
     }
@@ -121,22 +128,28 @@ export function usePriceAlerts() {
       // fired; the G6 "already past level" state shows if the new
       // price is already past the level).
       if (last && quoteSeriesChanged(last, quote)) {
-        if (pendingRearm.has(event.symbol)) {
+        const rearm = pendingRearm.get(event.symbol);
+        if (rearm && !quoteSeriesChanged(rearm.candidate, quote)) {
           pendingRearm.delete(event.symbol);
           previous.set(event.symbol, quote);
         } else {
-          pendingRearm.set(event.symbol, last);
+          // A -> B -> C is not two consecutive quotes from B. Preserve
+          // the original comparable baseline until one source stabilizes.
+          pendingRearm.set(event.symbol, {baseline:last,candidate:quote});
         }
         return;
       }
       const kept = pendingRearm.get(event.symbol);
-      if (kept && quote.source === kept.source && quote.priceBasis === kept.priceBasis) {
+      if (kept && !quoteSeriesChanged(kept.baseline,quote)) {
         pendingRearm.delete(event.symbol);
         previous.set(event.symbol, quote);
+        // A long outage invalidates the original baseline even if the
+        // same source eventually returns.
+        if (!quoteIsFresh(kept.baseline)) return;
         for (const row of watches) {
           if (firing.has(row.id)) continue;
           const kind = row.condition.kind as PriceAlertType;
-          if (!crossesPrice(kind, Number(row.condition.price), kept, quote)) continue;
+          if (!crossesPrice(kind, Number(row.condition.price), kept.baseline, quote)) continue;
           void fireAlert(row, quote);
         }
         return;
@@ -153,6 +166,6 @@ export function usePriceAlerts() {
         void fireAlert(row, quote);
       }
     });
-    return () => { unsubscribe(); unsubscribeFired(); };
+    return () => { active = false; unsubscribe(); unsubscribeFired(); };
   }, [rows]);
 }

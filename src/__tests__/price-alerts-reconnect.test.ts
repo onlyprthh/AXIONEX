@@ -120,6 +120,32 @@ describe("usePriceAlerts reconnect re-arm (Issue #19, D1)", () => {
     expect(alertsCollection.get("alert-1")?.trigger_count).toBe(1);
   });
 
+  it("does not re-arm after unrelated single quotes from two different providers",async()=>{
+    await mount();
+    emitTick(60100,"a");
+    emitTick(60220,"b");
+    emitTick(60230,"c");
+    emitTick(60240,"a");
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    expect(getPriceAlarms()).toHaveLength(1);
+    expect(alertsCollection.get("alert-1")?.trigger_count).toBe(1);
+  });
+
+  it("discards a stale pre-flap baseline on return after a long outage",async()=>{
+    await mount();
+    emitTick(60100,"a");
+    emitTick(60220,"b");
+    await act(async()=>{await vi.advanceTimersByTimeAsync(120_000);});
+    emitTick(60230,"a");
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    expect(getPriceAlarms()).toHaveLength(0);
+    expect(alertsCollection.get("alert-1")?.enabled).toBe(true);
+    emitTick(60190,"a");
+    emitTick(60230,"a");
+    await act(async()=>{await vi.advanceTimersByTimeAsync(200);});
+    expect(getPriceAlarms()).toHaveLength(1);
+  });
+
   it("a feed flap (source change) followed by a flap back still judges the crossing against the old baseline (G7)", async () => {
     await mount();
     emitTick(60100, "a");
