@@ -10,6 +10,7 @@ import { TradingPage } from "./pages/TradingPage.tsx";
 import { StartupStage } from "./owner/StartupScreen.tsx";
 import { StartupPhaseContext } from "./owner/startup-context.ts";
 import { initPaperPersistence } from "./services/paperSync.ts";
+import { resetDiagnosticHistory } from "./services/persistence.ts";
 
 /**
  * The hosted app's root.
@@ -41,7 +42,11 @@ export function Workstation() {
   const [adapter] = useState<OpenChartsAdapter>(createAdapter);
   // Restore the local simulator after owner access and before the provider's
   // passive boot effect loads trading accounts.
-  useLayoutEffect(initPaperPersistence, []);
+  useLayoutEffect(() => {
+    // One-time owner-scoped baseline before the chart/provider passive effects.
+    if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1") resetDiagnosticHistory(true);
+    return initPaperPersistence();
+  }, []);
   const report = useContext(StartupPhaseContext);
   const onBootError = useCallback(() => report?.(null), [report]);
   return (

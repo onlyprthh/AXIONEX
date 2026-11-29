@@ -3,7 +3,7 @@ import type { DrawingLine } from "../pages/trading/constants.ts";
 import { drawingScope,getDrawingWrittenSnapshot } from "../services/revisions.ts";
 import { drawingsEqual,matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { supabaseDrawings } from "../services/supabase.ts";
-import { SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT } from "../services/persistence.ts";
+import { SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT, getDiagnosticResetAt, resetDiagnosticHistory } from "../services/persistence.ts";
 import { SUPABASE_SYNC_EVENT, SYNC_DEAD_LETTER_EVENT } from "../services/supabase.ts";
 import type { SyncDiagnostics, TableDiagnostic } from "../services/syncDiagnostics.ts";
 
@@ -62,6 +62,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const [quarantined, setQuarantined] = useState<string | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
   const [resolutionError, setResolutionError] = useState("");
+  const [resetMessage, setResetMessage] = useState("");
   const [rechecking, setRechecking] = useState(false);
   const [recheckResult, setRecheckResult] = useState("");
   const resolvingRef = useRef(false);
@@ -228,6 +229,16 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
           ✕
         </button>
       </div>
+      <div className="mt-2 space-y-1">
+        {getDiagnosticResetAt() && <p className="text-muted-foreground">Diagnostic baseline: {new Date(getDiagnosticResetAt()!).toLocaleString()}</p>}
+        <button type="button" disabled={resolving !== null || rechecking} onClick={() => {
+          if (!window.confirm("Clear historical sync logs and archive existing conflict copies? Actual drawings and pending writes will remain.")) return;
+          const ok = resetDiagnosticHistory();
+          setResetMessage(ok ? "History cleared. New conflicts will be recorded normally." : "Reset could not be completed; check browser storage.");
+          setRecheckResult(""); setResolutionError(""); void refresh();
+        }} className="rounded border border-border px-2 py-1">Reset diagnostic history</button>
+        {resetMessage && <p role="status">{resetMessage}</p>}
+      </div>
       {symbol&&<section className="mt-3 rounded-md border border-border p-2 space-y-2" aria-label="Drawing verification">
         <p className="font-semibold">Drawing integrity · {symbol}</p>
         <p>{drawings.length} on this chart · {matched} match last recorded cloud copy</p>
@@ -252,7 +263,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                 : diag.retry.stuck
                   ? "Sync is stuck — the retry gave up after 10 failures. Retry below."
                   : !diag.tables.some((t) => t.lastAckAt)
-                    ? "Nothing has been synced yet — every table is local-only. Sign in and make a change to start syncing."
+                    ? (getDiagnosticResetAt() ? "No writes acknowledged since the diagnostic reset. Existing cloud data is unchanged." : "No write acknowledgements recorded in this browser.")
                     : "No queued writes or recorded conflicts. Verify the drawings above to check actual cloud content."}
           </p>
           {recheckResult && <p role="status" className="text-muted-foreground">{recheckResult}</p>}
@@ -268,7 +279,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                   <div key={`${c.table}:${c.key}`} className="rounded border border-red-500/40 px-2 py-1.5">
                     <p>
                       {c.table} · {typeof c.meta?.symbol === "string" && c.meta.symbol ? `${c.meta.symbol} · ` : ""}{c.key} — changed on this device and in the cloud (local rev {c.localRevision}, cloud rev{" "}
-                      {c.remoteRevision}).
+                      {c.remoteRevision}) · detected {new Date(c.detectedAt).toLocaleString()}.
                     </p>
                     <p className="mt-0.5 text-muted-foreground">The cloud version is shown; the local version is preserved here.</p>
                     <div className="mt-1.5 flex gap-1.5">
@@ -309,7 +320,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                       {t.label}
                     </span>
                     <span className="text-muted-foreground">
-                      {STATE_LABEL[t.state]}
+                      {t.state === "local" && getDiagnosticResetAt() ? "No new ack" : STATE_LABEL[t.state]}
                       {t.pending > 0 ? ` · ${t.pending} queued` : ""}
                     </span>
                   </div>

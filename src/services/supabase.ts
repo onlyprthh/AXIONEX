@@ -254,6 +254,20 @@ export function getSyncLedger(): SyncLedger {
   return { tables };
 }
 
+/** Clear only the owner's diagnostic telemetry. Outbox entries, rejected
+ * writes, revision baselines and retry scheduling are deliberately untouched. */
+export function resetSyncTelemetry(): boolean {
+  const userId = getStoredSupabaseUserId();
+  if (!userId) return false;
+  const keys = [...SYNC_TABLES.map(table => ackKeyFor(userId, table)),
+    ...safeStorage.keys().filter(key => key.startsWith(repairPrefix(userId)))];
+  let ok = true;
+  for (const key of keys) if (!safeStorage.removeItem(key)) ok = false;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("nexus-sync-ledger"));
+  if (currentSyncStatus.state === "conflict") dispatchSyncStatus("local", "Diagnostic history reset; new changes are monitored");
+  return ok;
+}
+
 function updateLedger(userId: string, table: SyncTable, patch: Partial<TableAck>): void {
   const prev = readTableAck(userId, table) ?? emptyTableAck();
   // The ledger is diagnostic; a full store must not break sync.

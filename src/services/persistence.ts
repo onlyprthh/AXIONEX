@@ -33,6 +33,7 @@ import {
   getSupabaseAccessToken,
   getStoredSupabaseUserId,
   outboxKeyFor,
+  resetSyncTelemetry,
   supabaseDrawings,
   supabasePrefs,
   supabaseRows,
@@ -231,6 +232,38 @@ export function removeConflict(table: SyncTable, key: string): void {
 export function clearConflicts(): void {
   writeConflicts([]);
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT));
+}
+
+const DIAGNOSTIC_RESET_KEY = "nexus:sync:diagnostic-reset:20261130:v1";
+const DIAGNOSTIC_ARCHIVE_PREFIX = "nexus:sync:conflict-recovery:v1:";
+
+export function getDiagnosticResetAt(): string | null {
+  const owner = workspaceScope();
+  return owner ? safeStorage.getItem(workspaceKey(DIAGNOSTIC_RESET_KEY, owner)) : null;
+}
+
+/** Explicit clean baseline. Preserve competing edits in a separate recovery
+ * snapshot before clearing the active conflict register. Never reset write
+ * revisions, pending operations, auth, actual chart data or tombstones. */
+export function resetDiagnosticHistory(once = false): boolean {
+  const owner = workspaceScope();
+  if (!owner) return false;
+  const marker = workspaceKey(DIAGNOSTIC_RESET_KEY, owner);
+  if (once && safeStorage.getItem(marker)) return true;
+  const conflictKey = workspaceKey(SYNC_CONFLICTS_KEY, owner);
+  const raw = safeStorage.getItem(conflictKey);
+  const at = nowIso();
+  if (raw && raw !== "[]") {
+    const backupKey = workspaceKey(DIAGNOSTIC_ARCHIVE_PREFIX + at + ":" + uid(), owner);
+    if (!safeStorage.setItem(backupKey, raw)) return false;
+    // Do not erase an entry another tab changed during the archive step.
+    if (safeStorage.getItem(conflictKey) !== raw) return false;
+  }
+  if (!safeStorage.setItem(conflictKey, "[]")) return false;
+  const telemetryCleared = resetSyncTelemetry();
+  const recorded = telemetryCleared && safeStorage.setItem(marker, at);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT));
+  return recorded;
 }
 
 /** Only dismiss a conflict automatically when the preserved local version

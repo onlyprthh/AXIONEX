@@ -9,7 +9,7 @@ import {
   supabaseDrawings,
 } from "../services/supabase.ts";
 import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, recordPending, recordWritten, clearPending } from "../services/revisions.ts";
-import { getConflicts, recordConflict, reconcileConfirmedConflict } from "../services/persistence.ts";
+import { getConflicts, recordConflict, reconcileConfirmedConflict, resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
 import { mergePreferenceSnapshots, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
@@ -165,6 +165,26 @@ describe("outbox capacity and loss prevention (M8)", () => {
 });
 
 describe("conflict registry (L11)", () => {
+  it("resets historical diagnostics once without removing revision baselines, pending writes or competing edit backups", () => {
+    signIn();
+    recordConflict("drawings", "d1", d1, {...d1,color:"red"}, 1, 2, {symbol:"FX:EURUSD"});
+    recordWritten(SCOPE, 2, d1);
+    recordPending(SCOPE, 3, d1);
+    expect(resetDiagnosticHistory(true)).toBe(true);
+    expect(getDiagnosticResetAt()).toBeTruthy();
+    expect(getConflicts()).toEqual([]);
+    expect(getWritten(SCOPE)?.revision).toBe(2);
+    expect(getPending(SCOPE)?.revision).toBe(3);
+    const archiveKey = Object.keys(localStorage).find(k=>k.includes("nexus:sync:conflict-recovery:v1:"));
+    expect(archiveKey).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(archiveKey!)!)[0].local).toEqual(d1);
+    recordConflict("drawings", "d1", d1, {...d1,color:"green"}, 3, 4, {symbol:"FX:EURUSD"});
+    expect(resetDiagnosticHistory(true)).toBe(true);
+    expect(getConflicts()).toHaveLength(1);
+    signIn("other-user");
+    expect(getDiagnosticResetAt()).toBeNull();
+  });
+
   it("clears a conflict only when live readback matches the preserved local version", () => {
     signIn();
     const remote = { ...d1, color: "blue" };
