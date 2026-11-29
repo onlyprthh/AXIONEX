@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useContext, useLayoutEffect, useState } from "react";
 import { createDemoAdapter } from "./adapter/demo.ts";
 import { createLiveAdapter } from "./adapter/live.ts";
 import { OpenChartsProvider } from "./adapter/provider.tsx";
@@ -6,7 +6,6 @@ import type { OpenChartsAdapter } from "./adapter/types.ts";
 import { isDemoMode } from "./market/config.ts";
 import { Terminal } from "./terminal/Terminal.tsx";
 import { TerminalProvider } from "./terminal/context.tsx";
-import { useTerminal } from "./terminal/use-terminal.ts";
 import { TradingPage } from "./pages/TradingPage.tsx";
 import { StartupStage } from "./owner/StartupScreen.tsx";
 import { StartupPhaseContext } from "./owner/startup-context.ts";
@@ -28,29 +27,13 @@ function createAdapter(): OpenChartsAdapter {
   return isDemoMode() ? createDemoAdapter() : createLiveAdapter();
 }
 
-// Mount the actual chart under the startup overlay so history can load in parallel.
-// Give the initial history a short opportunity to paint, but don't hold the
-// whole workstation hostage to a slow network. The chart continues loading.
-const CHART_STARTUP_GRACE_MS = 600;
+// The authenticated shell can open independently of candle availability.
+// TradingPage owns chart loading and error states; never block the entire UI
+// or subscribe the startup overlay to every subsequent candle update.
 function HostedChartStartup() {
-  const { candles } = useTerminal();
-  const hasHistory = !!candles?.length;
-  const [deadlineReached, setDeadlineReached] = useState(false);
-  const [released, setReleased] = useState(false);
-  useEffect(() => {
-    if (released) return;
-    const deadline = window.setTimeout(() => setDeadlineReached(true), CHART_STARTUP_GRACE_MS);
-    return () => window.clearTimeout(deadline);
-  }, [released]);
-  useEffect(() => {
-    if (released || (!hasHistory && !deadlineReached)) return;
-    const frame = window.requestAnimationFrame(() => setReleased(true));
-    return () => window.cancelAnimationFrame(frame);
-  }, [hasHistory, deadlineReached, released]);
-
   return <>
-    <div style={{ width: "100%", height: "100%" }} inert={!released} aria-busy={!released}><TradingPage hosted /></div>
-    <StartupStage phase={released ? null : hasHistory ? "Opening workspace…" : "Preparing market data…"} />
+    <TradingPage hosted />
+    <StartupStage phase={null} />
   </>;
 }
 

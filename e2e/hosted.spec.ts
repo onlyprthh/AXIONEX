@@ -802,7 +802,7 @@ test("slow candle history does not hold the full-screen startup overlay", async 
   try {
     await page.goto(chartRoute);
     await page.locator(".nexus-shell").waitFor();
-    await expect(page.locator(".nexus-startup")).toHaveCount(0, { timeout: 2500 });
+    await expect(page.locator(".nexus-startup")).toHaveCount(0, { timeout: 1000 });
   } finally {
     releaseHistory();
   }

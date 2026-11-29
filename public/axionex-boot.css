@@ -12,7 +12,7 @@
   color: #ededed;
   background: radial-gradient(ellipse at 64% 0%, #303030 0%, #171717 37%, #090909 75%);
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
-  transition: opacity 120ms cubic-bezier(.22,.68,.22,1);
+  transition: opacity 80ms cubic-bezier(.22,.68,.22,1);
 }
 .axionex-boot.nexus-startup-exit { opacity: 0; pointer-events: none; }
 .axionex-boot-glass { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
