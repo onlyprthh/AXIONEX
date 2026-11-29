@@ -6,6 +6,10 @@ import {
 } from "./useChartPreferences.ts";
 import {
   dispatchSyncStatus,
+  atomicPrefsEnabled,
+  getStoredSupabaseUserId,
+  queueAtomicMutationsSync,
+  type AtomicMutation,
   startSyncRetryLoop,
   supabasePrefs,
 } from "../services/supabase.ts";
@@ -14,6 +18,7 @@ import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from 
 import { jsonContentEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
+import { uid } from "../lib/uid.ts";
 
 /**
  * Chart-preference autosave to Supabase (table `chart_preferences`).
@@ -76,10 +81,28 @@ export function mergePreferenceSnapshots(base: Record<string,unknown>,local:Reco
   return {merged,conflicts,upload};
 }
 
+interface ObservedPrefsBase {
+  owner:string;
+  revision:number;
+  prefs:Record<string,unknown>;
+}
+export function preferenceEditBase(owner:string, before:Record<string,unknown>, observed:ObservedPrefsBase|null):number|null {
+  return observed?.owner===owner && Number.isSafeInteger(observed.revision) && observed.revision>=0 && prefsEqual(before,observed.prefs)
+    ? observed.revision : null;
+}
+interface PendingPrefs {
+  owner:string|null;
+  prefs:Record<string,unknown>;
+  atomic?:{id:string;mutation:AtomicMutation|null};
+}
+function snapshotPrefs(prefs:Record<string,unknown>):Record<string,unknown>{
+  return JSON.parse(JSON.stringify(prefs)) as Record<string,unknown>;
+}
 export function useSupabasePrefsSync(enabled=true): void {
   const applyingRemoteRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingPrefsRef = useRef<{ owner: string | null; prefs: Record<string, unknown> } | null>(null);
+  const pendingPrefsRef = useRef<PendingPrefs | null>(null);
+  const observedPrefs = useRef<ObservedPrefsBase|null>(null);
 
   // Retry durable queued mutations while this browser is open. The loop
   // lives in supabase.ts: exponential backoff with jitter, capped, and a
@@ -123,8 +146,13 @@ export function useSupabasePrefsSync(enabled=true): void {
       inFlight = true;
       const before = JSON.stringify(getChartPreferencesFromStorage());
       void (async () => {
-        const remote = await supabasePrefs.load("");
+        const atomic=atomicPrefsEnabled();
+        const remote = atomic ? await supabasePrefs.lookup("") : await supabasePrefs.load("");
         if (cancelled || owner !== workspaceScope()) return;
+        if (atomic && remote === null && !pendingPrefsRef.current && before === JSON.stringify(getChartPreferencesFromStorage())) {
+          observedPrefs.current={owner,revision:0,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
+          return;
+        }
         if (pendingPrefsRef.current || before !== JSON.stringify(getChartPreferencesFromStorage()) || !remote) {
           // L6: the local prefs changed mid-load, so the snapshot is
           // stale — retry the merge once after the change settles
@@ -135,7 +163,10 @@ export function useSupabasePrefsSync(enabled=true): void {
         if (remote.revision < currentRevision(prefsScope(""))) return;
         // A tombstoned cloud row means the prefs were deleted on another
         // device: keep the local copy (it re-uploads on the next change).
-        if (remote.deleted_at) return;
+        if (remote.deleted_at) {
+          if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
+          return;
+        }
         observeRevision(prefsScope(""), remote.revision);
         reconcileConfirmedConflict("chart_preferences", "global", remote.prefs, remote.revision, "");
         const local = getChartPreferencesFromStorage();
@@ -146,7 +177,10 @@ export function useSupabasePrefsSync(enabled=true): void {
           }
         }
         if (Object.keys(patch).length === 0) {
-          if (!getPending(prefsScope(""))) recordWritten(prefsScope(""), remote.revision, local);
+          if (!getPending(prefsScope(""))) {
+            recordWritten(prefsScope(""), remote.revision, local);
+            if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(local as unknown as Record<string,unknown>)};
+          }
           return;
         }
         // Conflict: the local prefs were edited since this device last
@@ -168,7 +202,7 @@ export function useSupabasePrefsSync(enabled=true): void {
         if (!cloudChanged) return;
         // When both devices edited different settings, merge without forcing
         // the owner to choose an entire settings snapshot.
-        if (localChanged && cloudChanged && written && !pending) {
+        if (!atomic && localChanged && cloudChanged && written && !pending) {
           let base:Record<string,unknown>|null=null;
           try {base=JSON.parse(written.hash) as Record<string,unknown>;} catch { /* retain conservative conflict handling */ }
           if(base && typeof base==="object" && !Array.isArray(base)){
@@ -196,13 +230,15 @@ export function useSupabasePrefsSync(enabled=true): void {
           dispatchSyncStatus("conflict", "Chart preferences conflict — resolve in the sync panel");
         }
         applyingRemoteRef.current = true;
-        updateChartPreferences(patch);
-        if (!getPending(prefsScope(""))) recordWritten(prefsScope(""), remote.revision, getChartPreferencesFromStorage());
-        // The update above fires the same event this hook listens to; the
-        // flag keeps that echo from writing the identical prefs straight back.
-        window.setTimeout(() => {
-          applyingRemoteRef.current = false;
-        }, 0);
+        try{
+          updateChartPreferences(patch);
+          const applied=getChartPreferencesFromStorage() as unknown as Record<string,unknown>;
+          const confirmed=Object.entries(patch).every(([key,value])=>jsonContentEqual(applied[key],value));
+          if (confirmed && !getPending(prefsScope(""))) {
+            recordWritten(prefsScope(""), remote.revision, applied);
+            if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(applied)};
+          }
+        }finally{applyingRemoteRef.current=false;}
       })().catch(() => undefined).finally(() => {
         inFlight = false;
         if (again && !cancelled) { again = false; attempt(false); }
@@ -231,10 +267,8 @@ export function useSupabasePrefsSync(enabled=true): void {
       const prefs = detail.local as Record<string, unknown> | undefined;
       if (!prefs || typeof prefs !== "object") return;
       applyingRemoteRef.current = true;
-      updateChartPreferences(prefs as Partial<ChartPreferences>);
-      window.setTimeout(() => {
-        applyingRemoteRef.current = false;
-      }, 0);
+      try{updateChartPreferences(prefs as Partial<ChartPreferences>);}
+      finally{applyingRemoteRef.current=false;}
     };
     window.addEventListener(SYNC_RESOLVED_EVENT, onResolved);
     return () => window.removeEventListener(SYNC_RESOLVED_EVENT, onResolved);
@@ -259,6 +293,16 @@ export function useSupabasePrefsSync(enabled=true): void {
       timerRef.current = null;
       const pending = pendingPrefsRef.current;
       if (!pending || pending.owner !== workspaceScope()) return false;
+      if (atomicPrefsEnabled()) {
+        if (!pending.atomic?.mutation) {
+          dispatchSyncStatus("conflict","Preferences have no verified edit origin; local changes retained.");
+          return false;
+        }
+        const ok=queueAtomicMutationsSync(pending.atomic.id,[pending.atomic.mutation]);
+        if(ok)pendingPrefsRef.current=null;
+        else dispatchSyncStatus("offline","Preferences checkpoint is local; atomic delivery will retry.");
+        return ok;
+      }
       const revision = bumpRevision(prefsScope(""));
       // Same-origin tabs share this persisted snapshot: never upload an older
       // snapshot captured before another tab changed a different setting.
@@ -273,12 +317,23 @@ export function useSupabasePrefsSync(enabled=true): void {
     const unregisterFlush = registerWorkspaceFlush(flushPending);
     const onPrefsUpdated = () => {
       const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
-      const changed=!prefsEqual(prefs,lastStored);
+      const before=lastStored;
+      const changed=!prefsEqual(prefs,before);
       lastStored=prefs;
       if (applyingRemoteRef.current || !changed) return;
       const owner=workspaceScope();
       if (!owner) return;
-      pendingPrefsRef.current={owner,prefs};
+      if(atomicPrefsEnabled()){
+        const previous=pendingPrefsRef.current;
+        const expected=previous?.owner===owner && prefsEqual(previous.prefs,before)
+          ? previous.atomic?.mutation?.expected_revision??null
+          : preferenceEditBase(owner,before,observedPrefs.current);
+        const user=getStoredSupabaseUserId();
+        const frozen=snapshotPrefs(prefs);
+        pendingPrefsRef.current={owner,prefs:frozen,atomic:{id:uid(),mutation:expected===null||!user?null:{
+          table:"chart_preferences",expected_revision:expected,row:{user_id:user,symbol:"",prefs:frozen,deleted_at:null,updated_at:new Date().toISOString()}
+        }}};
+      }else pendingPrefsRef.current={owner,prefs};
       markWorkspaceDirty();
       dispatchSyncStatus("saving","Saving…");
       if (!timerRef.current) timerRef.current=setTimeout(flushPending,PREFS_DEBOUNCE_MS);

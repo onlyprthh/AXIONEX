@@ -201,9 +201,13 @@ export function atomicPaperEnabled(): boolean {
 export function atomicDrawingsEnabled(): boolean {
   return import.meta.env.VITE_AXIONEX_ATOMIC_DRAWINGS === "1";
 }
+export function atomicPrefsEnabled(): boolean {
+  return import.meta.env.VITE_AXIONEX_ATOMIC_PREFS === "1";
+}
 function requiresAtomicDelivery(table: SyncTable): boolean {
   return (atomicPaperEnabled() && PAPER_TABLES.has(table)) ||
-    (atomicDrawingsEnabled() && table === "drawings");
+    (atomicDrawingsEnabled() && table === "drawings") ||
+    (atomicPrefsEnabled() && table === "chart_preferences");
 }
 export async function readAtomicPaperRows(): Promise<unknown> {
   const owner = syncUserId();

@@ -9,11 +9,13 @@ import {
 } from "../services/supabase.ts";
 import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, recordPending, recordWritten, clearPending } from "../services/revisions.ts";
 import { getConflicts, recordConflict, reconcileConfirmedConflict, resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
-import { mergePreferenceSnapshots, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
+import { mergePreferenceSnapshots, preferenceEditBase, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
+import * as sync from "../services/supabase.ts";
+import { flushWorkspace } from "../lib/workspace-flush.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
@@ -305,6 +307,33 @@ describe("revision isolation", () => {
   });
 });
 
+
+describe("atomic preference origins",()=>{
+  it("requires the displayed owner's exact preference base",()=>{
+    const base={cursorMode:"cross"};
+    expect(preferenceEditBase("owner",base,{owner:"owner",revision:7,prefs:base})).toBe(7);
+    expect(preferenceEditBase("other",base,{owner:"owner",revision:7,prefs:base})).toBeNull();
+    expect(preferenceEditBase("owner",{cursorMode:"dot"},{owner:"owner",revision:7,prefs:base})).toBeNull();
+  });
+  it("uses the captured preference snapshot and expected base after a failed enqueue",async()=>{
+    installLocksMock();signIn();
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_PREFS","1");
+    const original=getChartPreferencesFromStorage();
+    const load=vi.spyOn(sync.supabasePrefs,"lookup").mockResolvedValue({prefs:{...original,cursorMode:"dot"},revision:7,deleted_at:null});
+    const send=vi.spyOn(sync,"queueAtomicMutationsSync").mockReturnValueOnce(false).mockReturnValue(true);
+    const hook=renderHook(()=>useSupabasePrefsSync());
+    try{
+      await waitFor(()=>expect(load).toHaveBeenCalled());
+      await waitFor(()=>expect(getChartPreferencesFromStorage().cursorMode).toBe("dot"));
+      act(()=>updateChartPreferences({cursorMode:"arrow"}));
+      await expect(flushWorkspace()).resolves.toBe(false);
+      expect(send).toHaveBeenCalledWith(expect.any(String),[expect.objectContaining({table:"chart_preferences",expected_revision:7,row:expect.objectContaining({prefs:expect.objectContaining({cursorMode:"arrow"})})})]);
+      const frozen=JSON.stringify(send.mock.calls[0]);
+      await expect(flushWorkspace()).resolves.toBe(true);
+      expect(JSON.stringify(send.mock.calls[1])).toBe(frozen);
+    }finally{hook.unmount();}
+  });
+});
 
 describe("independent preference edits",()=>{
   it("merges independent settings and drawing tool defaults without a conflict",()=>{

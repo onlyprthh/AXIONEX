@@ -39,6 +39,8 @@ import {
   supabasePrefs,
   supabaseRows,
   queueAtomicMutations,
+  atomicDrawingsEnabled,
+  atomicPrefsEnabled,
   readAtomicPaperRows,
   type AtomicMutation,
   type SyncTable,
@@ -2052,16 +2054,30 @@ export async function resolveConflict(table: SyncTable, key: string, choice: "mi
     const drawing = conflict.local as DrawingLine;
     if (!symbol || !drawing || typeof drawing !== "object" || typeof (drawing as DrawingLine).id !== "string") return false;
     const revisionScope = drawingScope(symbol, drawing.id);
-    observeRevision(revisionScope, conflict.remoteRevision);
-    saved = await supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(revisionScope));
+    if(atomicDrawingsEnabled()){
+      const user=ownerId();
+      if(!user)return false;
+      saved=await queueAtomicMutations(uid(),[{table:"drawings",expected_revision:conflict.remoteRevision,
+        row:{user_id:user,symbol,timeframe,drawing_id:drawing.id,drawing,deleted_at:null,updated_at:nowIso()}}]);
+    }else{
+      observeRevision(revisionScope, conflict.remoteRevision);
+      saved = await supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(revisionScope));
+    }
   } else if (table === "chart_preferences") {
     // Prefs are not a SyncedCollection either (one row per user, symbol
     // ""). The local version is the full prefs object in the conflict.
     const prefs = conflict.local as Record<string, unknown>;
     if (!prefs || typeof prefs !== "object") return false;
     const revisionScope = prefsScope("");
-    observeRevision(revisionScope, conflict.remoteRevision);
-    saved = await supabasePrefs.save("", prefs, bumpRevision(revisionScope));
+    if(atomicPrefsEnabled()){
+      const user=ownerId();
+      if(!user)return false;
+      saved=await queueAtomicMutations(uid(),[{table:"chart_preferences",expected_revision:conflict.remoteRevision,
+        row:{user_id:user,symbol:"",prefs,deleted_at:null,updated_at:nowIso()}}]);
+    }else{
+      observeRevision(revisionScope, conflict.remoteRevision);
+      saved = await supabasePrefs.save("", prefs, bumpRevision(revisionScope));
+    }
   } else {
     const col = COLLECTIONS_BY_TABLE[table];
     if (!col) return false;
