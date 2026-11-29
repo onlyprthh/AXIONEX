@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { Connect, Plugin } from "vite";
+import { createQuoteWatchLifecycle } from "./quote-watch-lifecycle.js";
 
 /**
  * Server half of the live market-data layer, mounted under `/api/market` by
@@ -43,6 +44,7 @@ class BridgeError extends Error {
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  if (res.headersSent || res.writableEnded || res.destroyed) return;
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Cache-Control", "no-store");
@@ -65,13 +67,15 @@ function createYahoo() {
 
   async function handshake() {
     // fc.yahoo.com answers 404 but sets the A3 cookie the crumb is tied to.
-    const first = await fetch("https://fc.yahoo.com/", { headers: { "User-Agent": UA }, redirect: "manual" });
+    const first = await fetch("https://fc.yahoo.com/", { headers: { "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(10_000) });
     const cookie = first.headers
       .getSetCookie()
       .map((c) => c.split(";")[0])
       .join("; ");
     const res = await fetch(`${YAHOO_HOST}/v1/test/getcrumb`, {
       headers: { "User-Agent": UA, ...(cookie ? { Cookie: cookie } : {}) },
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
     });
     const crumb = (await res.text()).trim();
     if (!res.ok || !crumb || crumb.includes(" ")) {
@@ -105,6 +109,8 @@ function createYahoo() {
       q.set("crumb", s.crumb);
       const res = await fetch(`${YAHOO_HOST}${path}?${q.toString()}`, {
         headers: { "User-Agent": UA, Cookie: s.cookie, Accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+        redirect: "error",
       });
       if (res.ok) return res.json();
       if ((res.status === 401 || res.status === 403 || res.status === 429) && attempt === 0) continue;
@@ -183,59 +189,28 @@ function createTradingView(opts: MarketBridgeOptions) {
 
   // ── live quotes: one watcher for the union of every open stream ──
   const listeners = new Map<string, Set<ServerResponse>>();
-  let watcher: { stop(): Promise<void> } | null = null;
-  let watching = "";
-  let restartTimer: ReturnType<typeof setTimeout> | null = null;
-
+  const sendStream = (res: ServerResponse, frame: string) => {
+    if (res.destroyed || res.writableEnded) return;
+    // End a slow stream rather than accumulating an unbounded write buffer.
+    if (!res.write(frame)) res.destroy();
+  };
   const broadcast = (symbol: string, payload: unknown) => {
     const set = listeners.get(symbol);
     if (!set) return;
     const line = `data: ${JSON.stringify(payload)}\n\n`;
-    for (const res of set) res.write(line);
+    for (const res of set) sendStream(res, line);
   };
-
-  const restart = () => {
-    if (restartTimer) clearTimeout(restartTimer);
-    restartTimer = setTimeout(() => void rewatch(), 150);
-  };
-
-  async function rewatch() {
-    const symbols = [...listeners.keys()].sort();
-    const key = symbols.join(",");
-    if (key === watching && watcher) return;
-    const old = watcher;
-    watcher = null;
-    watching = key;
-    await old?.stop().catch(() => undefined);
-    if (symbols.length === 0) return;
-    try {
-      const { data } = await load();
-      const w = await data.watchQuotes(
-        { symbols, fields: ["lp", "lp_time", "bid", "ask", "ch", "chp", "volume", "open_price", "high_price", "low_price", "prev_close_price"], ...(credentials ? { credentials } : {}) },
-        {
-          onData: (symbol, quote) => broadcast(symbol, { symbol, ...quote }),
-          onError: (error) => console.warn("[market-bridge] tradingview stream:", error.message),
-        },
-      );
-      if (watching !== key) {
-        await w.stop();
-        return;
-      }
-      watcher = w;
-      // No automatic reconnection in the library: start again when it closes.
-      void w.closed.then(() => {
-        if (watcher === w) {
-          watcher = null;
-          watching = "";
-          if (listeners.size > 0) setTimeout(restart, 2_000);
-        }
-      });
-    } catch (err) {
-      console.warn("[market-bridge] tradingview stream failed:", (err as Error).message);
-      watching = "";
-      if (listeners.size > 0) setTimeout(restart, 5_000);
-    }
-  }
+  const lifecycle = createQuoteWatchLifecycle(async (symbols, isCurrent) => {
+    const { data } = await load();
+    return data.watchQuotes(
+      { symbols, fields: ["lp", "lp_time", "bid", "ask", "ch", "chp", "volume", "open_price", "high_price", "low_price", "prev_close_price"], ...(credentials ? { credentials } : {}) },
+      {
+        onData: (symbol, quote) => { if (isCurrent()) broadcast(symbol, { symbol, ...quote }); },
+        onError: () => { if (isCurrent()) console.warn("[market-bridge] TradingView stream error"); },
+      },
+    );
+  }, () => console.warn("[market-bridge] TradingView watcher lifecycle error"));
+  const restart = () => lifecycle.setSymbols([...listeners.keys()]);
 
   return {
     search: (q: string, type?: string) =>
@@ -255,7 +230,7 @@ function createTradingView(opts: MarketBridgeOptions) {
     stream(symbols: string[], res: ServerResponse) {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache, no-transform",
+        "Cache-Control": "private, no-store, no-transform",
         Connection: "keep-alive",
       });
       res.write(": connected\n\n");
@@ -264,7 +239,7 @@ function createTradingView(opts: MarketBridgeOptions) {
         listeners.get(s)!.add(res);
       }
       restart();
-      const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+      const ping = setInterval(() => sendStream(res, ": ping\n\n"), 15_000);
       const cleanup = () => {
         clearInterval(ping);
         for (const s of symbols) {
@@ -342,7 +317,10 @@ export function createMarketMiddleware(opts: MarketBridgeOptions): Connect.NextH
           return tv.candles(symbol, timeframe, num(p.get("count")), num(p.get("from")), num(p.get("to")));
         }
         if (route === "tv/stream") {
-          tv.stream(list(p.get("symbols")), res);
+          const symbols = [...new Set(list(p.get("symbols")))];
+          if (!symbols.length) throw new BridgeError("symbols are required", 400);
+          if (res.destroyed || res.writableEnded) return undefined;
+          tv.stream(symbols, res);
           return undefined;
         }
       }
