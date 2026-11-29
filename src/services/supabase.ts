@@ -797,11 +797,11 @@ function scheduleWrite(userId: string): Promise<boolean> {
 }
 
 // Record durable queue entries separately from confirmed database acknowledgements.
-function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: boolean): void {
-  if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates")) return;
-  if (table !== "drawings" && table !== "chart_preferences") return;
+function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: boolean): boolean {
+  if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates")) return true;
+  if (table !== "drawings" && table !== "chart_preferences") return true;
   const owner = getStoredSupabaseUserId();
-  if (!owner) return;
+  if (!owner) return false;
   try {
     const parsed: unknown = JSON.parse(op.body ?? "null");
     const rows = Array.isArray(parsed) ? parsed : [parsed];
@@ -816,9 +816,9 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
       if(!row.deleted_at&&(!content||typeof content!=="object"))continue;
       changes.push({scope,revision:row.revision,content,deleted:!!row.deleted_at});
     }
-    recordRevisionBatch(changes,ack);
+    return recordRevisionBatch(changes, ack);
   } catch {
-    // Revision metadata is best-effort. The durable outbox remains authoritative.
+    return false;
   }
 }
 
@@ -986,12 +986,17 @@ async function drainOutbox(userId: string): Promise<boolean> {
       notifyDrainResult(false, status ? `HTTP ${status}` : "offline");
       return false;
     }
-    const removed = removeOutboxEntry(userId, op);
-    if (!removed) {
+    // Persist the acknowledged revision before retiring the only durable
+    // copy of the mutation. A quota failure must leave it replayable.
+    if (!recordOutboxRevision(table, alreadyApplied ?? op, true)) {
+      notifyDrainResult(false, "database acknowledged the write, but its local acknowledgement could not be stored");
+      dispatchSyncStatus("offline", "Database accepted a write; local confirmation could not be stored. Retry synchronization.");
+      return false;
+    }
+    if (!removeOutboxEntry(userId, op)) {
       notifyDrainResult(false, "outbox could not be updated");
       return false;
     }
-    recordOutboxRevision(table, alreadyApplied ?? op, true);
     // G12: per-write ack latency — from queueWrite to this ack.
     // The clock lives in the entry now, so a reload (or another tab)
     // draining this write still reports a real latency.

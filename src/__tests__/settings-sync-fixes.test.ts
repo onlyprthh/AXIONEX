@@ -55,6 +55,27 @@ describe("drain-ack baselines (M6-sync)", () => {
     expect(pendingSupabaseWrites()).toBe(0);
   });
 
+  it("retains a database-accepted operation until its local acknowledgement is durable", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
+    const set = localStorage.setItem.bind(localStorage);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key.endsWith("nexus:revisions:written:v1")) throw new DOMException("Fixture quota exhausted", "QuotaExceededError");
+      set(key, value);
+    });
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getWritten(SCOPE)).toBeNull();
+    expect(getPending(SCOPE)?.revision).toBe(1);
+
+    write.mockRestore();
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(getWritten(SCOPE)?.revision).toBe(1);
+    expect(getPending(SCOPE)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
+
   it("a failed write leaves no written baseline; the retry loop's ack stamps it", async () => {
     installLocksMock();
     signIn();
