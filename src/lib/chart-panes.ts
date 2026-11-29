@@ -23,3 +23,9 @@ export function paneSpan(id:PaneLayoutId,index:number):string{
 }
 export type PaneRange={from:number;to:number};
 export const paneViewKey=(slot:number,symbol:string,timeframe:string)=>JSON.stringify([slot,symbol,timeframe]);
+
+/** Translate, rather than scale, the price range during a canvas drag. */
+export function panPanePrice(range:{min:number;max:number},deltaY:number,pricePerPixel:number){
+ const shift=deltaY*pricePerPixel;
+ return {min:range.min+shift,max:range.max+shift};
+}

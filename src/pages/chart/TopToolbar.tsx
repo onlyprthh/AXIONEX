@@ -523,7 +523,7 @@ export function TopToolbar(p: TopToolbarProps) {
           <MenuItem icon={<Redo2 size={16} />} onClick={() => { close(); p.onRedo(); }}>Redo</MenuItem>
           <MenuDivider />
           <MenuTitle>View</MenuTitle>
-          <MenuItem icon={<Square size={16} />} onClick={() => { close(); toggleOverview(); }}>{overviewLabel}</MenuItem>
+          {p.onPaneLayout ? PANE_LAYOUTS.map(layout=><MenuItem key={layout.id} icon={<Square size={16}/>} hint={p.paneLayout===layout.id?"Selected":undefined} onClick={()=>{close();p.onPaneLayout?.(layout.id);}}>{layout.label}</MenuItem>) : <MenuItem icon={<Square size={16} />} onClick={() => { close(); toggleOverview(); }}>{overviewLabel}</MenuItem>}
           <MenuItem icon={<Maximize size={16} />} onClick={() => { close(); p.onFullscreen(); }}>Fullscreen mode</MenuItem>
           <MenuDivider />
         </>}
