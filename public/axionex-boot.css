@@ -6,9 +6,11 @@
   display: grid;
   place-items: center;
   overflow: hidden;
+  box-sizing: border-box;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   isolation: isolate;
   color: #ededed;
-  background: radial-gradient(ellipse at 64% 0%, #353535 0%, #171717 37%, #090909 75%);
+  background: radial-gradient(ellipse at 64% 0%, #303030 0%, #171717 37%, #090909 75%);
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
   transition: opacity 380ms cubic-bezier(.22,.68,.22,1);
 }
@@ -41,24 +43,60 @@
 .axionex-boot-content {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
   justify-items: center;
-  align-content: start;
-  width: min(90vw, 26rem);
+  align-items: center;
+  width: min(100%, 24rem);
+  min-width: 0;
   text-align: center;
+  gap: 24px;
+  box-sizing: border-box;
 }
-.axionex-boot-signature { display: flex; align-items: center; gap: 12px; }
-.axionex-boot-signature img { display: block; width: 52px; height: 52px; }
-.axionex-boot-signature strong { font-size: clamp(30px, 4vw, 38px); font-weight: 550; letter-spacing: -.045em; }
-.axionex-boot-status { position: relative; margin-top: 22px; color: #bdbdbd; font-size: 13px; }
-.axionex-boot-status p { margin: 10px 0 0; }
+.axionex-boot-content *,
+.axionex-boot-content *::before,
+.axionex-boot-content *::after { box-sizing: border-box; }
+.axionex-boot-signature {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  min-width: 0;
+  max-width: 100%;
+}
+.axionex-boot-signature img { display: block; width: 52px; height: 52px; max-width: none; }
+.axionex-boot-signature strong {
+  display: block;
+  font-size: clamp(30px, 4vw, 38px);
+  line-height: 1.1;
+  font-weight: 550;
+  letter-spacing: -.045em;
+  white-space: nowrap;
+}
+.axionex-boot-status {
+  position: relative;
+  display: grid;
+  grid-template-rows: 2px minmax(40px, auto);
+  justify-items: center;
+  align-items: start;
+  gap: 13px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  color: #c8c8c8;
+  font-size: 13px;
+  line-height: 20px;
+}
+.axionex-boot-status .axionex-boot-phase { width: 100%; margin: 0; overflow-wrap: anywhere; }
 .axionex-boot-light {
   display: block;
   overflow: hidden;
   width: 84px;
   height: 2px;
-  margin: auto;
+  margin: 0;
   background: #ffffff16;
-  border-radius: 100%;
+  border-radius: 2px;
 }
 .axionex-boot-light::after {
   content: "";
@@ -68,8 +106,33 @@
   background: linear-gradient(90deg, transparent, #dedede, transparent);
   animation: axionex-refract 1.9s cubic-bezier(.45,0,.4,1) infinite;
 }
-.axionex-boot-delay { color: #a9a9a9; }
-.axionex-boot-retry { margin-top: 16px; padding: 7px 14px; border: 1px solid #626262; border-radius: 6px; background: #292929; color: #eee; font: inherit; cursor: pointer; }
+.axionex-boot-recovery {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-top: 8px;
+}
+.axionex-boot-recovery[hidden] { display: none; }
+.axionex-boot-delay { margin: 0; color: #b7b7b7; font-size: 12px; line-height: 1.5; }
+.axionex-boot-retry { margin: 0; padding: 8px 15px; border: 1px solid #626262; border-radius: 6px; background: #292929; color: #eee; font: inherit; cursor: pointer; }
+@media (max-width: 480px) {
+  .axionex-boot-content { gap: 20px; }
+  .axionex-boot-signature { gap: 10px; }
+  .axionex-boot-signature img { width: 46px; height: 46px; }
+}
+@media (max-height: 380px) {
+  .axionex-boot[data-state="stalled"] { overflow-y: auto; }
+  .axionex-boot-recovery { position: static; padding-top: 0; }
+  .axionex-boot-content { gap: 14px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .axionex-boot { background: #111; }
+  .axionex-boot-glass { display: none; }
+}
 .axionex-boot-retry:hover { background: #353535; }
 .axionex-boot-retry:focus-visible { outline: 2px solid #d7d7d7; outline-offset: 3px; }
 .axionex-boot[data-state="stalled"] .axionex-boot-light::after,

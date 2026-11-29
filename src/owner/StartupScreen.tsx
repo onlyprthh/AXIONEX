@@ -31,10 +31,12 @@ export function StartupScreen({ phase, leaving = false, stalled = false }: { pha
         </div>
         <div className="axionex-boot-status" role="status" aria-live="polite" aria-atomic="true">
           <span className="axionex-boot-light" aria-hidden="true" />
-          <p>{phase}</p>
-          {stalled && <p className="axionex-boot-delay">This stage is taking longer than expected.</p>}
+          <p className="axionex-boot-phase">{phase}</p>
         </div>
-        {stalled && <button type="button" className="axionex-boot-retry" onClick={() => window.location.reload()}>Reload workspace</button>}
+        <div className="axionex-boot-recovery" hidden={!stalled}>
+          <p className="axionex-boot-delay" role="status">This stage is taking longer than expected.</p>
+          <button type="button" className="axionex-boot-retry" onClick={() => window.location.reload()}>Reload workspace</button>
+        </div>
       </div>
     </div>
   );

@@ -716,8 +716,20 @@ test("holds the live startup phase during a delayed module and releases it when 
   try {
     await expect(overlay.getByRole("status")).toContainText("Checking workstation access");
     await expect(overlay).toHaveCSS("width", "1440px");
+    const centers = async () => overlay.evaluate(el => {
+      const midpoint = (selector: string) => { const r = el.querySelector(selector)!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+      return { signature: midpoint(".axionex-boot-signature"), light: midpoint(".axionex-boot-light"), phase: midpoint(".axionex-boot-phase"), viewport: el.getBoundingClientRect().width / 2 };
+    });
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 768, height: 700 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(viewport);
+      const c = await centers();
+      for (const part of [c.signature, c.light, c.phase]) expect(Math.abs(part.x - c.viewport)).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const beforeStall = await centers();
     await page.clock.fastForward(25_100);
     await expect(overlay.getByRole("button", { name: "Reload workspace" })).toBeVisible();
+    expect(Math.abs((await centers()).signature.y - beforeStall.signature.y)).toBeLessThanOrEqual(1);
   } finally {
     release();
   }
