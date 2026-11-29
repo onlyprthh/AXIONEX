@@ -807,3 +807,28 @@ test("slow candle history does not hold the full-screen startup overlay", async 
     releaseHistory();
   }
 });
+
+
+test("starred drawing selection colors only the selected glyph", async ({ page, context, baseURL }) => {
+  await mockHosted(context, baseURL!);
+  await openHosted(page);
+  await page.getByRole("button", { name: "Trend line tools" }).click();
+  const menu = page.getByRole("menu");
+  await menu.getByRole("button", { name: "Star Extended line" }).click();
+  await menu.getByRole("button", { name: "Star Horizontal line" }).click();
+  await page.keyboard.press("Escape");
+  const bar=page.getByRole("toolbar", {name:"Starred drawing tools"});
+  const extended=bar.getByRole("button",{name:"Extended line",exact:true});
+  const horizontal=bar.getByRole("button",{name:"Horizontal line",exact:true});
+  await extended.click();
+  await expect(extended).toHaveAttribute("aria-pressed","true");
+  await expect(extended.locator("svg")).toHaveCSS("color","rgb(41, 98, 255)");
+  await expect(extended).toHaveCSS("background-color","rgba(0, 0, 0, 0)");
+  await expect(extended).toHaveCSS("box-shadow","none");
+  await horizontal.click();
+  await expect(horizontal).toHaveAttribute("aria-pressed","true");
+  await expect(horizontal.locator("svg")).toHaveCSS("color","rgb(41, 98, 255)");
+  await expect(horizontal).toHaveCSS("background-color","rgba(0, 0, 0, 0)");
+  await expect(extended).toHaveAttribute("aria-pressed","false");
+  await expect(extended.locator("svg")).not.toHaveCSS("color","rgb(41, 98, 255)");
+});
