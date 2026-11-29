@@ -242,7 +242,7 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     expect(textBoxes.has("d1")).toBe(false);
   });
 
-  it("centres middle text on the stroke, splits the line and puts endpoint text beyond the end", () => {
+  it("centres middle text on the stroke and keeps endpoint labels inside the segment", () => {
     const { scope } = mockScope();
     const e = entry({ type: "trendline", text: "QM", textAlignH: "center", textAlignV: "middle" });
     const gap = trendlineTextGap(scope.context, e, 800)!;
@@ -254,8 +254,39 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     expect(trendlineTextGap(scope.context, { ...e, d: { ...e.d, textAlignV: "top" } }, 800)).toBeNull();
     const right = { ...e, d: { ...e.d, textAlignH: "right" as const } };
     renderDrawingLabel(scope, right);
-    expect(textBoxes.get("d1")!.x + textBoxes.get("d1")!.w / 2).toBeGreaterThan(300);
-    expect(trendlineTextGap(scope.context, right, 800)).toBeNull();
+    expect(textBoxes.get("d1")!.x + textBoxes.get("d1")!.w).toBeLessThan(300);
+    expect(trendlineTextGap(scope.context, right, 800)).not.toBeNull();
+  });
+
+  it("keeps flat trendline text between its endpoints with a matching transparent gap", () => {
+    const { scope } = mockScope();
+    for (const [x1, x2] of [[100, 300], [300, 100]] as const) {
+      for (const h of ["left", "center", "right"] as const) {
+        const e = entry({ type: "trendline", text: "hh", textAlignH: h, textAlignV: "middle" }, x1, 100, x2, 100);
+        renderDrawingLabel(scope, e);
+        const box = textBoxes.get("d1")!;
+        expect(box.x).toBeGreaterThan(100);
+        expect(box.x + box.w).toBeLessThan(300);
+        expect(box.y + box.h / 2).toBeCloseTo(100);
+        const gap = trendlineTextGap(scope.context, e, 800)!;
+        const a = x1 + gap.start * (x2 - x1), b = x1 + gap.end * (x2 - x1);
+        expect(Math.min(a, b)).toBeLessThan(box.x);
+        expect(Math.max(a, b)).toBeGreaterThan(box.x + box.w);
+        expect(gap.start).toBeGreaterThanOrEqual(0);
+        expect(gap.end).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it("keeps right-aligned text inside an extended-left flat trendline", () => {
+    const { scope } = mockScope();
+    const e = entry({ type: "trendline", text: "hh", extendLeft: true, textAlignH: "right", textAlignV: "middle" }, 176, 292, 542, 292);
+    const extended = { ...e, seg: { x1: 0, y1: 292, x2: 542, y2: 292 } };
+    renderDrawingLabel(scope, extended);
+    const box = textBoxes.get("d1")!;
+    expect(box.x + box.w).toBeLessThan(542);
+    expect(box.y + box.h / 2).toBeCloseTo(292);
+    expect(trendlineTextGap(scope.context, extended, 800)).not.toBeNull();
   });
 
   it("renders horizontal line and ray placeholders at the selected position with a matching gap", () => {

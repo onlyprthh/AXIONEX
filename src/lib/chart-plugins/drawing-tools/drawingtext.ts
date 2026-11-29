@@ -260,24 +260,13 @@ function trendlineTextLayout(ctx: CanvasRenderingContext2D, e: ResolvedEntry, pa
     h = "center";
     distance = click * seg.length;
   }
-  // Middle/end labels continue the line outside its endpoint where there
-  // is room (rather than floating above it). Near pane edges fit inside.
-  const endGap = 5;
-  const fitsOutside = (a: number, b: number) =>
-    Math.min(seg.x + a * seg.ux, seg.x + b * seg.ux) >= 4 &&
-    Math.max(seg.x + a * seg.ux, seg.x + b * seg.ux) <= paneW - 4;
-  let outside = false;
-  if (!placeholder && placed.v === "middle" && alignment === "right" && fitsOutside(seg.length + endGap, seg.length + endGap + width)) {
-    h = "left"; distance = seg.length + endGap; outside = true;
-  } else if (!placeholder && placed.v === "middle" && alignment === "left" && fitsOutside(-endGap - width, -endGap)) {
-    h = "right"; distance = -endGap; outside = true;
-  }
-  if (!outside) {
-    const inset = 4;
-    const lo = inset + (h === "right" ? width : h === "center" ? width / 2 : 0);
-    const hi = seg.length - inset - (h === "left" ? width : h === "center" ? width / 2 : 0);
-    distance = lo <= hi ? Math.max(lo, Math.min(hi, distance)) : (lo + hi) / 2;
-  }
+  // Left/right alignment is relative to the visible stroke, not an
+  // extension beyond its endpoints. Use the same fitted position for the
+  // label and the transparent stroke gap, including perfectly flat lines.
+  const inset = 8;
+  const lo = inset + (h === "right" ? width : h === "center" ? width / 2 : 0);
+  const hi = seg.length - inset - (h === "left" ? width : h === "center" ? width / 2 : 0);
+  distance = lo <= hi ? Math.max(lo, Math.min(hi, distance)) : (lo + hi) / 2;
   const at: LabelPlacement = { ...placed, h, x: seg.x + distance * seg.ux, y: seg.y + distance * seg.uy };
   return { at, width, placeholder };
 }
