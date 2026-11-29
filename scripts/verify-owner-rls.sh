@@ -4,7 +4,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # A disposable database with no ports, network, production credentials, or mounts.
 container="$(docker run -d --rm --network none -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine -c wal_level=logical)"
-trap 'docker stop "$container" >/dev/null 2>&1 || true' EXIT
+race_logs="$(mktemp -d)"
+trap 'docker stop "$container" >/dev/null 2>&1 || true; rm -rf "$race_logs"' EXIT
 for _ in {1..40}; do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
   sleep 0.25
@@ -151,3 +152,71 @@ SQL
   printf '\n'
   cat "$root/supabase/tests/atomic-workspace-mutations.sql"
 } | docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres
+
+# Two genuinely concurrent database sessions, not serial calls in one DO
+# block. The first successful mutation holds the transaction lock until
+# COMMIT; the competing request must evaluate its original expected base.
+concurrent_mutation() {
+  docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U postgres \
+    -v op_id="$1" -v color="$2" -v base="$3" <<'SQL'
+BEGIN;
+SET ROLE authenticated;
+SET request.jwt.claims TO '{"sub":"7d25ea41-6e15-4047-b12c-6aa4f4e17dd7","email":"cyberproggrame@gmail.com","app_metadata":{"nexus_owner":true}}';
+SELECT public.axionex_commit_mutations(:'op_id'::uuid,jsonb_build_array(
+    jsonb_build_object('table','drawings','expected_revision',:'base'::bigint,
+      'row',jsonb_build_object('user_id',auth.uid(),'symbol','CAS_CONCURRENT','drawing_id','shared',
+        'drawing',jsonb_build_object('type','horizontal','color',:'color')))));
+SELECT pg_sleep(0.5);
+COMMIT;
+SQL
+}
+seed="10000000-0000-4000-8000-000000000001"
+first="10000000-0000-4000-8000-000000000002"
+second="10000000-0000-4000-8000-000000000003"
+replay="10000000-0000-4000-8000-000000000004"
+concurrent_mutation "$seed" seed 0 >"$race_logs/seed" 2>&1
+concurrent_mutation "$first" first 1 >"$race_logs/first" 2>&1 &
+first_pid=$!
+concurrent_mutation "$second" second 1 >"$race_logs/second" 2>&1 &
+second_pid=$!
+first_status=0
+second_status=0
+wait "$first_pid" || first_status=$?
+wait "$second_pid" || second_status=$?
+if [ "$first_status" -eq 0 ] && [ "$second_status" -ne 0 ]; then
+  grep -q PT409 "$race_logs/second"
+elif [ "$first_status" -ne 0 ] && [ "$second_status" -eq 0 ]; then
+  grep -q PT409 "$race_logs/first"
+else
+  cat "$race_logs/first" "$race_logs/second"
+  echo "Expected exactly one successful same-base mutation" >&2
+  exit 1
+fi
+# Same operation identity and body, sent twice concurrently: both callers
+# get the same receipt and only one revision advances.
+concurrent_mutation "$replay" replay 2 >"$race_logs/replay1" 2>&1 &
+replay1=$!
+concurrent_mutation "$replay" replay 2 >"$race_logs/replay2" 2>&1 &
+replay2=$!
+replay_status=0
+wait "$replay1" || replay_status=$?
+wait "$replay2" || replay_status=$?
+if [ "$replay_status" -ne 0 ]; then
+  cat "$race_logs/replay1" "$race_logs/replay2"
+  exit 1
+fi
+docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.drawings WHERE symbol='CAS_CONCURRENT'
+      AND drawing_id='shared' AND revision=3 AND drawing->>'color'='replay') <> 1
+    THEN RAISE EXCEPTION 'concurrent replay advanced more than once or lost content'; END IF;
+  IF (SELECT count(*) FROM axionex_private.sync_receipts WHERE operation_id IN
+    ('10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000003')) <> 1
+    THEN RAISE EXCEPTION 'competing mutation receipt count is not exactly one'; END IF;
+  IF (SELECT count(*) FROM axionex_private.sync_receipts
+    WHERE operation_id='10000000-0000-4000-8000-000000000004') <> 1
+    THEN RAISE EXCEPTION 'duplicate replay receipt'; END IF;
+END $$;
+SELECT 'PASS: concurrent stale-writer exclusion and concurrent operation replay' AS evidence;
+SQL
