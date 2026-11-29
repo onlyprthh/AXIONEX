@@ -461,7 +461,7 @@ export class DrawingToolsManager {
   // Build a drawing, then merge the user's saved style default for its type.
   private makeNew(tool: DrawingTool, p1: DataPoint, p2: DataPoint): DrawingLine {
     const d = this.buildNew(tool, p1, p2);
-    const def = this.styleDefaults[d.type];
+    const def = d.type === "position" ? {...this.styleDefaults.position,...this.styleDefaults[`position:${d.side === "short" ? "short" : "long"}`]} : this.styleDefaults[d.type];
     return normalizeDrawingStrokeWidths(def ? { ...d, ...definedOnly(def) } : d);
   }
 

@@ -584,3 +584,19 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .opencharts .horizontal-ray-settings .horizontal-ray-style-form .fib-form-row{grid-template-columns:48px minmax(0,1fr)}
 .opencharts .horizontal-ray-settings .fib-coordinates{min-height:170px}
 .opencharts .trendline-settings .trendline-text-form button[aria-pressed=true]{background:var(--settings-active);color:var(--settings-ink);border-color:var(--settings-edge)}
+
+/* Shared compact long/short position inspector, with scrollable tall input tab. */
+.opencharts .position-settings .position-input-form{display:grid;gap:14px;padding:12px 0 22px}
+.opencharts .position-settings .position-input-form>*{margin-top:0}
+.opencharts .position-settings .position-input-form .flex.items-center.justify-between{display:grid;grid-template-columns:minmax(105px,1fr) minmax(0,2.2fr);gap:10px;align-items:center}
+.opencharts .position-settings .position-input-form input[type=number],.opencharts .position-settings .position-input-form select,.opencharts .position-settings .position-currency-note{width:112px;max-width:100%;min-height:36px;padding:7px 9px;border:1px solid var(--settings-edge);border-radius:8px;background:var(--settings-field,#151515);font-size:14px;text-align:left}
+.opencharts .position-settings .position-currency-note{display:flex;align-items:center;color:var(--settings-muted)}
+.opencharts .position-settings .position-input-form .border-t{border:0;padding-top:15px}
+.opencharts .position-settings .position-input-form .border-t>div:first-child{margin-bottom:12px}
+.opencharts .position-settings .position-style-form{padding:14px 0 30px;gap:19px}
+.opencharts .position-settings .position-style-form .fib-form-row{grid-template-columns:112px minmax(0,1fr)}
+.opencharts .position-settings .position-stats-summary{display:block;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.opencharts .position-stats-options{display:grid;gap:9px;max-height:min(55vh,420px);overflow:auto;padding:6px}
+.opencharts .position-color-checker{width:25px;height:25px;display:block;border-radius:4px;background:repeating-conic-gradient(#303030 0% 25%,#191919 0% 50%) 0 0/12px 12px;overflow:hidden}
+.opencharts .position-color-checker>span{display:block;width:100%;height:100%}
+@media(max-width:480px){.opencharts .position-settings .position-input-form input[type=number],.opencharts .position-settings .position-input-form select,.opencharts .position-settings .position-currency-note{width:85px}.opencharts .position-settings .position-style-form .fib-form-row{grid-template-columns:85px minmax(0,1fr)}}

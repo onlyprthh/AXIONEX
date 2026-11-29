@@ -173,11 +173,11 @@ function FibStyleMenu({ current, onPick }: { current: NonNullable<DrawingLine["l
   return <FibPopup label="Levels line style" preview={<FibLinePreview width={1} style={current}/>}>{close => <div className="fib-menu-list">{(["solid","dashed","dotted"] as const).map(style => <button key={style} type="button" title={style} aria-pressed={current === style} onClick={() => { onPick(style); close(); }}><FibLinePreview width={1} style={style}/><span>{style === "solid" ? "Line" : style === "dashed" ? "Dashed line" : "Dotted line"}</span></button>)}</div>}</FibPopup>;
 }
 /** Compact trendline-specific controls. All patches use the same dialog draft. */
-function PrecisionLinePicker({drawing,patch}:DrawingEditorProps) {
+function PrecisionLinePicker({drawing,patch,showStyle=true}:DrawingEditorProps & {showStyle?:boolean}) {
   return (
       <FibPopup label="Line appearance" preview={<><span className="fib-swatch" style={{background:drawing.color}}/><FibLinePreview width={drawing.width??DEFAULT_DRAWING_STROKE} style={drawing.lineStyle}/></>}>{()=> <>
         <ColorPicker color={baseHex(drawing.color)} opacity={hexAlpha(drawing.color)} onColorChange={color=>patch({color:withOpacity(color,hexAlpha(drawing.color))})} onOpacityChange={opacity=>patch({color:withOpacity(drawing.color,opacity)})} onClose={()=>{}}/>
-        <div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={drawing.width??DEFAULT_DRAWING_STROKE} onPick={width=>patch({width})}/><span>Line style</span><LineStyleButtons current={drawing.lineStyle??"solid"} onPick={lineStyle=>patch({lineStyle})}/></div>
+        <div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={drawing.width??DEFAULT_DRAWING_STROKE} onPick={width=>patch({width})}/>{showStyle&&<><span>Line style</span><LineStyleButtons current={drawing.lineStyle??"solid"} onPick={lineStyle=>patch({lineStyle})}/></>}</div>
       </>}</FibPopup>);
 }
 function HorizontalRayStyleSection({drawing,patch}:DrawingEditorProps) {
@@ -415,7 +415,7 @@ function PositionPriceRow({
   const [error, setError] = useState<string | null>(null);
   const commit = () => {
     const raw = Number(text);
-    if (!Number.isFinite(raw)) {
+    if (!text.trim() || !Number.isFinite(raw)) {
       setError("Enter a number.");
       setText(value != null && Number.isFinite(value) ? String(value) : "");
       return;
@@ -453,41 +453,23 @@ function PositionPriceRow({
  * stats, all on by default. `positionStats` undefined means all; toggling
  * one off writes the enabled subset, toggling the last one back on clears
  * it to undefined. */
-function PositionStatsSection({ drawing, patch }: { drawing: DrawingLine; patch: (p: Partial<DrawingLine>) => void }) {
-  const [open, setOpen] = useState(false);
-  const enabled = drawing.positionStats; // undefined = all on
-  const count = enabled == null ? POSITION_STATS.length : enabled.length;
-  const summary = enabled == null
-    ? POSITION_STATS.map((s) => s.label).join(", ")
-    : enabled.length === 0 ? "None" : POSITION_STATS.filter((s) => enabled.includes(s.key)).map((s) => s.label).join(", ");
-  const toggle = (key: string) => {
-    const current = enabled ?? POSITION_STATS.map((s) => s.key);
-    const next = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
-    patch({ positionStats: next.length === POSITION_STATS.length ? undefined : next });
-  };
-  return (
-    <div>
-      <SettingsRow label="Stats">
-        <button
-          type="button"
-          aria-label="Stats"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className="rounded border border-border bg-background px-2 py-1 text-xs max-w-[220px] truncate"
-          title={summary}
-        >
-          {count === POSITION_STATS.length ? "All stats" : `${count} of ${POSITION_STATS.length}`}
-        </button>
-      </SettingsRow>
-      {open && (
-        <div className="grid grid-cols-2 gap-2 pl-1 pt-2">
-          {POSITION_STATS.map((s) => (
-            <ToggleRow key={s.key} label={s.label} checked={enabled == null || enabled.includes(s.key)} onChange={() => toggle(s.key)} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
+function PositionStatsSection({drawing,patch}:DrawingEditorProps) {
+  const enabled = drawing.positionStats ?? POSITION_STATS.map(s=>s.key);
+  const summary = POSITION_STATS.filter(s=>enabled.includes(s.key)).map(s=>s.label).join(", ") || "None";
+  return <div className="fib-form-row"><span>Stats</span><FibPopup label="Stats" preview={<span className="position-stats-summary" title={summary}>{summary} ▾</span>}>{()=> <div className="position-stats-options">{POSITION_STATS.map(s=><ToggleRow key={s.key} label={s.label} checked={enabled.includes(s.key)} onChange={checked=>patch({positionStats:checked?[...enabled,s.key]:enabled.filter(k=>k!==s.key)})}/>)}</div>}</FibPopup></div>;
+}
+function PositionStyleSection({drawing,patch}:DrawingEditorProps) {
+  const palette=(label:string,color:string,opacity:number,onColor:(c:string)=>void,onOpacity:(n:number)=>void)=> <FibPopup label={label} preview={<span className="position-color-checker"><span style={{background:color,opacity}}/></span>}>{()=> <ColorPicker color={baseHex(color)} opacity={opacity} onColorChange={onColor} onOpacityChange={onOpacity} onClose={()=>{}}/>}</FibPopup>;
+  return <div className="trendline-style-form position-style-form">
+    <div className="fib-form-row"><span>Lines</span><div><PrecisionLinePicker drawing={drawing} patch={patch} showStyle={false}/></div></div>
+    <div className="fib-form-row"><span>Stop color</span><div>{palette("Stop color",drawing.positionStopColor??"#f23645",drawing.positionStopOpacity??drawing.fillOpacity??0.2,positionStopColor=>patch({positionStopColor}),positionStopOpacity=>patch({positionStopOpacity}))}</div></div>
+    <div className="fib-form-row"><span>Target color</span><div>{palette("Target color",drawing.positionProfitColor??"#089981",drawing.positionProfitOpacity??drawing.fillOpacity??0.2,positionProfitColor=>patch({positionProfitColor}),positionProfitOpacity=>patch({positionProfitOpacity}))}</div></div>
+    <div className="fib-form-row"><span>Text</span><div className="flex items-center gap-2">{palette("Text color",baseHex(drawing.positionTextColor??"#ffffff"),hexAlpha(drawing.positionTextColor??"#ffffff"),color=>patch({positionTextColor:withOpacity(color,hexAlpha(drawing.positionTextColor??"#ffffff"))}),opacity=>patch({positionTextColor:withOpacity(drawing.positionTextColor??"#ffffff",opacity)}))}<select aria-label="Text font size" value={drawing.positionFontSize??12} onChange={e=>patch({positionFontSize:Number(e.target.value)})}>{FONT_SIZES.map(n=><option key={n} value={n}>{n}</option>)}</select></div></div>
+    <ToggleRow label="Price labels" checked={drawing.showPriceLabels??true} onChange={showPriceLabels=>patch({showPriceLabels})}/>
+    <span className="trendline-info">INFO</span><PositionStatsSection drawing={drawing} patch={patch}/>
+    <ToggleRow label="Compact stats mode" checked={drawing.compactStats??false} onChange={compactStats=>patch({compactStats})}/>
+    <ToggleRow label="Always show stats" checked={drawing.alwaysShowStats??false} onChange={alwaysShowStats=>patch({alwaysShowStats})}/>
+  </div>;
 }
 
 /** Ticks row for a profit/stop level: shows the distance from the entry in
@@ -512,7 +494,7 @@ function PositionTicksRow({
   const [error, setError] = useState<string | null>(null);
   const commit = () => {
     const raw = Number(text);
-    if (!Number.isFinite(raw) || raw < 0) {
+    if (!text.trim() || !Number.isFinite(raw) || raw < 0) {
       setError("Enter a number of ticks (0 or more).");
       setText(ticks);
       return;
@@ -574,8 +556,8 @@ function PositionInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
   // (Ticks + Price each), then QTY precision. Point value stays after
   // Leverage — TV's screenshot omits it, but the sizing needs it and the
   // formulas document it.
-  return <div className="space-y-3">
-    <NumRow label="Account size" value={drawing.accountSize ?? POSITION_DEFAULTS.accountSize} onChange={(v) => { if (v > 0) patch({ accountSize: v }); }} />
+  return <div className="position-input-form space-y-3">
+    <SettingsRow label="Account size"><div className="flex gap-2 items-center"><input type="number" aria-label="Account size" min={1} step="any" value={drawing.accountSize??POSITION_DEFAULTS.accountSize} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n)&&n>0)patch({accountSize:n});}}/><span className="position-currency-note" title="Account and risk are calculated in the configured account currency. Currency conversion is not supported.">Default</span></div></SettingsRow>
     <NumRow label="Lot size" value={drawing.lotSize ?? POSITION_DEFAULTS.lotSize} onChange={(v) => { if (v > 0) patch({ lotSize: v }); }} />
     <SettingsRow label="Risk">
       <div className="flex items-center gap-2">
@@ -1407,7 +1389,7 @@ function VisibilityTab({
   };
   const setRange = <K extends keyof VisibilityRanges>(key: K, value: VisibilityRanges[K]) =>
     setRanges({ ...ranges, [key]: value });
-  if (drawing.type==="fibonacci"||drawing.type==="fibextension"||drawing.type==="trendline"||drawing.type==="horzray") {
+  if (drawing.type==="fibonacci"||drawing.type==="fibextension"||drawing.type==="trendline"||drawing.type==="horzray"||drawing.type==="position") {
     const rows = [["Seconds","seconds","secondsOn",59],["Minutes","minutes","minutesOn",59],["Hours","hours","hoursOn",24],["Days","days","daysOn",366],["Weeks","weeks","weeksOn",52],["Months","months","monthsOn",12]] as const;
     return <div className="fib-visibility">
       {drawing.visibility==="tf"&&<ToggleRow label={`Only ${drawing.createdTf??currentTf}`} checked onChange={checked=>patch({visibility:checked?"tf":"all"})}/>}
@@ -1509,7 +1491,7 @@ export function DrawingSettingsDialog({
   const isText = drawing.type === "text";
   const isTrendline = drawing.type === "trendline";
   const isRay = drawing.type === "horzray";
-  const compactLine = isTrendline || isRay;
+  const compactLine = isTrendline || isRay || drawing.type === "position";
   const isFib = drawing.type === "fibonacci" || drawing.type === "fibextension";
   // Tab set + default tab + title come from the per-tool schema (01 §6.3),
   // not from hand-written type branches.
@@ -1583,7 +1565,7 @@ export function DrawingSettingsDialog({
             closeDialog();
           }
         }}
-        className={cn("tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl", isFib ? "fib-settings w-[540px]" : compactLine ? cn("trendline-settings",tab==="visibility"?"trendline-visibility-settings w-[540px]":"w-[480px]",isRay&&"horizontal-ray-settings") : "w-[440px]")}
+        className={cn("tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl", isFib ? "fib-settings w-[540px]" : compactLine ? cn("trendline-settings",tab==="visibility"?"trendline-visibility-settings w-[540px]":"w-[480px]",isRay&&"horizontal-ray-settings",isPosition&&"position-settings") : "w-[440px]")}
       >
         <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip flex items-center justify-between pb-2">
           <span className="text-sm font-semibold">{title}</span>
@@ -1622,7 +1604,7 @@ export function DrawingSettingsDialog({
           {tab === "inputs" && isProfile && <ProfileInputs drawing={draft} patch={patch} tickSize={tickSize} />}
           {tab === "style" && (
             <div className="space-y-3">
-              {isFib ? <FibStyleSection drawing={draft} patch={patch}/> : isTrendline ? <TrendlineStyleSection drawing={draft} patch={patch}/> : isRay ? <HorizontalRayStyleSection drawing={draft} patch={patch}/> : <LineStyleSection drawing={draft} patch={patch} />}
+              {isFib ? <FibStyleSection drawing={draft} patch={patch}/> : isTrendline ? <TrendlineStyleSection drawing={draft} patch={patch}/> : isRay ? <HorizontalRayStyleSection drawing={draft} patch={patch}/> : isPosition ? <PositionStyleSection drawing={draft} patch={patch}/> : <LineStyleSection drawing={draft} patch={patch} />}
               {!compactLine&&<StyleTools
                 drawing={draft}
                 pendingDefault={pendingDefault}
@@ -1671,6 +1653,7 @@ export function DrawingSettingsDialog({
                   const { text: _text, ...defaults } = {
                     ...schemaDefaultsFor(drawing.type),
                     ...getStyleDefaults()[drawing.type],
+                    ...(isPosition ? getStyleDefaults()[`position:${drawing.side==="short"?"short":"long"}`] : undefined),
                   };
                   patch(isFib ? { fibLevelOrder: undefined, ...defaults } as Partial<DrawingLine> : defaults as Partial<DrawingLine>);
                   return;

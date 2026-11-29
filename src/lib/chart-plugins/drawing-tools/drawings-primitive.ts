@@ -261,7 +261,8 @@ function appendAxisViews(
     spanPrices(d).forEach((p) => views.push(new PriceAxisLabelView(source, p, d.color)));
     return;
   }
-  if (d.type === "position" && (d.showPriceLabels ?? true)) {
+  if (d.type === "position") {
+    if (d.showPriceLabels === false) return;
     const colors = [d.positionProfitColor ?? "#089981", "#787b86", d.positionStopColor ?? "#f23645"];
     spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_SELECTION_COLOR)));
     return;

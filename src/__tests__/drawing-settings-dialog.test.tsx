@@ -859,7 +859,7 @@ describe("position dialog Style tab (long position, drawings-recon 04)", () => {
     expect(screen.getByLabelText("Price labels")).toBeInTheDocument();
     expect(screen.getByLabelText("Stats")).toBeInTheDocument();
     expect(screen.getByLabelText("Compact stats mode")).toBeInTheDocument();
-    expect(screen.getByLabelText("Always show statistics")).toBeInTheDocument();
+    expect(screen.getByLabelText("Always show stats")).toBeInTheDocument();
     // Position labels are fixed-placement performance tags on TV: there is
     // no alignment to choose, so none is offered (standing alignment rule).
     expect(screen.queryByLabelText("Vertical alignment")).toBeNull();
@@ -1451,5 +1451,28 @@ describe("Horizontal ray inspector", () => {
     expect(screen.getByLabelText("Hours from")).toBeDisabled();
     await user.click(screen.getByRole("button",{name:"Ok"}));
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({text:"Entry",bold:true,textAlignV:"top",textAlignH:"right",visibilityRanges:{hoursOn:false}}));
+  });
+});
+
+describe("separate long and short position defaults",()=>{
+  it("preserves each side independently when a confirmed style changes",()=>{
+    const long:DrawingLine={...trendline,type:"position",side:"long",accountSize:5000};
+    const short:DrawingLine={...long,side:"short",accountSize:10000};
+    rememberDrawingStyle(long,{...long,positionStopOpacity:0.2,accountSize:6000});
+    rememberDrawingStyle(short,{...short,positionStopOpacity:0.19,accountSize:11000});
+    expect(getStyleDefaults()["position:long"]).toMatchObject({accountSize:6000,positionStopOpacity:0.2});
+    expect(getStyleDefaults()["position:short"]).toMatchObject({accountSize:11000,positionStopOpacity:0.19});
+  });
+  it("renders shared short-position visibility and applies the actual target tick direction",async()=>{
+    const user=userEvent.setup();
+    const short:DrawingLine={...trendline,type:"position",side:"short",price:100,targetPrice:90,stopPrice:110};
+    const {onUpdate}=renderDialog(short,vi.fn(),0.01);
+    const ticks=screen.getByLabelText("Profit level ticks");
+    await user.clear(ticks);await user.type(ticks,"1500");await user.tab();
+    await user.click(screen.getByRole("tab",{name:"Visibility"}));
+    await user.click(screen.getByRole("checkbox",{name:"Hours"}));
+    expect(screen.getByLabelText("Hours from")).toBeDisabled();
+    await user.click(screen.getByRole("button",{name:"Ok"}));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({targetPrice:85,visibilityRanges:{hoursOn:false}}));
   });
 });

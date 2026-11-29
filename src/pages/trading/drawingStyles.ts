@@ -80,14 +80,15 @@ export function getStyleDefaults(): Record<string, StylePatch> {
   const out: Record<string, StylePatch> = {};
   for (const [tool, style] of Object.entries(raw)) {
     if (!style || typeof style !== "object") continue;
-    const validated = validateStylePatch(tool, style as Record<string, unknown>);
+    const validated = validateStylePatch(tool === "position:long" || tool === "position:short" ? "position" : tool, style as Record<string, unknown>);
     if (Object.keys(validated).length) out[tool] = validated as StylePatch;
   }
   return out;
 }
 
 export function setTypeDefault(type: string, d: DrawingLine): void {
-  persist(DEFAULTS_KEY, { ...getStyleDefaults(), [type]: pickStyle(d) });
+  const key = type === "position" ? `position:${d.side === "short" ? "short" : "long"}` : type;
+  persist(DEFAULTS_KEY, { ...getStyleDefaults(), [key]: pickStyle(d) });
 }
 
 /** Only explicit style edits update the reusable default. Moving/deleting a
@@ -100,7 +101,8 @@ export function rememberDrawingStyle(before: DrawingLine, after: DrawingLine): v
   const changed = Object.keys({...a,...b}).filter(key => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
   if (!changed.length) return;
   const defaults = getStyleDefaults();
-  const previous = defaults[after.type];
+  const key = after.type === "position" ? `position:${after.side === "short" ? "short" : "long"}` : after.type;
+  const previous = defaults[key] ?? defaults[after.type];
   const next: Record<string, unknown> = {...(previous ?? b)};
   for (const key of changed) {
     if (b[key] === undefined) delete next[key];
@@ -114,7 +116,7 @@ export function rememberDrawingStyle(before: DrawingLine, after: DrawingLine): v
     }
   }
   if (previous && drawingsEqual(previous as DrawingLine, next as unknown as DrawingLine)) return;
-  persist(DEFAULTS_KEY, {...defaults,[after.type]:next});
+  persist(DEFAULTS_KEY, {...defaults,[key]:next});
 }
 
 export function getTemplates(): DrawingTemplate[] {
