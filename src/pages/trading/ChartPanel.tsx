@@ -98,6 +98,8 @@ import { TONE } from "./market-status-style.ts";
 import { useSymbolSessions } from "../../market/index.ts";
 import { useActiveProvider } from "../../market/hooks.ts";
 import { useMarketClosure } from "../../hooks/useMarketClosure.ts";
+import { diagnostics as marketDiagnostics } from "../../market/diagnostics.ts";
+import { activeCandleRemainingSeconds, quoteAgeMs, resolveMarketClosure, scheduledClosure } from "../../lib/workspace-health.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
@@ -326,7 +328,7 @@ export interface ChartPanelProps {
   orders: Order[];
   draftExits?: DraftExits;
   onDraftExitDrag?: (field: "takeProfit" | "stopLoss", value: number) => void;
-  tick?: { bid: number; ask: number; timestamp: number };
+  tick?: { bid: number; ask: number; timestamp: number; source?: string };
   liveCandle?: {
     open: number;
     high: number;
@@ -370,6 +372,7 @@ export interface ChartPanelProps {
    * staleness watchdog must not treat the old last-bar as a data gap.
    */
   isReplaying?: boolean;
+  replayMarkPrice?: number;
   /**
    * Bar replay is choosing its start: a blue line follows the cursor and the
    * bars right of it fade; a click hands the bar's time to `onReplayPick`.
@@ -1665,6 +1668,7 @@ export function ChartPanel({
   onClearDrawings,
   onClearIndicators,
   isReplaying = false,
+  replayMarkPrice,
   replayPicking = false,
   onReplayPick,
   historicalExtra: historicalExtraProp,
@@ -2151,6 +2155,7 @@ export function ChartPanel({
     const lastTime = typeof last.time === "number" && last.time > 1e11 ? Math.floor(last.time / 1000) : last.time;
     return barEndSec(lastTime, timeframe) - 1;
   }, [isReplaying, allCandles, timeframe]);
+  const activeProvider = useActiveProvider(selectedSymbol);
   useProfileTickBackfill({
     drawings,
     candles: allCandles,
@@ -2158,7 +2163,7 @@ export function ChartPanel({
     timeframe,
     tickSize: symbolInfo?.tickSize,
     managerRef: drawingManagerRef,
-    activeProvider: useActiveProvider(selectedSymbol),
+    activeProvider,
     replayEnd: replayCursorEnd,
   });
 
@@ -2415,32 +2420,48 @@ export function ChartPanel({
   // TradingView's default; shown while the current bar is still open, so a
   // closed market shows none.
   const showBarCountdown = chartPrefs.showCountdown && showSeriesLast && !isReplaying;
+  const countdownSessions = useSymbolSessions(selectedSymbol);
+  const countdownCategory = symbolInfo?.category;
+  const countdownQuoteTime = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    countdownQuoteTime.current = !tick?.source || tick.source === activeProvider ? tick?.timestamp : undefined;
+  }, [selectedSymbol, activeProvider, tick?.source, tick?.timestamp]);
+  const lastLoadKeyRef = useRef<string>("");
   useEffect(() => {
     const label = countdownRef.current;
     if (!label) return;
-    const intervalSec = timeframeSeconds(timeframe);
-    if (!showBarCountdown || !intervalSec) {
+    if (!showBarCountdown || !timeframeSeconds(timeframe)) {
       label.setState(null);
       return;
     }
-    const tick = () => {
+    let scheduleMinute = -1;
+    let schedule: string | null = null;
+    const update = () => {
       if (countdownRef.current !== label) return;
+      const now = Date.now();
+      const minute = Math.floor(now / 60_000);
+      if (minute !== scheduleMinute) {
+        scheduleMinute = minute;
+        schedule = scheduledClosure(countdownSessions, countdownCategory, minute * 60_000);
+      }
+      const notice = marketDiagnostics.getMarketClosed(selectedSymbol, activeProvider, now);
+      const timestamp = countdownQuoteTime.current;
+      const closure = resolveMarketClosure(notice, schedule, quoteAgeMs(timestamp, now));
       const last = lastCandleRef.current;
-      if (!last) return label.setState(null);
-      // Monthly bars close at the calendar month end (barEndSec), not after
-      // a nominal 30 days — otherwise the countdown is days off. The guard
-      // uses the bar's true length, since a 31-day month is longer than the
-      // nominal 30-day interval.
-      const start = fromChartTime(last.time as number);
-      const barLen = barEndSec(start, timeframe) - start;
-      const left = barEndSec(start, timeframe) - Date.now() / 1000;
-      if (left <= 0 || left > barLen) return label.setState(null);
-      label.setState({ text: countdownText(left) });
+      const left = last && lastLoadKeyRef.current === `${selectedSymbol}:${timeframe}`
+        ? activeCandleRemainingSeconds({ barStart: fromChartTime(last.time as number), timeframe, timestamp, now, closure, online: navigator.onLine })
+        : null;
+      if (left === null) {
+        if (label.state !== null) label.setState(null);
+        return;
+      }
+      const text = countdownText(left);
+      if (label.state?.text !== text) label.setState({ text });
     };
-    tick();
-    const id = setInterval(tick, 1000);
+    update();
+    const id = setInterval(update, 1000);
     return () => clearInterval(id);
-  }, [timeframe, showBarCountdown, chartEpoch]);
+  }, [timeframe, showBarCountdown, chartEpoch, selectedSymbol, activeProvider, countdownSessions, countdownCategory]);
 
   // After the Change interval dialog confirms, hand keyboard focus back to
   // the chart so typing another interval (or any shortcut) works at once.
@@ -3382,7 +3403,6 @@ export function ChartPanel({
   // Where the history's intraday bars start each day, for live bucketing.
   const sessionOffsetRef = useRef(0);
   const sessionOpenByDayRef = useRef<Map<number, number>>(new Map());
-  const lastLoadKeyRef = useRef<string>("");
   // Symbol of the last data load that got the default range fit. The fit
   // runs only for a new symbol (or the first load) — TradingView carries
   // the price scale across timeframe changes, so an interval switch for
@@ -3839,7 +3859,7 @@ export function ChartPanel({
         description={symbolInfo?.displayName}
         symbolCategory={symbolInfo?.category}
         isReplaying={isReplaying}
-        replayPrice={isReplaying ? chartData[chartData.length - 1]?.close : undefined}
+        replayPrice={isReplaying ? replayMarkPrice ?? chartData[chartData.length - 1]?.close : undefined}
         tradingConnected={tradingConnected}
         onMarketOrder={onMarketOrder}
         timeframe={timeframe}

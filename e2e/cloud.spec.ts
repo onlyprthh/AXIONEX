@@ -16,6 +16,8 @@ test("cloud chart opens from a deep link and requests icons when opened", async 
   await openPreview(page, baseURL);
 
   const pageErrors: string[] = [];
+  const boundaryErrors: string[] = [];
+  page.on("console", message => { if (message.type() === "error" && /ErrorBoundary|adapter failed to load|Uncaught/.test(message.text())) boundaryErrors.push(message.text()); });
   const bridgeRequests: string[] = [];
   const iconRequests: string[] = [];
   page.on("pageerror", (error) => { pageErrors.push(error.message); });
@@ -28,7 +30,13 @@ test("cloud chart opens from a deep link and requests icons when opened", async 
   const response = await page.goto("/chart/?symbol=FX%3AEURUSD&interval=5");
   expect(response?.status()).toBe(200);
   const icons = page.getByRole("button", { name: "Icon", exact: true });
-  await expect(icons).toBeVisible();
+  try {
+    await expect(icons).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".nexus-startup")).toHaveCount(0, { timeout: 15_000 });
+  } catch (error) {
+    console.error("Cloud startup diagnostics", JSON.stringify({ url: page.url(), title: await page.title(), body: (await page.locator("body").innerText()).slice(0, 2000), pageErrors, boundaryErrors }));
+    throw error;
+  }
   await expect(page).toHaveTitle(/^EURUSD/);
   expect(iconRequests).toHaveLength(0);
 
@@ -42,6 +50,7 @@ test("cloud chart opens from a deep link and requests icons when opened", async 
   await expect(page).toHaveTitle(/^EURUSD/);
   expect(bridgeRequests).toEqual([]);
   expect(pageErrors).toEqual([]);
+  expect(boundaryErrors).toEqual([]);
 });
 
 test("cloud chart remains responsive during the configured soak", async ({ page, context, baseURL }) => {

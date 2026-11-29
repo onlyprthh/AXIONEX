@@ -80,3 +80,44 @@ describe("silent alarm without a gesture (G11)",()=>{
   }finally{mod.stopAllPriceAlarms();vi.unstubAllGlobals();window.localStorage.clear();}
  });
 });
+
+describe("audio context interruption recovery", () => {
+ it("keeps alarms pending through a suspension and restarts the chime on recovery", async () => {
+  vi.resetModules();
+  vi.useFakeTimers();
+  const start = vi.fn(), stop = vi.fn();
+  let context: FakeAudio | undefined;
+  const captureContext = (created: FakeAudio) => { context = created; };
+  class FakeAudio {
+   state = "running";
+   currentTime = 0;
+   destination = {};
+   onstatechange: (() => void) | null = null;
+   constructor() { captureContext(this); }
+   resume = async () => { this.state = "running"; this.onstatechange?.(); };
+   createOscillator(){return {type:"sine",frequency:{value:0},connect:vi.fn(),disconnect:vi.fn(),start,stop,onended:null};}
+   createGain(){return {gain:{setValueAtTime:vi.fn(),exponentialRampToValueAtTime:vi.fn()},connect:vi.fn(),disconnect:vi.fn()};}
+  }
+  vi.stubGlobal("AudioContext", FakeAudio);
+  const mod = await import("../lib/alert-sound.ts");
+  try {
+   mod.raisePriceAlarm({ id: "interrupt", symbol: "EURUSD", detail: "Target hit" });
+   expect(start).toHaveBeenCalled();
+   context!.state = "suspended";
+   context!.onstatechange?.();
+   expect(mod.getAlarmAudioReady()).toBe(false);
+   const count = start.mock.calls.length;
+   vi.advanceTimersByTime(6300);
+   expect(start).toHaveBeenCalledTimes(count);
+   expect(mod.getPriceAlarms()).toHaveLength(1);
+   expect(mod.readPersistedAlarms()).toHaveLength(1);
+   await context!.resume();
+   expect(mod.getAlarmAudioReady()).toBe(true);
+   expect(start.mock.calls.length).toBeGreaterThan(count);
+   mod.stopAllPriceAlarms();
+   const final = start.mock.calls.length;
+   vi.advanceTimersByTime(6300);
+   expect(start).toHaveBeenCalledTimes(final);
+  } finally { mod.stopAllPriceAlarms(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+ });
+});

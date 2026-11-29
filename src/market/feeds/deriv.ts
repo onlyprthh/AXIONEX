@@ -19,12 +19,13 @@ import { abortError, combineSignals, raceWithSignal } from "../abort.ts";
 import { diagnostics } from "../diagnostics.ts";
 import { feedStatus } from "./status.ts";
 import type { FeedSymbol } from "./manifest.ts";
+import { DerivHistoryPool } from "./derivHistoryPool.ts";
 import {
   TICK_PAGE_COUNT,
   type DerivTick,
   type DerivTickPage,
   type TickHistoryRequest,
-} from "../tickVolume.ts";
+} from "../tickHistory.ts";
 
 export type { DerivTick, DerivTickPage, TickHistoryRequest };
 
@@ -33,51 +34,35 @@ export type { DerivTick, DerivTickPage, TickHistoryRequest };
  *
  * Adapted from TradeX `hub/server.py` (Deriv section, AGPL-3.0-only; see
  * `NOTICE.md`): `active_symbols` for the symbol list, `ticks_history`
- * candles for history, `ticks` subscribe for live quotes. The socket is the
- * public one (`wss://ws.derivws.com/websockets/v3`, app id from
- * `VITE_DERIV_APP_ID` / `NEXT_PUBLIC_DERIV_APP_ID`, default 1089) — it lives
- * in the browser, never in a serverless function.
+ * candles for history, `ticks` subscribe for live quotes. The browser
+ * can use the legacy public socket or the Options API public socket.
  *
  * Ids are `DERIV:<underlying>` (e.g. `DERIV:frxEURUSD`), and the provider
  * also serves the app's `FX:EURUSD` / bare `EURUSD` ids, so the instrument
  * stays the same when the source switches. Deriv returns no volume — it
  * stays missing (never 0).
  *
- * Behaviour kept from the workstation feed: 20 s ping, 2500 ms
- * auto-reconnect, `forget_all` on switch/unmount, and a MarketIsClosed
- * fallback that asks for history at a bounded end time.
+ * A single connection shares subscriptions across consumers. Heartbeats
+ * detect an unresponsive socket, and retries are bounded with jitter.
  */
 
 const WS_URL = "wss://ws.derivws.com/websockets/v3";
 const PUBLIC_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public";
 const PING_MS = 20_000;
 const RECONNECT_MS = 2_500;
+const RECONNECT_MAX_MS = 30_000;
 const CLOSED_RETRY_MS = 60_000;
 const OPEN_TIMEOUT_MS = 8_000;
 const RPC_TIMEOUT_MS = 12_000;
 /** Deriv answers at most this many candles per `ticks_history` reply. */
 const PAGE = 1000;
-/**
- * Limit work per history load, not an upstream entitlement or retention
- * claim. 48 pages × 1,000 = 32,000 base bars per load: deep custom
- * intervals need more base bars than native chart intervals, and a 2,000-bar
- * daily load needs room to walk past short pages instead of stopping at the
- * first one. Bounded exact-window batches run on the existing multiplexed
- * socket (3 concurrent RPCs); there is no separate history pool — see the
- * pool decision in `docs/market-data-limits.md`.
- */
+/** Limit work per history load, not an upstream entitlement or retention claim.
+ * Deep custom intervals need more base bars than native chart intervals.
+ * Bounded exact-window batches use independent historical sockets in production. */
 const MAX_PAGES = 48;
 const HISTORY_PARALLELISM = 3;
 const HISTORY_BUDGET_MS = 9_500;
 const DEEP_HISTORY_BUDGET_MS = 23_000;
-/**
- * How many base bars one history load can ever return: 48 pages × 1,000.
- * A custom interval built from finer bars (e.g. 67m from 1m) needs
- * (limit + 1) × 67 base bars for a 5,000-bar window — 335,067 — so it can
- * only ever reach a fraction of it through this cap. Callers that aggregate
- * from Deriv use this to say so honestly instead of presenting the short
- * window as the full depth.
- */
 export const DERIV_HISTORY_BAR_LIMIT = 32_000;
 /**
  * One `ticks_history` style "ticks" page asks for this many ticks (the
@@ -105,10 +90,10 @@ export function parseDerivTicksHistory(value: unknown): DerivTick[] {
   const n = Math.min(prices.length, times.length);
   const ticks: DerivTick[] = [];
   for (let i = 0; i < n; i++) {
-    const price = Number(prices[i]);
-    const time = Number(times[i]);
-    if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(time) || time <= 0) continue;
-    ticks.push({ time: Math.floor(time), price });
+    const price = historyNumber(prices[i]);
+    const time = historyNumber(times[i]);
+    if (!Number.isFinite(price) || price <= 0 || !Number.isSafeInteger(time) || time <= 0) continue;
+    ticks.push({ time, price });
   }
   ticks.sort((a, b) => a.time - b.time);
   return ticks;
@@ -209,6 +194,16 @@ interface DerivCandleRow {
   close: string | number;
 }
 
+function historyReplyError(error: { code?: string; message?: string }): ProviderError {
+  const message = error.code ? `${error.code}: ${error.message ?? ""}`.trim() : (error.message ?? "ticks_history failed");
+  return new ProviderError("deriv", message, /rate.?limit|too many requests/i.test(message) ? 429 : undefined);
+}
+
+/** Number(null) and Number("") are zero, not real market observations. */
+function historyNumber(value: unknown): number {
+  return typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN;
+}
+
 interface ActiveSymbolRow {
   symbol?: string;
   display_name?: string;
@@ -217,35 +212,49 @@ interface ActiveSymbolRow {
   market?: string;
   exchange_is_open?: boolean;
   pip_size?: number;
+  pip?: number | string;
 }
 
 export interface DerivOptions {
   webSocketImpl?: typeof WebSocket;
-  appId?: string;
-  /** New unauthenticated endpoint; keep legacy default until live verification. */
-  transport?: "legacy" | "public";
-  /**
-   * Override the per-load history time budget (ms) — a test knob so the
-   * deadline path can be exercised without waiting out the real 9.5 s /
-   * 23 s budgets. Production callers omit it.
-   */
+  /** 0 selects the legacy shared transport for compatibility fixtures. */
+  historyConnections?: number;
+  /** Test override for the per-load deadline. */
   historyBudgetMs?: number;
+  appId?: string;
+  /** Explicit transport override; hosted builds prefer the supported public API. */
+  transport?: "legacy" | "public";
 }
 
 export function createDerivProvider(options: DerivOptions = {}): MarketProvider {
   const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
   const appId = options.appId ?? derivAppId();
-  const historyBudgetOverride = options.historyBudgetMs;
-  /** Outcome of the most recent history walk, for `lastHistoryWalk`. */
   let lastWalk: HistoryWalkInfo | null = null;
-  // Pages the parallel older-window pass sent; fetchWindow adds them to its
-  // own count. Reset at the start of every fetchOlderWindows call.
-  // (Declared here, not beside fetchWindow: the walker functions sit after
-  // the provider's `return`, so a `let` there would never execute.)
-  let olderPagesTried = 0;
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const transport = options.transport ?? (env?.VITE_DERIV_TRANSPORT === "public" ? "public" : "legacy");
+  const walksByResult = new WeakMap<Candle[], HistoryWalkInfo>();
+  const resultOf = (walk: HistoryWalk, req: CandleRequest): Candle[] => {
+    const rows = windowCandles(walk.rows, req);
+    if (walk.info) walksByResult.set(rows, walk.info);
+    return rows;
+  };
+  const configuredTransport = import.meta.env.VITE_DERIV_TRANSPORT;
+  const transport = options.transport ?? (configuredTransport === "public" || configuredTransport === "legacy"
+    ? configuredTransport
+    : import.meta.env.MODE === "cloud" ? "public" : "legacy");
   const wsUrl = transport === "public" ? PUBLIC_WS_URL : `${WS_URL}?app_id=${encodeURIComponent(appId)}`;
+
+  // Production uses independent history workers. Existing injected socket
+  // fixtures opt into the new transport explicitly.
+  const historyConnections = options.historyConnections ?? (options.webSocketImpl ? 0 : HISTORY_PARALLELISM);
+  // The composite disconnects on React StrictMode cleanup and may later
+  // reconnect the same adapter. Dispose old workers, then lazily create
+  // fresh workers on the next request, rather than retaining a closed pool.
+  let historyPool: DerivHistoryPool | null = null;
+  const historyRpc = (request: Record<string, unknown>, signal?: AbortSignal) => {
+    if (!SocketImpl || historyConnections <= 0) return rpc(request, signal);
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+    historyPool ??= new DerivHistoryPool(SocketImpl, wsUrl, historyConnections, RPC_TIMEOUT_MS);
+    return historyPool.request(request, signal);
+  };
 
   let socket: WebSocket | null = null;
   let openPromise: Promise<void> | null = null;
@@ -253,13 +262,32 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  const subscriptions = new Map<number, string>();
+  const subscribing = new Map<number, { symbol: string; timer: ReturnType<typeof setTimeout> }>();
+  const subscriptions = new Map<string, string>(); // underlying -> server stream id
   const closedRetries = new Map<string, ReturnType<typeof setTimeout>>();
-  let wanted = new Map<string, string>(); // app id -> deriv symbol
+  let wanted = new Map<string, Set<string>>(); // underlying -> app aliases
+  let reconnectAttempts = 0;
   let emitTick: ((tick: LiveTick) => void) | null = null;
-  let symbolsCache: { at: number; rows: DerivStatic[] } | null = null;
+  let symbolsCache: { at: number; rows: DerivStatic[]; authoritative: boolean; stale?: boolean } | null = null;
   let symbolsPromise: Promise<DerivStatic[]> | null = null;
   let everConnected = false;
+  // Native bars are provider-scoped and memory-only. A fresh overlapping
+  // response is required before reusing older bars from a previous load.
+  const resumeHistory = new Map<string, { at: number; bars: Candle[] }>();
+  const RESUME_TTL_MS = 180_000;
+  const RESUME_MAX_BARS = 64_000;
+  function rememberHistory(key: string, bars: Candle[]): void {
+    if (!bars.length) return;
+    resumeHistory.delete(key);
+    resumeHistory.set(key, { at: Date.now(), bars: bars.map(bar => ({ ...bar })) });
+    let total = [...resumeHistory.values()].reduce((sum, entry) => sum + entry.bars.length, 0);
+    while (total > RESUME_MAX_BARS || resumeHistory.size > 8) {
+      const oldest = resumeHistory.keys().next().value;
+      if (oldest === undefined) break;
+      total -= resumeHistory.get(oldest)!.bars.length;
+      resumeHistory.delete(oldest);
+    }
+  }
 
   const status = (state: Parameters<typeof feedStatus.report>[1], msg: string) => feedStatus.report("deriv", state, msg);
 
@@ -269,6 +297,8 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
   };
 
   const clearSubscriptions = () => {
+    for (const { timer } of subscribing.values()) clearTimeout(timer);
+    subscribing.clear();
     subscriptions.clear();
     for (const timer of closedRetries.values()) clearTimeout(timer);
     closedRetries.clear();
@@ -297,6 +327,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     }
     openPromise = new Promise<void>((resolve, reject) => {
       socket = ws;
+      let lastInboundAt = Date.now();
       const openTimer = setTimeout(() => {
         if (socket === ws) {
           onGone();
@@ -307,14 +338,19 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         if (socket !== ws) return;
         clearTimeout(openTimer);
         everConnected = true;
+        lastInboundAt = Date.now();
         status("online", "streaming");
         pingTimer = setInterval(() => {
           if (socket === ws && ws.readyState === 1) {
+            if (Date.now() - lastInboundAt > 3 * PING_MS) {
+              disconnect(ws);
+              return;
+            }
             try { ws.send(JSON.stringify({ ping: 1 })); } catch { /* socket going away */ }
           }
         }, PING_MS);
         // Re-subscribe after a reconnect, like TradeX's stream loops.
-        for (const sym of new Set(wanted.values())) {
+        for (const sym of wanted.keys()) {
           subscribeSymbol(sym);
         }
         resolve();
@@ -327,6 +363,9 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         } catch {
           return;
         }
+        if (!m || typeof m !== "object") return;
+        lastInboundAt = Date.now();
+        reconnectAttempts = 0;
         const rid = m.req_id as number | undefined;
         if (rid != null && pending.has(rid)) {
           const p = pending.get(rid)!;
@@ -335,17 +374,31 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
           p.resolve(m);
           return;
         }
-        const upstream = rid == null ? undefined : subscriptions.get(rid);
-        if (rid != null && upstream) {
-          subscriptions.delete(rid);
+        const attempt = rid == null ? undefined : subscribing.get(rid);
+        const streamId = (m.subscription as { id?: unknown } | undefined)?.id;
+        if (rid != null && attempt) {
+          const { symbol: upstream, timer } = attempt;
+          clearTimeout(timer);
+          subscribing.delete(rid);
+          if (typeof streamId === "string" && streamId) {
+            if (!wanted.has(upstream)) {
+              forget(streamId);
+              return;
+            }
+            subscriptions.set(upstream, streamId);
+          }
           const error = m.error as { code?: string; message?: string } | undefined;
-          if (error?.code === "MarketIsClosed") {
-            const aliases = [...wanted].filter(([, symbol]) => symbol === upstream).map(([id]) => id);
-            for (const id of aliases) diagnostics.marketClosed("deriv", id, error.message || "Market closed");
-            if (aliases.length) {
+          if (error) {
+            const aliases = wanted.get(upstream);
+            if (error.code === "MarketIsClosed") {
+              for (const id of aliases ?? []) diagnostics.marketClosed("deriv", id, error.message || "Market closed");
+            }
+            // Non-closure subscription errors also need a bounded retry.
+            // Keep other symbols connected rather than restarting their streams.
+            if (aliases?.size) {
               closedRetries.set(upstream, setTimeout(() => {
                 closedRetries.delete(upstream);
-                if (socket === ws && [...wanted.values()].includes(upstream)) subscribeSymbol(upstream);
+                if (socket === ws && wanted.has(upstream)) subscribeSymbol(upstream);
               }, CLOSED_RETRY_MS));
             }
           }
@@ -353,11 +406,11 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         if (m.msg_type === "tick") {
           const tick = m.tick as { quote?: number | string; epoch?: number; symbol?: string } | undefined;
           if (!tick || tick.quote == null || tick.epoch == null || !tick.symbol) return;
+          if (typeof streamId === "string" && subscriptions.get(tick.symbol) !== streamId) return;
           const quote = Number(tick.quote);
           const epoch = Number(tick.epoch);
           if (!Number.isFinite(quote) || quote <= 0 || !Number.isFinite(epoch) || epoch <= 0) return;
-          for (const [id, underlying] of wanted) {
-            if (underlying !== tick.symbol) continue;
+          for (const id of wanted.get(tick.symbol) ?? []) {
             diagnostics.clearMarketClosed("deriv", id);
             feedStatus.tick("deriv", "streaming");
             emitTick?.({ symbol: id, bid: quote, ask: quote, timestamp: epoch * 1000, priceBasis: "indicative" });
@@ -383,13 +436,7 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         reject(new ProviderError("deriv", "connection lost"));
         if (wanted.size > 0) {
           status("reconnecting", "connection lost — retrying");
-          if (reconnectTimer) clearTimeout(reconnectTimer);
-          reconnectTimer = setTimeout(() => {
-            void connect().catch(() => {
-              // connect() reports the failure; the next attempt is scheduled
-              // by the close handler of the failed socket.
-            });
-          }, RECONNECT_MS);
+          scheduleReconnect();
         } else {
           status("disconnected", "disconnected");
         }
@@ -408,11 +455,36 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     socket.send(JSON.stringify(req));
   };
 
+  function scheduleReconnect(): void {
+    if (reconnectTimer || wanted.size === 0) return;
+    const ceiling = Math.min(RECONNECT_MAX_MS, RECONNECT_MS * 2 ** Math.min(reconnectAttempts++, 4));
+    const delay = ceiling * (0.75 + Math.random() * 0.25);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (wanted.size > 0) void connect().catch(scheduleReconnect);
+    }, delay);
+  }
+
+  function disconnect(ws: WebSocket): void {
+    try { ws.close(); } catch { /* already closing */ }
+  }
+
+  function forget(streamId: string): void {
+    try { send({ forget: streamId }); } catch { /* socket closing */ }
+  }
+
   function subscribeSymbol(symbol: string): void {
+    if (subscriptions.has(symbol) || [...subscribing.values()].some((attempt) => attempt.symbol === symbol)) return;
     const id = ++reqId;
+    const ws = socket;
     try {
       send({ ticks: symbol, subscribe: 1, req_id: id });
-      subscriptions.set(id, symbol);
+      const timer = setTimeout(() => {
+        // A stream may have been established even if its acknowledgment
+        // never arrived. Reconnect before retrying to release it upstream.
+        if (ws && socket === ws) disconnect(ws);
+      }, RPC_TIMEOUT_MS);
+      subscribing.set(id, { symbol, timer });
     } catch {
       // The reconnect handler re-establishes the current subscriptions.
     }
@@ -488,20 +560,20 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       if (typeof symbol !== "string" || !symbol || typeof market !== "string" || !Object.prototype.hasOwnProperty.call(DERIV_MARKETS, market)) return [];
       const category = DERIV_MARKETS[market]!;
       const display = row.display_name ?? row.underlying_symbol_name ?? symbol;
-      const pip = Number(row.pip_size);
+      const pip = Number(row.pip_size ?? row.pip);
       return [{ symbol, display, category, tickSize: Number.isFinite(pip) && pip > 0 ? pip : STATIC_BY_SYMBOL.get(symbol)?.tickSize ?? 0.00001 }];
     });
   }
 
   async function loadSymbols(): Promise<DerivStatic[]> {
-    if (symbolsCache && Date.now() - symbolsCache.at < SYMBOLS_TTL_MS) return symbolsCache.rows;
+    if (symbolsCache && Date.now() - symbolsCache.at < (symbolsCache.authoritative && !symbolsCache.stale ? SYMBOLS_TTL_MS : 60_000)) return symbolsCache.rows;
     if (symbolsPromise) return symbolsPromise;
     symbolsPromise = (async () => {
       try {
         const r = await rpc({ active_symbols: "brief" });
         const mapped = normalizeSymbols(r.active_symbols);
         if (mapped.length > 0) {
-          symbolsCache = { at: Date.now(), rows: mapped };
+          symbolsCache = { at: Date.now(), rows: mapped, authoritative: true };
           status("online", `${mapped.length} symbols`);
           return mapped;
         }
@@ -511,32 +583,14 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       } finally {
         symbolsPromise = null;
       }
-      // Cache the static fallback too (same TTL): without this, every
-      // search re-pays the connect-failure latency before falling back,
-      // so a search can time out even though the fallback is ready.
-      // The TTL refresh re-tries active_symbols, so a recovered Deriv
-      // replaces the static list within the hour.
-      symbolsCache = { at: Date.now(), rows: staticSymbols() };
+      // Retain the last verified catalogue on a transient failure. Retry
+      // discovery in one minute, not an hour; the static list is only a hint.
+      const previous = symbolsCache;
+      symbolsCache = { at: Date.now(), rows: previous?.authoritative ? previous.rows : staticSymbols(), authoritative: previous?.authoritative ?? false, stale: true };
       return symbolsCache.rows;
     })();
     return symbolsPromise;
   }
-
-/**
- * A `ticks_history` error as a typed `ProviderError`: rate-limit replies
- * carry status 429 so the composite cools Deriv for 60 s and can fail over
- * instead of silently returning a partial window. Anything else keeps no
- * status, exactly as before.
- */
-function historyReplyError(error: { code?: string; message?: string }): ProviderError {
-  const message = error.code ? `${error.code}: ${error.message ?? ""}`.trim() : (error.message ?? "ticks_history failed");
-  return new ProviderError("deriv", message, /rate.?limit|too many requests/i.test(message) ? 429 : undefined);
-}
-
-/** Number(null) and Number("") are zero, not real market observations. */
-function historyNumber(value: unknown): number {
-  return typeof value === "number" || (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN;
-}
 
   async function fetchCandles(
     symbol: string,
@@ -552,53 +606,47 @@ function historyNumber(value: unknown): number {
       style: "candles",
       granularity,
       count,
-      end: end ?? "latest",
-      // Exact windows (explicit start/end) must not shift: omit
-      // adjust_start_time so a weekend/holiday window comes back empty
-      // instead of silently sliding into its neighbour.
+      end: transport === "public" && typeof end === "number" ? String(end) : end ?? "latest",
       ...(exactWindow ? {} : { adjust_start_time: 1 }),
     };
     if (start != null) req.start = start;
-    const r = await rpc(req, signal);
+    const r = await historyRpc(req, signal);
     const err = r.error as { code?: string; message?: string } | undefined;
     if (err) throw historyReplyError(err);
     if (!Array.isArray(r.candles)) throw new ProviderError("deriv", "malformed candle response");
     const rows = r.candles as DerivCandleRow[];
-    return rows.map((c) => {
+    const bars = rows.map((c) => {
       const time = historyNumber(c?.epoch);
       const open = historyNumber(c?.open);
       const high = historyNumber(c?.high);
       const low = historyNumber(c?.low);
       const close = historyNumber(c?.close);
-      if (
-        !Number.isSafeInteger(time) || time <= 0 ||
-        ![open, high, low, close].every((v) => Number.isFinite(v) && v > 0) ||
-        high < Math.max(open, close) || low > Math.min(open, close)
-      ) {
-        // Reject the page rather than creating a hidden hole or a
-        // zero-price candle. The walker keeps already verified newer pages
-        // and records the stop reason; the composite reports it honestly.
+      if (!Number.isSafeInteger(time) || time <= 0 ||
+        ![open, high, low, close].every(v => Number.isFinite(v) && v > 0) ||
+        high < Math.max(open, close) || low > Math.min(open, close)) {
+        // Reject the page rather than creating a hidden hole or a zero-price
+        // candle. The backfill retains already verified newer pages.
         throw new ProviderError("deriv", "malformed candle row");
       }
       return { time, open, high, low, close, volume: undefined };
     });
+    return bars;
   }
 
   const close = () => {
+    historyPool?.dispose();
+    historyPool = null;
+    resumeHistory.clear();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;
+    reconnectAttempts = 0;
     clearPing();
     clearSubscriptions();
     const ws = socket;
     socket = null;
     openPromise = null;
     failPending(new ProviderError("deriv", "closed"));
-    if (ws) {
-      try {
-        ws.send(JSON.stringify({ forget_all: ["ticks"] }));
-      } catch { /* already closed */ }
-      try { ws.close(); } catch { /* already closed */ }
-    }
+    if (ws) disconnect(ws);
   };
 
   /**
@@ -614,28 +662,36 @@ function historyNumber(value: unknown): number {
     signal?: AbortSignal,
   ): Promise<DerivTickPage> {
     const symbol = toDerivSymbol(req.symbol) ?? req.symbol;
-    const r = await rpc(
+    const r = await historyRpc(
       {
         ticks_history: symbol,
         style: "ticks",
         start: Math.floor(req.start),
-        end: Math.floor(req.end),
+        end: transport === "public" ? String(Math.floor(req.end)) : Math.floor(req.end),
         count: req.count ?? TICK_PAGE_COUNT,
       },
       signal,
     );
     const err = r.error as { code?: string; message?: string } | undefined;
-    if (err) throw new ProviderError("deriv", err.code ? `${err.code}: ${err.message ?? ""}`.trim() : (err.message ?? "ticks_history failed"));
-    const pip = Number(r.pip_size);
-    return {
-      ticks: parseDerivTicksHistory(r.history),
-      pipSize: Number.isFinite(pip) && pip > 0 ? pip : undefined,
-    };
+    if (err) throw historyReplyError(err);
+    const history = r.history as { times?: unknown; prices?: unknown } | undefined;
+    if (!Array.isArray(history?.times) || !Array.isArray(history?.prices) ||
+        history.times.length !== history.prices.length) {
+      throw new ProviderError("deriv", "malformed tick history response");
+    }
+    const pip = r.pip_size == null ? NaN : Number(r.pip_size);
+    // ticks_history reports decimal places; active_symbols reports a price
+    // increment. Preserve fractional legacy fixtures for compatibility.
+    const pipSize = Number.isInteger(pip) && pip >= 0 && pip <= 12 ? Number("1e-" + pip) :
+      Number.isFinite(pip) && pip > 0 && pip < 1 ? pip : undefined;
+    const ticks = parseDerivTicksHistory(history);
+    if (ticks.length !== history.times.length) throw new ProviderError("deriv", "malformed tick history row");
+    return { ticks, pipSize };
   }
 
   return {
     id: "deriv",
-    timeframes: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+    timeframes: ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "2h", "4h", "8h", "1d"],
     fetchTicks,
 
     canHandle: (id) => toDerivSymbol(id) !== null,
@@ -698,7 +754,7 @@ function historyNumber(value: unknown): number {
       const sym = toDerivSymbol(id);
       if (!sym) return null;
       const rows = await loadSymbols();
-      const found = rows.find((s) => s.symbol === sym) ?? STATIC_BY_SYMBOL.get(sym);
+      const found = rows.find((s) => s.symbol === sym) ?? (symbolsCache?.authoritative ? undefined : STATIC_BY_SYMBOL.get(sym));
       if (!found) return null;
       return makeSymbol({
         id: `DERIV:${sym}`,
@@ -718,12 +774,12 @@ function historyNumber(value: unknown): number {
       // A 2,000-bar load is a deep load: it gets the deep budget (23 s),
       // not the 9.5 s budget — daily pages are slow, and a 9.5 s cap can
       // return a partial window that looks exactly like an upstream limit.
-      const budgetMs = historyBudgetOverride ?? (want >= PAGE * 2 ? DEEP_HISTORY_BUDGET_MS : HISTORY_BUDGET_MS);
+      const budgetMs = options.historyBudgetMs ?? (want >= PAGE * 2 ? DEEP_HISTORY_BUDGET_MS : HISTORY_BUDGET_MS);
       const deadline = Date.now() + budgetMs;
       let confirmedClosed = false;
       try {
         const walk = await fetchWindow(symbol, sec, want, endMs, startMs, req.signal, deadline);
-        if (walk.rows.length > 0 || endMs != null) return windowCandles(walk.rows, req);
+        if (walk.rows.length > 0 || endMs != null) return resultOf(walk, req);
       } catch (err) {
         if (err instanceof ProviderError && /MarketIsClosed/i.test(err.message)) confirmedClosed = true;
         if (endMs != null || !(err instanceof ProviderError) || !/MarketIsClosed/i.test(err.message)) throw err;
@@ -739,10 +795,10 @@ function historyNumber(value: unknown): number {
       // Only on a confirmed closure — an unrelated first-attempt failure
       // must not claim the market is closed.
       if (confirmedClosed) diagnostics.marketClosed("deriv", req.symbol, "Market closed — last traded bars");
-      return windowCandles(walk.rows, req);
+      return resultOf(walk, req);
     },
 
-    lastHistoryWalk: () => lastWalk,
+    lastHistoryWalk: (rows) => rows ? walksByResult.get(rows) ?? null : lastWalk,
 
     async getStats(id): Promise<QuoteStats | null> {
       const symbol = toDerivSymbol(id);
@@ -775,6 +831,8 @@ function historyNumber(value: unknown): number {
         return {
           symbol: `DERIV:${symbol}`,
           last,
+          asOfMs,
+          ...(snapshot ? { delayed: true } : {}),
           change,
           changePct: prevClose ? (change / prevClose) * 100 : 0,
           open: daily[daily.length - 1]?.open,
@@ -782,8 +840,6 @@ function historyNumber(value: unknown): number {
           low: daily[daily.length - 1]?.low,
           prevClose,
           provider: "deriv",
-          asOfMs,
-          ...(snapshot ? { delayed: true } : {}),
         };
       } catch {
         return null;
@@ -792,48 +848,53 @@ function historyNumber(value: unknown): number {
 
     setInterest(ids, emit) {
       emitTick = emit;
-      const next = new Map<string, string>();
+      const next = new Map<string, Set<string>>();
       for (const id of ids) {
         const sym = toDerivSymbol(id);
-        if (sym) next.set(id, sym);
+        if (!sym) continue;
+        let aliases = next.get(sym);
+        if (!aliases) next.set(sym, aliases = new Set());
+        aliases.add(id);
       }
-      const previous = new Set(wanted.values());
-      for (const id of wanted.keys()) {
-        if (!next.has(id)) diagnostics.clearMarketClosed("deriv", id);
-      }
-      const desired = new Set(next.values());
-      const added = [...desired].filter((sym) => !previous.has(sym));
-      const removed = [...previous].filter((sym) => !desired.has(sym));
+      const previous = wanted;
       wanted = next;
+      for (const [symbol, aliases] of previous) {
+        const remaining = next.get(symbol);
+        for (const id of aliases) {
+          if (!remaining?.has(id)) diagnostics.clearMarketClosed("deriv", id);
+        }
+        if (remaining) continue;
+        const retry = closedRetries.get(symbol);
+        if (retry) clearTimeout(retry);
+        closedRetries.delete(symbol);
+        const streamId = subscriptions.get(symbol);
+        if (!streamId) continue; // Any late acknowledgment is canceled in onmessage.
+        subscriptions.delete(symbol);
+        forget(streamId);
+      }
       if (wanted.size === 0) {
-        if (previous.size > 0) close();
-        // Phase 6 issue 2: no symbols in interest is a subscription state,
-        // not a connectivity state — do not report Disconnected here.
-        // Its connectivity stays as the health runner last probed it.
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        // History and discovery may still be using this socket.
         return;
       }
-      if (!socket || socket.readyState !== 1) {
-        void connect().then(() => {
-          // connect() re-subscribes `wanted`; nothing more to do here.
-        }).catch((err: unknown) => {
-          if (wanted.size === 0) return;
+      if (socket?.readyState !== 1) {
+        if (reconnectTimer) return;
+        void connect().catch((err: unknown) => {
+          if (wanted.size === 0 || reconnectTimer) return;
           status("reconnecting", (err as Error).message ?? "Deriv is not answering from here");
-          if (reconnectTimer) clearTimeout(reconnectTimer);
-          reconnectTimer = setTimeout(() => void connect().catch(() => undefined), RECONNECT_MS);
+          scheduleReconnect();
         });
       } else {
-        // forget_all cancels retained subscriptions too. Re-establish every
-        // desired upstream subscription when removing an underlying symbol.
-        if (removed.length > 0) {
-          clearSubscriptions();
-          try { send({ forget_all: ["ticks"] }); } catch { /* reconnecting */ }
-        }
-        for (const sym of removed.length > 0 ? desired : added) subscribeSymbol(sym);
+        for (const sym of wanted.keys()) if (!previous.has(sym)) subscribeSymbol(sym);
       }
     },
 
     dispose() {
-      for (const id of wanted.keys()) diagnostics.clearMarketClosed("deriv", id);
+      for (const aliases of wanted.values()) {
+        for (const id of aliases) diagnostics.clearMarketClosed("deriv", id);
+      }
       wanted.clear();
       close();
     },
@@ -849,6 +910,7 @@ function historyNumber(value: unknown): number {
    */
   interface HistoryWalk {
     rows: Candle[];
+    info?: HistoryWalkInfo;
     stopReason: HistoryStopReason;
     pagesTried: number;
     errorMessage?: string;
@@ -874,13 +936,17 @@ function historyNumber(value: unknown): number {
     deadline = Date.now() + HISTORY_BUDGET_MS,
   ): Promise<HistoryWalk> {
     const startedAt = Date.now();
+    const resumeKey = want > PAGE * 2 && endMs == null && startMs == null ? JSON.stringify([symbol, sec]) : null;
+    const cached = resumeKey ? resumeHistory.get(resumeKey) : undefined;
     const finish = (walk: HistoryWalk): HistoryWalk => {
       lastWalk = { stopReason: walk.stopReason, pagesTried: walk.pagesTried, errorMessage: walk.errorMessage, budgetMs: deadline - startedAt };
-      return walk;
+      if (resumeKey) rememberHistory(resumeKey, walk.rows);
+      return { ...walk, info: lastWalk };
     };
     want = Math.min(want, DERIV_HISTORY_BAR_LIMIT);
     const rows = new Map<number, Candle>();
     let pagesTried = 0;
+    let observedPageSize = 0;
     let end: number | "latest" = endMs != null ? Math.ceil(endMs / 1000) - 1 : "latest";
     for (let i = 0; i < MAX_PAGES && rows.size < want; i++) {
       signal?.throwIfAborted();
@@ -910,7 +976,7 @@ function historyNumber(value: unknown): number {
         }
         // Preserve only real, already received bars; the composite exposes
         // any count shortfall. An older page must not erase usable history.
-        const reason = walkErrorReason(error);
+        const reason = pageController.signal.aborted ? { stopReason: "ended-deadline" as const, errorMessage: "history deadline exceeded" } : walkErrorReason(error);
         return finish({ rows: cleanCandles([...rows.values()]).slice(-want), ...reason, pagesTried });
       } finally { clearTimeout(timer); pageController.abort(); }
       const bounded = batch.filter(bar => (end === "latest" || bar.time <= end)
@@ -923,26 +989,31 @@ function historyNumber(value: unknown): number {
       if (!added) {
         return finish({ rows: cleanCandles([...rows.values()]).slice(-want), stopReason: "ended-empty-page", pagesTried });
       }
-      const oldest = bounded[0]!.time;
+      let oldest = bounded[0]!.time;
+      if (i === 0 && cached && Date.now() - cached.at < RESUME_TTL_MS && cached.bars[cached.bars.length - 1]!.time <= bounded[bounded.length - 1]!.time && cached.bars.some(bar => rows.has(bar.time))) {
+        for (const bar of cached.bars) if (bar.time < oldest) rows.set(bar.time, { ...bar });
+        oldest = Math.min(oldest, cached.bars[0]!.time);
+      }
+      observedPageSize = Math.max(observedPageSize, bounded.length);
       if (startMs != null && oldest * 1000 <= startMs) {
         return finish({ rows: cleanCandles([...rows.values()]).slice(-want), stopReason: rows.size >= want ? "completed" : "ended-empty-page", pagesTried });
       }
       // Short pages are normal across session gaps or provider-side limits.
       // Continue only backwards, with a strictly decreasing exclusive cursor.
       end = oldest - 1;
-      if (want >= PAGE * 2 && startMs == null && rows.size < want) {
+      if (want >= PAGE * 2 && startMs == null && rows.size < want && (observedPageSize >= PAGE || i >= 1)) {
         // A successful recent page anchors older disjoint windows. Unlike
         // count-only guesses, explicit bounds prevent weekend adjustment
         // from shifting a window into its neighbour. Never jump across a
         // failed window or let a late result replace newer bars. The window
         // width stays a full page: a short anchor page (e.g. 260 bars) must
         // never set a 260-wide window.
-        const older = await fetchOlderWindows(symbol, sec, want, end, rows, signal, deadline, MAX_PAGES - i - 1, PAGE);
+        const older = await fetchOlderWindows(symbol, sec, want, end, rows, signal, deadline, MAX_PAGES - i - 1, Math.min(PAGE, observedPageSize), () => { pagesTried++; });
         return finish({
           rows: cleanCandles([...rows.values()]).slice(-want),
           stopReason: rows.size >= want ? "completed" : older.stopReason,
           errorMessage: older.errorMessage,
-          pagesTried: pagesTried + olderPagesTried,
+          pagesTried,
         });
       }
     }
@@ -965,9 +1036,9 @@ function historyNumber(value: unknown): number {
     deadline: number,
     pagesLeft: number,
     width: number,
+    countPage: () => void,
   ): Promise<{ stopReason: HistoryStopReason; errorMessage?: string }> {
-    olderPagesTried = 0;
-    let emptyWindows = 0;
+    let emptyBatches = 0;
     while (pagesLeft > 0 && rows.size < want && cursor > 0) {
       signal?.throwIfAborted();
       const remaining = deadline - Date.now();
@@ -991,32 +1062,44 @@ function historyNumber(value: unknown): number {
       try {
         const batchSignal = combineSignals(signal, controller.signal);
         results = await Promise.allSettled(windows.map(({ start, end }) => {
-          olderPagesTried++;
+          countPage();
           return fetchCandles(symbol, sec, PAGE, end, start, batchSignal, true);
         }));
       } finally { clearTimeout(timer); controller.abort(); }
       signal?.throwIfAborted();
       // Commit newest-to-oldest regardless of response order. Failed windows
       // stop the backfill; no non-contiguous older page is stitched past them.
+      const before = rows.size;
       for (let i = 0; i < results.length; i++) {
-        const result = results[i]!;
+        let result = results[i]!;
+        const window = windows[i]!;
         if (result.status === "rejected") {
           // The batch controller aborting is the walk's deadline, not a
           // provider error — unless the caller cancelled first.
           if (batchTimedOut && !signal?.aborted) return { stopReason: "ended-deadline" };
-          return walkErrorReason(result.reason);
+          const reason = walkErrorReason(result.reason);
+          if (pagesLeft <= 0 || deadline <= Date.now() || !/connection lost|connection replaced|request timed out|not connected|WebSocket initialization failed/i.test(reason.errorMessage)) return reason;
+          pagesLeft--;
+          countPage();
+          const retry = new AbortController();
+          const retryTimer = setTimeout(() => retry.abort(), Math.max(0, deadline - Date.now()));
+          try {
+            result = { status: "fulfilled", value: await fetchCandles(symbol, sec, PAGE, window.end, window.start, combineSignals(signal, retry.signal), true) };
+          } catch (error) {
+            signal?.throwIfAborted();
+            return retry.signal.aborted ? { stopReason: "ended-deadline" } : walkErrorReason(error);
+          } finally { clearTimeout(retryTimer); retry.abort(); }
         }
-        const window = windows[i]!;
         const valid = cleanCandles(result.value).filter(bar => bar.time >= window.start && bar.time <= window.end);
         // An upstream response outside its explicit bounds is not proof of
         // an empty session. Stop instead of skipping a potentially valid gap.
         if (!valid.length && result.value.length) {
           return { stopReason: "ended-error", errorMessage: "Deriv returned bars outside the requested window" };
         }
-        emptyWindows = valid.length ? 0 : emptyWindows + 1;
-        if (emptyWindows >= 4) return { stopReason: "ended-empty-page" };
         for (const bar of valid) if (!rows.has(bar.time)) rows.set(bar.time, bar);
       }
+      emptyBatches = rows.size === before ? emptyBatches + 1 : 0;
+      if (emptyBatches >= 4) return { stopReason: "ended-empty-page" };
     }
     if (rows.size >= want) return { stopReason: "completed" };
     return { stopReason: pagesLeft <= 0 ? "ended-budget" : "ended-empty-page" };

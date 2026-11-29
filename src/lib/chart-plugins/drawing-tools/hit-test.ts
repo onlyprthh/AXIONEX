@@ -57,6 +57,7 @@ export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1): Hit | null 
   const t = scale > 1 ? TOUCH : MOUSE;
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]!;
+    if (e.unresolved) continue;
     const half = (e.d.width ?? 2) / 2;
     const hit = hitEntry(e, p, { handle: t.anchorRadius + t.anchor, line: t.line + half, curve: t.curve });
     if (hit) return hit;

@@ -167,7 +167,7 @@ export function useCandles(symbol: string, timeframe: string, limit?: number) {
  * Give the first window a chance to arrive on a slow connection before
  * deepening. Re-entering a cached view uses its deep window immediately.
  */
-export function useChartHistory(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): MarketDataCandlesPayload | undefined {
+export function useChartHistoryState(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): { data: MarketDataCandlesPayload | undefined; loading: boolean } {
   const client = useQueryClient();
   const [deepenedFor, setDeepenedFor] = useState<string | null>(null);
   const key = JSON.stringify([symbol, timeframe]);
@@ -176,6 +176,13 @@ export function useChartHistory(symbol: string, timeframe: string, firstLimit: n
   const deep = useQuery({
     ...deepOptions,
     enabled: deepenedFor === key || !!cachedDeep?.candles.length,
+    refetchInterval: (query) => {
+      const metadata = query.state.data?.metadata;
+      if (metadata?.isPartial) return 3_000;
+      const shortfall = metadata?.historyShortfall;
+      if (shortfall && shortfall.retryPossible !== false && shortfall.baseLimit != null && shortfall.baseRequested <= shortfall.baseLimit && query.state.dataUpdateCount < 4) return Math.max(65_000, metadata?.historyCooldownMs ?? 0);
+      return 5 * 60_000;
+    },
   });
   const hasDeep = !!deep.data?.candles.length;
   const first = useQuery({ ...candleOptions(symbol, timeframe, firstLimit), enabled: !hasDeep });
@@ -185,7 +192,22 @@ export function useChartHistory(symbol: string, timeframe: string, firstLimit: n
     const timer = window.setTimeout(() => setDeepenedFor(key), 400);
     return () => window.clearTimeout(timer);
   }, [hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
-  return hasDeep ? deep.data : first.data;
+  const loading = deep.isFetching || first.isFetching;
+  if (deep.data && first.data && deep.data.metadata.historyProvider === first.data.metadata.historyProvider && deep.data.candles.length < first.data.candles.length) {
+    const shortfall = deep.data.metadata.historyShortfall;
+    const firstBar = first.data.candles[0];
+    const lastBar = first.data.candles.at(-1);
+    return { data: { ...first.data, metadata: { ...first.data.metadata,
+      historyCooldownMs: deep.data.metadata.historyCooldownMs,
+      historyShortfall: shortfall ? { ...shortfall, loaded: first.data.candles.length,
+        oldestLoaded: firstBar ? firstBar.time * 1000 : undefined,
+        newestLoaded: lastBar ? lastBar.time * 1000 : undefined } : null } }, loading };
+  }
+  return { data: hasDeep ? deep.data : first.data, loading };
+}
+
+export function useChartHistory(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): MarketDataCandlesPayload | undefined {
+  return useChartHistoryState(symbol, timeframe, firstLimit, deepLimit).data;
 }
 
 export function useAccountMetrics(accountId: string | null) {

@@ -1,3 +1,4 @@
+import { clearPending, drawingScope, observeRevision, prefsScope, recordPending, recordWritten } from "./revisions.ts";
 /**
  * Supabase client for chart autosave (drawings + chart preferences) and the
  * Nexus sync engine (Phase 4).
@@ -37,7 +38,6 @@
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { isUuid } from "../lib/uid.ts";
-import { bumpRevision, clearPending, drawingScope, prefsScope, recordWritten } from "./revisions.ts";
 
 /** Sync states. "conflict" and "stuck" are Phase 4 additions. */
 export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline" | "conflict" | "stuck";
@@ -94,19 +94,29 @@ export function canSyncToSupabase(): boolean {
   return isSupabaseConfigured() && getSupabaseUserId() !== null;
 }
 
-/** The Supabase Auth user id (the JWT `sub`), or null when not signed in. */
-export function getSupabaseUserId(): string | null {
+function readSessionClaims(): { sub?: unknown; exp?: unknown } | null {
   const token = getSupabaseAccessToken();
   if (!token) return null;
   try {
     const payload = token.split(".")[1];
     if (!payload) return null;
-    const parsed = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown; exp?: unknown };
-    if (typeof parsed.exp === "number" && parsed.exp * 1000 <= Date.now()) return null;
-    return typeof parsed.sub === "string" && parsed.sub ? parsed.sub : null;
+    return JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown; exp?: unknown };
   } catch {
     return null;
   }
+}
+
+/** Local cache and queue partition, including while an offline session awaits renewal. */
+export function getStoredSupabaseUserId(): string | null {
+  const claims = readSessionClaims();
+  return typeof claims?.sub === "string" && claims.sub ? claims.sub : null;
+}
+
+/** The Supabase Auth user id (the JWT `sub`), or null without a usable session. */
+export function getSupabaseUserId(): string | null {
+  const claims = readSessionClaims();
+  if (typeof claims?.exp === "number" && claims.exp * 1000 <= Date.now()) return null;
+  return typeof claims?.sub === "string" && claims.sub ? claims.sub : null;
 }
 
 /**
@@ -213,62 +223,40 @@ export interface SyncLedger {
 
 const SYNC_ACK_KEY = "nexus:sync:ack:v1";
 
-/** The ack-ledger storage key (read by the lazy diagnostics module). */
-export const SYNC_ACK_STORAGE_KEY = SYNC_ACK_KEY;
-
 /** One ack-ledger key per table — concurrent acks for different tables never touch the same key. */
-function ackKeyFor(table: string): string {
-  return SYNC_ACK_KEY + ":" + table;
+function ackKeyFor(userId: string, table: SyncTable): string {
+  return SYNC_ACK_KEY + ":" + encodeURIComponent(outboxKeyFor(userId)) + ":" + table;
 }
 
 function emptyTableAck(): TableAck {
   return { lastAckAt: null, lastLocalChangeAt: null, lastError: null, lastErrorAt: null, acks: 0, errors: 0, lastAckDurationMs: null };
 }
 
-function isValidTableAck(row: unknown): row is TableAck {
-  return !!row && typeof row === "object";
+function readTableAck(userId: string, table: SyncTable): TableAck | null {
+  const row = safeStorage.getJSON<unknown>(ackKeyFor(userId, table), null);
+  return row && typeof row === "object" ? row as TableAck : null;
 }
 
-function readLedger(): SyncLedger {
+export function getTableAck(table: SyncTable): TableAck {
+  const userId = getStoredSupabaseUserId();
+  return (userId && readTableAck(userId, table)) || emptyTableAck();
+}
+
+export function getSyncLedger(): SyncLedger {
+  const userId = getStoredSupabaseUserId();
   const tables: Record<string, TableAck> = {};
-  // Legacy single-key ledger: merge once, split into per-table keys, remove.
-  try {
-    const raw = safeStorage.getItem(SYNC_ACK_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && (parsed as SyncLedger).tables && typeof (parsed as SyncLedger).tables === "object") {
-        for (const [table, ack] of Object.entries((parsed as SyncLedger).tables)) {
-          if (isValidTableAck(ack)) tables[table] = ack;
-        }
-        for (const [table, ack] of Object.entries(tables)) {
-          safeStorage.setItem(ackKeyFor(table), JSON.stringify(ack));
-        }
-        safeStorage.removeItem(SYNC_ACK_KEY);
-      }
-    }
-  } catch {
-    // Corrupt legacy ledger: per-table keys below still load.
-  }
+  if (!userId) return { tables };
   for (const table of SYNC_TABLES) {
-    try {
-      const raw = safeStorage.getItem(ackKeyFor(table));
-      if (!raw) continue;
-      const parsed: unknown = JSON.parse(raw);
-      if (isValidTableAck(parsed)) tables[table] = parsed as TableAck;
-    } catch {
-      // A corrupt per-table record is ignored; the table reports "local".
-    }
+    const ack = readTableAck(userId, table);
+    if (ack) tables[table] = ack;
   }
   return { tables };
 }
 
-function updateLedger(table: SyncTable, patch: Partial<TableAck>): void {
-  const prev = readLedger().tables[table] ?? emptyTableAck();
-  try {
-    safeStorage.setItem(ackKeyFor(table), JSON.stringify({ ...prev, ...patch }));
-  } catch {
-    // The ledger is diagnostic; a full store must not break sync.
-  }
+function updateLedger(userId: string, table: SyncTable, patch: Partial<TableAck>): void {
+  const prev = readTableAck(userId, table) ?? emptyTableAck();
+  // The ledger is diagnostic; a full store must not break sync.
+  safeStorage.setJSON(ackKeyFor(userId, table), { ...prev, ...patch });
 }
 
 // ── Exponential backoff ───────────────────────────────────────────────────
@@ -328,12 +316,14 @@ export function resetRetryState(): void {
 function scheduleBackoffRetry(): void {
   clearRetryTimer();
   if (retryStuck) return;
-  const delay = backoffDelayMs(retryAttempts);
+  const owner = syncUserId();
+  if (!owner) return;
+  const delay = backoffDelayMs(retryAttempts - 1);
   nextRetryAtMs = Date.now() + delay;
   retryTimer = setTimeout(() => {
     retryTimer = null;
     nextRetryAtMs = 0;
-    void retrySupabaseWrites();
+    if (syncUserId() === owner) void scheduleWrite(owner);
   }, delay);
 }
 
@@ -371,8 +361,6 @@ interface PendingWrite {
   prefer?: string;
   /** Consecutive permanent-failure attempts for this entry (dead-lettered at the threshold). */
   failures?: number;
-  /** Consecutive 409 rebases for this entry (backs off at MAX_409_REBASES, never dead-letters). */
-  rebases?: number;
   /** Epoch ms this entry was enqueued (per-tab monotonic; see nextOutboxSeq). Persists the G12 ack-latency clock across reloads. */
   enqueuedAt: number;
   /** Per-tab monotonic sequence, for drain order (same-tab order is exact). */
@@ -423,10 +411,7 @@ function outboxEntryKey(userId: string, entry: PendingWrite): string {
   return outboxEntryPrefix(userId) + entry.seq + ":" + entry.id;
 }
 
-/** The path pattern the outbox may write to (shared with the recovery module). */
-export const SYNC_PATH_PATTERN = SYNC_PATH_RE;
-
-function isValidOutboxEntry(row: unknown): row is PendingWrite {
+export function isValidOutboxEntry(row: unknown): row is PendingWrite {
   return (
     !!row &&
     typeof (row as PendingWrite).id === "string" &&
@@ -442,72 +427,64 @@ function isValidOutboxEntry(row: unknown): row is PendingWrite {
 
 /**
  * All live outbox entries for a user, in drain order (seq, tab, id).
- * Migrates a legacy single-array outbox once, idempotently: the same
- * entry id always maps to the same per-entry key, so two tabs migrating
- * at once write identical bytes. Returns null only when the legacy
- * queue (or a per-entry value) is corrupt/oversized (left for
- * quarantine — never silently dropped).
+ * Observe legacy and current entries without modifying storage. The
+ * drain performs migration under the delivery lock. Copies from an
+ * interrupted migration appear only once in this view.
  */
 function listOutboxEntries(userId: string): PendingWrite[] | null {
-  migrateLegacyOutbox(userId);
   const prefix = outboxEntryPrefix(userId);
-  const entries: PendingWrite[] = [];
+  const legacy = readLegacyOutbox(safeStorage.getItem(outboxKey(userId)));
+  if (!legacy) return null;
+  const entries = new Map(legacy.map((entry) => [outboxEntryKey(userId, entry), entry]));
   for (const key of safeStorage.keys()) {
     if (!key.startsWith(prefix)) continue;
     try {
-      const parsed: unknown = JSON.parse(safeStorage.getItem(key) ?? "");
-      if (!isValidOutboxEntry(parsed)) return null;
-      entries.push(parsed);
+      const raw = safeStorage.getItem(key);
+      if (raw === null) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (!isValidOutboxEntry(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string") return null;
+      if (outboxEntryKey(userId, parsed) !== key) return null;
+      entries.set(key, parsed);
     } catch {
       return null;
     }
   }
-  entries.sort(
+  return [...entries.values()].sort(
     (a, b) =>
       (a.seq - b.seq) || (a.tab < b.tab ? -1 : a.tab > b.tab ? 1 : 0) || (a.id < b.id ? -1 : 1),
   );
-  return entries;
 }
 
-function migrateLegacyOutbox(userId: string): void {
-  const key = outboxKey(userId);
-  let raw: string | null;
-  try {
-    raw = safeStorage.getItem(key);
-  } catch {
-    return;
-  }
-  if (!raw) return;
+function readLegacyOutbox(raw: string | null): PendingWrite[] | null {
+  if (raw === null) return [];
   let rows: unknown;
   try {
     rows = JSON.parse(raw);
   } catch {
-    return;
-  } // corrupt: quarantine path owns it
-  if (!Array.isArray(rows) || rows.length > MAX_WRITES) return; // oversized: quarantine path owns it
-  for (const row of rows) {
-    if (!isValidOutboxEntry(row)) return; // invalid: leave the whole legacy queue for quarantine
-    const entry: PendingWrite = {
-      ...row,
-      enqueuedAt:
-        typeof (row as PendingWrite).enqueuedAt === "number"
-          ? (row as PendingWrite).enqueuedAt!
-          : Date.now(),
-      seq:
-        typeof (row as PendingWrite).seq === "number" ? (row as PendingWrite).seq! : nextOutboxSeq(),
-      tab: typeof (row as PendingWrite).tab === "string" ? (row as PendingWrite).tab! : outboxTabId,
-    };
-    try {
-      safeStorage.setItem(outboxEntryKey(userId, entry), JSON.stringify(entry));
-    } catch {
-      return;
-    }
+    return null;
   }
-  try {
-    safeStorage.removeItem(key);
-  } catch {
-    /* entries are already per-key; the legacy key is inert */
+  if (!Array.isArray(rows) || rows.length > MAX_WRITES || !rows.every(isValidOutboxEntry)) return null;
+  return rows.map((row, index) => ({
+    ...row,
+    enqueuedAt: Number.isFinite(row.enqueuedAt) ? row.enqueuedAt : 0,
+    // Pre-sequence entries retain their array order and precede new writes.
+    seq: Number.isFinite(row.seq) ? row.seq : index - rows.length,
+    tab: typeof row.tab === "string" ? row.tab : "legacy",
+  }));
+}
+
+// Only the drain migrates, while holding the same lock as queue delivery.
+function migrateLegacyOutbox(userId: string): boolean {
+  const key = outboxKey(userId);
+  const raw = safeStorage.getItem(key);
+  if (raw === null) return true;
+  const entries = readLegacyOutbox(raw);
+  if (!entries) return false;
+  for (const entry of entries) {
+    const entryKey = outboxEntryKey(userId, entry);
+    if (safeStorage.getItem(entryKey) === null && !persistOutboxEntry(userId, entry)) return false;
   }
+  return safeStorage.getItem(key) === raw && safeStorage.removeItem(key);
 }
 
 /**
@@ -518,9 +495,8 @@ function migrateLegacyOutbox(userId: string): void {
  */
 function persistOutboxEntry(userId: string, entry: PendingWrite): boolean {
   try {
-    if (JSON.stringify(entry).length > 256_000) return false; // single-entry cap (see above)
-    safeStorage.setItem(outboxEntryKey(userId, entry), JSON.stringify(entry));
-    return true;
+    const encoded = JSON.stringify(entry);
+    return encoded.length <= 256_000 && safeStorage.setItem(outboxEntryKey(userId, entry), encoded);
   } catch {
     return false;
   }
@@ -550,12 +526,7 @@ function countOutboxEntries(userId: string): number {
 }
 
 function removeOutboxEntry(userId: string, entry: PendingWrite): boolean {
-  try {
-    safeStorage.removeItem(outboxEntryKey(userId, entry));
-    return true;
-  } catch {
-    return false;
-  }
+  return safeStorage.removeItem(outboxEntryKey(userId, entry));
 }
 
 async function withOutboxLock(name: string, work: () => boolean | Promise<boolean>): Promise<boolean> {
@@ -563,7 +534,7 @@ async function withOutboxLock(name: string, work: () => boolean | Promise<boolea
 }
 
 // ── Dead letters ──────────────────────────────────────────────────────────
-// An outbox entry the server permanently rejects (400/404/422 — a
+// An outbox entry the server permanently rejects (400/404/409/422 — a
 // malformed or unprocessable payload, not a transient failure) must not
 // spin the queue forever. After DEAD_LETTER_AFTER_FAILURES consecutive
 // permanent failures the entry is moved out of the live queue into a
@@ -573,14 +544,8 @@ async function withOutboxLock(name: string, work: () => boolean | Promise<boolea
 // a retry (re-queue) and discard action.
 
 export const DEAD_LETTER_AFTER_FAILURES = 5;
-/**
- * HTTP statuses that mean "this payload will never succeed". A 409 is
- * NOT one of them: with `on_conflict` + `resolution=merge-duplicates`
- * it is a revision/concurrency collision between two writers, a
- * transient outcome — the drain rebases it (bump + retry) instead of
- * dead-lettering after 5 attempts.
- */
-const PERMANENT_SYNC_STATUSES = new Set([400, 404, 422]);
+/** HTTP statuses that mean "this payload will never succeed". */
+const PERMANENT_SYNC_STATUSES = new Set([400, 404, 409, 422]);
 
 /** A write the server permanently rejected, kept for inspection/retry. */
 export interface DeadLetterEntry {
@@ -653,10 +618,10 @@ function dispatchDeadLetterEvent(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_DEAD_LETTER_EVENT));
 }
 
-function deadLetterEntry(userId: string, op: PendingWrite, status: number, attempts: number): void {
+function deadLetterEntry(userId: string, op: PendingWrite, status: number, attempts: number): boolean {
   // One key per dead letter — no read-modify-write, no lost removals.
   try {
-    safeStorage.setItem(
+    return safeStorage.setItem(
       deadLetterPrefix(userId) + op.id,
       JSON.stringify({
         id: op.id,
@@ -672,23 +637,32 @@ function deadLetterEntry(userId: string, op: PendingWrite, status: number, attem
       } satisfies DeadLetterEntry),
     );
   } catch {
-    // The dead-letter store is diagnostic; a full store must not break sync.
+    return false;
   }
-  dispatchDeadLetterEvent();
 }
 
 /** Re-queue a dead-lettered write at the tail of the live outbox (fresh attempt count) and drain. */
 export async function retryDeadLetter(id: string): Promise<boolean> {
   const userId = syncUserId();
   if (!userId) return false;
+  const queued = await withOutboxLock(outboxKey(userId) + ":drain", () => requeueDeadLetter(userId, id)).catch(() => false);
+  if (!queued || syncUserId() !== userId) return false;
+  resetRetryState();
+  return scheduleWrite(userId);
+}
+
+function requeueDeadLetter(userId: string, id: string): boolean {
+  if (syncUserId() !== userId) return false;
   const entries = readDeadLetters(userId);
   const entry = entries.find((e) => e.id === id);
   if (!entry || !SYNC_PATH_RE.test(entry.path) || (entry.method !== "POST" && entry.method !== "DELETE")) return false;
-  if (syncUserId() !== userId) return false;
+  const live = listOutboxEntries(userId);
+  if (!live) return false;
   // Write the live per-entry key FIRST, then remove the dead-letter key:
   // a crash between the two re-queues the entry (a duplicate POST is
   // idempotent), it can never lose it.
-  const op: PendingWrite = {
+  const existing = live.find((row) => row.id === id);
+  const op: PendingWrite = existing ? { ...existing, failures: 0 } : {
     id: entry.id,
     path: entry.path,
     method: entry.method,
@@ -700,10 +674,12 @@ export async function retryDeadLetter(id: string): Promise<boolean> {
     tab: outboxTabId,
   };
   if (!persistOutboxEntry(userId, op)) return false;
-  safeStorage.removeItem(deadLetterPrefix(userId) + id);
+  if (!safeStorage.removeItem(deadLetterPrefix(userId) + id)) {
+    if (!existing) removeOutboxEntry(userId, op);
+    return false;
+  }
   dispatchDeadLetterEvent();
-  resetRetryState();
-  return scheduleWrite(userId);
+  return true;
 }
 
 /** Discard a dead-lettered write. Explicit user action — the entry is removed from the store. */
@@ -711,7 +687,7 @@ export function discardDeadLetter(id: string): boolean {
   const userId = syncUserId();
   if (!userId) return false;
   if (!readDeadLetters(userId).some((e) => e.id === id)) return false;
-  safeStorage.removeItem(deadLetterPrefix(userId) + id);
+  if (!safeStorage.removeItem(deadLetterPrefix(userId) + id)) return false;
   dispatchDeadLetterEvent();
   return true;
 }
@@ -784,11 +760,15 @@ export interface OutboxRepair {
 const OUTBOX_REPAIRS_PREFIX = "nexus:sync:repairs:v1:";
 const MAX_REPAIRS = 20;
 
-function recordOutboxRepair(table: SyncTable, path: string, reason: string): void {
+function repairPrefix(userId: string): string {
+  return OUTBOX_REPAIRS_PREFIX + encodeURIComponent(outboxKeyFor(userId)) + ":";
+}
+
+function recordOutboxRepair(userId: string, table: SyncTable, path: string, reason: string): void {
   // One key per repair — no read-modify-write on a shared list.
   try {
     const key =
-      OUTBOX_REPAIRS_PREFIX + Date.now() + ":" + (globalThis.crypto?.randomUUID?.() ?? Math.floor(Math.random() * 1e9));
+      repairPrefix(userId) + Date.now() + ":" + (globalThis.crypto?.randomUUID?.() ?? Math.floor(Math.random() * 1e9));
     safeStorage.setItem(
       key,
       JSON.stringify({ table, path, reason, at: nowIso() } satisfies OutboxRepair),
@@ -800,10 +780,13 @@ function recordOutboxRepair(table: SyncTable, path: string, reason: string): voi
 
 /** Queued-write repairs this browser has made (newest first, capped at 20). */
 export function listOutboxRepairs(): OutboxRepair[] {
+  const userId = getStoredSupabaseUserId();
+  if (!userId) return [];
+  const prefix = repairPrefix(userId);
   const out: OutboxRepair[] = [];
   try {
     for (const key of safeStorage.keys()) {
-      if (!key.startsWith(OUTBOX_REPAIRS_PREFIX)) continue;
+      if (!key.startsWith(prefix)) continue;
       try {
         const parsed: unknown = JSON.parse(safeStorage.getItem(key) ?? "");
         if (parsed && typeof parsed === "object" && typeof (parsed as OutboxRepair).at === "string") {
@@ -821,213 +804,6 @@ export function listOutboxRepairs(): OutboxRepair[] {
 
 // ── Drain / queue ─────────────────────────────────────────────────────────
 
-/**
- * M6-sync: stamp the last-written baseline ONLY on a database ack. The
- * flushes used to record it when the write was merely queued, so an
- * entry that later dead-lettered still counted as "written" and a cloud
- * change overwrote local with no conflict. The drain parses the acked
- * rows and records them (drawings + chart_preferences only); tombstones
- * are skipped (their `drawing` is a stub or stale content, not the live
- * version). A malformed body must not break the drain — the write
- * already landed; only the baseline is missing, and the merge falls
- * back to a content comparison instead.
- */
-function recordDbAck(table: SyncTable | null, op: PendingWrite): void {
-  try {
-    if (table === "drawings") {
-      const rows: unknown = JSON.parse(op.body ?? "[]");
-      if (!Array.isArray(rows)) return;
-      for (const row of rows as Array<Record<string, unknown>>) {
-        if (!row || typeof row !== "object" || row.deleted_at) continue;
-        if (typeof row.symbol !== "string" || typeof row.drawing_id !== "string" || typeof row.revision !== "number") continue;
-        if (!row.drawing || typeof row.drawing !== "object") continue;
-        const scope = drawingScope(row.symbol, row.drawing_id);
-        recordWritten(scope, row.revision, row.drawing);
-        clearPending(scope);
-      }
-      return;
-    }
-    if (table === "chart_preferences") {
-      const parsed: unknown = JSON.parse(op.body ?? "{}");
-      const rows = Array.isArray(parsed) ? parsed : [parsed];
-      for (const row of rows as Array<Record<string, unknown>>) {
-        if (!row || typeof row !== "object" || row.deleted_at) continue;
-        if (typeof row.revision !== "number" || !row.prefs || typeof row.prefs !== "object") continue;
-        const scope = prefsScope(typeof row.symbol === "string" ? row.symbol : "");
-        recordWritten(scope, row.revision, row.prefs);
-        clearPending(scope);
-      }
-    }
-  } catch {
-    // The write already landed; only the baseline is missing.
-  }
-}
-
-/** Consecutive 409 rebases before the entry backs off instead of retrying. */
-const MAX_409_REBASES = 3;
-
-/**
- * M9: rebase a 409-rejected write. A 409 is a revision/concurrency
- * collision, not a poisoned payload: re-fetch the cloud row and compare.
- * When the cloud already holds the queued content the entry is done
- * (drop it as acked); otherwise stamp a fresh revision and retry. The
- * genuine content conflict, if there is one, surfaces through the
- * normal load merge (cloud row vs local content → recorded conflict) —
- * the drain stays generic and never dead-letters a 409.
- * Returns "acked" (entry dropped, treat as acked), "retry" (entry
- * rewritten with a bumped revision — retry it now), or "backoff" (leave
- * the entry queued and let the backoff retry later).
- */
-async function handle409(userId: string, op: PendingWrite, table: SyncTable | null): Promise<"acked" | "retry" | "backoff"> {
-  try {
-    if (op.method !== "POST" || (table !== "drawings" && table !== "chart_preferences")) return "backoff";
-    const rebases = (op as PendingWrite & { rebases?: number }).rebases ?? 0;
-    if (rebases >= MAX_409_REBASES) return "backoff";
-    if (table === "drawings") {
-      const rows: unknown = JSON.parse(op.body ?? "[]");
-      if (!Array.isArray(rows) || rows.length === 0) return "backoff";
-      const first = rows[0] as Record<string, unknown>;
-      if (typeof first.symbol !== "string") return "backoff";
-      const result = await postgrest<SupabaseDrawingRow[]>(
-        `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(first.symbol)}&select=drawing_id,drawing,revision,deleted_at`,
-        { method: "GET" },
-      );
-      if (!result.ok) return "backoff";
-      const byId = new Map((result.data ?? []).map((r) => [r.drawing_id, r]));
-      let allAcked = true;
-      let changed = false;
-      const nextRows: unknown[] = [];
-      for (const row of rows as Array<Record<string, unknown>>) {
-        if (typeof row.drawing_id !== "string" || !row.drawing || typeof row.drawing !== "object") return "backoff";
-        const cloud = byId.get(row.drawing_id);
-        if (cloud && !cloud.deleted_at && JSON.stringify(cloud.drawing) === JSON.stringify(row.drawing)) continue; // already there
-        allAcked = false;
-        if (typeof row.symbol !== "string" || typeof row.revision !== "number") return "backoff";
-        nextRows.push({ ...row, revision: bumpRevision(drawingScope(row.symbol, row.drawing_id)) });
-        changed = true;
-      }
-      if (allAcked) {
-        if (!removeOutboxEntry(userId, op)) return "backoff";
-        for (const row of rows as Array<Record<string, unknown>>) {
-          if (typeof row.symbol === "string" && typeof row.drawing_id === "string" && typeof row.revision === "number" && row.drawing) {
-            const scope = drawingScope(row.symbol, row.drawing_id);
-            recordWritten(scope, row.revision, row.drawing);
-            clearPending(scope);
-          }
-        }
-        return "acked";
-      }
-      if (!changed) return "backoff";
-      if (!persistOutboxEntry(userId, { ...op, body: JSON.stringify(nextRows), rebases: rebases + 1, failures: 0 })) return "backoff";
-      return "retry";
-    }
-    // chart_preferences: a single row per symbol; a newer local write
-    // supersedes, so a 409 just needs a fresh revision and a retry.
-    const parsed: unknown = JSON.parse(op.body ?? "{}");
-    const row = (Array.isArray(parsed) ? parsed[0] : parsed) as Record<string, unknown> | undefined;
-    if (!row || typeof row !== "object" || typeof row.revision !== "number") return "backoff";
-    const symbol = typeof row.symbol === "string" ? row.symbol : "";
-    const next = Array.isArray(parsed)
-      ? [{ ...row, revision: bumpRevision(prefsScope(symbol)) }]
-      : { ...row, revision: bumpRevision(prefsScope(symbol)) };
-    if (!persistOutboxEntry(userId, { ...op, body: JSON.stringify(next), rebases: rebases + 1, failures: 0 })) return "backoff";
-    return "retry";
-  } catch {
-    return "backoff";
-  }
-}
-
-/** The persistent "outbox full" flag (see `markOutboxFull`). */
-const OUTBOX_FULL_KEY = "nexus:sync:outbox-full:v1";
-
-/** True while an earlier write was dropped because the outbox was full. */
-export function isOutboxFull(): boolean {
-  try {
-    return safeStorage.getItem(OUTBOX_FULL_KEY) !== null;
-  } catch {
-    return false;
-  }
-}
-
-function markOutboxFull(): void {
-  try {
-    safeStorage.setItem(OUTBOX_FULL_KEY, new Date().toISOString());
-  } catch {
-    // Diagnostic only — a full store must not break sync.
-  }
-  dispatchSyncStatus("offline", "Sync outbox is full (256 writes) — oldest unsynced changes are kept; retry from the sync panel");
-}
-
-function clearOutboxFull(): void {
-  try {
-    safeStorage.removeItem(OUTBOX_FULL_KEY);
-  } catch {
-    // Best-effort.
-  }
-}
-
-/**
- * M8: when the outbox is full, evict entries the new write supersedes
- * before dropping anything. A queued drawings upsert for drawing X
- * makes every older queued upsert for X redundant (the newer row
- * carries the newer state); a prefs upsert supersedes every older one
- * for the same symbol. Returns how many entries were removed or
- * rewritten — 0 when nothing was superseded (the caller then reports
- * the outbox as full instead of silently dropping the write).
- */
-function compactSupersededEntries(userId: string, entry: PendingWrite): number {
-  try {
-    const table = tableOfPath(entry.path);
-    if (entry.method !== "POST" || (table !== "drawings" && table !== "chart_preferences")) return 0;
-    const existing = listOutboxEntries(userId);
-    if (!existing) return 0;
-    let freed = 0;
-    if (table === "drawings") {
-      const next: unknown = JSON.parse(entry.body ?? "[]");
-      if (!Array.isArray(next)) return 0;
-      const ids = new Set(next.map((r) => (r as Record<string, unknown>).drawing_id).filter((id): id is string => typeof id === "string"));
-      if (ids.size === 0) return 0;
-      for (const old of existing) {
-        if (old.path !== entry.path) continue;
-        const rows: unknown = JSON.parse(old.body ?? "[]");
-        if (!Array.isArray(rows)) continue;
-        const kept = (rows as Array<Record<string, unknown>>).filter((r) => typeof r.drawing_id !== "string" || !ids.has(r.drawing_id));
-        if (kept.length === rows.length) continue;
-        if (kept.length === 0) {
-          if (removeOutboxEntry(userId, old)) freed += 1;
-        } else if (persistOutboxEntry(userId, { ...old, body: JSON.stringify(kept) })) {
-          freed += 1;
-        }
-      }
-      return freed;
-    }
-    // chart_preferences: one row per symbol — any older entry on the
-    // same path is superseded by the new write.
-    for (const old of existing) {
-      if (old.path !== entry.path) continue;
-      if (removeOutboxEntry(userId, old)) freed += 1;
-    }
-    return freed;
-  } catch {
-    return 0;
-  }
-}
-
-/** Append `entry` unless the outbox is full (compacting superseded rows first). */
-function appendOutboxEntry(userId: string, entry: PendingWrite): boolean {
-  if (countOutboxEntries(userId) >= MAX_WRITES) {
-    compactSupersededEntries(userId, entry);
-    if (countOutboxEntries(userId) >= MAX_WRITES) {
-      // Still full: surface it persistently instead of silently
-      // dropping the write (the local cache would claim "saved" while
-      // the cloud never gets it, with no dead letter to inspect).
-      markOutboxFull();
-      return false;
-    }
-  }
-  return persistOutboxEntry(userId, entry);
-}
-
 function scheduleWrite(userId: string): Promise<boolean> {
   const key = outboxKey(userId);
   const previous = writeTails.get(key) ?? Promise.resolve();
@@ -1037,6 +813,86 @@ function scheduleWrite(userId: string): Promise<boolean> {
   writeTails.set(key, result);
   void result.finally(() => { if (writeTails.get(key) === result) writeTails.delete(key); });
   return result;
+}
+
+// Record durable queue entries separately from confirmed database acknowledgements.
+function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: boolean): void {
+  if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates")) return;
+  if (table !== "drawings" && table !== "chart_preferences") return;
+  const owner = getStoredSupabaseUserId();
+  if (!owner) return;
+  try {
+    const parsed: unknown = JSON.parse(op.body ?? "null");
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    for (const value of rows) {
+      if (!value || typeof value !== "object") continue;
+      const row = value as Record<string, unknown>;
+      if (row.user_id !== owner || typeof row.symbol !== "string" || typeof row.revision !== "number" || !Number.isFinite(row.revision) || row.revision <= 0) continue;
+      if (table === "drawings" && typeof row.drawing_id !== "string") continue;
+      const scope = table === "drawings" ? drawingScope(row.symbol, row.drawing_id as string) : prefsScope(row.symbol);
+      if (row.deleted_at) {
+        if (ack) { observeRevision(scope, row.revision); clearPending(scope, row.revision); }
+        continue;
+      }
+      const content = table === "drawings" ? row.drawing : row.prefs;
+      if (!content || typeof content !== "object") continue;
+      observeRevision(scope, row.revision);
+      if (ack) {
+        recordWritten(scope, row.revision, content);
+        clearPending(scope, row.revision);
+      } else recordPending(scope, row.revision, content);
+    }
+  } catch {
+    // Revision metadata is best-effort. The durable outbox remains authoritative.
+  }
+}
+
+// JSONB does not preserve object-key order. Arrays still retain their order.
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  }
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(k => Object.prototype.hasOwnProperty.call(right, k) && sameJson(left[k], right[k]));
+}
+
+/** Acknowledge a conflict only when a fresh owner-scoped read proves every
+ * queued row already exists with identical content and a sufficient revision.
+ * Never overwrite a differing remote edit by automatically bumping a revision.
+ */
+async function verifyAlreadyApplied(userId: string, op: PendingWrite, table: SyncTable | null): Promise<PendingWrite | null> {
+  if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates") || (table !== "drawings" && table !== "chart_preferences")) return null;
+  try {
+    const parsed: unknown = JSON.parse(op.body ?? "null");
+    const rows = (Array.isArray(parsed) ? parsed : [parsed]) as Array<Record<string, unknown>>;
+    if (!rows.length || rows.some(row => !row || row.user_id !== userId || typeof row.symbol !== "string" || typeof row.revision !== "number" || row.deleted_at !== null)) return null;
+    const symbol = rows[0]!.symbol as string;
+    if (rows.some(row => row.symbol !== symbol)) return null;
+    const columns = table === "drawings" ? "user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at" : "user_id,symbol,prefs,revision,deleted_at";
+    const result = await postgrest<Array<Record<string, unknown>>>(
+      `/${table}?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=${columns}`, { method: "GET" },
+    );
+    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
+    const confirmed: Array<Record<string, unknown>> = [];
+    for (const row of rows) {
+      const remote = result.data.find(r => r && r.user_id === userId && r.symbol === symbol && (table !== "drawings" || r.drawing_id === row.drawing_id));
+      if (!remote || remote.deleted_at !== null || typeof remote.revision !== "number" || !Number.isFinite(remote.revision) || remote.revision < (row.revision as number)) return null;
+      if (table === "drawings" ? (remote.timeframe !== row.timeframe || !sameJson(remote.drawing, row.drawing)) : !sameJson(remote.prefs, row.prefs)) return null;
+      confirmed.push({ ...row, revision: remote.revision });
+    }
+    return { ...op, body: JSON.stringify(Array.isArray(parsed) ? confirmed : confirmed[0]) };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the current owner's durable queue is at its hard limit. */
+export function isOutboxFull(): boolean {
+  const owner = getStoredSupabaseUserId();
+  return !!owner && countOutboxEntries(owner) >= MAX_WRITES;
 }
 
 async function drainOutbox(userId: string): Promise<boolean> {
@@ -1050,6 +906,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
   // cloud still holds the old state.
   let deadLettered = false;
   while (syncUserId() === userId) {
+    if (!migrateLegacyOutbox(userId)) {
+      notifyDrainResult(false, "legacy outbox could not be migrated — inspect recovery in the sync panel");
+      return false;
+    }
     const rows = listOutboxEntries(userId);
     if (rows === null) {
       // Corrupt/oversized outbox: do not spin forever. Report it (the
@@ -1063,7 +923,6 @@ async function drainOutbox(userId: string): Promise<boolean> {
         notifyDrainResult(false, "a write was permanently rejected — see dead letters in the sync panel");
         return false;
       }
-      clearOutboxFull();
       notifyDrainResult(true);
       return true;
     }
@@ -1086,6 +945,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
         return false;
       }
       recordOutboxRepair(
+        userId,
         healed.table,
         op.path,
         `removed non-UUID id(s): ${healed.removedIds.map((id) => `"${id}"`).join(", ")}`,
@@ -1097,32 +957,22 @@ async function drainOutbox(userId: string): Promise<boolean> {
       method: op.method, body: op.body,
       headers: op.prefer ? { Prefer: op.prefer } : undefined,
     });
-    if (!result.ok) {
+    if (syncUserId() !== userId) return false;
+    const alreadyApplied = !result.ok && result.status === 409 ? await verifyAlreadyApplied(userId, op, table) : null;
+    if (syncUserId() !== userId) return false;
+    if (!result.ok && !alreadyApplied) {
       const status = result.status;
-      if (table) updateLedger(table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readLedger().tables[table]?.errors ?? 0) + 1) });
-      if (status === 409) {
-        // M9: a revision/concurrency collision, not a poisoned payload —
-        // rebase (re-fetch, bump, retry) instead of dead-lettering.
-        const outcome = await handle409(userId, op, table);
-        if (outcome === "retry") continue;
-        if (outcome === "acked") {
-          if (table) updateLedger(table, { lastAckAt: nowIso(), lastError: null, acks: ((readLedger().tables[table]?.acks ?? 0) + 1) });
-          continue;
-        }
-        notifyDrainResult(false, "HTTP 409");
-        return false;
-      }
+      if (table) updateLedger(userId, table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, table)?.errors ?? 0) + 1) });
       if (status && PERMANENT_SYNC_STATUSES.has(status)) {
         const failures = (op.failures ?? 0) + 1;
         if (failures >= DEAD_LETTER_AFTER_FAILURES) {
           // Permanently rejected: move it aside (kept in the
           // dead-letter store) and let the queue move on.
-          const removed = removeOutboxEntry(userId, op);
-          if (!removed) {
+          if (!deadLetterEntry(userId, op, status, failures) || !removeOutboxEntry(userId, op)) {
             notifyDrainResult(false, "outbox could not be updated");
             return false;
           }
-          deadLetterEntry(userId, op, status, failures);
+          dispatchDeadLetterEvent();
           deadLettered = true;
           // Progress: the queue moved. Reset the consecutive-failure
           // counter so several poisoned entries cannot trip "stuck"
@@ -1132,7 +982,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
           continue;
         }
         // Remember the failure count on the entry and back off.
-        persistOutboxEntry(userId, { ...op, failures });
+        if (!persistOutboxEntry(userId, { ...op, failures })) {
+          notifyDrainResult(false, "outbox could not be updated");
+          return false;
+        }
       }
       notifyDrainResult(false, status ? `HTTP ${status}` : "offline");
       return false;
@@ -1142,17 +995,15 @@ async function drainOutbox(userId: string): Promise<boolean> {
       notifyDrainResult(false, "outbox could not be updated");
       return false;
     }
-    // M6-sync: the database acked this write — stamp the last-written
-    // baseline now (never on queue-ack).
-    recordDbAck(table, op);
+    recordOutboxRevision(table, alreadyApplied ?? op, true);
     // G12: per-write ack latency — from queueWrite to this ack.
     // The clock lives in the entry now, so a reload (or another tab)
     // draining this write still reports a real latency.
     const startedAt = op.enqueuedAt;
     if (table) {
-      const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readLedger().tables[table]?.acks ?? 0) + 1) };
-      ackPatch.lastAckDurationMs = Date.now() - startedAt;
-      updateLedger(table, ackPatch);
+      const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readTableAck(userId, table)?.acks ?? 0) + 1) };
+      if (startedAt > 0) ackPatch.lastAckDurationMs = Date.now() - startedAt;
+      updateLedger(userId, table, ackPatch);
     }
   }
   return false;
@@ -1173,16 +1024,21 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
     seq: nextOutboxSeq(),
     tab: outboxTabId,
   };
-  if (syncUserId() !== userId) return false;
+  if (getStoredSupabaseUserId() !== userId) return false;
+  if (countOutboxEntries(userId) >= MAX_WRITES) {
+    dispatchSyncStatus("offline", "Sync outbox is full; queued changes retained. Retry synchronization before saving again.");
+    return false;
+  }
   // Append is one atomic setItem: no lock, no await before persisting.
   // (This also removes the original G4 hazard from the async path.)
-  // M8: a full outbox compacts superseded rows for the same row first
-  // instead of silently dropping the write.
-  if (!appendOutboxEntry(userId, entry)) return false;
+  if (!persistOutboxEntry(userId, entry)) return false;
+  recordOutboxRevision(table, entry, false);
   // A new write is a reason to retry: reset a stuck backoff and drain now.
-  if (table) updateLedger(table, { lastLocalChangeAt: nowIso() });
+  if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
+  if (syncUserId() !== userId) return false;
   resetRetryState();
-  return scheduleWrite(userId);
+  const drained = await scheduleWrite(userId);
+  return drained && !readDeadLetters(userId).some((dead) => dead.id === id);
 }
 
 /**
@@ -1218,14 +1074,19 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
     tab: outboxTabId,
   };
   try {
-    if (syncUserId() !== userId) return false;
+    if (getStoredSupabaseUserId() !== userId) return false;
+    if (countOutboxEntries(userId) >= MAX_WRITES) {
+      dispatchSyncStatus("offline", "Sync outbox is full; queued changes retained. Retry synchronization before saving again.");
+      return false;
+    }
     // One atomic setItem under a per-entry key: two tabs flushing on
     // pagehide at the same instant write different keys and cannot
     // clobber each other. The write is durable before this returns —
-    // the G4 fast-reload guarantee, unchanged. (M8: a full outbox
-    // compacts superseded rows first instead of dropping the write.)
-    if (!appendOutboxEntry(userId, entry)) return false;
-    if (table) updateLedger(table, { lastLocalChangeAt: nowIso() });
+    // the G4 fast-reload guarantee, unchanged.
+    if (!persistOutboxEntry(userId, entry)) return false;
+    recordOutboxRevision(table, entry, false);
+    if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
+    if (syncUserId() !== userId) return true;
     // Best-effort drain: fire-and-forget — the entry is already durable,
     // so it is safe for this to die with the page (the reloaded page's
     // retry loop drains it). This keeps SPA navigations prompt: without
@@ -1239,13 +1100,13 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
 }
 
 export function pendingSupabaseWrites(): number {
-  const owner = syncUserId();
+  const owner = getStoredSupabaseUserId();
   return owner ? (listOutboxEntries(owner)?.length ?? 0) : 0;
 }
 
 /** Pending writes for one table (the diagnostics surface breaks it down). */
 export function pendingWritesByTable(): Record<string, number> {
-  const owner = syncUserId();
+  const owner = getStoredSupabaseUserId();
   if (!owner) return {};
   const rows = listOutboxEntries(owner);
   if (!rows) return {};
@@ -1318,14 +1179,14 @@ export interface DrawingUpsert {
   revision: number;
 }
 
-async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
-  const userId = syncUserId();
+async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpsert[], onlyMissing = false): Promise<boolean> {
+  const userId = getStoredSupabaseUserId();
   if (!userId) return false;
   if (!rows.length) return true;
   const updatedAt = new Date().toISOString();
   return queueWrite(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
     method: "POST",
-    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    headers: { Prefer: onlyMissing ? "resolution=ignore-duplicates,return=minimal" : "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify(rows.map(({ drawing, revision }) => ({
       user_id: userId,
       symbol,
@@ -1341,7 +1202,7 @@ async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpse
 
 /** G4: the unload-flush twin of `saveDrawings` — enqueues synchronously (see `enqueueWriteSync`). */
 function saveDrawingsSync(symbol: string, timeframe: string, rows: DrawingUpsert[]): boolean {
-  const userId = syncUserId();
+  const userId = getStoredSupabaseUserId();
   if (!userId) return false;
   if (!rows.length) return true;
   const updatedAt = new Date().toISOString();
@@ -1378,8 +1239,8 @@ export const supabaseDrawings = {
       `/drawings?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=id,user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at,updated_at&order=updated_at.asc`,
       { method: "GET" },
     );
-    if (!result.ok || syncUserId() !== userId) return null;
-    return result.data ?? [];
+    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
+    return result.data;
   },
 
   /** Upsert one drawing (insert or overwrite by user+symbol+drawing_id). */
@@ -1390,6 +1251,10 @@ export const supabaseDrawings = {
   /** Commit a batch of debounced edits in one database statement. */
   upsertMany(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
     return saveDrawings(symbol, timeframe, rows);
+  },
+
+  insertMissing(symbol: string, timeframe: string, rows: DrawingUpsert[]): Promise<boolean> {
+    return saveDrawings(symbol, timeframe, rows, true);
   },
 
   /**
@@ -1412,7 +1277,7 @@ export const supabaseDrawings = {
    * rows are filtered out on load, so the stub is never rendered.
    */
   async remove(symbol: string | null, drawingId: string, revision: number, drawing?: DrawingLine, timeframe = ""): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     const at = new Date().toISOString();
     const scope = symbol ? `&symbol=eq.${encodeURIComponent(symbol)}` : "";
@@ -1438,7 +1303,7 @@ export const supabaseDrawings = {
    * `rows` are the drawings to tombstone, each with its next revision.
    */
   async clear(symbol: string, rows: DrawingUpsert[], timeframe = ""): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     if (!rows.length) return true;
     const at = new Date().toISOString();
@@ -1470,26 +1335,32 @@ export interface SupabasePrefsRow {
 export const supabasePrefs = {
   /** Load saved chart preferences for a symbol, with its revision. Null when unavailable. */
   async load(symbol: string): Promise<SupabasePrefsRow | null> {
+    return (await supabasePrefs.lookup(symbol)) ?? null;
+  },
+
+  /** Undefined means the lookup failed or was deferred. Null means no row exists. */
+  async lookup(symbol: string): Promise<SupabasePrefsRow | null | undefined> {
     const userId = syncUserId();
-    if (!userId || hasPending(userId)) return null;
+    if (!userId || hasPending(userId)) return undefined;
     const result = await postgrest<{ prefs: Record<string, unknown>; revision: number; deleted_at: string | null }[]>(
       `/chart_preferences?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=prefs,revision,deleted_at`,
       { method: "GET" },
     );
-    if (!result.ok || syncUserId() !== userId || hasPending(userId) || !result.data?.length) return null;
+    if (!result.ok || syncUserId() !== userId || hasPending(userId) || !Array.isArray(result.data)) return undefined;
+    if (result.data.length === 0) return null;
     const row = result.data[0]!;
     return { prefs: row.prefs ?? {}, revision: typeof row.revision === "number" ? row.revision : 1, deleted_at: row.deleted_at ?? null };
   },
 
   /** Save chart preferences for a symbol (upsert by user+symbol), with its revision. */
-  async save(symbol: string, prefs: Record<string, unknown>, revision = 1): Promise<boolean> {
-    const userId = syncUserId();
+  async save(symbol: string, prefs: Record<string, unknown>, revision = 1, onlyMissing = false): Promise<boolean> {
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     return queueWrite(userId,
       "/chart_preferences?on_conflict=user_id,symbol",
       {
         method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+        headers: { Prefer: onlyMissing ? "resolution=ignore-duplicates,return=minimal" : "resolution=merge-duplicates,return=representation" },
         body: JSON.stringify({
           user_id: userId,
           symbol,
@@ -1508,7 +1379,7 @@ export const supabasePrefs = {
    * outbox; "saved" here means queued, not acked.
    */
   saveSync(symbol: string, prefs: Record<string, unknown>, revision = 1): boolean {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     return enqueueWriteSync(userId,
       "/chart_preferences?on_conflict=user_id,symbol",
@@ -1550,8 +1421,8 @@ export const supabaseRows = {
     const userId = syncUserId();
     if (!userId) return null;
     const result = await postgrest<T[]>(`/${table}?${query}`, { method: "GET" });
-    if (!result.ok || syncUserId() !== userId) return null;
-    return result.data ?? [];
+    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
+    return result.data;
   },
 
   /**
@@ -1561,7 +1432,7 @@ export const supabaseRows = {
    * is no signed-in owner.
    */
   async upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId || !rows.length) return false;
     return queueWrite(userId, `/${table}?on_conflict=${onConflict}`, {
       method: "POST",
@@ -1572,7 +1443,7 @@ export const supabaseRows = {
 
   /** Hard-delete rows matching a PostgREST filter (e.g. `user_id=eq.…&id=eq.…`). */
   async remove(table: SyncTable, filter: string): Promise<boolean> {
-    const userId = syncUserId();
+    const userId = getStoredSupabaseUserId();
     if (!userId) return false;
     return queueWrite(userId, `/${table}?${filter}`, { method: "DELETE" });
   },

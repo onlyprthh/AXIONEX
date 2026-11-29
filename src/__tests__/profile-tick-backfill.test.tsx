@@ -357,6 +357,27 @@ describe("useProfileTickBackfill (issue #20)", () => {
     expect(snap?.profile?.perBarTicks).toHaveLength(2880);
   });
 
+  it("does not publish a completed tick profile after its lower-timeframe grid is cancelled", async () => {
+    const DAY = 86400;
+    const dailyBars = [candle(T0), candle(T0 + DAY)];
+    let release!: (rows: Candle[]) => void;
+    const deferred = new Promise<Candle[]>(resolve => { release = resolve; });
+    getCandles.mockImplementation(() => deferred);
+    const { rerender, manager, snaps } = render({
+      drawings: [frvp("stale", T0, T0 + 2 * DAY - 1)],
+      candles: dailyBars,
+      timeframe: "1d",
+    });
+    await settle();
+    expect(fetchTicks).toHaveBeenCalledTimes(1);
+    expect(getCandles).toHaveBeenCalledTimes(1);
+    expect(snaps.get("stale")?.status).toBe("loading");
+    rerender({ drawings: [], candles: dailyBars, timeframe: "1d" });
+    await act(async () => { release(dailyBars); await deferred; });
+    expect(manager.setTickProfile).toHaveBeenCalledWith("stale", null);
+    expect(snaps.get("stale")).toBeNull();
+  });
+
   it("an LTF fetch is clamped to the replay cursor (profile-depth P2)", async () => {
     const DAY = 86400;
     const dailyBars = Array.from({ length: 199 }, (_, i) => ({

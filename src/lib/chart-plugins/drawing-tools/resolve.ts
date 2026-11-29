@@ -61,13 +61,15 @@ function lowerBound(data: readonly { time: Time }[], time: number): number {
  */
 export function timeToX(ctx: ResolveCtx, utcTime: number): number | null {
   // Drawings keep real UTC times; the chart runs on local "chart time".
+  if (!Number.isFinite(utcTime)) return null;
   const time = toChartTime(utcTime);
   const ts = ctx.chart.timeScale();
   const direct = ts.timeToCoordinate(time as Time);
-  if (direct !== null) return direct;
+  if (direct !== null && Number.isFinite(direct)) return direct;
   const logical = timeToLogical(ctx, time);
   if (logical === null) return null;
-  return logicalToX(ts, logical);
+  const x = logicalToX(ts, logical);
+  return x !== null && Number.isFinite(x) ? x : null;
 }
 
 /**
@@ -148,7 +150,14 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
     for (const p of d.points) {
       const x = timeToX(ctx, p.time);
       const y = ctx.series.priceToCoordinate(p.price);
-      if (x !== null && y !== null) entry.pts.push({ x, y });
+      if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) {
+        // Never compress a point list: vertex indices are persisted anchor indices.
+        // Hide until the entire geometry resolves, rather than dragging the wrong anchor.
+        entry.pts = [];
+        entry.unresolved = true;
+        return entry;
+      }
+      entry.pts.push({ x, y });
     }
     // Curves: control points live in `controlPoints` (separate from the
     // anchors in `points`). Legacy curves stored them in points[2..] —
@@ -163,7 +172,12 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
     for (const p of d.controlPoints) {
       const x = timeToX(ctx, p.time);
       const y = ctx.series.priceToCoordinate(p.price);
-      if (x !== null && y !== null) entry.controlPts.push({ x, y });
+      if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) {
+        entry.controlPts = [];
+        entry.unresolved = true;
+        return entry;
+      }
+      entry.controlPts.push({ x, y });
     }
   } else if (!entry.controlPts && (d.type === "curve" || d.type === "doublecurve") && state !== "preview" && entry.pts && entry.pts.length >= 2) {
     // C3: a curve with no stored control points (e.g. after "Reset control

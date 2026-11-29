@@ -47,6 +47,8 @@ export interface MarketDataCandleMetadata {
    * not trigger the 3 s partial-data refetch.
    */
   historyShortfall?: HistoryShortfall | null;
+  /** Actual venue that returned these candles, when the adapter reports it. */
+  historyProvider?: string;
   /**
    * Milliseconds until the shortfall's provider may be tried again for new
    * history (a rate-limit cooldown), 0 / null when it is not cooling down.

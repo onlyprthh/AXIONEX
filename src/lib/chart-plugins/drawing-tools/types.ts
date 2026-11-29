@@ -28,6 +28,8 @@ export interface ResolvedFibLevel {
 /** A drawing with its anchor points resolved to pane pixel coordinates. */
 export interface ResolvedEntry {
   d: DrawingLine;
+  /** An explicit anchor could not be projected; not renderable or draggable. */
+  unresolved?: boolean;
   x1: number | null;
   y1: number | null;
   x2: number | null;

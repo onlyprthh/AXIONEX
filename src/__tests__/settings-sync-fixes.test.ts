@@ -8,7 +8,7 @@ import {
   retrySupabaseWrites,
   supabaseDrawings,
 } from "../services/supabase.ts";
-import { bumpRevision, currentRevision, drawingScope, getPending, getWritten } from "../services/revisions.ts";
+import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, recordPending, recordWritten, clearPending } from "../services/revisions.ts";
 import { getConflicts, recordConflict } from "../services/persistence.ts";
 import { useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
@@ -75,7 +75,7 @@ describe("drain-ack baselines (M6-sync)", () => {
   });
 });
 
-describe("409 rebase (M9)", () => {
+describe("409 reconciliation without lost updates (M9)", () => {
   function fetch409(getRows: () => unknown[]) {
     return vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method === "GET") return { ok: true, json: async () => getRows() };
@@ -86,14 +86,15 @@ describe("409 rebase (M9)", () => {
   it("cloud already holds the queued content: the entry is acked, never dead-lettered", async () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", fetch409(() => [{ drawing_id: "d1", drawing: d1, revision: 7, deleted_at: null }]));
+    vi.stubGlobal("fetch", fetch409(() => [{ user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: d1, revision: 7, deleted_at: null }]));
     expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(true);
     expect(listDeadLetters()).toEqual([]);
     expect(pendingSupabaseWrites()).toBe(0);
-    expect(getWritten(SCOPE)).toMatchObject({ revision: 1, hash: JSON.stringify(d1) });
+    expect(getWritten(SCOPE)).toMatchObject({ revision: 7, hash: JSON.stringify(d1) });
+    expect(currentRevision(SCOPE)).toBe(7);
   });
 
-  it("cloud holds different content: the write rebases with a bumped revision and retries", async () => {
+  it("cloud holds different content: do not silently overwrite it", async () => {
     installLocksMock();
     signIn();
     const rev = bumpRevision(SCOPE);
@@ -108,17 +109,17 @@ describe("409 rebase (M9)", () => {
       if (calls === 1) return { ok: false, status: 409, json: async () => ({}) };
       return { ok: true, status: 200, json: async () => [] };
     }));
-    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, rev)).toBe(true);
-    expect(calls).toBe(2);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, rev)).toBe(false);
+    expect(calls).toBe(1);
     expect(posts[0]?.revision).toBe(rev);
-    expect(posts[1]?.revision).toBe(rev + 1);
-    expect(currentRevision(SCOPE)).toBe(rev + 1);
+    expect(currentRevision(SCOPE)).toBe(rev);
     expect(listDeadLetters()).toEqual([]);
-    expect(pendingSupabaseWrites()).toBe(0);
-    expect(getWritten(SCOPE)?.revision).toBe(rev + 1);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getWritten(SCOPE)).toBeNull();
+    expect(getPending(SCOPE)?.revision).toBe(rev);
   });
 
-  it("a persistent 409 backs off after 3 rebases and never dead-letters", async () => {
+  it("a conflicting 409 retains its unacknowledged mutation for recovery", async () => {
     installLocksMock();
     signIn();
     vi.stubGlobal("fetch", fetch409(() => [{ drawing_id: "d1", drawing: { ...d1, color: "#0000ff" }, revision: 9, deleted_at: null }]));
@@ -129,8 +130,8 @@ describe("409 rebase (M9)", () => {
   });
 });
 
-describe("outbox-full compaction (M8)", () => {
-  it("a full outbox compacts superseded rows instead of silently dropping the write", async () => {
+describe("outbox capacity and loss prevention (M8)", () => {
+  it("a full outbox preserves prior writes and reports the rejected enqueue", async () => {
     installLocksMock();
     signIn();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }));
@@ -142,13 +143,12 @@ describe("outbox-full compaction (M8)", () => {
     const extra = { id: "d-extra", type: "trendline", price: 1 } as DrawingLine;
     expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: extra, revision: 1 }])).toBe(false);
     expect(isOutboxFull()).toBe(true);
-    // Re-saving an already-queued drawing evicts its older entry, so the
-    // write lands even while the outbox is full.
+    // Do not delete an older durable entry before its replacement has
+    // been durably stored. A full queue must reject explicitly.
     const d0 = { id: "d0", type: "trendline", price: 999 } as DrawingLine;
-    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d0, revision: 2 }])).toBe(true);
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d0, revision: 2 }])).toBe(false);
     expect(pendingSupabaseWrites()).toBe(256);
-    // The flag stays until the queue actually drains (a later test's
-    // afterEach clears storage); it is not cleared by the compaction.
+    // The queue remains at its actual hard limit.
     expect(isOutboxFull()).toBe(true);
   });
 });
@@ -195,5 +195,21 @@ describe("prefs restore retry (L6)", () => {
     expect(getChartPreferencesFromStorage().cursorMode).toBe("dot");
     expect(getConflicts()).toEqual([]);
     hook.unmount();
+  });
+});
+
+
+describe("revision isolation", () => {
+  it("an older acknowledgement cannot erase a newer pending edit or downgrade the acknowledged revision", () => {
+    signIn();
+    recordPending(SCOPE, 3, { ...d1, color: "red" });
+    recordWritten(SCOPE, 2, d1);
+    clearPending(SCOPE, 2);
+    expect(getPending(SCOPE)?.revision).toBe(3);
+    recordWritten(SCOPE, 1, d1);
+    expect(getWritten(SCOPE)?.revision).toBe(2);
+    signIn("other-user");
+    expect(getPending(SCOPE)).toBeNull();
+    expect(getWritten(SCOPE)).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import type {
   Unsubscribe,
 } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
-import { parseId, windowCandles } from "./symbols.ts";
+import { cleanCandles, parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
 import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
@@ -52,8 +52,9 @@ function enrichShortfall(
   p: MarketProvider,
   base: Omit<HistoryShortfall, "stopReason" | "oldestLoaded" | "newestLoaded" | "pagesTried" | "retryPossible">,
   candles: Candle[],
+  providerRows: Candle[] = candles,
 ): HistoryShortfall {
-  const walk = p.lastHistoryWalk?.() ?? null;
+  const walk = p.lastHistoryWalk?.(providerRows) ?? null;
   const stopReason = walk?.stopReason ?? "unknown";
   return {
     ...base,
@@ -95,26 +96,34 @@ export async function candlesFromMeta(
   }
   const factor = Math.ceil(timeframeSeconds(req.timeframe) / timeframeSeconds(base));
   const baseRequested = req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : 0;
-  const rows = await p.getCandles({
-    ...req,
-    timeframe: base,
-    limit: req.limit != null && req.limit > 0 ? (req.limit + 1) * factor : req.limit,
-  });
-  const aggregated = aggregateTimeframe(rows, req.timeframe);
-  const candles = windowCandles(aggregated, req);
-  const shortfall =
-    req.limit != null && req.limit > 0 && baseRequested > 0 && rows.length < baseRequested && aggregated.length < req.limit
-      ? enrichShortfall(p, {
-          provider: p.id,
-          timeframe: req.timeframe,
-          requested: req.limit,
-          loaded: candles.length,
-          baseTimeframe: base,
-          baseRequested,
-          baseLoaded: rows.length,
-          baseLimit: p.id === "deriv" ? DERIV_HISTORY_BAR_LIMIT : null,
-        }, candles)
-      : null;
+  const original = await p.getCandles({ ...req, timeframe: base, limit: baseRequested || req.limit });
+  let providerRows = original;
+  let rows = cleanCandles(original);
+  let candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+  if (p.id === "deriv" && req.fromMs == null && req.toMs == null && req.limit != null && req.limit > 0 && rows.length >= baseRequested) {
+    for (let attempt = 0; attempt < 2 && candles.length < req.limit && rows.length < DERIV_HISTORY_BAR_LIMIT; attempt++) {
+      req.signal?.throwIfAborted();
+      const oldest = rows[0]?.time;
+      if (oldest == null || oldest <= 0) break;
+      const extra = Math.min(DERIV_HISTORY_BAR_LIMIT - rows.length, Math.max(16, (req.limit - candles.length + 4) * factor));
+      try {
+        const earlier = await p.getCandles({ ...req, timeframe: base, limit: extra, toMs: oldest * 1000 });
+        req.signal?.throwIfAborted();
+        providerRows = earlier;
+        const older = cleanCandles(earlier).filter(bar => bar.time < oldest);
+        if (!older.length) break;
+        rows = [...older.slice(-extra), ...rows];
+        candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+      } catch {
+        req.signal?.throwIfAborted();
+        break;
+      }
+    }
+  }
+  const shortfall = req.fromMs == null && req.toMs == null && req.limit != null && req.limit > 0 && candles.length < req.limit
+    ? enrichShortfall(p, { provider: p.id, timeframe: req.timeframe, requested: req.limit, loaded: candles.length,
+        baseTimeframe: base, baseRequested, baseLoaded: rows.length, baseLimit: p.id === "deriv" ? DERIV_HISTORY_BAR_LIMIT : null }, candles, providerRows)
+    : null;
   return { candles, shortfall };
 }
 
@@ -164,11 +173,14 @@ export interface InstrumentSearchResponse {
 }
 
 export interface LiveMarketData extends MarketDataSource {
+  getHistoryPage(req: CandleRequest): Promise<HistoryPage & { provider?: string }>;
   searchSymbols(query: string, type?: string): Promise<SymbolSearchResponse>;
   resolveSymbol(symbol: string): Promise<Symbol | null>;
   getQuoteStats(symbol: string): Promise<QuoteStats | null>;
   getActiveProvider(symbol: string): string | null;
   hasFreshQuote(symbol: string): boolean;
+  prefetchChartHistory(req: CandleRequest): Promise<void>;
+  setPrimaryHistoryView(symbol: string, timeframe: string): void;
   /**
    * The shortfall of the last history load for `symbol` / `tf` / `limit`,
    * when the feed returned fewer bars than asked for — a custom interval
@@ -283,6 +295,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
   /** Last timeframe asked for per symbol, so a gap-fill knows which bars to recover. */
   const lastTf = new Map<string, string>();
+  let primaryHistoryView: { symbol: string; timeframe: string } | undefined;
+  let prefetchAfter = 0;
   /** Last tick from any provider (Yahoo / TradingView don't report status). */
   let lastTickAt = 0;
   /** Gap-fill throttle: one recovery per symbol per window. */
@@ -356,16 +370,17 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     if (!provider) return;
     for (const symbol of interest) {
       if (options.hybrid ? providerFor(symbol)?.id !== id : active.get(symbol) !== id && !provider.canHandle(symbol)) continue;
-      const tf = lastTf.get(symbol);
+      const tf = primaryHistoryView?.symbol === symbol ? primaryHistoryView.timeframe : lastTf.get(symbol);
       if (!tf) continue;
       const last = lastGapFill.get(symbol) ?? 0;
       if (Date.now() - last < GAP_FILL_THROTTLE_MS) continue;
       lastGapFill.set(symbol, Date.now());
       void (async () => {
         try {
-          const bars = await compositeGetCandles({ symbol, timeframe: tf, limit: 50 }, { background: true });
+          const { candles: bars } = await compositeGetHistoryPage({ symbol, timeframe: tf, limit: 50 }, { background: true });
           const newest = bars[bars.length - 1];
-          if (!newest || (options.hybrid && (!streamEnabled || !interest.includes(symbol) || providerFor(symbol)?.id !== id || lastTf.get(symbol) !== tf))) return;
+          const currentTf = primaryHistoryView?.symbol === symbol ? primaryHistoryView.timeframe : lastTf.get(symbol);
+          if (!newest || (options.hybrid && (!streamEnabled || !interest.includes(symbol) || providerFor(symbol)?.id !== id || currentTf !== tf))) return;
           emitEvent({
             type: "candle",
             symbol,
@@ -584,7 +599,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     }
   };
 
-  async function compositeGetCandles(req: CandleRequest, opts?: { background?: boolean }): Promise<Candle[]> {
+  async function compositeGetHistoryPage(req: CandleRequest, opts?: { background?: boolean }): Promise<HistoryPage & { provider?: string }> {
     if (!opts?.background && req.fromMs == null && req.toMs == null) lastTf.set(req.symbol, req.timeframe);
     // Charting a symbol is reason enough to know its metadata.
     void resolveSymbol(req.symbol).catch(() => undefined);
@@ -641,8 +656,13 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         ),
         signal,
       );
-      if (!hit) return [];
+      if (!hit) return { candles: [], shortfall: null };
+      const chosen = active.get(req.symbol);
+      if (options.hybrid && chosen && chosen !== hit.provider) {
+        throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
+      }
       const { shortfall } = hit.value;
+      if (shortfall?.stopReason === "ended-rate-limit") cooling.set(hit.provider, Date.now() + COOLDOWN_MS);
       if (!windowed) {
         const key = shortfallKey(req.symbol, req.timeframe, req.limit);
         if (shortfall) {
@@ -652,12 +672,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
           shortfalls.delete(key);
         }
       }
-      const chosen = active.get(req.symbol);
-      if (options.hybrid && chosen && chosen !== hit.provider) {
-        throw new ProviderError(chosen, "history source changed during request; retry on selected venue");
-      }
       if (hit.value.candles.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
-      return hit.value.candles;
+      return { ...hit.value, provider: hit.provider };
     } finally {
       if (primary) {
         if (candleLoad === entry) candleLoad = null;
@@ -670,7 +686,33 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   return {
     getSymbols: () => Promise.resolve([...resolved.values()]),
 
-    getCandles: (req: CandleRequest) => compositeGetCandles(req),
+    getHistoryPage: (req: CandleRequest) => compositeGetHistoryPage(req),
+    getCandles: async (req: CandleRequest) => (await compositeGetHistoryPage(req)).candles,
+
+    async prefetchChartHistory(req) {
+      const now = Date.now();
+      if (!history || !streamEnabled || now < prefetchAfter || req.signal?.aborted) return;
+      const provider = providerFor(req.symbol);
+      // Warm only native intervals on the preferred venue. Custom
+      // aggregation and failover are reserved for deliberate chart loads.
+      if (!provider || (cooling.get(provider.id) ?? 0) > now ||
+          !provider.timeframes?.includes(req.timeframe) || req.limit == null || req.limit < 1 || req.limit > 500) return;
+      prefetchAfter = now + 10_000;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3_000);
+      try {
+        await history.read(provider.id, { ...req, signal: combineSignals(req.signal, controller.signal) }, (signal) =>
+          candlesFromMeta(provider, { ...req, signal }));
+      } catch (error) {
+        if (!isAbortError(error)) noteFailure(provider.id, error);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    setPrimaryHistoryView(symbol, timeframe) {
+      primaryHistoryView = { symbol, timeframe };
+    },
 
     async getQuote(symbol: string): Promise<Quote | null> {
       void resolveSymbol(symbol).catch(() => undefined);

@@ -431,10 +431,16 @@ export const useTradingStore = create<TradingState>((set, get) => ({
   },
 
   updateCandleFromWs: (symbol, timeframe, bar) => {
+    if (![bar.timestamp, bar.open, bar.high, bar.low, bar.close].every(Number.isFinite) ||
+        bar.timestamp <= 0 || Math.min(bar.open, bar.high, bar.low, bar.close) <= 0 ||
+        bar.high < Math.max(bar.open, bar.close) || bar.low > Math.min(bar.open, bar.close) ||
+        (bar.volume != null && (!Number.isFinite(bar.volume) || bar.volume < 0))) return;
     const key = `${symbol}:${timeframe}`;
-    set((state) => ({
-      liveCandleUpdates: { ...state.liveCandleUpdates, [key]: bar },
-    }));
+    set((state) => {
+      const previous = state.liveCandleUpdates[key];
+      if (previous && previous.timestamp > bar.timestamp) return state;
+      return { liveCandleUpdates: { ...state.liveCandleUpdates, [key]: bar } };
+    });
   },
 
   setSelectedSymbol: (symbol) =>

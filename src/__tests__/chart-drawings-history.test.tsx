@@ -177,9 +177,8 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
     );
     expect(conflicts).toBe(1);
     expect(merged).toEqual([{ ...d1, color: "#0000ff" }]);
-    // Local content identical to the pending write: the local side has
-    // not changed beyond the pending write, so a newer cloud revision
-    // wins with no conflict (the pending write rebases on 409 if needed).
+    // Identical-to-pending is not identical-to-acknowledged. Preserve
+    // a competing cloud edit as a conflict.
     localStorage.clear();
     recordPending(scope, 6, { ...d1, color: "#ff0000" });
     const clean = mergeRemoteDrawings(
@@ -188,7 +187,7 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
       "FX:EURUSD",
       "1h",
     );
-    expect(clean.conflicts).toBe(0);
+    expect(clean.conflicts).toBe(1);
     expect(clean.merged).toEqual([{ ...d1, color: "#0000ff" }]);
     // A pending write under the cloud revision is stale cloud: keep local.
     localStorage.clear();
@@ -220,7 +219,7 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
     // remote rows yet (first GET returns the green row only after the
     // test re-points it — so seed the cloud as green from the start and
     // let the load merge adopt it, then edit locally).
-    await api.chartDrawings.save("FX:EURUSD", "1h", { ...d1, color: "#ff0000" }, "user-123");
+    await api.chartDrawings.save("FX:EURUSD", "1h", { ...d1, color: "#ff0000" });
     const hook = mountDrawings();
     await waitFor(() => expect(hook.result.current.drawings).toEqual([green]));
     expect(getConflicts()).toHaveLength(1); // H4: local red vs cloud green
@@ -256,7 +255,7 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
       return { ok: true, json: async () => [] };
     });
     vi.stubGlobal("fetch", fetchMock);
-    await api.chartDrawings.save("FX:EURUSD", "1h", red, "user-123");
+    await api.chartDrawings.save("FX:EURUSD", "1h", red);
     const hook = mountDrawings();
     await waitFor(() => expect(hook.result.current.drawings).toEqual([blue]));
     expect(getConflicts()).toHaveLength(1);
@@ -280,16 +279,36 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
 });
 
 describe("owner-scoped local keys (L9)", () => {
-  it("sign-out mid-session does not redirect later saves to the anonymous key", async () => {
+  it("stale callbacks after sign-out cannot write into either workspace", async () => {
     signIn();
     const hook = mountDrawings();
     await act(async () => {});
     act(() => hook.result.current.addDrawing(d1));
-    // Sign out: the session token goes, the hook keeps its snapshot.
+    await api.chartDrawings.list("FX:EURUSD");
     localStorage.removeItem(`sb-${REF}-auth-token`);
     act(() => hook.result.current.addDrawing(d2));
-    expect(await api.chartDrawings.list("FX:EURUSD", "user-123")).toEqual([d1, d2]);
     expect(await api.chartDrawings.list("FX:EURUSD")).toEqual([]);
+    signIn();
+    expect(await api.chartDrawings.list("FX:EURUSD")).toEqual([d1]);
     await teardown(hook);
   });
+});
+
+
+it("does not carry outgoing drawings into a symbol whose local snapshot is still loading", async () => {
+  const hook = mountDrawings();
+  await act(async () => {});
+  act(() => hook.result.current.addDrawing(d1));
+  const persisted = { ...d2, id: "existing-gbp" };
+  let release!: (rows: DrawingLine[]) => void;
+  const gate = new Promise<DrawingLine[]>(resolve => { release = resolve; });
+  const original = api.chartDrawings.list;
+  const read = vi.spyOn(api.chartDrawings, "list").mockImplementation(symbol => symbol === "FX:GBPUSD" ? gate : original(symbol));
+  hook.rerender({ s: "FX:GBPUSD" });
+  act(() => hook.result.current.addDrawing(d2));
+  expect(hook.result.current.drawings).toEqual([d2]);
+  await act(async () => { release([persisted]); await gate; });
+  expect(hook.result.current.drawings.map(d => d.id).sort()).toEqual([d2.id, persisted.id].sort());
+  read.mockRestore();
+  await teardown(hook);
 });

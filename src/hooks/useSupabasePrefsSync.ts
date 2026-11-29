@@ -5,14 +5,13 @@ import {
   type ChartPreferences,
 } from "./useChartPreferences.ts";
 import {
-  canSyncToSupabase,
   dispatchSyncStatus,
-  getSupabaseUserId,
   startSyncRetryLoop,
   supabasePrefs,
 } from "../services/supabase.ts";
 import { bumpRevision, getPending, getWritten, observeRevision, prefsScope, recordPending } from "../services/revisions.ts";
 import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
+import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 /**
  * Chart-preference autosave to Supabase (table `chart_preferences`).
@@ -59,7 +58,7 @@ export function useSupabasePrefsSync(): void {
   // subscribes the 13 collections to postgres_changes and falls back to
   // a 45 s poll when the socket cannot connect (see services/realtime.ts).
   useEffect(() => {
-    if (!canSyncToSupabase()) return;
+    if (!workspaceScope()) return;
     let stop: (() => void) | undefined;
     let cancelled = false;
     void import("../services/realtime.ts").then((mod) => {
@@ -76,12 +75,12 @@ export function useSupabasePrefsSync(): void {
   useEffect(() => {
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const owner = getSupabaseUserId();
+    const owner = workspaceScope();
     const attempt = (isRetry: boolean) => {
       const before = JSON.stringify(getChartPreferencesFromStorage());
       void (async () => {
         const remote = await supabasePrefs.load("");
-        if (cancelled || !remote || owner !== getSupabaseUserId()) return;
+        if (cancelled || !remote || owner !== workspaceScope()) return;
         if (before !== JSON.stringify(getChartPreferencesFromStorage())) {
           // L6: the local prefs changed mid-load, so the snapshot is
           // stale — retry the merge once after the change settles
@@ -109,11 +108,14 @@ export function useSupabasePrefsSync(): void {
         // is the baseline: differing local prefs count as locally
         // changed (H4), and a pending (unacked) write is the baseline
         // when one is queued (M6-sync).
-        const baseline = getPending(prefsScope("")) ?? getWritten(prefsScope(""));
-        const localChanged = baseline
-          ? JSON.stringify(local) !== baseline.hash
-          : !prefsEqual(local as unknown as Record<string, unknown>, remote.prefs);
-        const cloudChanged = baseline ? remote.revision > baseline.revision : true;
+        const pending = getPending(prefsScope(""));
+        const written = getWritten(prefsScope(""));
+        const baseline = pending ?? written;
+        const localChanged = !!pending || (written
+          ? JSON.stringify(local) !== written.hash
+          : !prefsEqual(local as unknown as Record<string, unknown>, remote.prefs));
+        const cloudChanged = baseline ? remote.revision >= baseline.revision : true;
+        if (!cloudChanged) return;
         if (localChanged && cloudChanged) {
           recordConflict("chart_preferences", "global", local, remote.prefs, baseline?.revision ?? 0, remote.revision, { symbol: "" });
           dispatchSyncStatus("conflict", "Chart preferences conflict — resolve in the sync panel");
@@ -138,8 +140,8 @@ export function useSupabasePrefsSync(): void {
   // prefs — apply them instead of leaving the cloud version on screen.
   useEffect(() => {
     const onResolved = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ table?: string; local?: unknown }>).detail;
-      if (detail?.table !== "chart_preferences") return;
+      const detail = (ev as CustomEvent<{ table?: string; local?: unknown; scope?: string | null }>).detail;
+      if (detail?.table !== "chart_preferences" || detail.scope !== workspaceScope()) return;
       const prefs = detail.local as Record<string, unknown> | undefined;
       if (!prefs || typeof prefs !== "object") return;
       applyingRemoteRef.current = true;
@@ -169,7 +171,7 @@ export function useSupabasePrefsSync(): void {
       timerRef.current = null;
       const pending = pendingPrefsRef.current;
       pendingPrefsRef.current = null;
-      if (!pending || pending.owner !== getSupabaseUserId()) return;
+      if (!pending || pending.owner !== workspaceScope()) return;
       const revision = bumpRevision(prefsScope(""));
       const ok = supabasePrefs.saveSync("", pending.prefs, revision);
       // M6-sync: a sync enqueue is not a database ack — record a pending
@@ -179,20 +181,21 @@ export function useSupabasePrefsSync(): void {
     };
     const onPrefsUpdated = () => {
       if (applyingRemoteRef.current) return;
-      if (!canSyncToSupabase()) return;
+      const owner = workspaceScope();
+      if (!owner) return;
       if (timerRef.current) clearTimeout(timerRef.current);
-      const owner = getSupabaseUserId();
       const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
       pendingPrefsRef.current = { owner, prefs };
       dispatchSyncStatus("saving", "Saving…");
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         pendingPrefsRef.current = null;
-        if (owner !== getSupabaseUserId()) return;
+        if (owner !== workspaceScope()) return;
         const revision = bumpRevision(prefsScope(""));
         // M6-sync: the last-written baseline is stamped by the drain on
         // DB-ack (see `recordDbAck` in supabase.ts), not here.
         void supabasePrefs.save("", prefs, revision).then((ok) => {
+          if (workspaceScope() !== owner) return;
           dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
         });
       }, PREFS_DEBOUNCE_MS);
@@ -201,10 +204,12 @@ export function useSupabasePrefsSync(): void {
     window.addEventListener("chart-preferences-updated", onPrefsUpdated);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onPageHide);
+    window.addEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
     return () => {
       window.removeEventListener("chart-preferences-updated", onPrefsUpdated);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onPageHide);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
       flushPending();
     };
   }, []);

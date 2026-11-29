@@ -77,11 +77,11 @@ type BootState = { status: "loading" } | { status: "ready" } | { status: "error"
  * Re-runs when the adapter changes.
  */
 function useBoot(adapter: OpenChartsAdapter, attempt: number): BootState {
-  const [state, setState] = useState<{ key: unknown; boot: BootState }>({
-    key: null,
+  const [state, setState] = useState<{ adapter: OpenChartsAdapter | null; attempt: number; boot: BootState }>({
+    adapter: null,
+    attempt: -1,
     boot: { status: "loading" },
   });
-  const key = `${attempt}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -103,23 +103,23 @@ function useBoot(adapter: OpenChartsAdapter, attempt: number): BootState {
 
     load()
       .then(() => {
-        if (!cancelled) setState({ key: adapter, boot: { status: "ready" } });
+        if (!cancelled) setState({ adapter, attempt, boot: { status: "ready" } });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
         const error = err instanceof Error ? err : new Error(String(err));
         console.error("[opencharts] adapter failed to load", error);
-        setState({ key: adapter, boot: { status: "error", error } });
+        setState({ adapter, attempt, boot: { status: "error", error } });
       });
 
     return () => {
       cancelled = true;
       wsClient.disconnect();
     };
-  }, [adapter, key]);
+  }, [adapter, attempt]);
 
   // A boot result belongs to the adapter that produced it.
-  return state.key === adapter ? state.boot : { status: "loading" };
+  return state.adapter === adapter && state.attempt === attempt ? state.boot : { status: "loading" };
 }
 
 function DefaultFallback() {

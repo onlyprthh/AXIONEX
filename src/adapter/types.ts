@@ -151,6 +151,9 @@ export interface MarketDataSource {
    */
   getCandles(request: CandleRequest): Promise<Candle[]>;
 
+  /** Atomic history result: diagnostics belong to these rows, not a shared last-request slot. */
+  getHistoryPage?(request: CandleRequest): Promise<{ candles: Candle[]; shortfall: HistoryShortfall | null; provider?: string }>;
+
   /** Current top of book, used to prime a symbol before the first tick. */
   getQuote?(symbol: string): Promise<Quote | null>;
 

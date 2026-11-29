@@ -313,11 +313,16 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // A start can fail (no bars loaded yet — e.g. an instrument the feed has
   // no history for): say so instead of silently leaving the picker open.
   const startReplayAt = (s: number) => {
-    if (replay.startAt(s)) {
-      window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+    if (!replay.profilesReady) {
+      replay.refreshProfiles();
+      toast.warning("Bar replay", "Connect to load your paper profiles, then try again.");
       return;
     }
-    toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
+    void replay.startAt(s).then((result) => {
+      if (result === "started") window.dispatchEvent(new Event(RESET_VIEW_EVENT));
+      else if (result === "locked") toast.warning("Bar replay", "Finish the replay in the other tab first.");
+      else toast.warning("Bar replay", "Could not start at that bar — its candles are not loaded yet.");
+    }).catch(() => toast.warning("Bar replay", "Could not initialize the replay account."));
   };
   const candleSec = (i: number) => {
     // First / random start from the replay's own series, so they can land on
@@ -725,6 +730,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDraftExitDrag={(field,value) => changeDraft({...draftExits,[field]:String(value)})}
                 replayTradeEvents={t.replayTradeEvents}
                 isReplaying={t.isReplaying}
+                replayMarkPrice={t.replay.snapshot?.price}
                 historicalExtra={t.historicalExtra}
                 setHistoricalExtra={t.setHistoricalExtra}
                 activePlugins={t.activePlugins}
