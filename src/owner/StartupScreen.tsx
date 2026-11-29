@@ -11,7 +11,10 @@ export function StartupStage({ phase }: { phase: string | null }) {
 export function NexusBrand({ compact = false }: { compact?: boolean } = {}) {
   return (
     <div className={`nexus-brand${compact ? " nexus-brand-compact" : ""}`}>
-      <img className="axionex-brand-mark" src="/workstation.svg" alt="" width="35" height="35" />
+      <svg width="35" height="35" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <path d="M5 15 20 6l15 9-15 9-15-9Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        <path d="M5 24l15 9 15-9M5 19l15 9 15-9" stroke="#93979e" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
       <span>AXIONEX<small>PRIVATE TERMINAL</small></span>
     </div>
   );
@@ -19,14 +22,15 @@ export function NexusBrand({ compact = false }: { compact?: boolean } = {}) {
 
 export function StartupScreen({ phase, leaving = false, stalled = false }: { phase: string; leaving?: boolean; stalled?: boolean }) {
   return (
-    <div className={`nexus-startup nexus-atmosphere axionex-startup${leaving ? " nexus-startup-exit" : ""}`} role="status" aria-live="polite">
-      <div className="nexus-startup-content axionex-core">
-        <div className="axionex-emblem"><img src="/workstation.svg?v=blue3" className="axionex-core-mark" alt="" width="76" height="76" /></div>
-        <div className="axionex-wordmark">Axionex</div>
-        <div className="axionex-stage"><p className="nexus-startup-phase">{phase}</p>
-        <div className="nexus-progress" aria-hidden="true"><span /></div></div>
+    <div className={`nexus-startup nexus-atmosphere${leaving ? " nexus-startup-exit" : ""}`} role="status" aria-live="polite">
+      <div className="nexus-startup-content">
+        <NexusBrand />
+        <p className="nexus-eyebrow">SESSION INITIALIZATION</p>
+        <p className="nexus-startup-phase">{phase}</p>
+        <div className="nexus-progress" aria-hidden="true"><span /></div>
         {stalled && <button type="button" className="nexus-startup-retry" onClick={() => window.location.reload()}>Connection is taking longer than expected · Reload</button>}
       </div>
+      <footer className="nexus-footer"><span>SECURE WORKSPACE</span><span>FINANCIAL INFRASTRUCTURE</span></footer>
     </div>
   );
 }

@@ -2,10 +2,6 @@
 
 A browser-based React/TypeScript financial workstation, with provider-routed charts, drawings, indicators, replay and simulated trading. The current cloud profile is browser-direct: no paid market-data server is required while the page is active.
 
-## Product overview and terminal
-
-`/overview.html` is a standalone, read-only product site with no market-data or authentication requests. A bare hosted homepage opens it; `/chart/` remains the direct terminal and preserves symbol and interval deep links. The installed app starts directly in the terminal. The roadmap describes intentions, not delivery commitments. The branded public entry is https://axionex-terminal.vercel.app; the authenticated terminal retains its previous origin to protect existing browser sessions, OAuth and local workspace state.
-
 ## Run locally (Node.js 20+)
 
 ```sh

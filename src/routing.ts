@@ -66,12 +66,6 @@ function basePath(): string {
   return base.endsWith("/") ? base : `${base}/`;
 }
 
-/** Only a bare hosted homepage opens the product overview. OAuth callbacks,
- * deep links, query strings and local/library builds retain chart routing. */
-export function shouldOpenOverview(hosted: boolean, location: Pick<Location, "pathname" | "search" | "hash">, base = basePath()): boolean {
-  return hosted && location.pathname === base && location.search === "" && location.hash === "";
-}
-
 export function chartPath(): string {
   return `${basePath()}chart/`;
 }
