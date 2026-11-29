@@ -239,7 +239,7 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
       const e = entry({ type, textAlignV: "middle" });
       for (const x of [200, 600]) {
         rememberTrendlineTextClick(e, { x, y: 100 }, 800);
-        renderDrawingLabel(scope, e, "#9092aa");
+        renderDrawingLabel(scope, e);
         const box = textBoxes.get("d1")!;
         expect(box.x + box.w / 2).toBeCloseTo(x);
         expect(scope.context.fillStyle).toBe("#000000");
@@ -251,8 +251,21 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
       expect(textBoxes.has("d1")).toBe(false);
       expect(horizontalTextGap(scope.context, { ...e, state: "normal" }, 800)).toBeNull();
     }
-    renderDrawingLabel(scope, entry({ type: "trendline" }), "#101216");
-    expect(scope.context.fillStyle).toBe("#d1d4dc");
+  });
+
+  it("inherits each drawing's selected text colour including opacity, rather than the chart background", () => {
+    const { scope } = mockScope();
+    for (const type of ["trendline", "horizontal", "horzray", "rectangle", "arrow"] as const) {
+      const e = entry({ type, color: "#2962ff", textColor: "#b628a080" });
+      renderDrawingLabel(scope, e);
+      expect(scope.context.fillStyle).toBe("#b628a080");
+      renderDrawingLabel(scope, { ...e, d: { ...e.d, text: "QM" } });
+      expect(scope.context.fillStyle).toBe("#b628a080");
+      renderDrawingLabel(scope, { ...e, d: { ...e.d, textColor: "#000000" } });
+      expect(scope.context.fillStyle).toBe("#000000");
+      renderDrawingLabel(scope, { ...e, d: { ...e.d, textColor: undefined } });
+      expect(scope.context.fillStyle).toBe("#2962ff");
+    }
   });
 
   it("still draws a trendline's real Text-tab text", () => {

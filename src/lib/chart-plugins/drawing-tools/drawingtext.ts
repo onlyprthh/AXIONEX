@@ -265,28 +265,18 @@ export function trendlineTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry
   return end > start ? { start, end } : null;
 }
 
-const PLACEHOLDER_COLOR = "#787b86";
-
-/** Black on light chart surfaces, light text on dark surfaces. */
-function linePlaceholderColor(background: string | undefined, fallback: string): string {
-  const rgb = /^#([0-9a-f]{6})$/i.exec(background ?? "");
-  if (!rgb) return fallback;
-  const n = parseInt(rgb[1]!, 16);
-  const brightness = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
-  return brightness > 110 ? "#000000" : "#d1d4dc";
-}
 
 /**
  * Draw a text tool's label on the chart (called after the tool itself, so
  * the label sits on top). Nothing is drawn while the label is being edited
  * in place — the editor sits over that spot instead. A selected rectangle
- * with no text shows TradingView's grey "+ Add text" in its centre, and
+ * with no text shows "+ Add text" in its configured text colour, and
  * its box is registered so a click on it opens the inline editor. An
  * arrow behaves the same (its own help page: "You can edit the text of
  * an arrow directly on the chart"), with the placeholder at the label's
  * mid-line anchor. Selected trendlines use the same inline text affordance.
  */
-export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry, background?: string): void {
+export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   const d: DrawingLine = e.d;
   if (!TEXT_TOOLS.has(d.type)) return;
   if (editingText.has(d.id)) return;
@@ -378,7 +368,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
     // alignment, so it lands where the real text will.
     const box = textLabel(ctx, { x: 0, y: 0 }, "+ Add text", {
       size,
-      color: inlineLine ? linePlaceholderColor(background, color) : PLACEHOLDER_COLOR,
+      color,
       padX: 4,
       padY: 2,
       radius: 2,
