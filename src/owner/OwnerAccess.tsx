@@ -1,4 +1,4 @@
-import { GoTrueClient, type Session } from "@supabase/auth-js";
+import { GoTrueClient, type Session, type User } from "@supabase/auth-js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
@@ -46,27 +46,24 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   const [ownerId, setOwnerId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!auth) return;
+    const client = auth;
+    if (!client) return;
     let active = true;
     let restored = false;
-    const applySession = (session: Session | null) => {
-      if (!active) return;
-      if (!session) {
-        avatarAttempted.current = false;
-        setOwnerId(null);
-        setProfile(null);
-        setAccess("required");
-        return;
-      }
-      const user = session.user;
-      if (!isApprovedOwner(user)) {
-        avatarAttempted.current = false;
-        setOwnerId(null);
-        setProfile(null);
-        setAccess("denied");
-        setMessage("");
-        return;
-      }
+    let generation = 0;
+    let verifiedOwner: string | null = null;
+    let scheduled: ReturnType<typeof setTimeout> | undefined;
+    const clearAccess = (state: AccessState, detail = "") => {
+      verifiedOwner = null;
+      avatarAttempted.current = false;
+      setOwnerId(null);
+      setProfile(null);
+      setAccess(state);
+      setMessage(detail);
+    };
+    const applyUser = (user: User) => {
+      if (!isApprovedOwner(user)) { clearAccess("denied"); return; }
+      verifiedOwner = user.id;
       setOwnerId(user.id);
       const metadata = user.user_metadata;
       const name = typeof metadata?.full_name === "string" ? metadata.full_name : typeof metadata?.name === "string" ? metadata.name : user.email || "Owner";
@@ -76,39 +73,65 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       setAccess("authorized");
       setMessage("");
     };
-    const { data: { subscription } } = auth.onAuthStateChange((event, session) => {
-      // Initialization can emit a null session while refresh or PKCE recovery
-      // is still running. getSession is the authoritative startup result.
+    const verifySession = (session: Session | null, refreshQueue = false) => {
+      if (!active) return;
+      const seq = ++generation;
+      if (scheduled !== undefined) { clearTimeout(scheduled); scheduled = undefined; }
+      if (!session) { clearAccess("required"); return; }
+      // A locally stored session is an untrusted hint, not an authorization
+      // decision. Reject obvious identity mismatches immediately.
+      if (!isApprovedOwner(session.user)) { clearAccess("denied"); return; }
+      if (verifiedOwner !== session.user.id) clearAccess("checking");
+      // Defer outside onAuthStateChange: Auth callbacks run under the
+      // SDK's session lock. Explicit JWT ties verification to this event.
+      scheduled = setTimeout(() => {
+        scheduled = undefined;
+        void (async () => {
+          try {
+            const { data, error } = await client.getUser(session.access_token);
+            if (!active || seq !== generation) return;
+            if (error) {
+              clearAccess(error.status === 401 || error.status === 403 ? "denied" : "error",
+                error.status === 401 || error.status === 403 ? "" : "Session verification is temporarily unavailable. Retry when connected.");
+              return;
+            }
+            if (!data.user || data.user.id !== session.user.id || !isApprovedOwner(data.user)) { clearAccess("denied"); return; }
+            applyUser(data.user);
+            if (refreshQueue && pendingSupabaseWrites() > 0) void retrySupabaseWrites();
+            const clean = new URL(window.location.href);
+            if (clean.searchParams.has("code")) {
+              clean.searchParams.delete("code");
+              window.history.replaceState(window.history.state, "", clean);
+            }
+          } catch {
+            if (active && seq === generation) clearAccess("error", "Session verification is temporarily unavailable. Retry when connected.");
+          }
+        })();
+      }, 0);
+    };
+    const { data: { subscription } } = client.onAuthStateChange((event, session) => {
       if (event === "INITIAL_SESSION" || !restored) return;
-      applySession(session);
-      if (event === "TOKEN_REFRESHED" && isApprovedOwner(session?.user) && pendingSupabaseWrites() > 0) {
-        void retrySupabaseWrites();
-      }
+      verifySession(session, event === "TOKEN_REFRESHED");
     });
-    void auth.getSession().then(({ data, error }) => {
+    void client.getSession().then(({ data, error }) => {
       if (!active) return;
       restored = true;
       if (error) {
-        setAccess("error");
-        setMessage("Your saved session could not be restored. Retry before signing in again.");
+        clearAccess("error", "Your saved session could not be restored. Retry before signing in again.");
         return;
       }
-      applySession(data.session);
-      if (data.session) {
-        // Only scrub the callback after PKCE exchange and session restore.
-        const clean = new URL(window.location.href);
-        if (clean.searchParams.has("code")) {
-          clean.searchParams.delete("code");
-          window.history.replaceState(window.history.state, "", clean);
-        }
-      }
+      verifySession(data.session);
     }).catch(() => {
       if (!active) return;
       restored = true;
-      setAccess("error");
-      setMessage("Session verification is temporarily unavailable. Retry when connected.");
+      clearAccess("error", "Session verification is temporarily unavailable. Retry when connected.");
     });
-    return () => { active = false; subscription.unsubscribe(); };
+    return () => {
+      active = false;
+      generation += 1;
+      if (scheduled !== undefined) clearTimeout(scheduled);
+      subscription.unsubscribe();
+    };
   }, [restoreAttempt]);
 
   // Persist the default avatar once, outside the auth callback (which must

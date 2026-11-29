@@ -51,6 +51,21 @@ test("renews a fixture owner session, reopens on the same origin and denies a no
   }
 });
 
+test("denies a cached approved owner when the Auth server revokes the claim", async ({ page, context, baseURL }) => {
+  const fixture = await mockHosted(context, baseURL!);
+  fixture.setServerOwner(false);
+  const privateRequests: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if ((url.origin === fixtureAuthHost && url.pathname.startsWith("/rest/v1/")) ||
+        (url.origin === baseURL && url.pathname.startsWith("/api/market/tv/"))) privateRequests.push(url.pathname);
+  });
+  await page.goto(chartRoute);
+  await expect(page.getByRole("alert")).toContainText("no workstation access");
+  await expect(page.locator(".nexus-shell")).toHaveCount(0);
+  expect(privateRequests).toHaveLength(0);
+});
+
 test("data window shows the latest bar immediately and follows the crosshair", async ({ page, context, baseURL }) => {
   await mockHosted(context, baseURL!);
   await openHosted(page);

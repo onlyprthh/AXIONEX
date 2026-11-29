@@ -127,6 +127,7 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
     writes,
     savedDrawings: () => [...remote.values()],
     setWritable(value: boolean) { writable = value; },
+    setServerOwner(value: boolean) { user = { ...user, app_metadata: { nexus_owner: value } }; },
     async switchOwner(page: Page, id: string) {
       user = { ...user, id };
       await page.evaluate(next => {
