@@ -335,6 +335,18 @@ describe("tombstone propagation", () => {
 });
 
 describe("outbox recovery", () => {
+  it("promotes exact generic collection receipts after a later drain",async()=>{
+    signIn();
+    let available=false;
+    vi.stubGlobal("fetch",vi.fn(async()=>({ok:available,status:available?200:503,json:async()=>[]})));
+    expect(await favoritesCollection.save(favRow("EURUSD",4))).toBe(false);
+    expect(favoritesCollection.get("EURUSD")?.syncedRevision??0).toBe(0);
+    available=true;
+    expect(await retrySupabaseWrites()).toBe(true);
+    const row=favoritesCollection.get("EURUSD");
+    expect(row?.syncedRevision).toBe(row?.revision);
+    expect(pendingSupabaseWrites()).toBe(0);
+  });
   it("preserves a local account edit and queues it while the access token is expired", async () => {
     signIn();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });

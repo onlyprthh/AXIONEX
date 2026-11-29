@@ -48,6 +48,7 @@ import {
 import { bumpRevision, drawingScope, getPending, observeRevision, prefsScope } from "./revisions.ts";
 import { workspaceKey, workspaceScope } from "./workspace-scope.ts";
 import { getLockManager } from "../lib/web-locks.ts";
+import { acknowledgedCollectionRevision } from "./collection-receipts.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 // ── Cross-tab cache refresh (G3) ──────────────────────────────────────────
@@ -424,7 +425,11 @@ export class SyncedCollection<T extends SyncRowBase> {
       const belongs = (r:Record<string,unknown>) => owner ? r.user_id === owner : r.user_id == null || r.user_id === "";
       // A scoped cache must never silently discard foreign or damaged rows.
       if (scoped !== null && !parsed.rows.every(belongs)) return null;
-      const rows = parsed.rows.filter(belongs) as T[];
+      const rows = (parsed.rows.filter(belongs) as T[]).map(row=>{
+        if(!owner||row.syncedRevision===row.revision)return row;
+        const confirmed=acknowledgedCollectionRevision(outboxKeyFor(owner),this.table,this.toRow(row));
+        return confirmed===null?row:{...row,syncedRevision:confirmed};
+      });
       if (parsed.tombstones !== undefined && !isRecord(parsed.tombstones)) return null;
       const tombstones: Record<string,string> = Object.create(null) as Record<string,string>;
       for (const [key,value] of Object.entries(parsed.tombstones ?? {})) {
@@ -680,7 +685,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     delete tombstones[key];
     if (!this.writeState({ rows, tombstones }) || !user) return false;
     const ok = await this.queueUpsert([saved]);
-    return ok && ownerId() === user && this.markSynced(key, saved.revision);
+    return ok && ownerId() === user && this.markSynced(saved);
   }
 
   /**
@@ -690,13 +695,13 @@ export class SyncedCollection<T extends SyncRowBase> {
    * marked as synced. Without this, the next load would see the local
    * revision above the baseline and could report a false conflict.
    */
-  private markSynced(key: string, revision: number): boolean {
+  private markSynced(expected: T): boolean {
     const state = this.readWritableState();
     if (!state) return false;
-    const idx = state.rows.findIndex((r) => this.keyOf(r) === key);
-    // A superseding local edit owns its own acknowledgement.
-    if (idx < 0 || state.rows[idx]!.revision !== revision) return true;
-    state.rows[idx] = { ...state.rows[idx]!, syncedRevision: revision };
+    const idx = state.rows.findIndex(r=>this.keyOf(r)===this.keyOf(expected));
+    // Same-revision concurrent writers may have different content.
+    if(idx<0||state.rows[idx]!.revision!==expected.revision||!rowDataEqual(state.rows[idx]!,expected))return true;
+    state.rows[idx]={...state.rows[idx]!,syncedRevision:expected.revision};
     return this.writeState(state);
   }
 
@@ -722,8 +727,8 @@ export class SyncedCollection<T extends SyncRowBase> {
     if (!this.writeState({ rows, tombstones })) return false;
     const ok = await this.queueUpsert([old, next]);
     if (!ok || ownerId() !== user) return false;
-    const oldAck = this.markSynced(previousKey, old.revision);
-    const newAck = this.markSynced(key, next.revision);
+    const oldAck = this.markSynced(old);
+    const newAck = this.markSynced(next);
     return oldAck && newAck;
   }
 
@@ -757,7 +762,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     if (!this.writeState({ rows, tombstones }) || !user || !saved.length) return false;
     const ok = await this.queueUpsert(saved);
     if (!ok || ownerId() !== user) return false;
-    return saved.map(row => this.markSynced(this.keyOf(row),row.revision)).every(Boolean);
+    return saved.map(row => this.markSynced(row)).every(Boolean);
   }
 
   /** Readback for local-only recovery; an unreadable cache is never a match. */
@@ -837,7 +842,7 @@ export class SyncedCollection<T extends SyncRowBase> {
     const tombstones = { ...state.tombstones, [key]: at };
     if (!this.writeState({ rows, tombstones }) || !user) return false;
     const ok = await this.queueUpsert([tombstoned]);
-    return ok && ownerId() === user && this.markSynced(key,tombstoned.revision);
+    return ok && ownerId() === user && this.markSynced(tombstoned);
   }
 }
 

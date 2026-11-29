@@ -38,6 +38,7 @@ import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
 
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { safeStorage, strictLocalStorage } from "../lib/safe-storage.ts";
+import { recordCollectionReceipt } from "./collection-receipts.ts";
 import { isUuid } from "../lib/uid.ts";
 import { raceWithSignal } from "../market/abort.ts";
 
@@ -899,6 +900,12 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
     const envelope = readAtomicEnvelope(op.body);
     const owner = getStoredSupabaseUserId();
     if (!envelope || !owner || !envelope.p_operations.every(m => m.row.user_id === owner)) return false;
+    if(ack){
+      for(const mutation of envelope.p_operations){
+        if(mutation.table==="drawings"||mutation.table==="chart_preferences"||PAPER_TABLES.has(mutation.table))continue;
+        if(!recordCollectionReceipt(outboxKey(owner),mutation.table,{...mutation.row,revision:mutation.expected_revision+1}))return false;
+      }
+    }
     const changes = envelope.p_operations.flatMap(m => {
       if (m.table !== "drawings" && m.table !== "chart_preferences") return [];
       const row = m.row;
@@ -913,7 +920,21 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
     return recordRevisionBatch(changes, ack);
   }
   if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates")) return true;
-  if (table !== "drawings" && table !== "chart_preferences") return true;
+  if (table !== "drawings" && table !== "chart_preferences") {
+    if(!ack||!table)return true;
+    const owner=getStoredSupabaseUserId();
+    if(!owner)return false;
+    try{
+      const value:unknown=JSON.parse(op.body??"null");
+      const rows=Array.isArray(value)?value:[value];
+      for(const row of rows){
+        // Old unversioned entries have no row acknowledgement to promote.
+        if(!isRecord(row)||row.revision===undefined)continue;
+        if(row.user_id!==owner||!recordCollectionReceipt(outboxKey(owner),table,row))return false;
+      }
+      return true;
+    }catch{return false;}
+  }
   const owner = getStoredSupabaseUserId();
   if (!owner) return false;
   try {
