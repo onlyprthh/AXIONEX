@@ -5,6 +5,8 @@ export function isChunkLoadError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return message.includes("Failed to fetch dynamically imported module") ||
     message.includes("Importing a module script failed") ||
+    /error loading dynamically imported module/i.test(message) ||
+    message.includes("Unable to preload CSS for ") ||
     message.includes("ChunkLoadError") || /Failed to fetch.*\.(js|css)/.test(message);
 }
 
@@ -16,4 +18,11 @@ export function attemptChunkRecovery(error: unknown): boolean {
   if (safeSession.getItem(key) || !safeSession.setItem(key, "1")) return false;
   window.location.reload();
   return true;
+}
+
+/** Vite emits the original import/preload error even if the caller catches it.
+ * Leave the event uncancelled so an unsuccessful reload still reaches the
+ * existing error boundary instead of silently resolving a failed import. */
+export function handleVitePreloadError(event: Event): void {
+  attemptChunkRecovery((event as Event & { payload?: unknown }).payload);
 }
