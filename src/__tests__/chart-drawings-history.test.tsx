@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useChartDrawings, mergeRemoteDrawings } from "../hooks/useChartDrawings.ts";
 import { api } from "../services/api.ts";
+import { getStyleDefaults, rememberDrawingStyle } from "../pages/trading/drawingStyles.ts";
+import { getChartPreferencesFromStorage } from "../hooks/useChartPreferences.ts";
 import { getConflicts, resolveConflict } from "../services/persistence.ts";
 import { drawingScope, getWritten, recordPending, recordWritten } from "../services/revisions.ts";
 import { installLocksMock } from "./locks-mock.ts";
@@ -55,6 +57,31 @@ async function teardown(hook: ReturnType<typeof mountDrawings>) {
 }
 
 describe("chart drawings history (M1/M3/M4)", () => {
+  it("clear all drawings preserves last-used tool styles and the account sync snapshot", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    const fib: DrawingLine = {...d1,type:"fibonacci",fibLevels:[0,0.618,1]};
+    const edited: DrawingLine = {...fib,color:"#000000",fibLevels:[0,0.91,1],fibLevelOrder:[0,0.91,1,0.82],fibShowBackground:false};
+    act(() => {
+      hook.result.current.addDrawing(fib);
+      rememberDrawingStyle(fib,edited);
+      hook.result.current.updateDrawing(edited);
+    });
+    const defaults = getStyleDefaults().fibonacci;
+    const serialized = getChartPreferencesFromStorage().drawingDefaults;
+    expect(JSON.parse(serialized).fibonacci.fibLevels).toEqual([0,0.91,1]);
+    act(() => hook.result.current.clearDrawings());
+    expect(hook.result.current.drawings).toEqual([]);
+    expect(getStyleDefaults().fibonacci).toEqual(defaults);
+    await teardown(hook);
+    const reopened = mountDrawings();
+    await act(async () => {});
+    expect(reopened.result.current.drawings).toEqual([]);
+    expect(getStyleDefaults().fibonacci).toEqual(defaults);
+    expect(getChartPreferencesFromStorage().drawingDefaults).toBe(serialized);
+    await teardown(reopened);
+  });
+
   it("reflects a same-symbol storage change without reloading or uploading an echo", async () => {
     const hook = mountDrawings();
     await act(async () => {});
