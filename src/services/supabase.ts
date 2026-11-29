@@ -1348,6 +1348,7 @@ export interface SupabaseDrawingRow {
 export interface DrawingUpsert {
   drawing: DrawingLine;
   revision: number;
+  deleted?: boolean;
 }
 
 async function saveDrawings(symbol: string, timeframe: string, rows: DrawingUpsert[], onlyMissing = false): Promise<boolean> {
@@ -1380,14 +1381,14 @@ function saveDrawingsSync(symbol: string, timeframe: string, rows: DrawingUpsert
   return enqueueWriteSync(userId, "/drawings?on_conflict=user_id,symbol,drawing_id", {
     method: "POST",
     headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify(rows.map(({ drawing, revision }) => ({
+    body: JSON.stringify(rows.map(({ drawing, revision, deleted }) => ({
       user_id: userId,
       symbol,
       timeframe,
       drawing_id: drawing.id,
       drawing,
       revision,
-      deleted_at: null,
+      deleted_at: deleted ? updatedAt : null,
       updated_at: updatedAt,
     }))),
   });
