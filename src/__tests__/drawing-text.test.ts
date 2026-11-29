@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
-import { horizontalTextGap, labelPlacement, renderDrawingLabel } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
+import { horizontalTextGap, labelPlacement, renderDrawingLabel, rememberTrendlineTextClick, trendlineTextClicks, trendlineTextGap } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
 import { isDrawingVisibleOn } from "../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -47,7 +47,8 @@ describe("drawing label placement", () => {
 
   it("honours the drawing's own Text-tab alignment", () => {
     const at = labelPlacement(entry({ type: "trendline", textAlignH: "left", textAlignV: "top" }), 800);
-    expect(at).toMatchObject({ h: "left", v: "top" });
+    expect(at).toMatchObject({ x: 100, y: 100, h: "left", v: "top" });
+    expect(labelPlacement(entry({ type: "trendline", textAlignH: "center", textAlignV: "middle" }), 800)).toMatchObject({ x: 200, y: 150 });
   });
 
   it("positions rectangle top and bottom labels outside the box, keeping middle inside", () => {
@@ -146,7 +147,7 @@ describe("trendline label anchoring (T4/T5)", () => {
   });
 });
 
-describe("inline text placeholder — rectangle and arrow, never the trendline", () => {
+describe("inline text placeholder — rectangle, arrow and trendline", () => {
   function mockScope() {
     const fillText = vi.fn();
     const ctx = {
@@ -171,7 +172,7 @@ describe("inline text placeholder — rectangle and arrow, never the trendline",
     return { fillText, scope };
   }
 
-  beforeEach(() => textBoxes.clear());
+  beforeEach(() => { textBoxes.clear(); trendlineTextClicks.clear(); });
 
   it("shows '+ Add text' for a selected rectangle without text", () => {
     const { fillText, scope } = mockScope();
@@ -200,11 +201,36 @@ describe("inline text placeholder — rectangle and arrow, never the trendline",
     expect(horizontalTextGap(scope.context,entry({...e.d,textAlignV:"top"}),800)).toBeNull();
   });
 
-  it("shows no '+ Add text' for a selected trendline without text (live TV 28 Nov 2026)", () => {
+  it("shows a clickable placeholder at the projected selection position", () => {
     const { fillText, scope } = mockScope();
-    renderDrawingLabel(scope, entry({ type: "trendline" }));
-    expect(fillText).not.toHaveBeenCalledWith(expect.stringContaining("+ Add text"), expect.any(Number), expect.any(Number));
+    const e = entry({ type: "trendline", textAlignH: "center", textAlignV: "middle" });
+    rememberTrendlineTextClick(e, { x: 150, y: 125 }, 800);
+    renderDrawingLabel(scope, e);
+    expect(fillText).toHaveBeenCalledWith("+ Add text", expect.any(Number), expect.any(Number));
+    const first = textBoxes.get("d1")!;
+    expect(first.x + first.w / 2).toBeCloseTo(150);
+    rememberTrendlineTextClick(e, { x: 250, y: 175 }, 800);
+    renderDrawingLabel(scope, e);
+    const second = textBoxes.get("d1")!;
+    expect(second.x + second.w / 2).toBeCloseTo(250);
+    renderDrawingLabel(scope, { ...e, state: "normal" });
     expect(textBoxes.has("d1")).toBe(false);
+  });
+
+  it("centres middle text on the stroke, splits the line and puts endpoint text beyond the end", () => {
+    const { scope } = mockScope();
+    const e = entry({ type: "trendline", text: "QM", textAlignH: "center", textAlignV: "middle" });
+    const gap = trendlineTextGap(scope.context, e, 800)!;
+    expect((gap.start + gap.end) / 2).toBeCloseTo(0.5);
+    renderDrawingLabel(scope, e);
+    const box = textBoxes.get("d1")!;
+    expect(box.x + box.w / 2).toBeCloseTo(200);
+    expect(box.y + box.h / 2).toBeCloseTo(150);
+    expect(trendlineTextGap(scope.context, { ...e, d: { ...e.d, textAlignV: "top" } }, 800)).toBeNull();
+    const right = { ...e, d: { ...e.d, textAlignH: "right" as const } };
+    renderDrawingLabel(scope, right);
+    expect(textBoxes.get("d1")!.x + textBoxes.get("d1")!.w / 2).toBeGreaterThan(300);
+    expect(trendlineTextGap(scope.context, right, 800)).toBeNull();
   });
 
   it("still draws a trendline's real Text-tab text", () => {

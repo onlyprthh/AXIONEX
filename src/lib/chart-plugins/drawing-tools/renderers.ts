@@ -3,7 +3,7 @@ import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawingLineStyle } from "../../../pages/trading/constants";
 import { POSITION_DEFAULTS, formatQty, positionOutcome, positionSizing, positionStatEnabled, trimNumber, type PositionStatKey } from "./position-math";
 import type { DrawCtxInfo, ResolvedEntry, ResolvedFibLevel } from "./types";
-import { horizontalTextGap, renderDrawingLabel } from "./drawingtext";
+import { horizontalTextGap, renderDrawingLabel, trendlineTextGap } from "./drawingtext";
 import { renderFibTool } from "./fibtools";
 import { renderLineTool } from "./linetools";
 import { renderMeasureTool } from "./measuretools";
@@ -765,7 +765,12 @@ function renderTrendline(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntr
   const seg = e.seg ?? { x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2 };
   const sa = toBitmap(scope, seg.x1, seg.y1);
   const sb = toBitmap(scope, seg.x2, seg.y2);
-  strokeLine(scope, sa, sb, e.d.color, e.d.width ?? LINE_WIDTH, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
+  const gap = trendlineTextGap(scope.context, e, scope.mediaSize.width);
+  const point = (t: number) => ({ x: sa.x + (sb.x - sa.x) * t, y: sa.y + (sb.y - sa.y) * t });
+  const stroke = (start: number, end: number) => {
+    if (end > start) strokeLine(scope, point(start), point(end), e.d.color, e.d.width ?? LINE_WIDTH, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
+  };
+  if (gap) { stroke(0, gap.start); stroke(gap.end, 1); } else stroke(0, 1);
   // An arrow's right end is an arrowhead by default (TradingView's Arrow
   // tool); a missing field still renders it, so legacy arrows keep theirs.
   // A trendline's ends are plain unless the toggles say otherwise.

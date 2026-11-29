@@ -15,6 +15,7 @@ import { type ResolveCtx, timeToX, xToTime } from "./resolve";
 import type { DataPoint, DrawingCallbacks, Hit, ResolvedEntry } from "./types";
 import { uid } from "../../uid.ts";
 import { ANNOTATION_TOOLS, textBoxes, type AnnotationToolType } from "./annotationtools";
+import { rememberTrendlineTextClick, trendlineTextClicks } from "./drawingtext";
 import { pointToolSpec } from "./point-tools";
 import { DemonstrationPrimitive } from "./demonstration";
 import { MeasurePrimitive, type MeasurePoint } from "./measure";
@@ -688,9 +689,7 @@ export class DrawingToolsManager {
     // "+ Add text" for rectangles): the first click selects, a click on
     // the text opens the editor instead of starting a move. Dragging
     // still works from anywhere else. Double-click still opens settings.
-    // Trendlines have no inline text on real TradingView (verified live
-    // 28 Nov 2026) — their text is dialog-only, and no text box is
-    // registered for them, so this branch never fires for a trendline.
+    // Text boxes (including selected trendlines) use delayed single-click editing.
     // The editor opens on a 300ms timer, not on the mousedown: opening
     // it immediately mounts a textarea over the label, and the second
     // click of a double-click would land on it instead of the chart —
@@ -1581,6 +1580,11 @@ export class DrawingToolsManager {
       return hit;
     }
     if (!this.selectedIds.includes(hit.id)) this.select([hit.id]);
+    const selectedEntry = entries.find(entry => entry.d.id === hit.id);
+    if (selectedEntry?.d.type === "trendline" && !selectedEntry.d.text && hit.region.kind === "body") {
+      rememberTrendlineTextClick(selectedEntry, pos, this.container.clientWidth);
+      this.primitive.setSelected(this.selectedIds);
+    }
     this.beginDrag(hit, pos, entries, isTouch);
     return hit;
   }
@@ -2122,6 +2126,7 @@ export class DrawingToolsManager {
       ids.length === this.selectedIds.length && ids.every((id, i) => id === this.selectedIds[i]);
     if (same) return;
     this.cancelPendingTextEdit();
+    for (const id of this.selectedIds) if (!ids.includes(id)) trendlineTextClicks.delete(id);
     this.selectedIds = ids;
     this.primitive.setSelected(ids);
     this.cb.onSelectionChange?.([...ids]);

@@ -39,22 +39,11 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
   const v = (def: VAlign): VAlign => d.textAlignV ?? def;
   switch (d.type) {
     case "trendline": {
-      if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
-      // T4: when the line is extended, anchor the label to the drawn
-      // segment (clamped to the pane), not the raw anchor — an anchor that
-      // scrolled off-pane used to take the label with it.
-      if ((d.extendLeft || d.extendRight) && e.seg) {
-        const ax = Math.min(e.seg.x2, paneW - 8);
-        const t = e.seg.x2 !== e.seg.x1 ? (ax - e.seg.x1) / (e.seg.x2 - e.seg.x1) : 1;
-        const ay = e.seg.y1 + (e.seg.y2 - e.seg.y1) * Math.min(1, Math.max(0, t));
-        return { x: ax, y: ay, angle: readableAngle(e.seg.x2 - e.seg.x1, e.seg.y2 - e.seg.y1), h: h("right"), v: v("middle") };
-      }
-      const rightFirst = e.x2 >= e.x1;
-      const ax = Math.min(rightFirst ? e.x2 : e.x1, paneW - 8);
-      const ay = rightFirst ? e.y2 : e.y1;
-      const bx = rightFirst ? e.x1 : e.x2;
-      const by = rightFirst ? e.y1 : e.y2;
-      return { x: Math.max(8, ax), y: ay, angle: readableAngle(ax - bx, ay - by), h: h("right"), v: v("middle") };
+      const segment = trendlineLabelSegment(e, paneW);
+      if (!segment) return null;
+      const hh = h("right");
+      const distance = hh === "left" ? 0 : hh === "center" ? segment.length / 2 : segment.length;
+      return { x: segment.x + distance * segment.ux, y: segment.y + distance * segment.uy, angle: segment.angle, h: hh, v: v("middle") };
     }
     case "arrow": {
       if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
@@ -184,6 +173,85 @@ export function horizontalTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntr
   return { left: x - 3, right: x + width + 3 };
 }
 
+/** Transient click position for the empty selected trendline; never persisted. */
+export const trendlineTextClicks = new Map<string, number>();
+
+function trendlineLabelSegment(e: ResolvedEntry, paneW: number) {
+  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
+  const raw = e.seg ?? { x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2 };
+  const reverse = raw.x2 < raw.x1 || (raw.x2 === raw.x1 && raw.y2 < raw.y1);
+  const ax = reverse ? raw.x2 : raw.x1, ay = reverse ? raw.y2 : raw.y1;
+  const bx = reverse ? raw.x1 : raw.x2, by = reverse ? raw.y1 : raw.y2;
+  const dx = bx - ax, dy = by - ay;
+  const full = Math.hypot(dx, dy);
+  if (!Number.isFinite(full) || full === 0 || bx < 0 || ax > paneW) return null;
+  const lo = dx ? Math.max(0, (Math.min(8, paneW / 2) - ax) / dx) : 0;
+  const hi = dx ? Math.min(1, (paneW - Math.min(8, paneW / 2) - ax) / dx) : 1;
+  if (lo > hi) return null;
+  return { x: ax + dx * lo, y: ay + dy * lo, ux: dx / full, uy: dy / full,
+    length: (hi - lo) * full, angle: readableAngle(dx, dy) };
+}
+
+export function rememberTrendlineTextClick(e: ResolvedEntry, point: { x: number; y: number }, paneW: number): void {
+  const seg = trendlineLabelSegment(e, paneW);
+  if (!seg || seg.length <= 0) return;
+  const distance = (point.x - seg.x) * seg.ux + (point.y - seg.y) * seg.uy;
+  trendlineTextClicks.set(e.d.id, Math.max(0, Math.min(1, distance / seg.length)));
+}
+
+function trendlineTextLayout(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number) {
+  const seg = trendlineLabelSegment(e, paneW);
+  const placed = labelPlacement(e, paneW);
+  const placeholder = !e.d.text && e.state === "selected";
+  if (!seg || !placed || (!e.d.text && !placeholder)) return null;
+  const width = labelWidth(ctx, placeholder ? { ...e.d, text: "+ Add text" } : e.d);
+  const alignment = placed.h;
+  let h = alignment;
+  let distance = h === "left" ? 0 : h === "right" ? seg.length : seg.length / 2;
+  const click = placeholder ? trendlineTextClicks.get(e.d.id) : undefined;
+  if (click !== undefined) {
+    h = "center";
+    distance = click * seg.length;
+  }
+  // Middle/end labels continue the line outside its endpoint where there
+  // is room (rather than floating above it). Near pane edges fit inside.
+  const endGap = 5;
+  const fitsOutside = (a: number, b: number) =>
+    Math.min(seg.x + a * seg.ux, seg.x + b * seg.ux) >= 4 &&
+    Math.max(seg.x + a * seg.ux, seg.x + b * seg.ux) <= paneW - 4;
+  let outside = false;
+  if (!placeholder && placed.v === "middle" && alignment === "right" && fitsOutside(seg.length + endGap, seg.length + endGap + width)) {
+    h = "left"; distance = seg.length + endGap; outside = true;
+  } else if (!placeholder && placed.v === "middle" && alignment === "left" && fitsOutside(-endGap - width, -endGap)) {
+    h = "right"; distance = -endGap; outside = true;
+  }
+  if (!outside) {
+    const inset = 4;
+    const lo = inset + (h === "right" ? width : h === "center" ? width / 2 : 0);
+    const hi = seg.length - inset - (h === "left" ? width : h === "center" ? width / 2 : 0);
+    distance = lo <= hi ? Math.max(lo, Math.min(hi, distance)) : (lo + hi) / 2;
+  }
+  const at: LabelPlacement = { ...placed, h, x: seg.x + distance * seg.ux, y: seg.y + distance * seg.uy };
+  return { at, width, placeholder };
+}
+
+/** Parametric gap on the actual drawn segment, in its original direction. */
+export function trendlineTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number): { start: number; end: number } | null {
+  if (e.d.type !== "trendline") return null;
+  const layout = trendlineTextLayout(ctx, e, paneW);
+  if (!layout || layout.at.v !== "middle") return null;
+  const raw = e.seg ?? { x1: e.x1!, y1: e.y1!, x2: e.x2!, y2: e.y2! };
+  const dx = raw.x2 - raw.x1, dy = raw.y2 - raw.y1;
+  const len = Math.hypot(dx, dy);
+  if (!Number.isFinite(len) || len === 0) return null;
+  const { at, width } = layout;
+  const first = at.h === "right" ? -width : at.h === "center" ? -width / 2 : 0;
+  const projection = (offset: number) => ((at.x + Math.cos(at.angle) * offset - raw.x1) * dx + (at.y + Math.sin(at.angle) * offset - raw.y1) * dy) / (len * len);
+  const a = projection(first - 3), b = projection(first + width + 3);
+  const start = Math.max(0, Math.min(a, b)), end = Math.min(1, Math.max(a, b));
+  return end > start ? { start, end } : null;
+}
+
 const PLACEHOLDER_COLOR = "#787b86";
 
 /**
@@ -194,14 +262,13 @@ const PLACEHOLDER_COLOR = "#787b86";
  * its box is registered so a click on it opens the inline editor. An
  * arrow behaves the same (its own help page: "You can edit the text of
  * an arrow directly on the chart"), with the placeholder at the label's
- * mid-line anchor. A trendline shows no "+ Add text" and registers no
- * box: real TradingView has no inline trendline text (verified live
- * 28 Nov 2026) — its text lives only in the Text tab.
+ * mid-line anchor. Selected trendlines use the same inline text affordance.
  */
 export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   const d: DrawingLine = e.d;
   if (!TEXT_TOOLS.has(d.type)) return;
   if (editingText.has(d.id)) return;
+  if (d.type === "trendline") textBoxes.delete(d.id);
   const paneW = scope.mediaSize.width;
   const placed = labelPlacement(e, paneW);
   if (!placed) return;
@@ -213,12 +280,13 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   // off the right edge (or a centred one off the left).
   const text = d.text ?? "";
   let at = placed;
-  if (text) {
+  if (d.type === "trendline") {
+    const layout = trendlineTextLayout(ctx, e, paneW);
+    if (!layout) return;
+    at = layout.at;
+  } else if (text) {
     const w = labelWidth(ctx, d);
-    if (d.type === "trendline" && placed.h === "right") {
-      at = { ...placed, x: Math.min(placed.x, paneW - 4), y: placed.y };
-      if (at.x - w < 4) at = { ...at, x: Math.min(paneW - 4, w + 4) };
-    } else if (d.type === "horizontal" || d.type === "horzray") {
+    if (d.type === "horizontal" || d.type === "horzray") {
       const start = d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0;
       at = fitHorizontalLabel(placed, w, Math.max(0, start), paneW);
     } else if (d.type === "rectangle") {
@@ -241,7 +309,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   ctx.translate(at.x, at.y);
   if (at.angle) ctx.rotate(at.angle);
   // Offset line labels from the stroke, without moving shape-centred labels.
-  const horizontal = d.type === "horizontal" || d.type === "horzray";
+  const horizontal = d.type === "horizontal" || d.type === "horzray" || d.type === "trendline";
   const lineLabel = ["trendline", "arrow", "vertical", "crossline", "channel", "flatbottom", "disjointchannel"].includes(d.type);
   const gap = 4 + (d.width ?? 1) / 2;
   const yOff = horizontal ? (at.v === "top" ? -gap : at.v === "bottom" ? gap : 0) : lineLabel ? (at.v === "top" ? 5 : -5) : 0;
@@ -279,8 +347,8 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       bold: d.bold,
       italic: d.italic,
     });
-    if (d.type === "rectangle" || d.type === "arrow") registerBox(box);
-  } else if ((d.type === "rectangle" || d.type === "arrow") && (e.state === "selected" || e.state === "hovered")) {
+    if (d.type === "rectangle" || d.type === "arrow" || d.type === "trendline") registerBox(box);
+  } else if (((d.type === "rectangle" || d.type === "arrow") && (e.state === "selected" || e.state === "hovered")) || (d.type === "trendline" && e.state === "selected")) {
     // The placeholder sits at the label's own anchor (the rectangle's box
     // centre, the arrow's mid-line anchor) and keeps the label's vertical
     // alignment, so it lands where the real text will.
@@ -290,7 +358,7 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
       padX: 4,
       padY: 2,
       radius: 2,
-      h: "center",
+      h: d.type === "trendline" ? at.h : "center",
       v: boxV,
     });
     registerBox(box);
