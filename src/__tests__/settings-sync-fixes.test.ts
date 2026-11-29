@@ -14,6 +14,7 @@ import { mergePreferenceSnapshots, useSupabasePrefsSync } from "../hooks/useSupa
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
+import { safeStorage } from "../lib/safe-storage.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
@@ -175,7 +176,7 @@ describe("conflict registry (L11)", () => {
     expect(getConflicts()).toEqual([]);
     expect(getWritten(SCOPE)?.revision).toBe(2);
     expect(getPending(SCOPE)?.revision).toBe(3);
-    const archiveKey = Object.keys(localStorage).find(k=>k.includes("nexus:sync:conflict-recovery:v1:"));
+    const archiveKey = safeStorage.keys().find(k=>k.includes("nexus:sync:conflict-recovery:v1:"));
     expect(archiveKey).toBeTruthy();
     expect(JSON.parse(localStorage.getItem(archiveKey!)!)[0].local).toEqual(d1);
     recordConflict("drawings", "d1", d1, {...d1,color:"green"}, 3, 4, {symbol:"FX:EURUSD"});
