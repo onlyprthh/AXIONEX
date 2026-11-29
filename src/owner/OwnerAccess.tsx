@@ -98,7 +98,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
             }
             if (!data.user || data.user.id !== session.user.id || !isApprovedOwner(data.user)) { clearAccess("denied"); return; }
             applyUser(data.user);
-            if (refreshQueue && pendingSupabaseWrites() > 0) void retrySupabaseWrites();
+            if (refreshQueue && pendingSupabaseWritesChecked() ?? 1 > 0) void retrySupabaseWrites();
             const clean = new URL(window.location.href);
             if (clean.searchParams.has("code")) {
               clean.searchParams.delete("code");
