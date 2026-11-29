@@ -50,6 +50,26 @@ describe("supabase autosave client", () => {
     expect(await supabaseDrawings.list("FX:EURUSD")).toBeNull();
   });
 
+  it("bounds a stalled response body and refuses credentialed redirects", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    localStorage.setItem(`sb-${REF}-auth-token`,JSON.stringify({access_token:fakeJwt("user-123")}));
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn(async (_url: string, _init: RequestInit) => ({
+        ok:true, json:()=>new Promise<unknown>(()=>{ /* provider body never completes */ }),
+      }));
+      vi.stubGlobal("fetch",fetcher);
+      const reading = supabaseDrawings.list("FX:EURUSD");
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await reading).toBeNull();
+      expect(fetcher.mock.calls[0]?.[1].redirect).toBe("error");
+      expect(fetcher.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads every drawing across multiple pages, including tombstones",async()=>{
     vi.stubEnv("VITE_SUPABASE_URL",`https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY","anon-key");

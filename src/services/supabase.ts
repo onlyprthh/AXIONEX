@@ -39,6 +39,7 @@ import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { isUuid } from "../lib/uid.ts";
+import { raceWithSignal } from "../market/abort.ts";
 
 /** Sync states. "conflict" and "stuck" are Phase 4 additions. */
 export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline" | "conflict" | "stuck";
@@ -138,13 +139,15 @@ async function postgrest<T>(path: string, init: RequestInit): Promise<PostgrestR
   const anonKey = supabaseAnonKey();
   const token = getSupabaseAccessToken();
   if (!url || !anonKey || !token) return { ok: false, status: 0 };
-  let response: Response;
+  // Bound the complete response lifecycle, including a stalled JSON body.
+  // A received header is not an acknowledged mutation.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    response = await fetch(`${url}/rest/v1${path}`, {
+    const response = await raceWithSignal(fetch(`${url}/rest/v1${path}`, {
       ...init,
       signal: controller.signal,
+      redirect: "error",
       headers: {
         apikey: anonKey,
         Authorization: `Bearer ${token}`,
@@ -152,13 +155,17 @@ async function postgrest<T>(path: string, init: RequestInit): Promise<PostgrestR
         Prefer: "return=representation",
         ...(init.headers ?? {}),
       },
-    });
+    }), controller.signal);
+    if (!response.ok) return { ok: false, status: response.status };
+    // Legacy return=minimal writes may return an empty body. Atomic
+    // requests separately require and validate the transaction receipt.
+    const data = await raceWithSignal(response.json().catch(() => null), controller.signal) as T;
+    return { ok: true, data };
   } catch {
     return { ok: false, status: 0 };
-  } finally { clearTimeout(timer); }
-  if (!response.ok) return { ok: false, status: response.status };
-  const data = (await response.json().catch(() => null)) as T;
-  return { ok: true, data };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Tables the durable outbox may write to. Drawings + chart preferences are
