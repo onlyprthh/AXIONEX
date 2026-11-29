@@ -145,7 +145,7 @@ export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED):
       state: tableSyncState(table, {
         pending,
         hasConflict: tableConflicts.length > 0,
-        stuck: retry.stuck || deadLetters.some(d=>d.table===table) || outbox.status==="corrupt" || outbox.status==="oversized",
+        stuck: retry.stuck || deadLetters.some(d=>d.table===table) || outbox.status==="corrupt",
       }),
       pending,
       lastAckAt: ack.lastAckAt,

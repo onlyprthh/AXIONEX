@@ -323,14 +323,14 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
           </details>
 
           {/* Outbox */}
-          <details className="rounded-lg border border-border p-3" open={diag.retry.stuck||diag.outbox.status==="corrupt"||diag.outbox.status==="oversized" ? true : undefined}>
+          <details className="rounded-lg border border-border p-3" open={diag.retry.stuck||diag.outbox.status==="corrupt" ? true : undefined}>
             <summary className="cursor-pointer font-medium">Save queue & recovery</summary>
             <p className="mt-1 text-muted-foreground">
               {diag.outbox.status === "empty"
                 ? "Empty — nothing waiting."
                 : diag.outbox.status === "ok"
                   ? `${diag.outbox.count} queued write${diag.outbox.count === 1 ? "" : "s"} (${diag.outbox.bytes} bytes).`
-                  : `${diag.outbox.status === "corrupt" ? "Corrupt" : "Oversized"}: ${diag.outbox.reason ?? ""} (${diag.outbox.count} entries, ${diag.outbox.bytes} bytes).`}
+                  : `Corrupt: ${diag.outbox.reason ?? ""} (${diag.outbox.count} entries, ${diag.outbox.bytes} bytes).`}
             </p>
             {diag.outbox.preview.length > 0 && (
               <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">{diag.outbox.preview.join(" · ")}</p>
@@ -349,7 +349,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
               >
                 {retrying ? "Retrying…" : "Retry now"}
               </button>
-              {(diag.outbox.status === "corrupt" || diag.outbox.status === "oversized") && (
+              {(diag.outbox.status === "corrupt") && (
                 <button
                   type="button"
                   onClick={quarantine}

@@ -25,7 +25,7 @@ import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
  *  - ACK LEDGER: per-table last acknowledged DB write, last local change,
  *    and last error, persisted in localStorage so the diagnostics surface
  *    can label a table "Synced" only when an acknowledged write exists.
- *  - OUTBOX RECOVERY: a corrupt or oversized outbox is detected (not
+ *  - OUTBOX RECOVERY: a corrupt outbox is detected (not
  *    silently stuck) and can be quarantined — the raw queue is preserved
  *    under a quarantine key and the live queue is cleared so sync resumes.
  *  - TOMBSTONES: deletes are soft-deletes (an upsert setting `deleted_at`
@@ -399,10 +399,6 @@ function nextOutboxSeq(): number {
   lastOutboxSeq = Math.max(Date.now(), lastOutboxSeq + 1);
   return lastOutboxSeq;
 }
-/** Outbox bounds (shared with the lazy recovery module). */
-export const MAX_OUTBOX_WRITES = 256;
-export const MAX_OUTBOX_BYTES = 1_500_000;
-const MAX_WRITES = MAX_OUTBOX_WRITES;
 let operationSequence = 0;
 
 function outboxKey(userId: string): string {
@@ -479,7 +475,7 @@ function readLegacyOutbox(raw: string | null): PendingWrite[] | null {
   } catch {
     return null;
   }
-  if (!Array.isArray(rows) || rows.length > MAX_WRITES || !rows.every(isValidOutboxEntry)) return null;
+  if (!Array.isArray(rows) || !rows.every(isValidOutboxEntry)) return null;
   return rows.map((row, index) => ({
     ...row,
     enqueuedAt: Number.isFinite(row.enqueuedAt) ? row.enqueuedAt : 0,
@@ -503,42 +499,10 @@ function migrateLegacyOutbox(userId: string): boolean {
   return safeStorage.getItem(key) === raw && safeStorage.removeItem(key);
 }
 
-/**
- * Persist one entry under its own key. Single setItem — atomic, no read,
- * no lock. NOTE: MAX_OUTBOX_BYTES is enforced approximately now — a
- * single entry over 256 KB is rejected here; the total is reported by
- * the health scan (see syncRecovery.ts).
- */
+/** Browser storage capacity, not an arbitrary operation count or serialized length,
+ * decides whether a complete operation can be durably queued. */
 function persistOutboxEntry(userId: string, entry: PendingWrite): boolean {
-  try {
-    const encoded = JSON.stringify(entry);
-    return encoded.length <= 256_000 && safeStorage.setItem(outboxEntryKey(userId, entry), encoded);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Entry count without reading entry values (the append path's cap check).
- * Counts per-entry keys plus the rows of a legacy single-array queue
- * when one is still present (it migrates on the next drain listing).
- */
-function countOutboxEntries(userId: string): number {
-  const prefix = outboxEntryPrefix(userId);
-  let n = 0;
-  for (const key of safeStorage.keys()) {
-    if (key.startsWith(prefix)) n++;
-  }
-  try {
-    const raw = safeStorage.getItem(outboxKey(userId));
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) n += parsed.length;
-    }
-  } catch {
-    // An unparseable legacy queue is quarantine's problem, not the cap's.
-  }
-  return n;
+  return safeStorage.setJSON(outboxEntryKey(userId, entry), entry);
 }
 
 function removeOutboxEntry(userId: string, entry: PendingWrite): boolean {
@@ -550,7 +514,7 @@ async function withOutboxLock(name: string, work: () => boolean | Promise<boolea
 }
 
 // ── Dead letters ──────────────────────────────────────────────────────────
-// An outbox entry the server permanently rejects (400/404/409/422 — a
+// An outbox entry the server permanently rejects (400/404/409/413/422 — a
 // malformed or unprocessable payload, not a transient failure) must not
 // spin the queue forever. After DEAD_LETTER_AFTER_FAILURES consecutive
 // permanent failures the entry is moved out of the live queue into a
@@ -561,7 +525,7 @@ async function withOutboxLock(name: string, work: () => boolean | Promise<boolea
 
 export const DEAD_LETTER_AFTER_FAILURES = 5;
 /** HTTP statuses that mean "this payload will never succeed". */
-const PERMANENT_SYNC_STATUSES = new Set([400, 404, 409, 422]);
+const PERMANENT_SYNC_STATUSES = new Set([400, 404, 409, 413, 422]);
 
 /** A write the server permanently rejected, kept for inspection/retry. */
 export interface DeadLetterEntry {
@@ -907,17 +871,11 @@ async function verifyAlreadyApplied(userId: string, op: PendingWrite, table: Syn
   }
 }
 
-/** Whether the current owner's durable queue is at its hard limit. */
-export function isOutboxFull(): boolean {
-  const owner = getStoredSupabaseUserId();
-  return !!owner && countOutboxEntries(owner) >= MAX_WRITES;
-}
-
 function splitRejectedDrawingBatch(userId:string,op:PendingWrite):boolean {
   if(op.method!=="POST"||tableOfPath(op.path)!=="drawings"||op.prefer?.includes("ignore-duplicates"))return false;
   try{
     const rows:unknown=JSON.parse(op.body??"null");
-    if(!Array.isArray(rows)||rows.length<2||countOutboxEntries(userId)+rows.length>MAX_WRITES)return false;
+    if(!Array.isArray(rows)||rows.length<2)return false;
     for(let i=0;i<rows.length;i++){
       const child:PendingWrite={...op,id:op.id+":row:"+String(i).padStart(4,"0"),body:JSON.stringify([rows[i]]),failures:0};
       // The original remains until every child is durable. Duplicate replay
@@ -945,9 +903,9 @@ async function drainOutbox(userId: string): Promise<boolean> {
     }
     const rows = listOutboxEntries(userId);
     if (rows === null) {
-      // Corrupt/oversized outbox: do not spin forever. Report it (the
+      // Corrupt outbox: do not spin forever. Report it (the
       // diagnostics panel offers the quarantine recovery) and stop.
-      notifyDrainResult(false, "outbox is corrupt or oversized — quarantine it from the sync panel");
+      notifyDrainResult(false, "outbox is corrupt — quarantine it from the sync panel");
       return false;
     }
     let op = rows[0];
@@ -999,7 +957,7 @@ async function drainOutbox(userId: string): Promise<boolean> {
     if (syncUserId() !== userId) return false;
     if (!result.ok && !alreadyApplied) {
       const status = result.status;
-      if(status===409 && splitRejectedDrawingBatch(userId,op))continue;
+      if((status===409 || status===413) && splitRejectedDrawingBatch(userId,op))continue;
       if (table) updateLedger(userId, table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, table)?.errors ?? 0) + 1) });
       if (status && PERMANENT_SYNC_STATUSES.has(status)) {
         const failures = status===409 && op.id.includes(":row:") ? DEAD_LETTER_AFTER_FAILURES : (op.failures ?? 0) + 1;
@@ -1063,13 +1021,12 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
     tab: outboxTabId,
   };
   if (getStoredSupabaseUserId() !== userId) return false;
-  if (countOutboxEntries(userId) >= MAX_WRITES) {
-    dispatchSyncStatus("offline", "Sync outbox is full; queued changes retained. Retry synchronization before saving again.");
-    return false;
-  }
   // Append is one atomic setItem: no lock, no await before persisting.
   // (This also removes the original G4 hazard from the async path.)
-  if (!persistOutboxEntry(userId, entry)) return false;
+  if (!persistOutboxEntry(userId, entry)) {
+    dispatchSyncStatus("offline", "Browser storage rejected a new sync operation. Previously queued changes are retained.");
+    return false;
+  }
   recordOutboxRevision(table, entry, false);
   // A new write is a reason to retry: reset a stuck backoff and drain now.
   if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
@@ -1113,15 +1070,14 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
   };
   try {
     if (getStoredSupabaseUserId() !== userId) return false;
-    if (countOutboxEntries(userId) >= MAX_WRITES) {
-      dispatchSyncStatus("offline", "Sync outbox is full; queued changes retained. Retry synchronization before saving again.");
-      return false;
-    }
     // One atomic setItem under a per-entry key: two tabs flushing on
     // pagehide at the same instant write different keys and cannot
     // clobber each other. The write is durable before this returns —
     // the G4 fast-reload guarantee, unchanged.
-    if (!persistOutboxEntry(userId, entry)) return false;
+    if (!persistOutboxEntry(userId, entry)) {
+      dispatchSyncStatus("offline", "Browser storage rejected a new sync operation. Previously queued changes are retained.");
+      return false;
+    }
     recordOutboxRevision(table, entry, false);
     if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
     if (syncUserId() !== userId) return true;

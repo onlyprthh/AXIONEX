@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
-  isOutboxFull,
   listDeadLetters,
   pendingSupabaseWrites,
   resetRetryState,
@@ -138,30 +137,48 @@ describe("409 reconciliation without lost updates (M9)", () => {
     expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
     expect(listDeadLetters()).toEqual([]);
     expect(pendingSupabaseWrites()).toBe(1);
-    expect(isOutboxFull()).toBe(false);
   });
 });
 
 describe("outbox capacity and loss prevention (M8)", () => {
-  it("a full outbox preserves prior writes and reports the rejected enqueue", async () => {
+  it("accepts a large offline queue and preserves all prior entries on real quota refusal", () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }));
-    for (let i = 0; i < 256; i++) {
-      const d = { id: `d${i}`, type: "trendline", price: 100 + i } as DrawingLine;
-      expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d, revision: 1 }])).toBe(true);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    for (let i = 0; i < 300; i++) {
+      const drawing = { ...d1, id: `d${i}` };
+      expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing, revision: 1 }])).toBe(true);
     }
-    expect(pendingSupabaseWrites()).toBe(256);
-    const extra = { id: "d-extra", type: "trendline", price: 1 } as DrawingLine;
-    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: extra, revision: 1 }])).toBe(false);
-    expect(isOutboxFull()).toBe(true);
-    // Do not delete an older durable entry before its replacement has
-    // been durably stored. A full queue must reject explicitly.
-    const d0 = { id: "d0", type: "trendline", price: 999 } as DrawingLine;
-    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d0, revision: 2 }])).toBe(false);
-    expect(pendingSupabaseWrites()).toBe(256);
-    // The queue remains at its actual hard limit.
-    expect(isOutboxFull()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(300);
+    const snapshot = () => Object.keys(localStorage).filter(key => key.includes(":entry:")).sort()
+      .map(key => [key, localStorage.getItem(key)]);
+    const before = snapshot();
+    expect(before).toHaveLength(300);
+    const set = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (key.includes(":entry:")) throw new DOMException("Storage full", "QuotaExceededError");
+      set(key, value);
+    });
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: { ...d1, id: "d0", price: 999 }, revision: 2 }])).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(300);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("splits a server-rejected 413 drawing batch without dropping either drawing", async () => {
+    installLocksMock();
+    signIn();
+    const delivered: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const rows = JSON.parse(String(init.body)) as { drawing_id: string }[];
+      if (rows.length > 1) return { ok: false, status: 413 };
+      delivered.push(rows[0]!.drawing_id);
+      return { ok: true, status: 200, json: async () => [] };
+    }));
+    expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [
+      { drawing: d1, revision: 1 }, { drawing: { ...d1, id: "d2" }, revision: 1 },
+    ])).toBe(true);
+    expect(delivered).toEqual(["d1", "d2"]);
+    expect(pendingSupabaseWrites()).toBe(0);
   });
 });
 

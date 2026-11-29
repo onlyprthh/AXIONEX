@@ -11,7 +11,7 @@ export const HEALTH_DOT: Record<HealthTone,string> = {
 };
 
 export function summarizeSync(d: SyncDiagnostics): { title:string; detail:string; tone:HealthTone } {
-  if (d.conflicts.length || d.deadLetters.length || d.retry.stuck || d.outbox.status==="corrupt" || d.outbox.status==="oversized")
+  if (d.conflicts.length || d.deadLetters.length || d.retry.stuck || d.outbox.status==="corrupt")
     return {title:"Action needed",detail:"Review the issues below. Saved data and recovery records are retained.",tone:"bad"};
   if (d.realtime.status==="failed") return {title:"Live sync unavailable",detail:"Changes may not reach other devices automatically. Check connection details.",tone:"warn"};
   if (d.pendingTotal) return {title:"Saving changes",detail:"Waiting for the database to confirm queued changes.",tone:"warn"};
