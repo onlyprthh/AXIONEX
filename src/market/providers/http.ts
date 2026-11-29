@@ -11,6 +11,19 @@ export function bridgeUrl(path: string): string {
   return `${base}/api/market/${path}`;
 }
 
+/** Owner session is sent only to our own Vercel API, never to an external bridge. */
+export function nativeTvBridge(): boolean {
+  return import.meta.env.MODE === "cloud" && import.meta.env.VITE_TV_NATIVE_BRIDGE === "1" && !hostedTvBridge(import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
+}
+export function nativeTvHeaders(): Record<string, string> {
+  if (!nativeTvBridge()) return {};
+  try {
+    const url = new URL(import.meta.env.VITE_SUPABASE_URL as string);
+    const session = JSON.parse(localStorage.getItem("sb-" + url.hostname.split(".")[0] + "-auth-token") ?? "null") as { access_token?: string } | null;
+    return session?.access_token ? { Authorization: "Bearer " + session.access_token } : {};
+  } catch { return {}; }
+}
+
 /** GET JSON from the bridge; bridge errors become ProviderErrors carrying the status. */
 export async function bridgeGet<T>(
   provider: string,
@@ -23,7 +36,7 @@ export async function bridgeGet<T>(
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
   let res: Response;
   try {
-    res = await fetchImpl(`${bridgeUrl(path)}?${q.toString()}`, { signal });
+    res = await fetchImpl(`${bridgeUrl(path)}?${q.toString()}`, { signal, ...(provider === "tradingview" && nativeTvBridge() ? { headers: nativeTvHeaders() } : {}) });
   } catch (err) {
     if ((err as Error).name === "AbortError") throw err;
     throw new ProviderError(provider, `bridge unreachable (${(err as Error).message})`);

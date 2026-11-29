@@ -1,10 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bridgeUrl } from "../market/providers/http.ts";
+import { bridgeUrl, nativeTvHeaders } from "../market/providers/http.ts";
 import { createTradingViewProvider } from "../market/providers/tradingview.ts";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); localStorage.clear(); });
 
 describe("hosted TradingView bridge", () => {
+  it("sends the owner token only to the bundled same-origin route", () => {
+    vi.stubEnv("MODE", "cloud");
+    vi.stubEnv("VITE_TV_NATIVE_BRIDGE", "1");
+    vi.stubEnv("VITE_TV_BRIDGE_URL", "");
+    vi.stubEnv("VITE_SUPABASE_URL", "https://test-project.supabase.co");
+    localStorage.setItem("sb-test-project-auth-token", JSON.stringify({access_token:"test-token"}));
+    expect(nativeTvHeaders()).toEqual({Authorization:"Bearer test-token"});
+    vi.stubEnv("VITE_TV_BRIDGE_URL", "https://bridge.example/api/market");
+    expect(nativeTvHeaders()).toEqual({});
+  });
   it("uses the same HTTPS base for REST and SSE without redirecting Yahoo", () => {
     vi.stubEnv("VITE_TV_BRIDGE_URL", "https://bridge.example/api/market/");
     expect(bridgeUrl("tv/candles")).toBe("https://bridge.example/api/market/tv/candles");

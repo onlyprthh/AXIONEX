@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { Connect, Plugin } from "vite";
 
 /**
@@ -252,7 +252,7 @@ function createTradingView(opts: MarketBridgeOptions) {
           ...(to != null ? { to } : {}),
         }),
       ),
-    stream(symbols: string[], req: IncomingMessage, res: ServerResponse) {
+    stream(symbols: string[], res: ServerResponse) {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
@@ -265,7 +265,7 @@ function createTradingView(opts: MarketBridgeOptions) {
       }
       restart();
       const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
-      req.on("close", () => {
+      const cleanup = () => {
         clearInterval(ping);
         for (const s of symbols) {
           const set = listeners.get(s);
@@ -273,7 +273,11 @@ function createTradingView(opts: MarketBridgeOptions) {
           if (set && set.size === 0) listeners.delete(s);
         }
         restart();
-      });
+        res.off("close", cleanup);
+        res.off("finish", cleanup);
+      };
+      res.once("close", cleanup);
+      res.once("finish", cleanup);
     },
   };
 }
@@ -338,7 +342,7 @@ export function createMarketMiddleware(opts: MarketBridgeOptions): Connect.NextH
           return tv.candles(symbol, timeframe, num(p.get("count")), num(p.get("from")), num(p.get("to")));
         }
         if (route === "tv/stream") {
-          tv.stream(list(p.get("symbols")), req, res);
+          tv.stream(list(p.get("symbols")), res);
           return undefined;
         }
       }

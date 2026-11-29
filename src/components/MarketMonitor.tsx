@@ -22,7 +22,7 @@ export function MarketMonitor({ onClose }: { onClose: () => void }) {
     return () => { clearInterval(timer); window.removeEventListener("keydown", key); };
   }, [onClose]);
   const enabled = getConfiguredProviders();
-  const tvBridgeMissing = import.meta.env.MODE === "cloud" && !hostedTvBridge(import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
+  const tvBridgeMissing = import.meta.env.MODE === "cloud" && import.meta.env.VITE_TV_NATIVE_BRIDGE !== "1" && !hostedTvBridge(import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
   const statuses = feedStatus.snapshot();
   const entries = Object.values(snapshot.providers);
   const recent = entries.filter((m) => m.lastTickAt != null && now - m.lastTickAt < 30_000).length;

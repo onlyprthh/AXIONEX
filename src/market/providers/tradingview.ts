@@ -11,7 +11,7 @@ import {
 import { STANDARD_TIMEFRAMES } from "../timeframes.ts";
 
 const TV_TIMEFRAMES = STANDARD_TIMEFRAMES.filter((tf) => tf !== "2m" && tf !== "10m");
-import { bridgeGet, bridgeUrl } from "./http.ts";
+import { bridgeGet, bridgeUrl, nativeTvBridge, nativeTvHeaders } from "./http.ts";
 
 /**
  * TradingView's own feed via the unofficial Mathieu2301/TradingView-API
@@ -69,41 +69,93 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
   const SourceImpl = options.eventSourceImpl ?? globalThis.EventSource;
 
   let source: EventSource | null = null;
+  let nativeController: AbortController | null = null;
   let streaming = "";
   let pending: ReturnType<typeof setTimeout> | null = null;
   let emitTick: ((tick: LiveTick) => void) | null = null;
 
+  const handleQuote = (raw: string, ids: string[]) => {
+    try {
+      const q = JSON.parse(raw) as TvQuote & { symbol?: string };
+      if (!q.symbol || !ids.includes(q.symbol)) return;
+      const lp = q.lp;
+      const quoted = (v: number | undefined) => (v != null && Number.isFinite(v) && v > 0 ? v : undefined);
+      const bookBid = quoted(q.bid);
+      const bookAsk = quoted(q.ask);
+      const hasBook = bookBid != null && bookAsk != null && bookAsk >= bookBid;
+      const bid = hasBook ? bookBid : lp;
+      const ask = hasBook ? bookAsk : lp;
+      if (bid == null || ask == null || !Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return;
+      const rawTime = Number(q.lp_time);
+      if (!Number.isFinite(rawTime) || rawTime <= 0) return;
+      emitTick?.({ symbol: q.symbol, bid, ask, timestamp: rawTime > 1e12 ? rawTime : rawTime * 1000, priceBasis: hasBook ? "bid-ask" : "last" });
+    } catch { /* Ignore malformed upstream messages. */ }
+  };
+
+  // Native EventSource cannot attach the owner bearer token. Fetch SSE only
+  // on our same-origin Vercel route; the external bridge keeps EventSource.
+  async function streamNative(ids: string[], key: string, controller: AbortController) {
+    const signal = controller.signal;
+    let failures = 0;
+    while (!signal.aborted) {
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      try {
+        const response = await doFetch(bridgeUrl("tv/stream") + "?symbols=" + encodeURIComponent(key), {
+          headers: { ...nativeTvHeaders(), Accept: "text/event-stream" }, signal, cache: "no-store",
+        });
+        if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new Error("Streaming bridge unavailable");
+        }
+        reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          if (buffer.length > 1_000_000) throw new Error("Oversized stream frame");
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            if (signal.aborted) break;
+            const data = frame.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n");
+            if (data) { handleQuote(data, ids); failures = 0; }
+          }
+        }
+      } catch { failures = Math.min(failures + 1, 5); }
+      finally { await reader?.cancel().catch(() => undefined); reader?.releaseLock(); }
+      if (signal.aborted) break;
+      await new Promise<void>(resolve => {
+        const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
+        const timer = setTimeout(finish, Math.min(30000, 1000 * 2 ** failures));
+        signal.addEventListener("abort", finish, { once: true });
+        if (signal.aborted) finish();
+      });
+    }
+  }
+
   const reopen = (ids: string[]) => {
-    const key = [...ids].sort().join(",");
-    if (key === streaming && source) return;
+    const key = [...new Set(ids)].sort().join(",");
+    if (key === streaming && (source || nativeController)) return;
     source?.close();
     source = null;
+    nativeController?.abort();
+    nativeController = null;
     streaming = key;
-    if (!key || !SourceImpl) return;
-    const es = new SourceImpl(`${bridgeUrl("tv/stream")}?symbols=${encodeURIComponent(key)}`);
+    if (!key) return;
+    if (nativeTvBridge()) {
+      const controller = new AbortController();
+      nativeController = controller;
+      void streamNative(ids, key, controller);
+      return;
+    }
+    if (!SourceImpl) return;
+    const es = new SourceImpl(bridgeUrl("tv/stream") + "?symbols=" + encodeURIComponent(key));
     source = es;
     es.onmessage = (event: MessageEvent) => {
-      try {
-        const q = JSON.parse(String(event.data)) as TvQuote & { symbol?: string };
-        if (!q.symbol || source !== es || !ids.includes(q.symbol)) return;
-        const lp = q.lp;
-        // Outside trading hours TradingView sends bid / ask as 0 (not absent);
-        // the last price stands in for them then.
-        const quoted = (v: number | undefined) => (v != null && Number.isFinite(v) && v !== 0 ? v : undefined);
-        const bookBid = quoted(q.bid);
-        const bookAsk = quoted(q.ask);
-        const hasBook = bookBid != null && bookAsk != null && bookAsk >= bookBid;
-        const bid = hasBook ? bookBid : lp;
-        const ask = hasBook ? bookAsk : lp;
-        if (bid == null || ask == null || !Number.isFinite(bid) || !Number.isFinite(ask)) return;
-        const rawTime = Number(q.lp_time);
-        if (!Number.isFinite(rawTime) || rawTime <= 0) return;
-        emitTick?.({ symbol: q.symbol, bid, ask, timestamp: rawTime > 1e12 ? rawTime : rawTime * 1000, priceBasis: hasBook ? "bid-ask" : "last" });
-      } catch {
-        // Ignore a malformed event; the next one replaces it.
-      }
+      if (source === es) handleQuote(String(event.data), ids);
     };
-    // EventSource reconnects by itself after an error.
   };
 
   return {
@@ -215,6 +267,8 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
       pending = null;
       source?.close();
       source = null;
+      nativeController?.abort();
+      nativeController = null;
       streaming = "";
     },
   };

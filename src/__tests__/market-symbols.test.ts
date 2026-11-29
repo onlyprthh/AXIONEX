@@ -166,6 +166,9 @@ describe("bars", () => {
 
 
 describe("static cloud provider selection", () => {
+  it("enables the bundled Vercel bridge without dropping existing feeds", () => {
+    expect(providersForMode("deriv,biquote", "cloud", undefined, true)).toEqual(["deriv", "biquote", "tradingview"]);
+  });
   it("enables explicitly selected TradingView only with an HTTPS hosted bridge", () => {
     const url = "https://bridge.example/api/market";
     expect(providersForMode("deriv,tradingview", "cloud", url)).toEqual(["deriv", "tradingview"]);

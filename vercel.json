@@ -1,6 +1,6 @@
 {
   "framework": "vite",
-  "buildCommand": "npm run build:cloud",
+  "buildCommand": "VITE_TV_NATIVE_BRIDGE=1 npm run build:cloud",
   "outputDirectory": "dist",
   "trailingSlash": false,
   "headers": [
@@ -73,6 +73,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/market/tv/:action",
+      "destination": "/api/market-tv?bridgeAction=:action"
+    },
+    {
       "source": "/chart",
       "destination": "/index.html"
     },
@@ -93,5 +97,10 @@
       "destination": "https://axionex-terminal.vercel.app/:path*",
       "permanent": false
     }
-  ]
+  ],
+  "functions": {
+    "api/market-tv.ts": {
+      "maxDuration": 60
+    }
+  }
 }
