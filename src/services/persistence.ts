@@ -38,6 +38,7 @@ import {
   supabasePrefs,
   supabaseRows,
   queueAtomicMutations,
+  readAtomicPaperRows,
   type AtomicMutation,
   type SyncTable,
 } from "./supabase.ts";
@@ -1566,6 +1567,37 @@ export function savePaperSnapshotAtomic(operationId: string, base: PaperSnapshot
   const owner = ownerId();
   const operations = owner ? buildPaperMutations(owner, base, next) : null;
   return operations ? queueAtomicMutations(operationId, operations) : Promise.resolve(false);
+}
+
+/** Read all paper entities in one database snapshot, including tombstones. */
+export async function loadPaperSnapshotAtomic(): Promise<PaperSnapshot | null> {
+  const owner = ownerId();
+  const value = await readAtomicPaperRows();
+  if (!owner || ownerId() !== owner || !isRecord(value)) return null;
+  function decode<T extends SyncRowBase>(raw: unknown, convert: (row: DbRow) => T | null): T[] | null {
+    if (!Array.isArray(raw)) return null;
+    const rows: T[] = [];
+    const ids = new Set<string>();
+    for (const row of raw) {
+      if (!isRecord(row) || row.user_id !== owner || !isUuid(row.id) ||
+          typeof row.revision !== "number" || !Number.isSafeInteger(row.revision) || row.revision < 1 ||
+          ids.has(row.id)) return null;
+      const parsed = convert(row);
+      if (!parsed) return null;
+      rows.push(parsed);
+      ids.add(parsed.id);
+    }
+    return rows;
+  }
+  const accounts = decode(value.accounts, paperAccountFromRow);
+  const positions = decode(value.positions, paperPositionFromRow);
+  const orders = decode(value.orders, paperOrderFromRow);
+  const history = decode(value.history, paperHistoryFromRow);
+  if (!accounts || !positions || !orders || !history || accounts.length > 1) return null;
+  const account = accounts[0] ?? null;
+  if (account?.deleted_at || (account && account.label !== "Demo Account") ||
+      [...positions,...orders,...history].some(row => row.account_id !== account?.id)) return null;
+  return {account,positions,orders,history};
 }
 
 /** Load a paper snapshot (remote merged into the local cache). */

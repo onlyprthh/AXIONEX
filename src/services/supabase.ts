@@ -185,6 +185,18 @@ export const SYNC_TABLES = [
 export type SyncTable = (typeof SYNC_TABLES)[number];
 const SYNC_PATH_RE = new RegExp(`^/(${SYNC_TABLES.join("|")})\\?`);
 const ATOMIC_MUTATION_PATH = "/rpc/axionex_commit_mutations";
+const PAPER_TABLES: ReadonlySet<string> = new Set(["paper_accounts","paper_positions","paper_orders","paper_history"]);
+
+/** Isolated rollout only. A missing RPC must never initiate legacy writes. */
+export function atomicPaperEnabled(): boolean {
+  return import.meta.env.VITE_AXIONEX_ATOMIC_PAPER === "1";
+}
+export async function readAtomicPaperRows(): Promise<unknown> {
+  const owner = syncUserId();
+  if (!owner) return null;
+  const result = await postgrest<unknown>("/rpc/axionex_read_paper_snapshot", {method:"POST",body:"{}"});
+  return result.ok && syncUserId() === owner ? result.data : null;
+}
 
 export interface AtomicMutation {
   table: SyncTable;
@@ -1034,6 +1046,16 @@ async function drainOutbox(userId: string): Promise<boolean> {
     }
     const table = tableOfPath(op.path);
     const tables = tablesOfWrite(op);
+    if (atomicPaperEnabled() && table && PAPER_TABLES.has(table)) {
+      // Legacy paper operations have no proven expected base.
+      if (!deadLetterEntry(userId, op, 409, 1) || !removeOutboxEntry(userId, op)) {
+        notifyDrainResult(false, "Legacy paper write could not be preserved");
+        return false;
+      }
+      dispatchDeadLetterEvent();
+      deadLettered = true;
+      continue;
+    }
     const atomic = op.path === ATOMIC_MUTATION_PATH ? readAtomicEnvelope(op.body) : null;
     if (op.path === ATOMIC_MUTATION_PATH &&
         (!atomic || !atomic.p_operations.every(m => m.row.user_id === userId))) {
@@ -1113,6 +1135,8 @@ async function drainOutbox(userId: string): Promise<boolean> {
 }
 
 async function queueWrite(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): Promise<boolean> {
+  const legacyTable = tableOfPath(path);
+  if (atomicPaperEnabled() && legacyTable && PAPER_TABLES.has(legacyTable)) return false;
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
   const table = tableOfPath(path);
   // G12: the ack-latency clock now lives IN the entry (enqueuedAt), so
@@ -1163,6 +1187,8 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
  * Only unload flushes use this — the normal path keeps the drain lock.
  */
 export function enqueueWriteSync(userId: string, path: string, init: { method: "POST" | "DELETE"; body?: string; headers?: { Prefer: string } }): boolean {
+  const legacyTable = tableOfPath(path);
+  if (atomicPaperEnabled() && legacyTable && PAPER_TABLES.has(legacyTable)) return false;
   const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + (++operationSequence);
   const table = tableOfPath(path);
   const entry: PendingWrite = {
@@ -1214,6 +1240,15 @@ export function queueAtomicMutationsSync(operationId: string, operations: readon
   const owner = getStoredSupabaseUserId();
   const body = owner ? atomicBody(owner, operationId, operations) : null;
   return !!owner && !!body && enqueueWriteSync(owner, ATOMIC_MUTATION_PATH, { method: "POST", body });
+}
+
+/** Unknown/corrupt queue state is not proof that an account is writable. */
+export function paperOutboxState(): "clear" | "pending" | "blocked" {
+  const owner = getStoredSupabaseUserId();
+  if (!owner) return "blocked";
+  const rows = listOutboxEntries(owner);
+  if (!rows || readDeadLetters(owner).some(op => tablesOfWrite(op).some(t => PAPER_TABLES.has(t)))) return "blocked";
+  return rows.some(op => tablesOfWrite(op).some(t => PAPER_TABLES.has(t))) ? "pending" : "clear";
 }
 
 export function pendingSupabaseWrites(): number {

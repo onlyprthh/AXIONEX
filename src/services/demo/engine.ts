@@ -51,6 +51,21 @@ export interface PaperEngineSnapshot {
 }
 
 const paperListeners = new Set<() => void>();
+interface PaperCommitPolicy {
+  blocked: () => string | null;
+  checkpoint: () => void;
+}
+let paperCommitPolicy: PaperCommitPolicy | null = null;
+
+/** Install the transactional lifecycle without changing local demo adapters. */
+export function installPaperCommitPolicy(policy: PaperCommitPolicy): () => void {
+  paperCommitPolicy = policy;
+  return () => { if (paperCommitPolicy === policy) paperCommitPolicy = null; };
+}
+function requireWritablePaper(): void {
+  const reason = paperCommitPolicy?.blocked();
+  if (reason) throw new EngineError("PAPER_SYNC_BLOCKED", reason);
+}
 
 /** Subscribe to structural paper-state changes. Returns an unsubscribe. */
 export function subscribePaperChanges(listener: () => void): () => void {
@@ -61,6 +76,8 @@ export function subscribePaperChanges(listener: () => void): () => void {
 }
 
 function notifyPaperChanged(): void {
+  // The durable commit hook must fail the order, not act as a best-effort listener.
+  paperCommitPolicy?.checkpoint();
   for (const listener of paperListeners) {
     try {
       listener();
@@ -432,6 +449,7 @@ function closeAt(pos: Position, qty: number, exitPrice: number): number {
 }
 
 export function closePosition(positionId: string, quantity?: number): { success: boolean } {
+  requireWritablePaper();
   const pos = positions.find((p) => p.id === positionId);
   if (!pos) throw new EngineError("POSITION_NOT_FOUND", "Position not found");
 
@@ -451,6 +469,7 @@ export function closePosition(positionId: string, quantity?: number): { success:
 }
 
 export function closeAllPositions(): { success: boolean } {
+  requireWritablePaper();
   if (positions.length === 0) return { success: true };
   const exits = positions.map((position) => ({
     position, price: requireMarketPrice(position.symbolName, exitSide(position)),
@@ -465,6 +484,7 @@ export function modifyPosition(
   positionId: string,
   mods: { takeProfit?: number | null; stopLoss?: number | null },
 ): Position {
+  requireWritablePaper();
   const pos = positions.find((p) => p.id === positionId);
   if (!pos) throw new EngineError("POSITION_NOT_FOUND", "Position not found");
 
@@ -563,6 +583,7 @@ function fillOrder(order: Order, price: number): void {
 }
 
 export function placeOrder(input: PlaceOrderArgs): Order {
+  requireWritablePaper();
   const symbol = requireSymbol(input.symbol);
   const qty = requireQuantity(input.quantity);
 
@@ -644,6 +665,7 @@ export function placeOrder(input: PlaceOrderArgs): Order {
 }
 
 export function modifyOrder(orderId: string, mods: OrderModifications): Order {
+  requireWritablePaper();
   const order = orders.find((o) => o.id === orderId);
   if (!order) throw new EngineError("ORDER_NOT_FOUND", "Order not found");
   if (order.status !== "PENDING") {
@@ -674,6 +696,7 @@ export function modifyOrder(orderId: string, mods: OrderModifications): Order {
 }
 
 export function cancelOrder(orderId: string): { success: boolean } {
+  requireWritablePaper();
   const order = orders.find((o) => o.id === orderId);
   if (!order) throw new EngineError("ORDER_NOT_FOUND", "Order not found");
   if (order.status !== "PENDING") {
@@ -690,6 +713,7 @@ export function cancelOrder(orderId: string): { success: boolean } {
 }
 
 export function cancelAllOrders(): { success: boolean } {
+  requireWritablePaper();
   for (const order of orders) {
     if (order.status !== "PENDING") continue;
     order.status = "CANCELED";
@@ -777,6 +801,8 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
   if (book) lastBidAsk.set(symbol, book);
   else lastBidAsk.delete(symbol);
 
+  // Cache the quote but do not trigger orders while account state is unresolved.
+  if (paperCommitPolicy?.blocked()) return;
   recomputeEquity();
   // Structural changes only (orders transitioning, or an SL/TP close). Per-tick
   // mark-to-market updates are derived and are NOT persisted.
@@ -807,7 +833,13 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
   }
 
   if (changed) settle();
-  if (structural) notifyPaperChanged();
+  if (structural) {
+    try { notifyPaperChanged(); }
+    catch (error) {
+      // The commit policy already rolled back and reported a storage failure.
+      if (!(error instanceof EngineError) || error.code !== "PAPER_SYNC_BLOCKED") throw error;
+    }
+  }
 }
 
 /** Test seam: reset every engine mutable so suites start from a clean account. */

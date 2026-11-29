@@ -20,6 +20,8 @@ import * as engine from "./demo/engine.ts";
 import type { Account, ClosedPosition, Order, Position } from "./schemas.ts";
 import {
   loadPaperSnapshot,
+  loadPaperSnapshotAtomic,
+  buildPaperMutations,
   ownerId,
   paperAccountsCollection,
   paperHistoryCollection,
@@ -33,6 +35,8 @@ import {
   type PaperSnapshot,
 } from "./persistence.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "./workspace-scope.ts";
+import { atomicPaperEnabled, dispatchSyncStatus, paperOutboxState, queueAtomicMutationsSync } from "./supabase.ts";
+import { uid } from "../lib/uid.ts";
 
 const SAVE_DEBOUNCE_MS = 800;
 
@@ -226,9 +230,9 @@ function rowsToSnapshot(snap: PaperSnapshot): engine.PaperEngineSnapshot | null 
   if (!snap.account) return null;
   return {
     account: toAccount(snap.account),
-    positions: snap.positions.map(toPosition),
-    orders: snap.orders.map(toOrder),
-    closed: snap.history.map(toClosed),
+    positions: snap.positions.filter(row => !row.deleted_at).map(toPosition),
+    orders: snap.orders.filter(row => !row.deleted_at).map(toOrder),
+    closed: snap.history.filter(row => !row.deleted_at).map(toClosed),
   };
 }
 
@@ -251,6 +255,102 @@ async function persistNow(scope: string | null): Promise<void> {
 
 let lifecycle: { scope: string | null; stop: () => void } | undefined;
 
+export function stopPaperPersistence(): void {
+  lifecycle?.stop();
+  lifecycle = undefined;
+}
+
+/** The durable outbox is the checkpoint. Never infer a confirmed base from
+ * local counters, or allow new trades before an unresolved write is settled. */
+function startAtomicPaperPersistence(scope: string, owner: string): void {
+  let stopped = false;
+  let busy = false;
+  let baseline: PaperSnapshot | null = null;
+  let confirmedEngine: engine.PaperEngineSnapshot | null = null;
+  let reason: string | null = "Paper account is synchronizing";
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let delay = 1000;
+  const active = () => !stopped && workspaceScope() === scope && ownerId() === owner;
+  const blocked = (): string | null => {
+    if (!active()) return "Paper account session changed";
+    // Keep per-tick work constant when ready; check queue state at the
+    // commit boundary and on browser storage events instead.
+    return reason;
+  };
+  const schedule = () => {
+    if (!active() || timer !== null) return;
+    timer = setTimeout(() => { timer = null; void refresh(); }, delay);
+    delay = Math.min(delay * 2, 30_000);
+  };
+  const refresh = async () => {
+    if (!active() || busy) return;
+    const state = paperOutboxState();
+    reason = state === "blocked" ? "Paper transaction requires recovery in the sync panel"
+      : state === "pending" ? "Paper transaction is awaiting confirmation" : "Paper account is synchronizing";
+    if (state !== "clear") { schedule(); return; }
+    busy = true;
+    try {
+      const snapshot = await loadPaperSnapshotAtomic();
+      if (!active()) return;
+      if (!snapshot || paperOutboxState() !== "clear") { schedule(); return; }
+      const restored = rowsToSnapshot(snapshot);
+      if (restored) engine.restorePaperState(restored);
+      else engine.resetPaperAccount();
+      baseline = snapshot;
+      confirmedEngine = engine.snapshotPaperState();
+      reason = null;
+      delay = 1000;
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+    } catch {
+      if (active()) schedule();
+    } finally { busy = false; }
+  };
+  const release = engine.installPaperCommitPolicy({
+    blocked,
+    checkpoint: () => {
+      const before = confirmedEngine;
+      const failure = (message: string) => {
+        if (before) engine.restorePaperState(before);
+        reason = message;
+        dispatchSyncStatus("offline", message);
+        schedule();
+        throw new engine.EngineError("PAPER_SYNC_BLOCKED", message);
+      };
+      if (!active() || !baseline || !before || paperOutboxState() !== "clear") {
+        failure("Paper change rolled back: account changed or requires recovery");
+        return;
+      }
+      const operations = buildPaperMutations(owner, baseline, snapshotToRows(engine.snapshotPaperState()));
+      if (!operations || !queueAtomicMutationsSync(uid(), operations)) {
+        failure("Paper change rolled back: durable checkpoint could not be saved");
+        return;
+      }
+      reason = "Paper transaction is awaiting confirmation";
+      schedule();
+    },
+  });
+  const onRemote = (event: Event) => {
+    const detail = (event as CustomEvent<{table?:string;poll?:boolean}>).detail;
+    if (detail?.poll || detail?.table?.startsWith("paper_")) void refresh();
+  };
+  const onStorage = () => { if (paperOutboxState() !== "clear" || reason !== null) void refresh(); };
+  const onFocus = () => { void refresh(); };
+  window.addEventListener("nexus-sync-remote", onRemote);
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("focus", onFocus);
+  window.addEventListener("online", onFocus);
+  lifecycle = {scope, stop: () => {
+    stopped = true;
+    release();
+    if (timer !== null) clearTimeout(timer);
+    window.removeEventListener("nexus-sync-remote", onRemote);
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("focus", onFocus);
+    window.removeEventListener("online", onFocus);
+  }};
+  void refresh();
+}
+
 /**
  * Start paper persistence. Call once at app startup (before the first
  * render). Restores the saved state synchronously from the local cache
@@ -261,6 +361,11 @@ export function initPaperPersistence(): void {
   if (lifecycle?.scope === scope) return;
   lifecycle?.stop();
   engine.resetPaperAccount();
+  const owner = ownerId();
+  if (scope && owner && atomicPaperEnabled()) {
+    startAtomicPaperPersistence(scope, owner);
+    return;
+  }
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let changed = false;
   const active = () => lifecycle === current && workspaceScope() === scope;

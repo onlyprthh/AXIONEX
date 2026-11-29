@@ -184,3 +184,21 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.axionex_commit_mutations(uuid,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.axionex_commit_mutations(uuid,jsonb) TO authenticated;
+
+-- Single statement under the caller's snapshot and existing owner RLS.
+-- Tombstones are included so the client never guesses a missing base.
+CREATE OR REPLACE FUNCTION public.axionex_read_paper_snapshot()
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog
+AS $$
+  SELECT CASE WHEN auth.uid() = '7d25ea41-6e15-4047-b12c-6aa4f4e17dd7'::uuid
+    AND lower(auth.jwt()->>'email') = 'cyberproggrame@gmail.com'
+    AND auth.jwt()->'app_metadata'->'nexus_owner' = 'true'::jsonb THEN
+    jsonb_build_object(
+      'accounts', (SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.id),'[]'::jsonb) FROM public.paper_accounts a WHERE a.user_id = auth.uid()),
+      'positions', (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.id),'[]'::jsonb) FROM public.paper_positions p WHERE p.user_id = auth.uid()),
+      'orders', (SELECT COALESCE(jsonb_agg(to_jsonb(o) ORDER BY o.id),'[]'::jsonb) FROM public.paper_orders o WHERE o.user_id = auth.uid()),
+      'history', (SELECT COALESCE(jsonb_agg(to_jsonb(h) ORDER BY h.id),'[]'::jsonb) FROM public.paper_history h WHERE h.user_id = auth.uid())
+    ) ELSE NULL END;
+$$;
+REVOKE ALL ON FUNCTION public.axionex_read_paper_snapshot() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.axionex_read_paper_snapshot() TO authenticated;

@@ -156,3 +156,21 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'PASS: expected-base protocol covers all 15 revisioned tables' AS evidence;
+
+SET ROLE authenticated;
+DO $$
+DECLARE snap jsonb := public.axionex_read_paper_snapshot();
+BEGIN
+    IF snap IS NULL OR jsonb_array_length(snap->'accounts') IS DISTINCT FROM 1
+       OR jsonb_array_length(snap->'positions') IS DISTINCT FROM 1
+       OR jsonb_array_length(snap->'orders') IS DISTINCT FROM 1
+       OR jsonb_array_length(snap->'history') IS DISTINCT FROM 1 THEN
+        RAISE EXCEPTION 'atomic read omitted paper entities';
+    END IF;
+END $$;
+SET request.jwt.claims TO '{"sub":"22222222-2222-4222-8222-222222222222","email":"other@example.com","app_metadata":{"nexus_owner":true}}';
+DO $$ BEGIN
+  IF public.axionex_read_paper_snapshot() IS NOT NULL THEN RAISE EXCEPTION 'nonowner paper snapshot disclosed'; END IF;
+END $$;
+RESET ROLE;
+SELECT 'PASS: consistent paper snapshot and owner isolation' AS evidence;
