@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { safeStorage } from "../lib/safe-storage.ts";
 import {
   favoritesCollection,
   getFavoriteSymbols,
@@ -165,10 +166,10 @@ describe("collection checkpoint failures", () => {
     signIn();
     const row=journalEntryToRow({id:"quota-entry",accountId:"demo",tags:[],notes:"before",createdAt:"2026-11-30T00:00:00Z"});
     expect(journalCollection.saveLocal([row])).toBe(true);
-    const original=Storage.prototype.setItem;
-    vi.spyOn(Storage.prototype,"setItem").mockImplementation(function(this:Storage,key,value){
-      if(key.startsWith("nexus:journal:v1:scope:"))throw new DOMException("full","QuotaExceededError");
-      original.call(this,key,value);
+    const original=safeStorage.setJSON.bind(safeStorage);
+    const checkpoint=vi.spyOn(safeStorage,"setJSON").mockImplementation((key,value)=>{
+      if(key.startsWith("nexus:journal:v1:scope:"))return false;
+      return original(key,value);
     });
     const fetcher=vi.fn();
     vi.stubGlobal("fetch",fetcher);
@@ -177,7 +178,9 @@ describe("collection checkpoint failures", () => {
       expect(await journalCollection.save({...current,notes:"after"})).toBe(false);
       expect(await journalCollection.saveMany([{...current,notes:"batch"}])).toBe(false);
       expect(await journalCollection.remove(current.id)).toBe(false);
+      checkpoint.mockClear();
       expect(journalCollection.saveLocal([{...current,notes:"local"}])).toBe(false);
+      expect(checkpoint).toHaveBeenCalledWith(expect.stringMatching(/^nexus:journal:v1:scope:/),expect.any(Object));
       expect(journalCollection.get(current.id)?.notes).toBe("before");
       expect(pendingSupabaseWrites()).toBe(0);
       expect(fetcher).not.toHaveBeenCalled();
