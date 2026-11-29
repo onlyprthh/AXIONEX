@@ -289,7 +289,6 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     expect(screen.getByRole("button", { name: "Reset control point" })).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("tab", { name: "Coordinates" }));
     expect(screen.getByLabelText("Price 1")).toBeInTheDocument();
-    expect(screen.getAllByText("Price 3").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Price 3")).toBeInTheDocument();
   });
 
@@ -305,16 +304,12 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
       controlPoints: [{ time: 1500, price: 102 }],
     });
     // Style is the default tab: Normal ends, no Extend, Background off.
-    expect(screen.getByLabelText("Left end")).toHaveValue("normal");
-    expect(screen.getByLabelText("Right end")).toHaveValue("normal");
-    expect(screen.getByRole("checkbox", { name: "Left" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Right" })).not.toBeChecked();
+    expect(screen.getByLabelText("Extend")).toHaveValue("none");
     expect(screen.getByRole("checkbox", { name: "Background" })).not.toBeChecked();
-    expect(screen.getByLabelText("Fill color")).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: "Background" }));
-    expect(screen.getByLabelText("Fill color")).not.toBeDisabled();
-    await user.selectOptions(screen.getByLabelText("Left end"), "arrow");
-    await user.click(screen.getByRole("checkbox", { name: "Left" }));
+    await user.click(screen.getByRole("button", {name:"Left end"}));
+    await user.click(screen.getByRole("button", {name:"Arrow",exact:true}));
+    await user.selectOptions(screen.getByLabelText("Extend"),"left");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ arrowStart: true, extendLeft: true, showBackground: true });
   });
@@ -1022,35 +1017,18 @@ describe("range dialog (drawings-recon 03)", () => {
     expect(screen.queryByRole("tab", { name: "Inputs" })).toBeNull();
   });
 
-  it("Style tab shows every range control, in order (D2)", () => {
-    renderDialog({
-      id: "r1",
-      type: "datepricerange",
-      time: 1000,
-      price: 100,
-      time2: 2000,
-      price2: 90,
-      color: "#2962ff",
-    });
-    // Line controls the renderer consumes for the mid arrows / border…
-    expect(screen.getByLabelText("Line color")).toBeInTheDocument();
-    expect(screen.getByTitle("0.75px")).toBeInTheDocument();
-    expect(screen.getByTitle("solid")).toBeInTheDocument();
-    // …then the range section: Background + opacity, Border, the INFO
-    // Stats checklist (TV's 6 rows), then TV's Label rows.
-    expect(screen.getByLabelText("Background")).toBeInTheDocument();
-    expect(screen.getByLabelText("Background opacity")).toBeInTheDocument();
-    expect(screen.getByLabelText("Border")).toBeInTheDocument();
-    for (const label of ["Price range", "Percent change", "Change in pips", "Bars range", "Date/time range", "Volume"]) {
-      expect(screen.getByLabelText(label)).toBeInTheDocument();
-    }
-    expect(screen.queryByLabelText("Show statistics")).toBeNull();
-    expect(screen.getByLabelText("Label", { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText("Label opacity")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label font size")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background color")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background opacity")).toBeInTheDocument();
+  it("combined range exposes independent border width, background and stats controls", async () => {
+    const user=userEvent.setup();
+    const {onUpdate}=renderDialog({id:"r1",type:"datepricerange",time:1000,price:100,time2:2000,price2:90,color:"#2962ff",width:0.75});
+    await user.click(screen.getByRole("checkbox",{name:"Border"}));
+    await user.click(screen.getByRole("button",{name:"Border appearance"}));
+    await user.click(screen.getByRole("button",{name:"0.5px"}));
+    await user.click(screen.getByRole("checkbox",{name:"Background"}));
+    await user.click(screen.getByRole("button",{name:"Stats"}));
+    await user.click(screen.getByRole("checkbox",{name:"Volume"}));
+    await user.click(screen.getByRole("button",{name:"Ok"}));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({width:0.75,rangeBorderWidth:0.5,rangeShowBorder:true,rangeShowBackground:false,statsFields:expect.objectContaining({volume:false})}));
+    expect(getStyleDefaults().datepricerange).toMatchObject({rangeBorderWidth:0.5,rangeShowBackground:false});
   });
 
   it("pricerange Style tab has the checklist and Extend horizontally, not vertically (D3)", () => {

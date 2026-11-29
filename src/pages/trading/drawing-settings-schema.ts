@@ -213,6 +213,9 @@ const rangeFields = (extend: "vertical" | "horizontal" | "none"): SettingsField[
   { key: "fillColor", kind: "color", label: "Background", tab: "style", default: undefined, consumes: MEASURE },
   { key: "fillOpacity", kind: "opacity", label: "Background opacity", tab: "style", default: 0.2, clamp: [0, 1], consumes: MEASURE },
   { key: "rangeShowBorder", kind: "toggle", label: "Border", tab: "style", default: false, consumes: MEASURE },
+  { key: "rangeBorderColor", kind: "color", label: "Border color", tab: "style", default: undefined, consumes: MEASURE },
+  { key: "rangeBorderWidth", kind: "width", label: "Border thickness", tab: "style", default: undefined, clamp: [0.5, MAX_DRAWING_STROKE], consumes: MEASURE },
+  { key: "rangeShowBackground", kind: "toggle", label: "Background enabled", tab: "style", default: true, consumes: MEASURE },
   ...(extend === "vertical"
     ? [{ key: "rangeExtendVertical", kind: "toggle", label: "Extend vertically", tab: "style", default: false, consumes: MEASURE } as SettingsField]
     : extend === "horizontal"
@@ -699,6 +702,7 @@ export const NUMERIC_CLAMPS: Record<string, [number, number]> = {
   profileBoxOpacity: [0, 1],
   fibLabelFontSize: [8, 40],
   fibLevelsWidth: [0.5, MAX_DRAWING_STROKE],
+  rangeBorderWidth: [0.5, MAX_DRAWING_STROKE],
   rangeLabelFontSize: [8, 40],
   rangeTextOpacity: [0, 1],
   rangeLabelBackgroundOpacity: [0, 1],

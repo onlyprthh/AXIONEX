@@ -543,6 +543,9 @@ export interface DrawingLine {
   positionProfitOpacity?: number;
   positionStopOpacity?: number;
   rangeShowBorder?: boolean;
+  rangeBorderColor?: string;
+  rangeBorderWidth?: number;
+  rangeShowBackground?: boolean;
   /** LEGACY (range tools): the pre-checklist toggles. A drawing saved
    * before the 6-row Stats checklist keeps these fields; the checklist
    * (statsFields) wins when present, and these are the fallback when it
@@ -627,7 +630,7 @@ export function maximumDrawingWidth(type: string): number {
 export function sharpDrawingWidth(width: number | undefined, type = ""): number {
   return Math.max(0.5, Math.min(maximumDrawingWidth(type), typeof width === "number" && Number.isFinite(width) ? width : type === "highlighter" ? 20 : DEFAULT_DRAWING_STROKE));
 }
-const AUX_STROKES = ["fibLevelsWidth","profilePocWidth","profileVahWidth","profileValWidth","profileDevelopingPocWidth","profileDevelopingVaWidth"] as const;
+const AUX_STROKES = ["rangeBorderWidth","fibLevelsWidth","profilePocWidth","profileVahWidth","profileValWidth","profileDevelopingPocWidth","profileDevelopingVaWidth"] as const;
 /** Pure width normalization: never changes anchors, ratios, fills or colours. */
 export function normalizeDrawingStrokeWidths(d: DrawingLine): DrawingLine {
   let next = d;

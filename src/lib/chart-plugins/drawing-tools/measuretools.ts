@@ -1,4 +1,5 @@
 import { tvDash } from "./geometry";
+import { sharpDrawingWidth } from "../../../pages/trading/constants";
 import { tvVolume } from "./measure";
 import { profileRowValues } from "./volume-profile";
 import { firstPatternPrice, lastPatternPrice, modeValue } from "./barspattern";
@@ -131,16 +132,19 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       if (!a || !b) break;
       const left = Math.min(a.x, b.x), topEdge = Math.min(a.y, b.y);
       const width = Math.abs(b.x - a.x), height = Math.abs(b.y - a.y);
-      ctx.save();
-      ctx.globalAlpha = d.fillOpacity ?? 0.2;
-      ctx.fillStyle = d.fillColor ?? d.color;
-      ctx.fillRect(left, topEdge, width, height);
-      ctx.restore();
+      if (d.rangeShowBackground !== false) {
+        ctx.save();
+        ctx.globalAlpha = d.fillOpacity ?? 0.2;
+        ctx.fillStyle = d.fillColor ?? d.color;
+        ctx.fillRect(left, topEdge, width, height);
+        ctx.restore();
+      }
       if (d.rangeShowBorder) {
         ctx.lineJoin = "miter";
-        ctx.strokeStyle = d.color;
-        ctx.lineWidth = lw;
-        ctx.setLineDash(tvDash(d.lineStyle, lw));
+        const borderWidth = sharpDrawingWidth(d.rangeBorderWidth ?? lw);
+        ctx.strokeStyle = d.rangeBorderColor ?? d.color;
+        ctx.lineWidth = borderWidth;
+        ctx.setLineDash(tvDash(d.lineStyle, borderWidth));
         ctx.strokeRect(left, topEdge, width, height);
         ctx.setLineDash([]);
       }
