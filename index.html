@@ -5,6 +5,7 @@
     <link rel="icon" type="image/svg+xml" href="/workstation.svg" />
     <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
     <link rel="manifest" href="/manifest.json" />
+    <link rel="stylesheet" href="/axionex-boot.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       name="description"
@@ -24,7 +25,7 @@
     <title>Axionex | Private Financial Workstation</title>
   </head>
   <body>
-    <div id="root"><div role="status" style="position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:#08090a;color:#e0e2e5;font:12px system-ui;letter-spacing:.12em"><img src="/workstation.svg" alt="" width="62" height="62" />INITIALIZING WORKSPACE</div></div>
+    <div id="root"><div role="status" class="nexus-startup axionex-boot"><div class="axionex-boot-card"><div class="axionex-boot-brand"><img src="/workstation.svg" alt="" width="56" height="56" /><div><strong>Axionex</strong><small>Private workstation</small></div></div><div class="axionex-boot-status"><p class="nexus-startup-phase">Initializing workspace…</p><div class="nexus-progress" aria-hidden="true"><span></span></div></div></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

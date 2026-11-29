@@ -1,0 +1,18 @@
+/* Shared by pre-React paint and the real startup overlay. No minimum wait or fake progress. */
+.axionex-boot.axionex-boot{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 36%,#202b3a 0%,#141922 32%,#0b0d11 77%);color:#e8ebf0;font:14px/1.5 "Segoe UI",system-ui,sans-serif;transition:opacity .38s ease}
+.axionex-boot.nexus-startup-exit{opacity:0;pointer-events:none}
+.axionex-boot-card{position:relative;box-sizing:border-box;width:min(350px,calc(100vw - 40px));padding:25px 27px 23px;overflow:hidden;border-radius:17px;border:1px solid #a5b9d52c;background:linear-gradient(137deg,#d6e6ff13,transparent 48%),linear-gradient(160deg,#282e39d9,#141921ed);box-shadow:inset 0 1px 0 #ffffff1b,0 28px 75px #0006;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.axionex-boot-card::before{content:"";position:absolute;inset:-60%;pointer-events:none;background:linear-gradient(117deg,transparent 45%,#dae8ff09 50%,transparent 55%);animation:axionex-boot-reflection 5.2s ease-in-out infinite}
+.axionex-boot-brand{position:relative;display:flex;align-items:center;gap:15px}
+.axionex-boot-brand img{display:block;flex-shrink:0;border-radius:12px;box-shadow:0 8px 20px #0004}
+.axionex-boot-brand strong{display:block;font-size:23px;font-weight:600;letter-spacing:-.025em;line-height:1.15}
+.axionex-boot-brand small{display:block;font-size:12px;color:#aeb8c7;margin-top:5px}
+.axionex-boot-status{position:relative;margin-top:23px;padding-top:15px;border-top:1px solid #a5b9d51e}
+.axionex-boot .nexus-startup-phase{margin:0 0 12px;min-height:18px;font-size:12px;color:#b8c2d0;line-height:1.5}
+.axionex-boot .nexus-progress{height:2px;width:100%;margin:0;background:#394351;border-radius:2px;overflow:hidden}
+.axionex-boot .nexus-progress span{display:block;width:36%;height:100%;background:linear-gradient(90deg,transparent,#a8c2e8,transparent);animation:axionex-boot-scan 1.65s cubic-bezier(.4,0,.6,1) infinite}
+.axionex-boot .nexus-startup-retry{position:relative;margin-top:16px;width:100%;text-align:left}
+@keyframes axionex-boot-reflection{0%,20%{transform:translateX(-65%)}75%,100%{transform:translateX(65%)}}
+@keyframes axionex-boot-scan{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+@media(prefers-reduced-motion:reduce){.axionex-boot,.axionex-boot *,.axionex-boot *::before{animation:none!important;transition:none!important}.axionex-boot .nexus-progress span{width:100%;opacity:.5}}
+@media(prefers-reduced-transparency:reduce){.axionex-boot-card{background:#202630;backdrop-filter:none;-webkit-backdrop-filter:none}}

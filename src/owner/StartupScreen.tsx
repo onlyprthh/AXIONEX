@@ -22,15 +22,12 @@ export function NexusBrand({ compact = false }: { compact?: boolean } = {}) {
 
 export function StartupScreen({ phase, leaving = false, stalled = false }: { phase: string; leaving?: boolean; stalled?: boolean }) {
   return (
-    <div className={`nexus-startup nexus-atmosphere${leaving ? " nexus-startup-exit" : ""}`} role="status" aria-live="polite">
-      <div className="nexus-startup-content">
-        <NexusBrand />
-        <p className="nexus-eyebrow">SESSION INITIALIZATION</p>
-        <p className="nexus-startup-phase">{phase}</p>
-        <div className="nexus-progress" aria-hidden="true"><span /></div>
+    <div className={`nexus-startup axionex-boot${leaving ? " nexus-startup-exit" : ""}`} role="status" aria-live="polite">
+      <div className="axionex-boot-card">
+        <div className="axionex-boot-brand"><img src="/workstation.svg" alt="" width="56" height="56" /><div><strong>Axionex</strong><small>Private workstation</small></div></div>
+        <div className="axionex-boot-status"><p className="nexus-startup-phase">{phase}</p><div className="nexus-progress" aria-hidden="true"><span /></div></div>
         {stalled && <button type="button" className="nexus-startup-retry" onClick={() => window.location.reload()}>Connection is taking longer than expected · Reload</button>}
       </div>
-      <footer className="nexus-footer"><span>SECURE WORKSPACE</span><span>FINANCIAL INFRASTRUCTURE</span></footer>
     </div>
   );
 }

@@ -354,26 +354,51 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 @media(max-width:1100px){.nexus-shell .nexus-unified-toolbar .nexus-profile-name{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:23%}.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{min-width:24px;padding:0 3px}}
 @media(max-width:767px){.nexus-shell .nexus-workspace-rail{display:none}.nexus-shell .nexus-mobile-commands{display:flex;align-items:center;justify-content:center;width:30px;height:32px;flex-shrink:0}.nexus-shell .nexus-toolbar-brand{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:27%}.nexus-shell .nexus-unified-toolbar .nexus-sync-chip{display:none}}
 
-/* Precision terminal: restrained stationary chrome, readable information hierarchy.
- * Do not override canvas colours, chart preferences, or the embedded library. */
+/* Axionex dark glass: optical depth at stationary boundaries, no animated canvas filters.
+ * Shared tokens also cover detached settings. Chart colors, light mode and data colors
+ * remain independent. */
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell,
+.opencharts.nexus-settings-portal[data-theme="dark"]{
+  --nexus-surface:#15181d;--nexus-sheen:#20252c;--nexus-edge:#303640;--nexus-ink:#e8ebf0;
+  --nexus-glass-deep:linear-gradient(168deg,#222831 0%,#181c23 32%,#12151a 100%);
+  --nexus-glass-shell:linear-gradient(135deg,#ffffff0c,transparent 48%),linear-gradient(155deg,#242a33,#15191f 76%);
+  --nexus-glass-raised:linear-gradient(145deg,#303a49,#202832);
+  --nexus-glass-rim:inset 0 1px 0 #ffffff13,inset 0 0 0 1px #ffffff04;
+  --settings-surface:var(--nexus-surface);--settings-sheen:var(--nexus-sheen);
+  --settings-edge:var(--nexus-edge);--settings-ink:var(--nexus-ink);
+  --settings-field:#171b21;--settings-field-hover:#222832;--settings-muted:#afb6c2;
+  --settings-accent:#a2b8db;--settings-active:#2a3442;--settings-action:#dfe6f0;--settings-action-ink:#151a22;
+  --settings-shell:var(--nexus-glass-shell);--settings-shadow:var(--nexus-glass-rim),0 18px 48px #0008;
+}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell{
-  --nexus-surface:#101113;--nexus-sheen:#18191b;--nexus-edge:#2b2d30;--nexus-ink:#e7e9ec;
-  --foreground:220 9% 91%;--card-foreground:220 9% 91%;--muted-foreground:220 6% 70%;
-  --secondary:220 6% 18%;--border:220 5% 19%;
-  background:#090a0b;
+  --foreground:220 14% 92%;--card-foreground:220 14% 92%;--muted-foreground:218 9% 73%;
+  --secondary:216 14% 20%;--border:216 11% 22%;
+  background:#0b0d11;
 }
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-unified-toolbar,.nexus-drawing-dock,.nexus-inspector-panel,.nexus-bottom-panel,.nexus-order-surface,.nexus-utility-rail){
-  background:#101113;box-shadow:inset 0 0 0 1px var(--nexus-edge);border-radius:4px;
+  background:var(--nexus-glass-deep);border-color:var(--nexus-edge);border-radius:7px;
+  box-shadow:var(--nexus-glass-rim),inset 0 0 0 1px var(--nexus-edge),0 2px 6px #0003;
 }
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-watchlist-heading,.nexus-symbol-details,[data-testid="watchlist-header"]){background:#101113;border-color:var(--nexus-edge)}
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is([aria-label="Starred intervals"] button[aria-pressed="true"],.nexus-starred-tool[aria-pressed="true"]){background:#2b2d30;box-shadow:none}
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell [data-nexus-watch-row][aria-current="true"]{background:#25272a;box-shadow:inset 2px 0 #a5aab1}
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell .nexus-starred-drawings{background:#17181b;box-shadow:0 3px 9px #0007;border-radius:5px}
-.nexus-shell{font-family:Inter,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums;font-kerning:normal;padding:3px;gap:3px}
-.nexus-shell .nexus-unified-toolbar{height:40px;min-height:40px;gap:3px;padding:0 4px}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-watchlist-heading,.nexus-symbol-details,[data-testid="watchlist-header"]){background:linear-gradient(125deg,#20252d,#171b21);border-color:var(--nexus-edge)}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is([aria-label="Starred intervals"] button[aria-pressed="true"],.nexus-starred-tool[aria-pressed="true"],.nexus-workspace-rail button[aria-pressed="true"]){
+  background:var(--nexus-glass-raised);box-shadow:inset 0 1px 0 #ffffff0b;border-color:#637b9b66;color:#eff4fc;
+}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell [data-nexus-watch-row][aria-current="true"]{background:#293441;box-shadow:inset 2px 0 #91acd3}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell .nexus-starred-drawings{background:var(--nexus-glass-shell);border-color:var(--nexus-edge);box-shadow:var(--nexus-glass-rim),0 5px 16px #0006;border-radius:7px}
+.nexus-shell,.opencharts.nexus-settings-portal{font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;font-kerning:normal}
+.nexus-shell{font-variant-numeric:tabular-nums;padding:3px;gap:3px}
+.nexus-shell .nexus-unified-toolbar{height:40px;min-height:40px;gap:4px;padding:0 5px}
+.nexus-shell .nexus-workspace-body{min-width:0;gap:3px}
+.nexus-shell .nexus-chart-stack{min-width:0;gap:3px}
+.nexus-shell .nexus-unified-toolbar>.nexus-command-end{flex:0 1 auto;min-width:0;max-width:30%;gap:5px}
+.nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"]{min-width:0;scrollbar-width:none}
+.nexus-shell .nexus-toolbar-brand{padding-inline:4px;border-right:1px solid var(--nexus-edge);margin-right:2px}
+.nexus-shell .nexus-workspace-rail{padding-block:5px}
+.nexus-shell .nexus-workspace-rail button:last-child{margin-top:auto}
+.nexus-shell .nexus-unified-toolbar .nexus-command-feeds{min-width:0}
 .nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"]{font-weight:500}
 .nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"]>button{font-size:13px}
-.nexus-shell .nexus-unified-toolbar #header-toolbar-symbol-search{font-size:14px;font-weight:650;letter-spacing:0;width:112px}
+.nexus-shell .nexus-unified-toolbar #header-toolbar-symbol-search{font-size:14px;font-weight:600;letter-spacing:0;width:clamp(92px,8vw,122px)}
 .nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{font-size:13px;min-width:27px;font-weight:500;letter-spacing:0;color:hsl(var(--foreground)/.88)}
 .nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button[aria-pressed="true"]{color:hsl(var(--foreground));font-weight:650}
 .nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"] svg:not([fill="currentColor"]),.nexus-shell .nexus-workspace-rail button svg{stroke-width:1.6}
@@ -395,8 +420,19 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell .nexus-symbol-details{border-top:0;padding:12px;line-height:1.4}
 .nexus-shell .nexus-detail-ticker{font-size:15px;font-weight:650}
 .nexus-shell .nexus-detail-description{font-size:13px;overflow-wrap:anywhere}
-.nexus-shell .nexus-detail-last{font-size:27px;font-weight:650;letter-spacing:-.025em;max-width:100%;overflow-wrap:anywhere}
+.nexus-shell .nexus-detail-last{font-size:26px;font-weight:600;letter-spacing:0;max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .nexus-shell .nexus-detail-change{font-size:14px;font-weight:550;line-height:1.4}
 .nexus-shell .nexus-detail-stats{border-top:1px solid var(--nexus-edge);padding-top:10px;font-size:12px;line-height:1.5}
 .nexus-shell .nexus-detail-stats>div>span:last-child{font-weight:500;overflow-wrap:anywhere}
 @media(max-width:1100px){.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{font-size:12px;min-width:24px}}
+
+/* Keep controls readable and preserve scroll access on smaller windows. */
+.nexus-shell :is(.nexus-unified-toolbar,.nexus-workspace-rail,.nexus-drawing-dock) button{transition:background-color .14s ease,border-color .14s ease,color .14s ease}
+.opencharts.nexus-settings-portal[data-theme="dark"] .nexus-settings-apply{background:var(--settings-action);color:var(--settings-action-ink)}
+@media(min-width:768px) and (max-width:1100px){.nexus-shell .nexus-unified-toolbar>.nexus-command-end{max-width:23%;gap:3px}}
+@media(max-width:767px){.nexus-shell .nexus-unified-toolbar>.nexus-command-end{max-width:27%;gap:3px}.nexus-shell .nexus-unified-toolbar{padding:0 3px;gap:3px}}
+@media(prefers-reduced-motion:reduce){.nexus-shell button{transition:none!important}}
+@media(prefers-reduced-transparency:reduce){
+  :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell,
+  .opencharts.nexus-settings-portal[data-theme="dark"]{--nexus-glass-shell:#1b2027;--nexus-glass-deep:#171b21;--settings-shell:#1b2027}
+}
