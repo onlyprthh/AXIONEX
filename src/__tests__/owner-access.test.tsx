@@ -43,7 +43,7 @@ beforeAll(async () => {
 });
 
 afterEach(() => { auth.signInWithOAuth.mockClear(); auth.signOut.mockClear(); });
-const ownerSession = { user: { id: "11111111-1111-4111-8111-111111111111", app_metadata: { nexus_owner: true }, user_metadata: { workstation_avatar: "graphite" } } };
+const ownerSession = { user: { id: "7d25ea41-6e15-4047-b12c-6aa4f4e17dd7", email: "cyberproggrame@gmail.com", app_metadata: { nexus_owner: true }, user_metadata: { workstation_avatar: "graphite" } } };
 
 describe("private workstation access", () => {
   it("opens directly when the persisted session carries the owner claim", async () => {
@@ -64,7 +64,7 @@ describe("private workstation access", () => {
     expect(screen.queryByText("End owner session")).toBeNull();
   });
 
-  it("remounts the protected workspace when the authenticated owner changes", async () => {
+  it("unmounts the protected workspace when the authenticated identity changes", async () => {
     function SessionWorkspace() {
       const [value, setValue] = useState("");
       return <input aria-label="Workspace session draft" value={value} onChange={(event) => setValue(event.target.value)} />;
@@ -76,7 +76,15 @@ describe("private workstation access", () => {
     await act(async () => auth.changeSession({
       user: { ...ownerSession.user, id: "22222222-2222-4222-8222-222222222222" },
     }));
-    expect(screen.getByRole("textbox", { name: "Workspace session draft" })).toHaveValue("");
+    expect(screen.queryByRole("textbox", { name: "Workspace session draft" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("no workstation access");
+  });
+
+  it("rejects a different email even if the session has the owner flag and owner ID", async () => {
+    auth.getSession.mockResolvedValueOnce({ data: { session: { user: { ...ownerSession.user, email: "other@example.com" } } }, error: null });
+    render(<OwnerAccess><div>Workspace</div></OwnerAccess>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("no workstation access");
+    expect(screen.queryByText("Workspace")).toBeNull();
   });
 
   it("blocks non-owner sessions and offers Google sign-in", async () => {
@@ -87,7 +95,7 @@ describe("private workstation access", () => {
     fireEvent.click(screen.getByRole("button", { name: /Sign in with Google/ }));
     expect(auth.signInWithOAuth).toHaveBeenCalledWith({
       provider: "google",
-      options: { redirectTo: expect.any(String) },
+      options: { redirectTo: expect.any(String), queryParams: { login_hint: "cyberproggrame@gmail.com", prompt: "select_account" } },
     });
   });
 });

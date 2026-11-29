@@ -35,9 +35,9 @@ export function FavoriteButton({ label, favorite, onToggle }: {
       aria-label={actionLabel}
       aria-pressed={favorite}
       onClick={onToggle}
-      className={cn("grid h-8 w-8 shrink-0 place-items-center rounded hover:bg-secondary", favorite ? "text-foreground" : "text-muted-foreground")}
+      className={cn("menu-favorite-btn grid h-7 w-7 shrink-0 place-items-center rounded hover:bg-secondary", favorite ? "text-foreground" : "text-muted-foreground")}
     >
-      <Star aria-hidden="true" className={cn("h-3.5 w-3.5", favorite && "fill-current")} />
+      <Star aria-hidden="true" size={14} strokeWidth={1.6} className={cn("menu-favorite-icon", favorite && "fill-current")} />
     </button>
   );
 }

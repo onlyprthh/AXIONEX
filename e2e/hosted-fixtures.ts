@@ -2,7 +2,7 @@ import type { BrowserContext, Page, WebSocketRoute } from "@playwright/test";
 
 export const fixtureAuthHost = "https://nexus-fixture.example";
 export const chartRoute = "/chart/?symbol=BYBIT%3ABTCUSDT&interval=5";
-const userId = "11111111-1111-4111-8111-111111111111";
+const userId = "7d25ea41-6e15-4047-b12c-6aa4f4e17dd7";
 const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const now = Math.floor(Date.now() / 1000);
 const rows = new Map<string, unknown[]>();
@@ -13,7 +13,7 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
 
   let user = {
     id: userId,
-    email: "owner-fixture@example.test",
+    email: "cyberproggrame@gmail.com",
     app_metadata: { nexus_owner: owner },
     user_metadata: { full_name: "Fixture Owner", workstation_avatar: "graphite", nexus_owner: true },
   };

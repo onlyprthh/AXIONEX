@@ -5,6 +5,12 @@ import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
+const OWNER_EMAIL = "cyberproggrame@gmail.com";
+const OWNER_ID = "7d25ea41-6e15-4047-b12c-6aa4f4e17dd7";
+function isApprovedOwner(user: Session["user"] | undefined): boolean {
+  return !!user && user.id === OWNER_ID && user.email?.trim().toLowerCase() === OWNER_EMAIL && user.app_metadata?.nexus_owner === true;
+}
+
 type AccessState = "checking" | "authorized" | "required" | "denied" | "error";
 
 function createOwnerAuth(): GoTrueClient | null {
@@ -57,13 +63,21 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
         return;
       }
       const user = session.user;
+      if (!isApprovedOwner(user)) {
+        avatarAttempted.current = false;
+        setOwnerId(null);
+        setProfile(null);
+        setAccess("denied");
+        setMessage("");
+        return;
+      }
       setOwnerId(user.id);
       const metadata = user.user_metadata;
       const name = typeof metadata?.full_name === "string" ? metadata.full_name : typeof metadata?.name === "string" ? metadata.name : user.email || "Owner";
       const avatar = typeof metadata?.avatar_url === "string" && metadata.avatar_url.startsWith("https://") ? metadata.avatar_url : null;
       const avatarStyle = metadata?.workstation_avatar === "silver" || metadata?.workstation_avatar === "google" ? metadata.workstation_avatar : "graphite";
       setProfile({ name, email: user.email ?? "", avatar, avatarStyle, avatarStored: metadata?.workstation_avatar === avatarStyle });
-      setAccess(user.app_metadata?.nexus_owner === true ? "authorized" : "denied");
+      setAccess("authorized");
       setMessage("");
     };
     const { data: { subscription } } = auth.onAuthStateChange((event, session) => {
@@ -71,7 +85,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       // is still running. getSession is the authoritative startup result.
       if (event === "INITIAL_SESSION" || !restored) return;
       applySession(session);
-      if (event === "TOKEN_REFRESHED" && session?.user.app_metadata?.nexus_owner === true && pendingSupabaseWrites() > 0) {
+      if (event === "TOKEN_REFRESHED" && isApprovedOwner(session?.user) && pendingSupabaseWrites() > 0) {
         void retrySupabaseWrites();
       }
     });
@@ -139,7 +153,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       link.hash = "";
       const { error } = await auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: link.toString() },
+        options: { redirectTo: link.toString(), queryParams: { login_hint: OWNER_EMAIL, prompt: "select_account" } },
       });
       if (error) setMessage("Google sign-in is unavailable right now. Try again shortly.");
     } catch {
@@ -210,7 +224,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
           {!auth ? <p role="alert" className="nexus-login-error">Owner access configuration is missing or persistent browser storage is unavailable.</p> : (
             <>
               {access === "error" && <button type="button" className="nexus-google" onClick={() => { setAccess("checking"); setMessage(""); setRestoreAttempt(n => n + 1); }}>Retry saved session</button>}
-              {access === "denied" && <p role="alert" className="nexus-login-error">This Google account has no workstation access.</p>}
+              {access === "denied" && <p role="alert" className="nexus-login-error">This Google account has no workstation access. Use the authorized owner account.</p>}
               <button type="button" onClick={() => { void signInWithGoogle(); }} disabled={signingIn} className="nexus-google">
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
                 <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.5 6.1 29.5 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z" />

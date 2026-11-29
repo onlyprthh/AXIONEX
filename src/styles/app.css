@@ -419,7 +419,9 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   box-shadow: inset 2px 0 var(--settings-accent), inset 0 1px #ffffff12;
   color: var(--nexus-ink);
 }
-.nexus-shell .nexus-drawing-dock button[aria-pressed] svg { width: 25px; height: 25px; }
+.nexus-shell .nexus-drawing-dock button[aria-pressed]:not(.menu-favorite-btn) svg { width: 25px; height: 25px; }
+.opencharts button.menu-favorite-btn {width:28px;height:28px;min-width:28px;padding:0;flex-shrink:0}
+.opencharts button.menu-favorite-btn svg.menu-favorite-icon {width:14px;height:14px;stroke-width:1.6;flex:none}
 .nexus-shell .nexus-watch-section { background: hsl(var(--background) / .36); }
 .axionex-inspector-bar { display: none; }
 @media (min-width: 768px) {

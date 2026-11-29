@@ -17,6 +17,8 @@ docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE SCHEMA auth;
+CREATE TABLE auth.users(id uuid PRIMARY KEY, email text, email_confirmed_at timestamptz, raw_app_meta_data jsonb);
+INSERT INTO auth.users VALUES ('7d25ea41-6e15-4047-b12c-6aa4f4e17dd7','cyberproggrame@gmail.com',now(),'{"nexus_owner":true}');
 CREATE FUNCTION auth.jwt() RETURNS jsonb STABLE LANGUAGE sql AS
   $$ SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb) $$;
 CREATE FUNCTION auth.uid() RETURNS uuid STABLE LANGUAGE sql AS
@@ -42,13 +44,21 @@ BEGIN
   IF found <> 15 THEN RAISE EXCEPTION 'expected owner policies on 15 workspace tables, got %', found; END IF;
 END
 $$;
+DO $
+BEGIN
+  BEGIN
+    INSERT INTO auth.users(id,email) VALUES ('22222222-2222-4222-8222-222222222222','other@example.com');
+    RAISE EXCEPTION 'unauthorized registration accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 INSERT INTO public.drawings(user_id, symbol, drawing_id, drawing)
 VALUES
-  ('11111111-1111-4111-8111-111111111111', 'TEST', 'one', '{}'),
+  ('7d25ea41-6e15-4047-b12c-6aa4f4e17dd7', 'TEST', 'one', '{}'),
   ('22222222-2222-4222-8222-222222222222', 'TEST', 'two', '{}');
 INSERT INTO public.chart_preferences(user_id, symbol) VALUES
-  ('11111111-1111-4111-8111-111111111111','TEST'),
+  ('7d25ea41-6e15-4047-b12c-6aa4f4e17dd7','TEST'),
   ('22222222-2222-4222-8222-222222222222','TEST');
 SET ROLE anon;
 DO $$
@@ -58,7 +68,7 @@ END
 $$;
 RESET ROLE;
 SET ROLE authenticated;
-SET request.jwt.claims TO '{"sub":"11111111-1111-4111-8111-111111111111","user_metadata":{"nexus_owner":true}}';
+SET request.jwt.claims TO '{"sub":"7d25ea41-6e15-4047-b12c-6aa4f4e17dd7","email":"cyberproggrame@gmail.com","user_metadata":{"nexus_owner":true}}';
 DO $$
 BEGIN
   IF (SELECT count(*) FROM public.drawings) <> 0 THEN RAISE EXCEPTION 'editable claim allowed reading'; END IF;
@@ -69,7 +79,15 @@ BEGIN
   END;
 END
 $$;
-SET request.jwt.claims TO '{"sub":"11111111-1111-4111-8111-111111111111","app_metadata":{"nexus_owner":true}}';
+SET request.jwt.claims TO '{"sub":"22222222-2222-4222-8222-222222222222","email":"cyberproggrame@gmail.com","app_metadata":{"nexus_owner":true}}';
+DO $ BEGIN
+  IF (SELECT count(*) FROM public.drawings) <> 0 THEN RAISE EXCEPTION 'wrong subject allowed'; END IF;
+END $;
+SET request.jwt.claims TO '{"sub":"7d25ea41-6e15-4047-b12c-6aa4f4e17dd7","email":"other@example.com","app_metadata":{"nexus_owner":true}}';
+DO $ BEGIN
+  IF (SELECT count(*) FROM public.drawings) <> 0 THEN RAISE EXCEPTION 'wrong email allowed'; END IF;
+END $;
+SET request.jwt.claims TO '{"sub":"7d25ea41-6e15-4047-b12c-6aa4f4e17dd7","email":"cyberproggrame@gmail.com","app_metadata":{"nexus_owner":true}}';
 DO $$
 BEGIN
   IF (SELECT count(*) FROM public.drawings) <> 1 OR (SELECT count(*) FROM public.chart_preferences) <> 1 THEN RAISE EXCEPTION 'owner row isolation failed'; END IF;
