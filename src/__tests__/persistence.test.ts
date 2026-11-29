@@ -15,7 +15,7 @@ import {
   templatesCollection,
   type JournalEntryShape,
 } from "../services/persistence.ts";
-import { getSupabaseUserId, pendingSupabaseWrites } from "../services/supabase.ts";
+import { getCurrentSyncStatus, getSupabaseUserId, pendingSupabaseWrites } from "../services/supabase.ts";
 import { installLocksMock } from "./locks-mock.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
@@ -155,6 +155,34 @@ describe("SyncedCollection local cache (offline-first)", () => {
     };
     const roundTripped = journalRowToEntry(journalEntryToRow(entry));
     expect(roundTripped).toEqual(entry);
+  });
+});
+
+describe("collection checkpoint failures", () => {
+  it("never sends mutations when the local checkpoint was rejected",async()=>{
+    vi.stubEnv("VITE_SUPABASE_URL",`https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY","fixture");
+    signIn();
+    const row=journalEntryToRow({id:"quota-entry",accountId:"demo",tags:[],notes:"before",createdAt:"2026-11-30T00:00:00Z"});
+    expect(journalCollection.saveLocal([row])).toBe(true);
+    const original=Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype,"setItem").mockImplementation(function(this:Storage,key,value){
+      if(key.startsWith("nexus:journal:v1:scope:"))throw new DOMException("full","QuotaExceededError");
+      original.call(this,key,value);
+    });
+    const fetcher=vi.fn();
+    vi.stubGlobal("fetch",fetcher);
+    try{
+      const current=journalCollection.get("quota-entry")!;
+      expect(await journalCollection.save({...current,notes:"after"})).toBe(false);
+      expect(await journalCollection.saveMany([{...current,notes:"batch"}])).toBe(false);
+      expect(await journalCollection.remove(current.id)).toBe(false);
+      expect(journalCollection.saveLocal([{...current,notes:"local"}])).toBe(false);
+      expect(journalCollection.get(current.id)?.notes).toBe("before");
+      expect(pendingSupabaseWrites()).toBe(0);
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(getCurrentSyncStatus().detail).toContain("checkpoint");
+    }finally{vi.unstubAllGlobals();}
   });
 });
 

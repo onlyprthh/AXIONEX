@@ -30,6 +30,7 @@ import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import {
   canSyncToSupabase,
+  dispatchSyncStatus,
   getSupabaseAccessToken,
   getStoredSupabaseUserId,
   outboxKeyFor,
@@ -435,7 +436,9 @@ export class SyncedCollection<T extends SyncRowBase> {
   }
 
   private writeState(state: CacheState<T>): boolean {
-    return safeStorage.setJSON(this.scopedCacheKey(ownerId()), state);
+    const saved = safeStorage.setJSON(this.scopedCacheKey(ownerId()), state);
+    if (!saved) dispatchSyncStatus("offline", `${this.table}: browser storage rejected the checkpoint; no local save confirmed`);
+    return saved;
   }
 
   /** Import legacy browser-local data once (old key, old app shape). */
@@ -641,11 +644,9 @@ export class SyncedCollection<T extends SyncRowBase> {
     rows.push(saved);
     const tombstones = { ...state.tombstones };
     delete tombstones[key];
-    this.writeState({ rows, tombstones });
-    if (!user) return false;
+    if (!this.writeState({ rows, tombstones }) || !user) return false;
     const ok = await this.queueUpsert([saved]);
-    if (ok && ownerId() === user) this.markSynced(key, saved.revision);
-    return ok;
+    return ok && ownerId() === user && this.markSynced(key, saved.revision);
   }
 
   /**
@@ -655,12 +656,13 @@ export class SyncedCollection<T extends SyncRowBase> {
    * marked as synced. Without this, the next load would see the local
    * revision above the baseline and could report a false conflict.
    */
-  private markSynced(key: string, revision: number): void {
+  private markSynced(key: string, revision: number): boolean {
     const state = this.readState();
     const idx = state.rows.findIndex((r) => this.keyOf(r) === key);
-    if (idx < 0 || state.rows[idx]!.revision !== revision) return;
+    // A superseding local edit owns its own acknowledgement.
+    if (idx < 0 || state.rows[idx]!.revision !== revision) return true;
     state.rows[idx] = { ...state.rows[idx]!, syncedRevision: revision };
-    this.writeState(state);
+    return this.writeState(state);
   }
 
   /** Rename a name-keyed watchlist with a single transactional batch:
@@ -683,11 +685,10 @@ export class SyncedCollection<T extends SyncRowBase> {
     const rows = [...state.rows.filter(r => this.keyOf(r) !== previousKey && this.keyOf(r) !== key), old, next];
     if (!this.writeState({ rows, tombstones })) return false;
     const ok = await this.queueUpsert([old, next]);
-    if (ok && ownerId() === user) {
-      this.markSynced(previousKey, old.revision);
-      this.markSynced(key, next.revision);
-    }
-    return ok && ownerId() === user;
+    if (!ok || ownerId() !== user) return false;
+    const oldAck = this.markSynced(previousKey, old.revision);
+    const newAck = this.markSynced(key, next.revision);
+    return oldAck && newAck;
   }
 
   /** Save several rows in one outbox write (one batch upsert). */
@@ -715,11 +716,10 @@ export class SyncedCollection<T extends SyncRowBase> {
       delete tombstones[key];
       saved.push(next);
     }
-    this.writeState({ rows, tombstones });
-    if (!user || !saved.length) return false;
+    if (!this.writeState({ rows, tombstones }) || !user || !saved.length) return false;
     const ok = await this.queueUpsert(saved);
-    if (ok && ownerId() === user) for (const row of saved) this.markSynced(this.keyOf(row), row.revision);
-    return ok;
+    if (!ok || ownerId() !== user) return false;
+    return saved.map(row => this.markSynced(this.keyOf(row),row.revision)).every(Boolean);
   }
 
   /**
@@ -728,9 +728,9 @@ export class SyncedCollection<T extends SyncRowBase> {
    * updated immediately so a crash loses nothing, and the caller flushes
    * to Supabase on a debounce via `flush()`.
    */
-  saveLocal(items: T[]): void {
+  saveLocal(items: T[]): boolean {
     const user = ownerId();
-    if (items.some((row) => row.user_id && row.user_id !== user)) return;
+    if (items.some((row) => row.user_id && row.user_id !== user)) return false;
     const state = this.importLegacy(this.readState());
     const rows = [...state.rows];
     const tombstones = { ...state.tombstones };
@@ -750,7 +750,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       else rows.push(next);
       delete tombstones[key];
     }
-    this.writeState({ rows, tombstones });
+    return this.writeState({ rows, tombstones });
   }
 
   /**
@@ -780,11 +780,9 @@ export class SyncedCollection<T extends SyncRowBase> {
     const tombstoned: T = { ...existing, revision: existing.revision + 1, deleted_at: at, updated_at: at };
     const rows = state.rows.map((r) => (this.keyOf(r) === key ? tombstoned : r));
     const tombstones = { ...state.tombstones, [key]: at };
-    this.writeState({ rows, tombstones });
-    if (!user) return false;
+    if (!this.writeState({ rows, tombstones }) || !user) return false;
     const ok = await this.queueUpsert([tombstoned]);
-    if (ok && ownerId() === user) this.markSynced(key, tombstoned.revision);
-    return ok;
+    return ok && ownerId() === user && this.markSynced(key,tombstoned.revision);
   }
 }
 
