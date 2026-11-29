@@ -10,7 +10,7 @@ import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { getConfiguredProviders } from "../market/config.ts";
 import { cn } from "../lib/utils.ts";
 import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts";
-import { feedStatus, FEED_STATE_LABEL, type FeedState, type FeedStatus } from "../market/feeds/status.ts";
+import { feedStatus, feedDisplayLabel, type FeedState, type FeedStatus } from "../market/feeds/status.ts";
 
 /**
  * The connection-status lights, in the top toolbar's right area (Phase 4
@@ -83,7 +83,7 @@ export function FeedStatusStrip({
   const sources = [...FEED_MANIFESTS, ...FALLBACK_MANIFESTS].filter(m => configured.has(m.id));
   function sourceButton(m: (typeof sources)[number]) {
     const s = statuses[m.id] ?? { state: "idle" as FeedState, msg: "not contacted yet", updatedAt: 0 };
-    const label = FEED_STATE_LABEL[s.state];
+    const label = feedDisplayLabel(s);
     const active = currentSource === m.id;
     const age = s.lastTickAt ? ` · last tick ${new Date(s.lastTickAt).toLocaleTimeString()}` : "";
     return (

@@ -126,3 +126,15 @@ export const feedStatus = new FeedStatusHub();
 export function reportFeedStatus(id: string, state: FeedState, msg: string): void {
   feedStatus.report(id, state, msg);
 }
+
+/** A health probe and a market event are different observations. */
+export function feedDisplayLabel(status: FeedStatus): string {
+  if (status.state === "cached") {
+    if (/market closed/i.test(status.msg)) return "Market closed";
+    if (/REST poll|via poll|recent trades via REST/i.test(status.msg)) return "REST polling";
+    return "Reachable / idle";
+  }
+  if (status.state === "online") return status.lastTickAt && Date.now() - status.lastTickAt < 30_000 ? "Live" : "Reachable / idle";
+  if (status.state === "idle" || status.state === "disconnected") return "Idle";
+  return FEED_STATE_LABEL[status.state];
+}

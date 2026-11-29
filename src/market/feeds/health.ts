@@ -70,8 +70,8 @@ export async function runFeedHealthCheck(providers: readonly MarketProvider[]): 
         // Online; a REST-probe feed reads Cached. Never overwrite a
         // stream-owned state (online-with-fresh-tick, cached,
         // reconnecting, connecting) with a probe verdict.
-        if ((current.state === "online" && hasFreshTick) || current.state === "cached" || current.state === "reconnecting" || current.state === "connecting") return;
-        feedStatus.report(p.id, result.live === true ? "online" : "cached", result.msg);
+        if ((current.state === "online" && hasFreshTick) || (current.state === "cached" && /REST poll|via poll/i.test(current.msg)) || current.state === "reconnecting" || current.state === "connecting") return;
+        feedStatus.report(p.id, result.live === true ? "online" : "cached", `Reachable: ${result.msg}`);
         return;
       }
       // A live stream owns the Online state, and an active retry owns

@@ -25,7 +25,7 @@ import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts"
 import { createOkxProvider, toOkxInstId } from "../market/feeds/okx.ts";
 import { runFeedHealthCheck } from "../market/feeds/health.ts";
 import { loadRecentSymbols, saveRecentSymbol } from "../market/feeds/recentSymbols.ts";
-import { feedStatus, FEED_STATE_LABEL } from "../market/feeds/status.ts";
+import { feedStatus, FEED_STATE_LABEL, feedDisplayLabel } from "../market/feeds/status.ts";
 import { createBinanceProvider } from "../market/providers/binance.ts";
 import { createTradingViewProvider } from "../market/providers/tradingview.ts";
 import { createYahooProvider } from "../market/providers/yahoo.ts";
@@ -1087,6 +1087,34 @@ describe("deriv provider over a fake socket", () => {
 });
 
 // ── Poll streams ──────────────────────────────────────────────
+
+describe("native Coinbase trade stream", () => {
+  it("subscribes to the exact venue product, emits only valid exchange events, and stops on unsubscribe", async () => {
+    FakeWS.instances = [];
+    const provider = createCoinbaseProvider({
+      webSocketImpl: FakeWS as unknown as typeof WebSocket,
+      fetchImpl: vi.fn(async () => Response.json({ price: "1", time: new Date(0).toISOString() })),
+    });
+    const ticks = vi.fn();
+    try {
+      provider.setInterest(["COINBASE:PAXG-USD"], ticks);
+      const ws = FakeWS.instances[0]!;
+      ws.open();
+      expect(lastSent(ws)).toMatchObject({ type: "subscribe", product_ids: ["PAXG-USD"] });
+      const time = new Date().toISOString();
+      ws.receive({ type: "ticker", product_id: "BTC-USD", price: "2", time });
+      ws.receive({ type: "ticker", product_id: "PAXG-USD", price: "3650", time: new Date(0).toISOString() });
+      expect(ticks).not.toHaveBeenCalled();
+      ws.receive({ type: "ticker", product_id: "PAXG-USD", price: "3650", time });
+      expect(ticks).toHaveBeenCalledTimes(1);
+      expect(ticks).toHaveBeenCalledWith({ symbol: "COINBASE:PAXG-USD", bid: 3650, ask: 3650, timestamp: Date.parse(time), priceBasis: "last" });
+      expect(feedDisplayLabel(feedStatus.get("coinbase"))).toBe("Live");
+      provider.setInterest([], ticks);
+      expect(ws.readyState).toBe(3);
+      expect(feedDisplayLabel(feedStatus.get("coinbase"))).toBe("Idle");
+    } finally { provider.dispose?.(); }
+  });
+});
 
 describe("exchange trade polling", () => {
   it.each([

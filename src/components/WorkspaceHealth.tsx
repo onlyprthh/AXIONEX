@@ -9,7 +9,7 @@ const labels: Record<QuoteHealth, string> = {
   closed: "Market closed",
   reconnecting: "Reconnecting",
   waiting: "Awaiting quote",
-  cached: "Cached feed",
+  cached: "Snapshot / polling",
   delayed: "Delayed quote",
   recent: "Recent quote",
   aging: "No recent quote",

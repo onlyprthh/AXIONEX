@@ -16,6 +16,7 @@ import {
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
 import { createRecentTradesPoll } from "./recentTradesPoll.ts";
+import { createTradeStream } from "./tradeStream.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { resampleBars } from "./bars.ts";
 
@@ -50,6 +51,7 @@ export function toCoinbaseProduct(id: string): string | null {
 
 export interface CoinbaseOptions {
   fetchImpl?: typeof fetch;
+  webSocketImpl?: typeof WebSocket;
 }
 
 export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketProvider {
@@ -120,6 +122,17 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
   const recentTrades = createRecentTradesPoll("coinbase", toCoinbaseProduct, async (product, signal) => {
     const trade = await getJson<{ price?: string; time?: string }>(`${REST}${product}/ticker`, signal);
     return { price: Number(trade.price), timestamp: Date.parse(trade.time ?? "") };
+  });
+
+  const stream = createTradeStream({
+    provider: "coinbase", url: "wss://ws-feed.exchange.coinbase.com",
+    map: toCoinbaseProduct,
+    subscribe: products => ({ type: "subscribe", product_ids: products, channels: ["ticker", "heartbeat"] }),
+    decode: message => {
+      const m = message as { type?: string; product_id?: string; price?: string; time?: string };
+      return m.type === "ticker" && m.product_id ? [{ product: m.product_id, price: Number(m.price), timestamp: Date.parse(m.time ?? "") }] : [];
+    },
+    fallback: recentTrades, socket: options.webSocketImpl ?? (options.fetchImpl ? undefined : globalThis.WebSocket),
   });
 
   return {
@@ -234,6 +247,6 @@ export function createCoinbaseProvider(options: CoinbaseOptions = {}): MarketPro
       }
     },
 
-    ...recentTrades,
+    ...stream,
   };
 }

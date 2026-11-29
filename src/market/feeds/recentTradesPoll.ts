@@ -50,7 +50,7 @@ export function createRecentTradesPoll(
         request = undefined;
         if (available) {
           failures = 0;
-          if (feedStatus.get(provider).state !== "cached") feedStatus.report(provider, "cached", "serving recent trades via REST poll");
+          if (feedStatus.get(provider).msg !== "serving recent trades via REST poll") feedStatus.report(provider, "cached", "serving recent trades via REST poll");
         } else if (++failures === 3) {
           feedStatus.report(provider, "reconnecting", "no recent trades — retrying");
         }

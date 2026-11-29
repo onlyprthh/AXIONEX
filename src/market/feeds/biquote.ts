@@ -512,14 +512,14 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
      */
     async selftest(): Promise<{ ok: boolean; msg: string }> {
       try {
-        const tick = await getJson<BiquoteTick>(`${REST}/EURUSD?allowStale=false`);
+        const tick = await getJson<BiquoteTick>(`${REST}/EURUSD?allowStale=true`);
         const parsed = parseQuote(tick);
         if (!parsed) return { ok: false, msg: "no usable quote" };
         if (tick.marketState === "closed" || tick.stale === true) {
-          return { ok: false, msg: "market closed — last price" };
+          return { ok: true, msg: "market closed — last price" };
         }
         if (tick.quoteAgeSeconds != null && tick.quoteAgeSeconds > STALE_AFTER_S) {
-          return { ok: false, msg: "stale quote" };
+          return { ok: true, msg: "reachable; quote stale (not live)" };
         }
         const state = tick.marketState ?? (tick.stale ? "stale" : "open");
         return { ok: true, msg: `EURUSD ${parsed.mid} (${state})` };

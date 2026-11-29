@@ -16,6 +16,7 @@ import {
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
 import { createRecentTradesPoll } from "./recentTradesPoll.ts";
+import { createTradeStream } from "./tradeStream.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { instrumentKeyOf } from "./instrumentSearch.ts";
 
@@ -51,6 +52,7 @@ export function toOkxInstId(id: string): string | null {
 
 export interface OkxOptions {
   fetchImpl?: typeof fetch;
+  webSocketImpl?: typeof WebSocket;
 }
 
 export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
@@ -115,6 +117,18 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
     const rows = await getJson<Array<{ px?: string; ts?: string }>>(`${REST}trades?instId=${instrument}&limit=1`, signal);
     const trade = rows[0];
     return { price: Number(trade?.px), timestamp: Number(trade?.ts) };
+  });
+
+  const stream = createTradeStream({
+    provider: "okx", url: "wss://ws.okx.com/ws/v5/public",
+    map: toOkxInstId,
+    subscribe: products => ({ op: "subscribe", args: products.map(instId => ({ channel: "trades", instId })) }),
+    decode: message => {
+      const m = message as { arg?: { channel?: string; instId?: string }; data?: Array<{ instId?: string; px: string; ts: string }> };
+      return m.arg?.channel === "trades" && Array.isArray(m.data) ? m.data.map(t => ({ product: t.instId ?? m.arg?.instId ?? "", price: Number(t.px), timestamp: Number(t.ts) })) : [];
+    },
+    fallback: recentTrades, socket: options.webSocketImpl ?? (options.fetchImpl ? undefined : globalThis.WebSocket),
+    ping: "ping",
   });
 
   return {
@@ -230,6 +244,6 @@ export function createOkxProvider(options: OkxOptions = {}): MarketProvider {
       }
     },
 
-    ...recentTrades,
+    ...stream,
   };
 }

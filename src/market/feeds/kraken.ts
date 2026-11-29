@@ -16,6 +16,7 @@ import {
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
 import { createRecentTradesPoll } from "./recentTradesPoll.ts";
+import { createTradeStream } from "./tradeStream.ts";
 import type { FeedSymbol } from "./manifest.ts";
 import { instrumentKeyOf } from "./instrumentSearch.ts";
 
@@ -56,6 +57,7 @@ export function toKrakenPair(id: string): string | null {
 
 export interface KrakenOptions {
   fetchImpl?: typeof fetch;
+  webSocketImpl?: typeof WebSocket;
 }
 
 export function createKrakenProvider(options: KrakenOptions = {}): MarketProvider {
@@ -104,6 +106,17 @@ export function createKrakenProvider(options: KrakenOptions = {}): MarketProvide
     const rows = Object.entries(data.result).find(([key]) => key !== "last")?.[1];
     const trade = Array.isArray(rows) ? rows.at(-1) : undefined;
     return { price: Number(trade?.[0]), timestamp: Math.floor(Number(trade?.[2]) * 1000) };
+  });
+
+  const stream = createTradeStream({
+    provider: "kraken", url: "wss://ws.kraken.com/v2",
+    map: id => { const pair = toKrakenPair(id); return pair ? pair.replace(/^XBT/, "BTC").replace(/^XDG/, "DOGE").replace(/USD$/, "/USD") : null; },
+    subscribe: products => ({ method: "subscribe", params: { channel: "trade", symbol: products, snapshot: false } }),
+    decode: message => {
+      const m = message as { channel?: string; type?: string; data?: Array<{ symbol: string; price: number; timestamp: string }> };
+      return m.channel === "trade" && m.type === "update" && Array.isArray(m.data) ? m.data.map(t => ({ product: t.symbol, price: Number(t.price), timestamp: Date.parse(t.timestamp) })) : [];
+    },
+    fallback: recentTrades, socket: options.webSocketImpl ?? (options.fetchImpl ? undefined : globalThis.WebSocket),
   });
 
   return {
@@ -221,6 +234,6 @@ export function createKrakenProvider(options: KrakenOptions = {}): MarketProvide
       }
     },
 
-    ...recentTrades,
+    ...stream,
   };
 }
