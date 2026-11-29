@@ -2,7 +2,9 @@
 
 A browser-based React/TypeScript financial workstation, with provider-routed charts, drawings, indicators, replay and simulated trading. The current cloud profile is browser-direct: no paid market-data server is required while the page is active.
 
-## Run locally (Node.js 20+)
+Production: [Axionex](https://axionex-terminal.vercel.app/chart/) (private owner access).
+
+## Run locally (Node.js 22.x)
 
 ```sh
 npm ci
@@ -41,4 +43,4 @@ See LICENSE, NOTICE and src/market/feeds/NOTICE.md. The project incorporates Ope
 
 ## Outstanding production gates
 
-SDK-based authentication, multi-device synchronization and conflict resolution, exact venue calendars, price-basis separation, continuous alerts and a persistent server deployment are not certified or fully implemented. Do not claim production readiness without live browser, security, performance and recovery validation.
+Owner authentication and account-scoped persistence are implemented; full live OAuth, multi-device synchronization and conflict-resolution behavior still require regression verification. Exact venue calendars, price-basis separation, continuous background alerts and persistent server deployment are not certified or fully implemented. Do not claim production readiness without live browser, security, performance and recovery validation.

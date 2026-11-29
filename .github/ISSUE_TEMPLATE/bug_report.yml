@@ -5,9 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. If this is a security issue, please use a
-        [security advisory](https://github.com/dylanpersonguy/OpenCharts/security/advisories/new)
-        instead of a public issue.
+        Do not include credentials, authentication tokens, or private trading data in issues. Report security issues privately to the repository owner.
 
   - type: textarea
     id: what-happened

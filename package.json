@@ -16,11 +16,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/dylanpersonguy/OpenCharts.git"
+    "url": "https://github.com/onlyprthh/TradingView.git"
   },
-  "homepage": "https://github.com/dylanpersonguy/OpenCharts#readme",
+  "homepage": "https://axionex-terminal.vercel.app/chart/",
   "bugs": {
-    "url": "https://github.com/dylanpersonguy/OpenCharts/issues"
+    "url": "https://github.com/onlyprthh/TradingView/issues"
   },
   "type": "module",
   "engines": {
