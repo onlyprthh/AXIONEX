@@ -131,6 +131,14 @@ describe("drawing visibility ranges", () => {
     expect(isDrawingVisibleOn(ranged, "6M")).toBe(false);
   });
 
+  it("hides disabled timeframe families while retaining their stored ranges", () => {
+    const scoped = d({ visibilityRanges: { hoursOn: false, hours: [1, 4], minutes: [1, 59] } });
+    expect(isDrawingVisibleOn(scoped, "1h")).toBe(false);
+    expect(isDrawingVisibleOn(scoped, "15m")).toBe(true);
+    expect(isDrawingVisibleOn({ ...scoped, visibilityRanges: { ...scoped.visibilityRanges, hoursOn: true } }, "4h")).toBe(true);
+    expect(isDrawingVisibleOn({ ...scoped, visibilityRanges: { ...scoped.visibilityRanges, hoursOn: true } }, "6h")).toBe(false);
+  });
+
   it("keeps the timeframe scope ahead of the ranges", () => {
     const scoped = d({ visibility: "tf", createdTf: "15m", visibilityRanges: { minutes: [1, 59] } });
     expect(isDrawingVisibleOn(scoped, "15m")).toBe(true);

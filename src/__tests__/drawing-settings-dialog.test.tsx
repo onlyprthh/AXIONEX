@@ -639,6 +639,22 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
     expect(saved.fibLevelColors?.["4.236"]).toBe("#123456");
   });
 
+  it("wires alignment and timeframe toggles to the saved Fibonacci drawing", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(fib);
+    await user.selectOptions(screen.getByLabelText("Label position"), "center");
+    await user.selectOptions(screen.getByLabelText("Label vertical alignment"), "top");
+    await user.selectOptions(screen.getByLabelText("Extend"), "both");
+    await user.click(screen.getByRole("tab", { name: "Visibility" }));
+    await user.click(screen.getByRole("checkbox", { name: "Hours" }));
+    expect(screen.getByLabelText("Hours from")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      fibLabelSide: "center", fibLabelVertical: "top", extendLeft: true, extendRight: true,
+      visibilityRanges: { hoursOn: false },
+    }));
+  });
+
   it("sets the shared Levels line width/style (F7)", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(fib);
