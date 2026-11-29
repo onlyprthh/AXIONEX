@@ -3,7 +3,7 @@ import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawingLineStyle } from "../../../pages/trading/constants";
 import { POSITION_DEFAULTS, formatQty, positionOutcome, positionSizing, positionStatEnabled, trimNumber, type PositionStatKey } from "./position-math";
 import type { DrawCtxInfo, ResolvedEntry, ResolvedFibLevel } from "./types";
-import { renderDrawingLabel } from "./drawingtext";
+import { horizontalTextGap, renderDrawingLabel } from "./drawingtext";
 import { renderFibTool } from "./fibtools";
 import { renderLineTool } from "./linetools";
 import { renderMeasureTool } from "./measuretools";
@@ -870,14 +870,16 @@ function isLightBackground(bg?: string): boolean {
 function renderHorizontal(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   if (e.y1 === null) return;
   const y = Math.round(e.y1 * scope.verticalPixelRatio);
-  strokeLine(
-    scope,
-    { x: 0, y },
-    { x: scope.bitmapSize.width, y },
-    e.d.color,
-    e.d.width ?? 1.5,
-    dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH),
-  );
+  const w = scope.bitmapSize.width;
+  const gap = horizontalTextGap(scope.context, e, scope.mediaSize.width);
+  const dpr = scope.horizontalPixelRatio;
+  const stroke = (a: number, b: number) => {
+    if (b > a) strokeLine(scope, { x: a, y }, { x: b, y }, e.d.color, e.d.width ?? 1.5, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
+  };
+  if (gap) {
+    stroke(0, Math.max(0, Math.min(w, gap.left * dpr)));
+    stroke(Math.max(0, Math.min(w, gap.right * dpr)), w);
+  } else stroke(0, w);
   if (showHandles(e))
     drawHandle(scope, { x: Math.round(scope.bitmapSize.width / 2), y });
   if (e.d.alertEnabled) {

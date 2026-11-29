@@ -50,27 +50,27 @@ describe("drawing label placement", () => {
     expect(at).toMatchObject({ h: "left", v: "top" });
   });
 
-  it("positions a rectangle's label inside the box by its Text-tab alignment (rectangle recon)", () => {
+  it("positions rectangle top and bottom labels outside the box, keeping middle inside", () => {
     // Defaults (Inside, Center) stay at the box centre.
     expect(labelPlacement(entry({ type: "rectangle" }), 800)).toMatchObject({ x: 200, y: 150, h: "center", v: "middle" });
     // Top + Left: inset 4px from the top-left corner.
     expect(labelPlacement(entry({ type: "rectangle", textAlignH: "left", textAlignV: "top" }), 800)).toMatchObject({
       x: 104,
-      y: 104,
+      y: 95.5,
       h: "left",
       v: "top",
     });
     // Bottom + Right: inset 4px from the bottom-right corner.
     expect(labelPlacement(entry({ type: "rectangle", textAlignH: "right", textAlignV: "bottom" }), 800)).toMatchObject({
       x: 296,
-      y: 196,
+      y: 204.5,
       h: "right",
       v: "bottom",
     });
     // Drawn right-to-left: the edges are still the drawn box's edges.
     expect(labelPlacement(entry({ type: "rectangle", textAlignH: "left", textAlignV: "top" }, 300, 200, 100, 100), 800)).toMatchObject({
       x: 104,
-      y: 104,
+      y: 95.5,
     });
   });
 
@@ -206,5 +206,18 @@ describe("inline text placeholder — rectangle and arrow, never the trendline",
     const { fillText, scope } = mockScope();
     renderDrawingLabel(scope, entry({ type: "arrow", text: "Hi" }));
     expect(fillText).toHaveBeenCalledWith("Hi", expect.any(Number), expect.any(Number));
+  });
+});
+
+
+describe("horizontal text alignment", () => {
+  it("uses the visible ray start, midpoint and price-scale edge", () => {
+    for (const v of ["top","middle","bottom"] as const) {
+      expect(labelPlacement(entry({type:"horzray",textAlignH:"left",textAlignV:v}),800)).toMatchObject({x:108,y:100,h:"left",v});
+      expect(labelPlacement(entry({type:"horzray",textAlignH:"center",textAlignV:v}),800)).toMatchObject({x:450,y:100,h:"center",v});
+      expect(labelPlacement(entry({type:"horzray",textAlignH:"right",textAlignV:v}),800)).toMatchObject({x:792,y:100,h:"right",v});
+    }
+    expect(labelPlacement(entry({type:"horizontal",textAlignH:"left"}),800)?.x).toBe(8);
+    expect(labelPlacement(entry({type:"horzray",textAlignH:"center"},900),800)).toBeNull();
   });
 });

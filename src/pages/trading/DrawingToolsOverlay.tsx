@@ -90,6 +90,8 @@ export interface DrawingSettingsProps {
    * to the original drawing. Ok commits via onUpdate instead.
    */
   onPreview?: (d: DrawingLine | null) => void;
+  initialTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
 }
 
 // Tool-specific settings: only expose controls the renderer consumes.
@@ -1250,7 +1252,7 @@ function TextTab({
             {/* Live TV calls the rectangle's middle position "Inside"
               (28 Nov 2026); every other tool calls it "Middle". The
               stored value stays "middle" either way. */}
-            <option value="middle">{drawing.type === "rectangle" ? "Inside" : "Middle"}</option>
+            <option value="middle">{["rectangle", "horizontal", "horzray"].includes(drawing.type) ? "Inside" : "Middle"}</option>
             <option value="bottom">Bottom</option>
           </select>
           <select
@@ -1368,6 +1370,8 @@ export function DrawingSettingsDialog({
   onRemove,
   onClose,
   onPreview,
+  initialTab,
+  onTabChange,
 }: DrawingSettingsProps) {
   const drag = useDragOffset();
   const isText = drawing.type === "text";
@@ -1388,7 +1392,7 @@ export function DrawingSettingsDialog({
   // TradingView. The chart live-previews the draft via onPreview while the
   // dialog is open; closing without Ok sends onPreview(null) to revert.
   const [draft, setDraft] = useState(drawing);
-  const [tab, setTab] = useState<SettingsTab>(schema.defaultTab);
+  const [tab, setTab] = useState<SettingsTab>(initialTab && schema.tabs.includes(initialTab) ? initialTab : schema.defaultTab);
   const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplatesFor(drawing.type, drawing.side));
   const [selectedTemplate, setSelectedTemplate] = useState("");
   const [pendingDefault, setPendingDefault] = useState(false);
@@ -1464,7 +1468,7 @@ export function DrawingSettingsDialog({
               type="button"
               role="tab"
               aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
+              onClick={() => { setTab(t.id); onTabChange?.(t.id); }}
               className={cn(
                 "shrink-0 px-3 py-2 text-xs border-b-2 -mb-px",
                 tab === t.id
