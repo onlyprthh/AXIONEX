@@ -36,8 +36,9 @@ if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && safeStorage.getItem("nexu
 const canonicalHost = "nexus-trading-workstation.vercel.app";
 const location = window.location;
 const deploymentHost = /^(?:nexus-trading-workstation|axionex)-[a-z0-9-]+-onlyprthhs-projects\.vercel\.app$/i.test(location.hostname);
+const brandedHost = location.hostname === "axionex-terminal.vercel.app";
 const callback = new URLSearchParams(location.search).has("code") || /(?:access_token|refresh_token)=/.test(location.hash);
-if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && deploymentHost && location.hostname !== canonicalHost && !callback) {
+if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" && (deploymentHost || (brandedHost && !shouldOpenOverview(true, location))) && location.hostname !== canonicalHost && !callback) {
   const canonical = new URL(location.href);
   canonical.hostname = canonicalHost;
   location.replace(canonical.href);

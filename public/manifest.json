@@ -5,15 +5,15 @@
   "start_url": "./chart/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0a0a0a",
-  "theme_color": "#0a0a0a",
+  "background_color": "#080d18",
+  "theme_color": "#080d18",
   "categories": [
     "finance",
     "business"
   ],
   "icons": [
     {
-      "src": "workstation.svg",
+      "src": "workstation.svg?v=blue3",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
@@ -27,7 +27,7 @@
       "url": "/chart/",
       "icons": [
         {
-          "src": "/workstation.svg",
+          "src": "/workstation.svg?v=blue3",
           "sizes": "any",
           "type": "image/svg+xml"
         }
