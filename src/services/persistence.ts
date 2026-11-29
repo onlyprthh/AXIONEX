@@ -37,6 +37,8 @@ import {
   supabaseDrawings,
   supabasePrefs,
   supabaseRows,
+  queueAtomicMutations,
+  type AtomicMutation,
   type SyncTable,
 } from "./supabase.ts";
 import { bumpRevision, drawingScope, getPending, observeRevision, prefsScope } from "./revisions.ts";
@@ -1426,8 +1428,10 @@ function paperHistoryFromRow(row: DbRow): PaperHistoryRow | null {
 }
 
 function paperHistoryToRow(row: PaperHistoryRow): DbRow {
+  // History is immutable accounting data; the table has no updated_at.
+  const { updated_at: _updatedAt, ...base } = rowOut(row);
   return {
-    ...rowOut(row),
+    ...base,
     account_id: row.account_id,
     position_id: row.position_id,
     symbol: row.symbol,
@@ -1510,6 +1514,58 @@ export async function savePaperSnapshot(snap: PaperSnapshot): Promise<boolean> {
   if (snap.orders.length) writes.push(paperOrdersCollection.saveMany(snap.orders));
   if (snap.history.length) writes.push(paperHistoryCollection.saveMany(snap.history));
   return (await Promise.all(writes)).every(Boolean);
+}
+
+/**
+ * Prepare a complete paper transaction from an explicit, observed baseline.
+ * No revision is derived from a later cache read or the engine's placeholder
+ * revision. The caller retains this baseline until the transaction is durable.
+ * The baseline must include position tombstones; history and orders are
+ * retained when absent from the next active snapshot.
+ */
+export function buildPaperMutations(owner: string, base: PaperSnapshot, next: PaperSnapshot): AtomicMutation[] | null {
+  const account = next.account;
+  if (!account || !isUuid(account.id) || account.user_id !== owner || account.deleted_at ||
+      (base.account && (base.account.id !== account.id || base.account.label !== account.label ||
+        base.account.user_id !== owner || base.account.deleted_at))) return null;
+  const expected = base.account?.revision ?? 0;
+  const operations: AtomicMutation[] = [{
+    table: "paper_accounts", expected_revision: expected, row: paperAccountToRow(account),
+  }];
+  function append<T extends SyncRowBase & { account_id: string }>(
+    table: SyncTable, previous: T[], current: T[], encode: (row: T) => DbRow, closeMissing: boolean,
+  ): boolean {
+    const known = new Map(previous.map(row => [row.id, row]));
+    const ids = new Set(current.map(row => row.id));
+    if (known.size !== previous.length || ids.size !== current.length) return false;
+    const valid = (row: T) => row.user_id === owner && row.account_id === account!.id && isUuid(row.id);
+    if (!previous.every(valid) || !current.every(valid)) return false;
+    for (const row of current) {
+      const old = known.get(row.id);
+      if (old?.deleted_at && !row.deleted_at) return false;
+      operations.push({ table, expected_revision: old?.revision ?? 0, row: encode(row) });
+    }
+    if (closeMissing) for (const old of previous) {
+      if (!old.deleted_at && !ids.has(old.id)) {
+        operations.push({ table, expected_revision: old.revision,
+          row: encode({ ...old, deleted_at: nowIso(), updated_at: nowIso() }) });
+      }
+    }
+    return true;
+  }
+  if (!append("paper_positions", base.positions, next.positions, paperPositionToRow, true) ||
+      !append("paper_orders", base.orders, next.orders, paperOrderToRow, false) ||
+      !append("paper_history", base.history, next.history, paperHistoryToRow, false)) return null;
+  return operations;
+}
+
+/** Explicit transactional path. Legacy delivery is never used as fallback.
+ * The UI must supply a consistent, durable baseline before enabling it.
+ */
+export function savePaperSnapshotAtomic(operationId: string, base: PaperSnapshot, next: PaperSnapshot): Promise<boolean> {
+  const owner = ownerId();
+  const operations = owner ? buildPaperMutations(owner, base, next) : null;
+  return operations ? queueAtomicMutations(operationId, operations) : Promise.resolve(false);
 }
 
 /** Load a paper snapshot (remote merged into the local cache). */

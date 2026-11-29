@@ -116,6 +116,15 @@ BEGIN
           WHEN 'paper_positions' THEN v_keys := ARRAY['user_id','id','account_id'];
           WHEN 'paper_orders' THEN v_keys := ARRAY['user_id','id','account_id'];
           WHEN 'paper_history' THEN v_keys := ARRAY['user_id','id','account_id'];
+          WHEN 'watchlists' THEN v_keys := ARRAY['user_id','name'];
+          WHEN 'watchlist_favorites' THEN v_keys := ARRAY['user_id','symbol'];
+          WHEN 'chart_templates' THEN v_keys := ARRAY['user_id','name'];
+          WHEN 'journal_entries' THEN v_keys := ARRAY['user_id','id'];
+          WHEN 'alerts' THEN v_keys := ARRAY['user_id','id'];
+          WHEN 'workspaces' THEN v_keys := ARRAY['user_id','name'];
+          WHEN 'indicator_settings' THEN v_keys := ARRAY['user_id','symbol','indicator_id'];
+          WHEN 'replay_configs' THEN v_keys := ARRAY['user_id','name'];
+          WHEN 'replay_profiles' THEN v_keys := ARRAY['user_id','name'];
           ELSE RAISE EXCEPTION 'Unsupported mutation table' USING ERRCODE = '22023';
         END CASE;
         IF EXISTS (SELECT 1 FROM unnest(v_keys) AS k(key)
@@ -142,7 +151,7 @@ BEGIN
         SELECT string_agg(format('%I', key), ', ' ORDER BY key),
                string_agg(format('r.%I', key), ', ' ORDER BY key),
                string_agg(format('%I = r.%I', key, key), ', ' ORDER BY key)
-                  FILTER (WHERE NOT (key = ANY(v_keys)) AND key NOT IN ('id','created_at','account_id'))
+                  FILTER (WHERE NOT (key = ANY(v_keys)) AND key NOT IN ('id','created_at'))
         INTO v_columns, v_values, v_updates
         FROM jsonb_object_keys(v_row) AS k(key);
         SELECT string_agg(format('t.%I = r.%I', key, key), ' AND ')

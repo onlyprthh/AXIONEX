@@ -104,9 +104,10 @@ BEGIN
     END IF;
     BEGIN
         PERFORM public.axionex_commit_mutations(gen_random_uuid(),
-            jsonb_set(v_paper,'{1,row,account_id}',to_jsonb(gen_random_uuid())));
+            jsonb_set(jsonb_set(v_paper,'{0,expected_revision}','1'::jsonb),
+                '{1,row,account_id}',to_jsonb(gen_random_uuid())));
         RAISE EXCEPTION 'cross-account child accepted';
-    EXCEPTION WHEN SQLSTATE '22023' OR SQLSTATE 'PT409' THEN NULL;
+    EXCEPTION WHEN SQLSTATE '22023' THEN NULL;
     END;
     IF EXISTS (SELECT 1 FROM public.paper_accounts WHERE id=v_account AND revision<>1) THEN
         RAISE EXCEPTION 'rejected paper transaction advanced account';
@@ -114,3 +115,44 @@ BEGIN
 END $$;
 RESET ROLE;
 SELECT 'PASS: staged expected-base CAS, durable idempotency, atomic paper rollback and owner authorization' AS evidence;
+
+SET ROLE authenticated;
+DO $$
+DECLARE
+    v_owner uuid := auth.uid();
+    v_operations jsonb;
+    v_updated jsonb;
+    v_op jsonb;
+    v_receipt jsonb;
+BEGIN
+    v_operations := jsonb_build_array(
+      jsonb_build_object('table','watchlists','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'name','atomic test')),
+      jsonb_build_object('table','watchlist_favorites','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'symbol','ATOMIC_TEST')),
+      jsonb_build_object('table','chart_templates','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'name','atomic test')),
+      jsonb_build_object('table','journal_entries','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'id',gen_random_uuid())),
+      jsonb_build_object('table','alerts','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'id',gen_random_uuid(),'symbol','ATOMIC_TEST')),
+      jsonb_build_object('table','workspaces','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'name','atomic test')),
+      jsonb_build_object('table','indicator_settings','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'symbol','ATOMIC_TEST','indicator_id','sma')),
+      jsonb_build_object('table','replay_configs','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'name','atomic test')),
+      jsonb_build_object('table','replay_profiles','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'name','atomic test')),
+      jsonb_build_object('table','chart_preferences','expected_revision',0,'row',jsonb_build_object('user_id',v_owner,'symbol','ATOMIC_TEST'))
+    );
+    v_receipt := public.axionex_commit_mutations(gen_random_uuid(),v_operations);
+    IF jsonb_array_length(v_receipt) <> 10 THEN RAISE EXCEPTION 'missing collection receipts'; END IF;
+    v_updated := '[]'::jsonb;
+    FOR v_op IN SELECT value FROM jsonb_array_elements(v_operations) LOOP
+      v_updated := v_updated || jsonb_build_array(jsonb_set(
+        jsonb_set(v_op,'{expected_revision}','1'::jsonb),'{row,deleted_at}',to_jsonb(now())));
+    END LOOP;
+    v_receipt := public.axionex_commit_mutations(gen_random_uuid(),v_updated);
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_receipt) AS e(r) WHERE r->>'revision' <> '2') THEN
+      RAISE EXCEPTION 'collection update did not advance exactly once';
+    END IF;
+    BEGIN
+      PERFORM public.axionex_commit_mutations(gen_random_uuid(),v_operations);
+      RAISE EXCEPTION 'stale collection batch accepted';
+    EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL;
+    END;
+END $$;
+RESET ROLE;
+SELECT 'PASS: expected-base protocol covers all 15 revisioned tables' AS evidence;

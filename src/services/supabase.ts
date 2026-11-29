@@ -184,6 +184,63 @@ export const SYNC_TABLES = [
 ] as const;
 export type SyncTable = (typeof SYNC_TABLES)[number];
 const SYNC_PATH_RE = new RegExp(`^/(${SYNC_TABLES.join("|")})\\?`);
+const ATOMIC_MUTATION_PATH = "/rpc/axionex_commit_mutations";
+
+export interface AtomicMutation {
+  table: SyncTable;
+  /** Revision of the actual edited baseline (zero only for a new row). */
+  expected_revision: number;
+  row: Readonly<Record<string, unknown>>;
+}
+interface AtomicEnvelope {
+  p_operation_id: string;
+  p_operations: AtomicMutation[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function readAtomicEnvelope(body: string | undefined): AtomicEnvelope | null {
+  try {
+    const value: unknown = JSON.parse(body ?? "");
+    if (!isRecord(value) || !isUuid(value.p_operation_id) ||
+        !Array.isArray(value.p_operations) || !value.p_operations.length) return null;
+    for (const op of value.p_operations) {
+      if (!isRecord(op) || typeof op.table !== "string" ||
+          !(SYNC_TABLES as readonly string[]).includes(op.table) ||
+          typeof op.expected_revision !== "number" || !Number.isSafeInteger(op.expected_revision) ||
+          op.expected_revision < 0 || op.expected_revision >= Number.MAX_SAFE_INTEGER ||
+          !isRecord(op.row) || typeof op.row.user_id !== "string") return null;
+    }
+    return value as unknown as AtomicEnvelope;
+  } catch {
+    return null;
+  }
+}
+
+function atomicBody(userId: string, operationId: string, operations: readonly AtomicMutation[]): string | null {
+  try {
+    const body = JSON.stringify({ p_operation_id: operationId, p_operations: operations });
+    const envelope = readAtomicEnvelope(body);
+    return envelope && envelope.p_operations.every(op => op.row.user_id === userId) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSyncPath(path: string): boolean {
+  return path === ATOMIC_MUTATION_PATH || SYNC_PATH_RE.test(path);
+}
+
+function validAtomicReceipt(envelope: AtomicEnvelope, receipt: unknown): boolean {
+  return Array.isArray(receipt) && receipt.length === envelope.p_operations.length &&
+    envelope.p_operations.every((op, i) => {
+      const ack: unknown = receipt[i];
+      return isRecord(ack) && ack.table === op.table && ack.revision === op.expected_revision + 1;
+    });
+}
+
 
 /** The table a PostgREST path writes to (`/drawings?...` -> "drawings"). */
 export function tableOfPath(path: string): SyncTable | null {
@@ -384,6 +441,13 @@ interface PendingWrite {
   /** Tab that enqueued it (tie-break for equal seq across tabs). */
   tab: string;
 }
+function tablesOfWrite(op: Pick<PendingWrite, "path" | "body">): SyncTable[] {
+  if (op.path === ATOMIC_MUTATION_PATH) {
+    return [...new Set(readAtomicEnvelope(op.body)?.p_operations.map(m => m.table) ?? [])];
+  }
+  const table = tableOfPath(op.path);
+  return table ? [table] : [];
+}
 const writeTails = new Map<string, Promise<unknown>>();
 /** Last sequence number issued by this tab (monotonic ms clock for drain order). */
 let lastOutboxSeq = 0;
@@ -428,7 +492,9 @@ export function isValidOutboxEntry(row: unknown): row is PendingWrite {
     !!row &&
     typeof (row as PendingWrite).id === "string" &&
     typeof (row as PendingWrite).path === "string" &&
-    SYNC_PATH_RE.test((row as PendingWrite).path) &&
+    isSyncPath((row as PendingWrite).path) &&
+    ((row as PendingWrite).path !== ATOMIC_MUTATION_PATH ||
+      ((row as PendingWrite).method === "POST" && !!readAtomicEnvelope((row as PendingWrite).body))) &&
     ((row as PendingWrite).method === "POST" || (row as PendingWrite).method === "DELETE") &&
     ((row as PendingWrite).body === undefined || typeof (row as PendingWrite).body === "string") &&
     ((row as PendingWrite).prefer === undefined || typeof (row as PendingWrite).prefer === "string") &&
@@ -635,7 +701,9 @@ function requeueDeadLetter(userId: string, id: string): boolean {
   if (syncUserId() !== userId) return false;
   const entries = readDeadLetters(userId);
   const entry = entries.find((e) => e.id === id);
-  if (!entry || !SYNC_PATH_RE.test(entry.path) || (entry.method !== "POST" && entry.method !== "DELETE")) return false;
+  if (!entry || !isSyncPath(entry.path) || (entry.method !== "POST" && entry.method !== "DELETE")) return false;
+  if (entry.path === ATOMIC_MUTATION_PATH &&
+      (entry.method !== "POST" || !readAtomicEnvelope(entry.body))) return false;
   const live = listOutboxEntries(userId);
   if (!live) return false;
   // Write the live per-entry key FIRST, then remove the dead-letter key:
@@ -798,6 +866,23 @@ function scheduleWrite(userId: string): Promise<boolean> {
 
 // Record durable queue entries separately from confirmed database acknowledgements.
 function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: boolean): boolean {
+  if (op.path === ATOMIC_MUTATION_PATH) {
+    const envelope = readAtomicEnvelope(op.body);
+    const owner = getStoredSupabaseUserId();
+    if (!envelope || !owner || !envelope.p_operations.every(m => m.row.user_id === owner)) return false;
+    const changes = envelope.p_operations.flatMap(m => {
+      if (m.table !== "drawings" && m.table !== "chart_preferences") return [];
+      const row = m.row;
+      if (typeof row.symbol !== "string" || (m.table === "drawings" && typeof row.drawing_id !== "string")) return [];
+      return [{
+        scope: m.table === "drawings" ? drawingScope(row.symbol, row.drawing_id as string) : prefsScope(row.symbol),
+        revision: m.expected_revision + 1,
+        content: m.table === "drawings" ? row.drawing : row.prefs,
+        deleted: !!row.deleted_at,
+      }];
+    });
+    return recordRevisionBatch(changes, ack);
+  }
   if (op.method !== "POST" || op.prefer?.includes("resolution=ignore-duplicates")) return true;
   if (table !== "drawings" && table !== "chart_preferences") return true;
   const owner = getStoredSupabaseUserId();
@@ -948,17 +1033,34 @@ async function drainOutbox(userId: string): Promise<boolean> {
       op = healed.entry;
     }
     const table = tableOfPath(op.path);
+    const tables = tablesOfWrite(op);
+    const atomic = op.path === ATOMIC_MUTATION_PATH ? readAtomicEnvelope(op.body) : null;
+    if (op.path === ATOMIC_MUTATION_PATH &&
+        (!atomic || !atomic.p_operations.every(m => m.row.user_id === userId))) {
+      notifyDrainResult(false, "Atomic mutation owner or envelope mismatch");
+      return false;
+    }
     const result = await postgrest<unknown>(op.path, {
       method: op.method, body: op.body,
       headers: op.prefer ? { Prefer: op.prefer } : undefined,
     });
     if (syncUserId() !== userId) return false;
-    const alreadyApplied = !result.ok && result.status === 409 ? await verifyAlreadyApplied(userId, op, table) : null;
+    // An HTTP 2xx without the matching transaction receipt is not proof.
+    // Retain the original immutable envelope for an idempotent retry.
+    if (atomic && result.ok && !validAtomicReceipt(atomic, result.data)) {
+      notifyDrainResult(false, "Atomic transaction returned an invalid receipt");
+      dispatchSyncStatus("offline", "Transaction confirmation is invalid; original changes retained");
+      return false;
+    }
+    const alreadyApplied = !atomic && !result.ok && result.status === 409 ? await verifyAlreadyApplied(userId, op, table) : null;
     if (syncUserId() !== userId) return false;
     if (!result.ok && !alreadyApplied) {
       const status = result.status;
       if((status===409 || status===413) && splitRejectedDrawingBatch(userId,op))continue;
-      if (table) updateLedger(userId, table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, table)?.errors ?? 0) + 1) });
+      for (const affected of tables) updateLedger(userId, affected, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, affected)?.errors ?? 0) + 1) });
+      if (atomic && status === 409) {
+        dispatchSyncStatus("conflict", "Atomic transaction has a stale base; original transaction retained");
+      }
       if (status && PERMANENT_SYNC_STATUSES.has(status)) {
         const failures = status===409 && op.id.includes(":row:") ? DEAD_LETTER_AFTER_FAILURES : (op.failures ?? 0) + 1;
         if (failures >= DEAD_LETTER_AFTER_FAILURES) {
@@ -1001,10 +1103,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
     // The clock lives in the entry now, so a reload (or another tab)
     // draining this write still reports a real latency.
     const startedAt = op.enqueuedAt;
-    if (table) {
-      const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readTableAck(userId, table)?.acks ?? 0) + 1) };
+    for (const affected of tables) {
+      const ackPatch: Partial<TableAck> = { lastAckAt: nowIso(), lastError: null, acks: ((readTableAck(userId, affected)?.acks ?? 0) + 1) };
       if (startedAt > 0) ackPatch.lastAckDurationMs = Date.now() - startedAt;
-      updateLedger(userId, table, ackPatch);
+      updateLedger(userId, affected, ackPatch);
     }
   }
   return false;
@@ -1034,7 +1136,7 @@ async function queueWrite(userId: string, path: string, init: { method: "POST" |
   }
   recordOutboxRevision(table, entry, false);
   // A new write is a reason to retry: reset a stuck backoff and drain now.
-  if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
+  for (const affected of tablesOfWrite(entry)) updateLedger(userId, affected, { lastLocalChangeAt: nowIso() });
   if (syncUserId() !== userId) return false;
   resetRetryState();
   const drained = await scheduleWrite(userId);
@@ -1084,7 +1186,7 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
       return false;
     }
     recordOutboxRevision(table, entry, false);
-    if (table) updateLedger(userId, table, { lastLocalChangeAt: nowIso() });
+    for (const affected of tablesOfWrite(entry)) updateLedger(userId, affected, { lastLocalChangeAt: nowIso() });
     if (syncUserId() !== userId) return true;
     // Best-effort drain: fire-and-forget — the entry is already durable,
     // so it is safe for this to die with the page (the reloaded page's
@@ -1096,6 +1198,22 @@ export function enqueueWriteSync(userId: string, path: string, init: { method: "
   } catch {
     return false;
   }
+}
+
+/** Atomic delivery never falls back to independent table writes. The caller
+ * supplies the operation UUID and immutable expected revisions. */
+export function queueAtomicMutations(operationId: string, operations: readonly AtomicMutation[]): Promise<boolean> {
+  const owner = getStoredSupabaseUserId();
+  const body = owner ? atomicBody(owner, operationId, operations) : null;
+  if (!owner || !body) return Promise.resolve(false);
+  return queueWrite(owner, ATOMIC_MUTATION_PATH, { method: "POST", body });
+}
+
+/** True only when the complete atomic envelope is durably queued. */
+export function queueAtomicMutationsSync(operationId: string, operations: readonly AtomicMutation[]): boolean {
+  const owner = getStoredSupabaseUserId();
+  const body = owner ? atomicBody(owner, operationId, operations) : null;
+  return !!owner && !!body && enqueueWriteSync(owner, ATOMIC_MUTATION_PATH, { method: "POST", body });
 }
 
 export function pendingSupabaseWrites(): number {
@@ -1111,9 +1229,7 @@ export function pendingWritesByTable(): Record<string, number> {
   if (!rows) return {};
   const out: Record<string, number> = {};
   for (const row of rows) {
-    const table = tableOfPath(row.path);
-    if (!table) continue;
-    out[table] = (out[table] ?? 0) + 1;
+    for (const table of tablesOfWrite(row)) out[table] = (out[table] ?? 0) + 1;
   }
   return out;
 }
