@@ -11,7 +11,7 @@ Status: initial audit, NOT production-hardened. Existing ledger and .lastest upd
 
 ## Active Backlog (Prioritized P0 -> P3)
 - P0-01 Release verification not enforced: production READY while baseline CI fails, main protected=false, rulesets endpoint 403 plan restriction. Confirm deployment checks; block merge/release until full gates green.
-- P1-01 Chunk recovery regression: two existing tests fail because stub window lacks dispatchEvent after new pre-reload flush behavior. Repair harness and assert flush-before-reload without suppressing the event or changing production recovery.
+- P1-01 Candidate committed 9e710f9, verification pending. Chunk recovery regression: two existing tests fail because stub window lacks dispatchEvent after new pre-reload flush behavior. Repair harness and assert flush-before-reload without suppressing the event or changing production recovery.
 - P1-02 Drawing width normalization truncates user-selected widths globally to 1px except highlighter. Many CI failures from changed defaults and clamping; distinguish intentional thin defaults from destructive loss of existing explicit styles. Review product contract and all render/persistence layers before changing.
 - P1-03 Drawing settings coordinate edits failing: trendline, curve, rectangle anchor update expectations. Trace shared schema/dialog/manager; separate changed behavior from bugs.
 - P1-04 Drawing settings accessibility/controls: range/position/rectangle tests cannot find labels; inspect actual controls before restoring contracts.
@@ -34,4 +34,5 @@ Status: initial audit, NOT production-hardened. Existing ledger and .lastest upd
 - Production migration, destructive SQL, main merge, release/promotion, secrets/DNS/billing changes.
 - GitHub private rulesets endpoint returned 403 (plan constraint); do not make repository public or upgrade plan autonomously.
 - Local container cannot resolve github.com and has no repo checkout or GitHub CLI. Remote GitHub connector can read/write branch; full verification requires GitHub Actions PR CI. Do not mark candidate fixes verified until checks complete. No production deployment requested.
-- Next: P0-01 verification discipline; P1-01 minimal test harness repair and regression assertion, then investigate remaining failures. Do not treat Vercel READY as CI pass.
+- P1-01 candidate 9e710f9a8e8cb38d41f6bb4d12ab641abee6e81b changes src/__tests__/chunk-recovery.test.ts only: stub dispatchEvent, assert correct event name, order before reload, no duplicate/blocked dispatch. Await full CI; not verified or closed.
+- Next: P0-01 verification discipline; run PR CI and investigate remaining failures. Do not treat Vercel READY as CI pass.
