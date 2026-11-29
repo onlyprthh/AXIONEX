@@ -5,7 +5,7 @@ export interface QuoteWatch {
   closed: Promise<unknown>;
 }
 export function createQuoteWatchLifecycle(
-  open: (symbols: string[], isCurrent: () => boolean) => Promise<QuoteWatch>,
+  open: (symbols: string[], isCurrent: () => boolean, signal: AbortSignal) => Promise<QuoteWatch>,
   reportError: () => void,
 ) {
   let desired: string[] = [];
@@ -13,6 +13,7 @@ export function createQuoteWatchLifecycle(
   let generation = 0;
   let active: { generation: number; watch: QuoteWatch } | null = null;
   let busy = false;
+  let opening: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   function schedule(delay: number) {
     if (timer !== null) clearTimeout(timer);
@@ -35,8 +36,10 @@ export function createQuoteWatchLifecycle(
       if (!desired.length) return;
       const current = generation, symbols = [...desired];
       const isCurrent = () => generation === current;
+      const controller = new AbortController();
+      opening = controller;
       try {
-        const watch = await open(symbols, isCurrent);
+        const watch = await open(symbols, isCurrent, controller.signal);
         const ended = () => {
           if (active?.watch !== watch) return;
           active = null;
@@ -54,8 +57,10 @@ export function createQuoteWatchLifecycle(
         if (generation === current) {
           generation++;
           retry = true;
+          reportError();
         }
-        reportError();
+      } finally {
+        if (opening === controller) opening = null;
       }
     } finally {
       busy = false;
@@ -73,6 +78,7 @@ export function createQuoteWatchLifecycle(
       desired = next;
       desiredKey = key;
       generation++;
+      opening?.abort();
       schedule(next.length ? 150 : 0);
     },
   };

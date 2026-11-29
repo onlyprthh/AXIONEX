@@ -100,6 +100,30 @@ describe("single-flight quote watcher",()=>{
     lifecycle.setSymbols([]);
     await vi.advanceTimersByTimeAsync(0);
   });
+  it("aborts a superseded provider startup immediately and opens the new symbol set", async () => {
+    vi.useFakeTimers();
+    const next = watch();
+    const open = vi.fn<(symbols: string[], current: () => boolean, signal: AbortSignal) => Promise<QuoteWatch>>()
+      .mockImplementationOnce((_symbols, _current, signal) => new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }))
+      .mockResolvedValueOnce(next);
+    const error = vi.fn();
+    const lifecycle = createQuoteWatchLifecycle(open, error);
+    lifecycle.setSymbols(["A"]);
+    await vi.advanceTimersByTimeAsync(150);
+    const firstSignal = open.mock.calls[0]![2];
+    expect(firstSignal.aborted).toBe(false);
+    lifecycle.setSymbols(["B"]);
+    expect(firstSignal.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]![0]).toEqual(["B"]);
+    expect(error).not.toHaveBeenCalled();
+    lifecycle.setSymbols([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(next.stop).toHaveBeenCalledTimes(1);
+  });
   it("retries failures without overlapping and cancels retries after last listener",async()=>{
     vi.useFakeTimers();
     const a=watch();

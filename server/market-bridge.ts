@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { Connect, Plugin } from "vite";
 import { createQuoteWatchLifecycle } from "./quote-watch-lifecycle.js";
+import { createRequestLifetime } from "./request-lifetime.js";
 
 /**
  * Server half of the live market-data layer, mounted under `/api/market` by
@@ -132,8 +133,7 @@ function createYahoo() {
 // ── TradingView-API ────────────────────────────────────────
 
 type TvData = typeof import("@mathieuc/tradingview/data");
-type TvRoot = typeof import("@mathieuc/tradingview");
-type TvClient = InstanceType<TvRoot["TradingViewClient"]>;
+
 
 /** Our interval → TradingView's resolution: minutes as a count, then D / W / M. */
 function tvResolution(tf: string): string {
@@ -156,10 +156,9 @@ function tvResolution(tf: string): string {
 
 function createTradingView(opts: MarketBridgeOptions) {
   const credentials = opts.tvSession ? { session: opts.tvSession, signature: opts.tvSignature } : undefined;
-  let libs: Promise<{ data: TvData; root: TvRoot }> | null = null;
+  let libs: Promise<TvData> | null = null;
   const load = () => {
-    libs ??= Promise.all([import("@mathieuc/tradingview/data"), import("@mathieuc/tradingview")])
-      .then(([data, root]) => ({ data, root }))
+    libs ??= import("@mathieuc/tradingview/data")
       .catch((err: unknown) => {
         libs = null;
         throw new BridgeError(`@mathieuc/tradingview is not installed (${(err as Error).message})`, 501);
@@ -167,25 +166,23 @@ function createTradingView(opts: MarketBridgeOptions) {
     return libs;
   };
 
-  // One websocket shared by the one-shot calls; recreated if it dies.
-  let client: TvClient | null = null;
-  const shared = async () => {
-    const { root } = await load();
-    if (!client || client.isClosed) client = new root.TradingViewClient(credentials ? { credentials } : {});
-    return client;
-  };
-  const run = async <T>(fn: (data: TvData, c: TvClient) => Promise<T>): Promise<T> => {
-    const { data } = await load();
-    const c = await shared();
+  // One-shot data operations own their upstream sessions and connections.
+  // The library closes those resources on success, error and cancellation.
+  // Do not keep an idle websocket alive across serverless requests.
+  const run = async <T>(signal: AbortSignal, fn: (data: TvData) => Promise<T>): Promise<T> => {
     try {
-      return await fn(data, c);
+      const data = await load();
+      signal.throwIfAborted();
+      return await fn(data);
     } catch (err) {
-      if (c.isClosed && client === c) client = null;
+      if (err instanceof BridgeError) throw err;
       const e = err as { code?: string; message?: string };
-      const status = e.code === "SYMBOL_ERROR" || e.code === "NO_DATA" || e.code === "QUOTE_ERROR" ? 404 : 502;
+      const status = signal.aborted || e.code === "TIMEOUT" || e.code === "ABORTED" ? 504 :
+        e.code === "SYMBOL_ERROR" || e.code === "NO_DATA" || e.code === "QUOTE_ERROR" ? 404 : 502;
       throw new BridgeError(`TradingView: ${e.code ? `${e.code} ` : ""}${e.message ?? String(err)}`, status);
     }
   };
+  const connectionOptions = (signal: AbortSignal) => ({ signal, timeoutMs: 24_000, ...(credentials ? { credentials } : {}) });
 
   // ── live quotes: one watcher for the union of every open stream ──
   const listeners = new Map<string, Set<ServerResponse>>();
@@ -200,10 +197,11 @@ function createTradingView(opts: MarketBridgeOptions) {
     const line = `data: ${JSON.stringify(payload)}\n\n`;
     for (const res of set) sendStream(res, line);
   };
-  const lifecycle = createQuoteWatchLifecycle(async (symbols, isCurrent) => {
-    const { data } = await load();
+  const lifecycle = createQuoteWatchLifecycle(async (symbols, isCurrent, signal) => {
+    const data = await load();
+    signal.throwIfAborted();
     return data.watchQuotes(
-      { symbols, fields: ["lp", "lp_time", "bid", "ask", "ch", "chp", "volume", "open_price", "high_price", "low_price", "prev_close_price"], ...(credentials ? { credentials } : {}) },
+      { symbols, fields: ["lp", "lp_time", "bid", "ask", "ch", "chp", "volume", "open_price", "high_price", "low_price", "prev_close_price"], signal, timeoutMs: 15_000, ...(credentials ? { credentials } : {}) },
       {
         onData: (symbol, quote) => { if (isCurrent()) broadcast(symbol, { symbol, ...quote }); },
         onError: () => { if (isCurrent()) console.warn("[market-bridge] TradingView stream error"); },
@@ -213,16 +211,16 @@ function createTradingView(opts: MarketBridgeOptions) {
   const restart = () => lifecycle.setSymbols([...listeners.keys()]);
 
   return {
-    search: (q: string, type?: string) =>
-      run((data) => data.searchMarkets(q, type ? { type } : {})),
-    symbol: (symbol: string) => run((data, client) => data.getSymbolInfo({ symbol, client })),
-    quotes: (symbols: string[]) => run((data, client) => data.getQuotes({ symbols, client })),
-    candles: (symbol: string, timeframe: string, count?: number, from?: number, to?: number) =>
-      run((data, client) =>
+    search: (signal: AbortSignal, q: string, type?: string) =>
+      run(signal, data => data.searchMarkets(q, { signal, ...(type ? { type } : {}) })),
+    symbol: (signal: AbortSignal, symbol: string) => run(signal, data => data.getSymbolInfo({ symbol, ...connectionOptions(signal) })),
+    quotes: (signal: AbortSignal, symbols: string[]) => run(signal, data => data.getQuotes({ symbols, ...connectionOptions(signal) })),
+    candles: (signal: AbortSignal, symbol: string, timeframe: string, count?: number, from?: number, to?: number) =>
+      run(signal, data =>
         data.getCandles({
           symbol,
           timeframe: tvResolution(timeframe),
-          client,
+          ...connectionOptions(signal),
           ...(from != null ? { from, maxCount: 20_000 } : { count: count ?? 300 }),
           ...(to != null ? { to } : {}),
         }),
@@ -282,6 +280,7 @@ export function createMarketMiddleware(opts: MarketBridgeOptions): Connect.NextH
     if (!url.pathname.startsWith("/api/market/")) return next();
     const route = url.pathname.slice("/api/market/".length).replace(/\/$/, "");
     const p = url.searchParams;
+    const lifetime = route.startsWith("tv/") && route !== "tv/stream" ? createRequestLifetime(res, 25_000) : null;
 
     const handle = async (): Promise<unknown> => {
       if (route === "health") return { providers: opts.providers, yahoo: !!yahoo, tradingview: !!tv };
@@ -303,18 +302,22 @@ export function createMarketMiddleware(opts: MarketBridgeOptions): Connect.NextH
 
       if (route.startsWith("tv/")) {
         if (!tv) throw new BridgeError("tradingview is not in VITE_DATA_PROVIDERS", 404);
-        if (route === "tv/search") return tv.search(p.get("q") ?? "", p.get("type") || undefined);
-        if (route === "tv/symbol") {
+        if (route === "tv/search" && lifetime) return tv.search(lifetime.signal, p.get("q") ?? "", p.get("type") || undefined);
+        if (route === "tv/symbol" && lifetime) {
           const symbol = p.get("symbol");
           if (!symbol) throw new BridgeError("symbol is required", 400);
-          return tv.symbol(symbol);
+          return tv.symbol(lifetime.signal, symbol);
         }
-        if (route === "tv/quotes") return tv.quotes(list(p.get("symbols")));
-        if (route === "tv/candles") {
+        if (route === "tv/quotes" && lifetime) {
+          const symbols = [...new Set(list(p.get("symbols")))];
+          if (!symbols.length) throw new BridgeError("symbols are required", 400);
+          return tv.quotes(lifetime.signal, symbols);
+        }
+        if (route === "tv/candles" && lifetime) {
           const symbol = p.get("symbol");
           const timeframe = p.get("timeframe") ?? "1d";
           if (!symbol) throw new BridgeError("symbol is required", 400);
-          return tv.candles(symbol, timeframe, num(p.get("count")), num(p.get("from")), num(p.get("to")));
+          return tv.candles(lifetime.signal, symbol, timeframe, num(p.get("count")), num(p.get("from")), num(p.get("to")));
         }
         if (route === "tv/stream") {
           const symbols = [...new Set(list(p.get("symbols")))];
@@ -334,7 +337,8 @@ export function createMarketMiddleware(opts: MarketBridgeOptions): Connect.NextH
       .catch((err: unknown) => {
         const status = err instanceof BridgeError ? err.status : 502;
         if (!res.headersSent) sendJson(res, status, { error: (err as Error).message, status });
-      });
+      })
+      .finally(() => lifetime?.dispose());
   };
 }
 
