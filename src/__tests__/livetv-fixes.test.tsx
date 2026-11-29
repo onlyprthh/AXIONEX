@@ -331,7 +331,7 @@ describe("range Style tab checklist and Label rows (live-TV settings test, 29 No
     expect(screen.queryByLabelText("Statistics background")).toBeNull();
     expect(screen.queryByLabelText("Statistics text")).toBeNull();
     expect(screen.queryByLabelText("Statistics font size")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Label", exact: true }));
+    await user.click(screen.getByRole("button", { name: /^Label$/ }));
     expect(screen.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", "100");
     expect(screen.getByLabelText("Label font size")).toBeInTheDocument();
     expect(screen.getByLabelText("Label background")).toBeInTheDocument();
