@@ -410,6 +410,7 @@ describe("outbox recovery", () => {
     expect(await retrySupabaseWrites()).toBe(true);
     expect(fetchMock.mock.calls.map(([, init]) => init.body)).toEqual(["first", "second"]);
     expect(localStorage.getItem(outboxKey())).toBeNull();
+    expect(Object.keys(localStorage).some(key=>key.startsWith("nexus:collection-receipt:v1:"))).toBe(false);
   });
 
   it("reports a failed outbox retirement after the cloud responds", async () => {

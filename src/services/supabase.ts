@@ -924,8 +924,15 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
     if(!ack||!table)return true;
     const owner=getStoredSupabaseUserId();
     if(!owner)return false;
+    let value:unknown;
+    try { value=JSON.parse(op.body??"null"); }
+    catch {
+      // Pre-versioning opaque queue entries can be retired after a
+      // successful server response, but cannot create a row receipt.
+      // Modern entries must have decodable row evidence.
+      return op.tab==="legacy";
+    }
     try{
-      const value:unknown=JSON.parse(op.body??"null");
       const rows=Array.isArray(value)?value:[value];
       for(const row of rows){
         // Old unversioned entries have no row acknowledgement to promote.
