@@ -11,6 +11,7 @@ import {
 } from "../services/supabase.ts";
 import { bumpRevision, currentRevision, getPending, getWritten, observeRevision, prefsScope, recordPending, recordWritten } from "../services/revisions.ts";
 import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
+import { jsonContentEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
 /**
@@ -35,7 +36,7 @@ const PREFS_DEBOUNCE_MS = 350;
 function prefsEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const k of keys) {
-    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
+    if (!jsonContentEqual(a[k], b[k])) return false;
   }
   return true;
 }
@@ -100,7 +101,7 @@ export function useSupabasePrefsSync(): void {
         const local = getChartPreferencesFromStorage();
         const patch: Partial<ChartPreferences> = {};
         for (const [key, value] of Object.entries(remote.prefs)) {
-          if (key in local && JSON.stringify(local[key as keyof ChartPreferences]) !== JSON.stringify(value)) {
+          if (key in local && !jsonContentEqual(local[key as keyof ChartPreferences], value)) {
             (patch as Record<string, unknown>)[key] = value;
           }
         }
@@ -120,7 +121,7 @@ export function useSupabasePrefsSync(): void {
         const written = getWritten(prefsScope(""));
         const baseline = pending ?? written;
         const localChanged = !!pending || (written
-          ? JSON.stringify(local) !== written.hash
+          ? !matchesWrittenContent(local, written.hash)
           : !prefsEqual(local as unknown as Record<string, unknown>, remote.prefs));
         const cloudChanged = baseline ? remote.revision >= baseline.revision : true;
         if (!cloudChanged) return;
@@ -183,47 +184,47 @@ export function useSupabasePrefsSync(): void {
     // `navigator.locks.request` before it persists, and a fast reload
     // can discard the page first. "Saved" here means durably queued —
     // the reloaded page's retry loop drains it — not cloud-acked.
+    let lastStored = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
     const flushPending = () => {
-      if (!timerRef.current) return;
-      clearTimeout(timerRef.current);
+      if (!pendingPrefsRef.current) return;
+      if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = null;
       const pending = pendingPrefsRef.current;
-      pendingPrefsRef.current = null;
-      if (!pending || pending.owner !== workspaceScope()) return;
+      if (!pending || pending.owner !== workspaceScope()) { pendingPrefsRef.current = null; return; }
       const revision = bumpRevision(prefsScope(""));
       const ok = supabasePrefs.saveSync("", pending.prefs, revision);
       // M6-sync: a sync enqueue is not a database ack — record a pending
       // baseline (the drain promotes it on ack) instead of a written one.
-      if (ok) recordPending(prefsScope(""), revision, pending.prefs);
-      dispatchSyncStatus("offline", ok ? "Saved locally — syncs on next load" : "Saved locally — Supabase sync failed");
+      if (ok) { recordPending(prefsScope(""), revision, pending.prefs); pendingPrefsRef.current = null; }
+      else dispatchSyncStatus("offline", "Saved locally — preferences will retry");
     };
     const onPrefsUpdated = () => {
-      if (applyingRemoteRef.current) return;
-      const owner = workspaceScope();
-      if (!owner) return;
-      if (timerRef.current) clearTimeout(timerRef.current);
       const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
-      pendingPrefsRef.current = { owner, prefs };
-      dispatchSyncStatus("saving", "Saving…");
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        pendingPrefsRef.current = null;
-        if (owner !== workspaceScope()) return;
-        const revision = bumpRevision(prefsScope(""));
-        // M6-sync: the last-written baseline is stamped by the drain on
-        // DB-ack (see `recordDbAck` in supabase.ts), not here.
-        void supabasePrefs.save("", prefs, revision).then((ok) => {
-          if (workspaceScope() !== owner) return;
-          dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
-        });
-      }, PREFS_DEBOUNCE_MS);
+      const changed=!prefsEqual(prefs,lastStored);
+      lastStored=prefs;
+      if (applyingRemoteRef.current || !changed) return;
+      const owner=workspaceScope();
+      if (!owner) return;
+      pendingPrefsRef.current={owner,prefs};
+      dispatchSyncStatus("saving","Saving…");
+      if (!timerRef.current) timerRef.current=setTimeout(flushPending,PREFS_DEBOUNCE_MS);
     };
+    const onVisibility=()=>{if(document.visibilityState==="hidden")flushPending();};
+    const retry=setInterval(()=>{if(!timerRef.current&&pendingPrefsRef.current)flushPending();},2000);
+    const onStorage=()=>{lastStored=getChartPreferencesFromStorage() as unknown as Record<string,unknown>;};
+    window.addEventListener("storage",onStorage);
+    window.addEventListener("online",flushPending);
+    document.addEventListener("visibilitychange",onVisibility);
     const onPageHide = () => flushPending();
     window.addEventListener("chart-preferences-updated", onPrefsUpdated);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onPageHide);
     window.addEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
     return () => {
+      clearInterval(retry);
+      window.removeEventListener("storage",onStorage);
+      window.removeEventListener("online",flushPending);
+      document.removeEventListener("visibilitychange",onVisibility);
       window.removeEventListener("chart-preferences-updated", onPrefsUpdated);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onPageHide);

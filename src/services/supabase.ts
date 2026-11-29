@@ -806,8 +806,9 @@ export function listOutboxRepairs(): OutboxRepair[] {
 
 function scheduleWrite(userId: string): Promise<boolean> {
   const key = outboxKey(userId);
-  const previous = writeTails.get(key) ?? Promise.resolve();
-  const result = previous.catch(() => undefined).then(() =>
+  const existing = writeTails.get(key);
+  if (existing) return existing as Promise<boolean>;
+  const result = Promise.resolve().then(() =>
     withOutboxLock(key + ":drain", () => drainOutbox(userId)),
   ).catch(() => false);
   writeTails.set(key, result);

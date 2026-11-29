@@ -9,7 +9,7 @@ import {
 } from "../services/supabase";
 import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, observeRevision, recordPending, recordWritten } from "../services/revisions";
 import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
-import { drawingsEqual } from "../lib/drawing-equals.ts";
+import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceDrawingKey, workspaceScope } from "../services/workspace-scope.ts";
 
 // One reversible mutation for the undo/redo stacks.
@@ -76,11 +76,15 @@ export function mergeRemoteDrawings(
   remote: Array<{ drawing_id: string; drawing: DrawingLine; revision: number; deleted_at: string | null }>,
   symbol: string,
   timeframe: string,
+  staging: ReadonlySet<string> = new Set(),
 ): { merged: DrawingLine[]; localOnly: DrawingLine[]; conflicts: number } {
   const byId = new Map<string, DrawingLine>();
   for (const d of local) byId.set(d.id, d);
   let conflicts = 0;
   for (const row of remote) {
+    // A completed gesture still in the local batch must never be replaced
+    // by an incoming poll before its revision is queued.
+    if (staging.has(row.drawing_id)) continue;
     const scope = drawingScope(symbol, row.drawing_id);
     const known = currentRevision(scope);
     const pending = getPending(scope);
@@ -89,7 +93,7 @@ export function mergeRemoteDrawings(
     const localDrawing = byId.get(row.drawing_id);
     if (row.deleted_at) {
       if (!localDrawing) continue;
-      if (!pending && (drawingsEqual(localDrawing, row.drawing) || getWritten(scope)?.hash === JSON.stringify(localDrawing))) byId.delete(row.drawing_id);
+      if (!pending && (drawingsEqual(localDrawing, row.drawing) || matchesWrittenContent(localDrawing, getWritten(scope)?.hash))) byId.delete(row.drawing_id);
       continue;
     }
     if (!localDrawing) {
@@ -106,7 +110,7 @@ export function mergeRemoteDrawings(
     const baseline = pending ?? written;
     // A queued mutation is not proof that the remote holds it. Preserve
     // a differing unacknowledged local edit on a revision collision.
-    const localChanged = !!pending || !written || JSON.stringify(localDrawing) !== written.hash;
+    const localChanged = !!pending || !written || !matchesWrittenContent(localDrawing, written.hash);
     const cloudChanged = baseline ? row.revision >= baseline.revision : true;
     if (localChanged && cloudChanged) {
       recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, baseline?.revision ?? 0, row.revision, { symbol, timeframe });
@@ -197,102 +201,66 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     return () => window.removeEventListener("nexus-drawings-migrated", onMigrated);
   }, []);
 
-  const flushSupabase = useCallback(() => {
-    if (supabaseTimerRef.current) {
-      clearTimeout(supabaseTimerRef.current);
-      supabaseTimerRef.current = null;
-    }
+  // Persist the batch before allowing the drain to start. Do not clear the
+  // staging map if the outbox rejects it (quota, full queue, etc.).
+  const flushSupabaseSync = useCallback((): boolean => {
+    if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
+    supabaseTimerRef.current = null;
     const pending = [...pendingSupabaseRef.current.values()];
-    pendingSupabaseRef.current.clear();
-    if (pending.length === 0) return;
+    if (!pending.length) return true;
     const scope = workspaceScope();
-    if (!scope || pendingOwnerRef.current !== scope) return;
-    // Each write carries a revision (optimistic concurrency). The revision
-    // is bumped immediately so two concurrent flushes never stamp the
-    // same one; the last-written baseline is recorded by the DRAIN when
-    // the database acks (see `recordDbAck` in supabase.ts) — never here,
-    // where `saved` only says the queue drained and a write that later
-    // dead-letters would still count as "written" (M6-sync).
-    const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
-    dispatchSyncStatus("saving", `Saving ${pending.length} drawing${pending.length === 1 ? "" : "s"}…`);
-    void supabaseDrawings.upsertMany(symbol, timeframe, rows).then((saved) => {
-      if (workspaceScope() !== scope) return;
-      dispatchSyncStatus(saved ? "supabase" : "offline", saved ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
-    });
-  }, [symbol, timeframe]);
-
-  // G4: the unload-flush twin of `flushSupabase`. The async flush awaits
-  // `navigator.locks.request` before it persists, and a fast reload can
-  // discard the page first — losing a drag that ended right before the
-  // reload (verified live). This one enqueues synchronously, so it is
-  // back before the page can die; the reloaded page's retry loop drains
-  // it. It records a PENDING baseline (not a written one — M6-sync): the
-  // merge treats the scope as locally-changed until the drain acks it.
-  // The status is honest — queued locally, not cloud-acked (the drain
-  // reports the ack when it lands).
-  const flushSupabaseSync = useCallback(() => {
-    if (supabaseTimerRef.current) {
-      clearTimeout(supabaseTimerRef.current);
-      supabaseTimerRef.current = null;
+    if (!scope || pendingOwnerRef.current !== scope) return false;
+    // Keep payloads small; a hundred drawings need at most four normal
+    // batches and one large drawing cannot poison all the others.
+    for (let offset=0; offset<pending.length; offset+=25) {
+      const batch=pending.slice(offset,offset+25);
+      const rows=batch.map(d=>({drawing:d,revision:bumpRevision(drawingScope(symbol,d.id))}));
+      if (!supabaseDrawings.upsertManySync(symbol,timeframe,rows)) {
+        dispatchSyncStatus("offline","Drawings saved locally — queued batch could not be stored; will retry");
+        return false;
+      }
+      for (const {drawing,revision} of rows) {
+        recordPending(drawingScope(symbol,drawing.id),revision,drawing);
+        if (pendingSupabaseRef.current.get(drawing.id)===drawing) pendingSupabaseRef.current.delete(drawing.id);
+      }
     }
-    const pending = [...pendingSupabaseRef.current.values()];
-    pendingSupabaseRef.current.clear();
-    if (pending.length === 0) return;
-    const scope = workspaceScope();
-    if (!scope || pendingOwnerRef.current !== scope) return;
-    const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
-    const saved = supabaseDrawings.upsertManySync(symbol, timeframe, rows);
-    if (saved) {
-      for (const { drawing, revision } of rows) recordPending(drawingScope(symbol, drawing.id), revision, drawing);
-    }
-    dispatchSyncStatus("offline", saved ? "Saved locally — syncs on next load" : "Saved locally — Supabase sync failed");
-  }, [symbol, timeframe]);
+    return true;
+  }, [symbol,timeframe]);
 
-  const queueSupabaseUpsert = useCallback(
-    (d: DrawingLine) => {
-      const owner = workspaceScope();
-      if (!owner || ownerRef.current !== owner) return;
-      if (pendingOwnerRef.current !== owner) pendingSupabaseRef.current.clear();
-      pendingOwnerRef.current = owner;
-      pendingSupabaseRef.current.set(d.id, d);
-      dispatchSyncStatus("saving", "Saving…");
-      if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
-      supabaseTimerRef.current = setTimeout(flushSupabase, SUPABASE_DEBOUNCE_MS);
-    },
-    [flushSupabase],
-  );
+  const queueSupabaseUpsert = useCallback((d:DrawingLine)=>{
+    const owner=workspaceScope();
+    if (!owner || ownerRef.current!==owner) return;
+    if (pendingOwnerRef.current!==owner) pendingSupabaseRef.current.clear();
+    pendingOwnerRef.current=owner;
+    pendingSupabaseRef.current.set(d.id,d);
+    dispatchSyncStatus("saving","Saving…");
+    // Fixed batching window, not an endlessly postponed trailing debounce.
+    if (!supabaseTimerRef.current) supabaseTimerRef.current=setTimeout(flushSupabaseSync,SUPABASE_DEBOUNCE_MS);
+  },[flushSupabaseSync]);
 
   // Flush any pending Supabase write when the symbol changes or on unmount,
   // so a drag that ends right before a switch is not lost. Synchronous:
   // an unmount during navigation has the same discard race as pagehide.
-  useEffect(() => () => {
-    if (supabaseTimerRef.current) clearTimeout(supabaseTimerRef.current);
-    const pending = [...pendingSupabaseRef.current.values()];
-    pendingSupabaseRef.current.clear();
-    const scope = workspaceScope();
-    if (pending.length > 0 && scope && pendingOwnerRef.current === scope) {
-      const rows = pending.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
-      if (supabaseDrawings.upsertManySync(symbol, timeframe, rows)) {
-        for (const { drawing, revision } of rows) recordPending(drawingScope(symbol, drawing.id), revision, drawing);
-      }
-    }
-  }, [symbol, timeframe]);
-
-  // G4: a reload does not run React unmount cleanups, so flush a pending
-  // debounced drawing write on pagehide/beforeunload too — a drag that
-  // ends right before a reload must survive it. The flush is synchronous
-  // (see `flushSupabaseSync`): the async flush can be discarded mid-lock.
   useEffect(() => {
-    const onPageHide = () => flushSupabaseSync();
-    window.addEventListener("pagehide", onPageHide);
-    window.addEventListener("beforeunload", onPageHide);
-    window.addEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
-    return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("beforeunload", onPageHide);
-      window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
+    const flush=()=>{flushSupabaseSync();};
+    const onVisibility=()=>{if(document.visibilityState==="hidden")flush();};
+    // Retry only staged edits that could not enter the durable queue.
+    const retry=setInterval(()=>{if(!supabaseTimerRef.current&&pendingSupabaseRef.current.size)flush();},2000);
+    window.addEventListener("pagehide",flush);
+    window.addEventListener("beforeunload",flush);
+    window.addEventListener("online",flush);
+    window.addEventListener(WORKSPACE_FLUSH_EVENT,flush);
+    document.addEventListener("visibilitychange",onVisibility);
+    return ()=>{
+      clearInterval(retry);
+      window.removeEventListener("pagehide",flush);
+      window.removeEventListener("beforeunload",flush);
+      window.removeEventListener("online",flush);
+      window.removeEventListener(WORKSPACE_FLUSH_EVENT,flush);
+      document.removeEventListener("visibilitychange",onVisibility);
+      flush();
     };
-  }, [flushSupabaseSync]);
+  },[flushSupabaseSync]);
 
   /**
    * M2: drop (or strip) undo/redo entries whose `before` snapshot a
@@ -367,7 +335,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         );
         return;
       }
-      const { merged, localOnly, conflicts } = mergeRemoteDrawings(sortedLocal, remote, symbol, timeframeRef.current);
+      const { merged, localOnly, conflicts } = mergeRemoteDrawings(sortedLocal, remote, symbol, timeframeRef.current, new Set(pendingSupabaseRef.current.keys()));
       const mergedById = new Map(merged.map(d => [d.id, d]));
       invalidateHistoryForIds(new Set(sortedLocal.filter(d => !mergedById.has(d.id) || !drawingsEqual(d, mergedById.get(d.id)!)).map(d => d.id)));
       drawingsRef.current = merged;
@@ -446,7 +414,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         if (!active || !remote || workspaceScope() !== scope || currentSymbolRef.current !== symbol) return;
         if (mutationRef.current !== version) { again = true; return; }
         const before = drawingsRef.current;
-        const { merged, conflicts } = mergeRemoteDrawings(before, remote, symbol, timeframe);
+        const { merged, conflicts } = mergeRemoteDrawings(before, remote, symbol, timeframe, new Set(pendingSupabaseRef.current.keys()));
         if (JSON.stringify(merged) === JSON.stringify(before)) return;
         // M2: a later undo must not resurrect the pre-merge local state
         // over the cloud version — drop the stale snapshots for every

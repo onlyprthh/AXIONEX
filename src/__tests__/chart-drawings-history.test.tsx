@@ -208,6 +208,19 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
     expect(merged).toEqual([{ ...d1, color: "#0000ff" }]);
   });
 
+  it("ignores JSONB key ordering and optional undefined fields in the written baseline", () => {
+    recordWritten(scope,5,{color:d1.color,...d1});
+    const reordered={...d1,text:undefined};
+    const result=mergeRemoteDrawings([reordered],[{...cloudBlue,revision:6}],"FX:EURUSD","1h");
+    expect(result.conflicts).toBe(0);
+    expect(result.merged).toEqual([cloudBlue.drawing]);
+  });
+  it("does not replace a locally staged drawing before its batch is queued",()=>{
+    const edited={...d1,color:"#ff0000"};
+    const result=mergeRemoteDrawings([edited],[cloudBlue],"FX:EURUSD","1h",new Set([d1.id]));
+    expect(result.merged).toEqual([edited]);
+    expect(result.conflicts).toBe(0);
+  });
   it("pending baseline beats written: an unacked local edit is a local change", () => {
     recordWritten(scope, 5, d1);
     // Local edited AGAIN after the pending write: local differs from the
@@ -378,4 +391,17 @@ it("does not carry outgoing drawings into a symbol whose local snapshot is still
   expect(hook.result.current.drawings.map(d => d.id).sort()).toEqual([d2.id, persisted.id].sort());
   read.mockRestore();
   await teardown(hook);
+});
+
+
+it("persists 100 completed drawings and restores them after remount",async()=>{
+  const hook=mountDrawings();
+  await act(async()=>{});
+  const rows=Array.from({length:100},(_,i)=>({...d1,id:"batch-"+i,price:100+i/100}));
+  act(()=>{for(const row of rows)hook.result.current.addDrawing(row);});
+  await waitFor(async()=>expect(await api.chartDrawings.list("FX:EURUSD")).toHaveLength(100));
+  await teardown(hook);
+  const next=mountDrawings();
+  await waitFor(()=>expect(next.result.current.drawings).toHaveLength(100));
+  await teardown(next);
 });
