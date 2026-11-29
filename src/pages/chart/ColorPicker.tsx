@@ -281,7 +281,7 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
             const v = e.currentTarget.value;
             setInput(v);
             const n = Number(v) / 100;
-            if (!Number.isNaN(n) && n <= 1) onChange(n);
+            if (v.trim() && Number.isFinite(n) && n >= 0 && n <= 1) onChange(n);
           }}
           onBlur={() => setInput(null)}
           className="ml-2 h-[26px] w-[47px] rounded-[4px] border border-border bg-transparent pl-[5px] pr-[14px] text-right text-[14px] leading-[24px] outline-none focus:border-[#2962ff]"

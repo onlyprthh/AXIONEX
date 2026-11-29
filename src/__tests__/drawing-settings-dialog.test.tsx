@@ -234,8 +234,8 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog({ ...trendline, type: "rectangle", fillColor: "#9c27b0", fillOpacity: 0.14 });
     await user.click(screen.getByRole("button",{name:"Fill color"}));
-    const slider = screen.getByLabelText("Opacity");
-    fireEvent.change(slider, { target: { value: "0.5" } });
+    const field = screen.getByDisplayValue("14");
+    fireEvent.change(field, { target: { value: "50" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ fillOpacity: 0.5 });
   });
@@ -310,7 +310,7 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     expect(screen.getByRole("checkbox", { name: "Background" })).not.toBeChecked();
     await user.click(screen.getByRole("checkbox", { name: "Background" }));
     await user.click(screen.getByRole("button", {name:"Left end"}));
-    await user.click(screen.getByRole("button", {name:"Arrow",exact:true}));
+    await user.click(screen.getByRole("button", {name:/^Arrow$/}));
     await user.selectOptions(screen.getByLabelText("Extend"),"left");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ arrowStart: true, extendLeft: true, showBackground: true });
