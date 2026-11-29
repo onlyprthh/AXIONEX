@@ -405,3 +405,22 @@ it("persists 350 completed drawings and restores them after remount",async()=>{
   await waitFor(()=>expect(next.result.current.drawings).toHaveLength(350));
   await teardown(next);
 });
+
+
+it("retains more than 100 undo actions and restores a bulk clear in one step",async()=>{
+  const hook=mountDrawings();
+  await act(async()=>{});
+  const rows=Array.from({length:150},(_,i)=>({...d1,id:"history-"+i}));
+  act(()=>{for(const row of rows)hook.result.current.addDrawing(row);});
+  act(()=>{for(let i=0;i<120;i++)hook.result.current.undo();});
+  expect(hook.result.current.drawings).toHaveLength(30);
+  act(()=>{for(let i=0;i<120;i++)hook.result.current.redo();});
+  expect(hook.result.current.drawings).toHaveLength(150);
+  act(()=>hook.result.current.clearDrawings());
+  act(()=>hook.result.current.undo());
+  expect(hook.result.current.drawings).toHaveLength(150);
+  expect(await api.chartDrawings.list("FX:EURUSD")).toHaveLength(150);
+  act(()=>hook.result.current.redo());
+  expect(await api.chartDrawings.list("FX:EURUSD")).toHaveLength(0);
+  await teardown(hook);
+});

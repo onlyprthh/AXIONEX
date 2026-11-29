@@ -489,6 +489,17 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     queueSupabaseUpsert(d);
   }, [setDrawings, symbol, timeframe, queueSupabaseUpsert]);
 
+  const applyAddMany=useCallback((rows:DrawingLine[])=>{
+    const existing=new Set(drawingsRef.current.map(x=>x.id));
+    const fresh=rows.filter(x=>!existing.has(x.id));
+    if(!fresh.length)return;
+    mutationRef.current++;
+    drawingsRef.current=sortByZ([...drawingsRef.current,...fresh]);
+    setDrawings(drawingsRef.current);
+    reportLocalWrite(api.chartDrawings.saveMany(symbol,timeframe,fresh).then(({saved})=>saved));
+    for(const row of fresh)queueSupabaseUpsert(row);
+  },[setDrawings,symbol,timeframe,queueSupabaseUpsert]);
+
   // The drawings POST endpoint upserts by drawingId, so edits reuse save().
   const applyUpdate = useCallback((d: DrawingLine) => {
     mutationRef.current++;
@@ -532,6 +543,25 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       });
     }
   }, [setDrawings, symbol, timeframe]);
+
+  const applyRemoveMany=useCallback((rows:DrawingLine[])=>{
+    const ids=new Set(rows.map(d=>d.id));
+    const present=drawingsRef.current.filter(d=>ids.has(d.id));
+    if(!present.length)return;
+    mutationRef.current++;
+    for(const id of ids)pendingSupabaseRef.current.delete(id);
+    drawingsRef.current=drawingsRef.current.filter(d=>!ids.has(d.id));
+    setDrawings(drawingsRef.current);
+    reportLocalWrite(api.chartDrawings.removeMany(symbol,ids).then(({deleted})=>deleted));
+    const scope=workspaceScope();
+    if(scope&&ownerRef.current===scope){
+      dispatchSyncStatus("saving","Saving…");
+      const revisions=bumpRevisions(present.map(d=>drawingScope(symbol,d.id)));
+      void supabaseDrawings.clear(symbol,present.map(d=>({drawing:d,revision:revisions[drawingScope(symbol,d.id)]!})),timeframe).then(ok=>{
+        if(workspaceScope()===scope)dispatchSyncStatus(ok?"supabase":"offline",ok?"Saved to Supabase":"Saved locally — Supabase sync failed");
+      });
+    }
+  },[setDrawings,symbol,timeframe]);
 
   const pushHistory = useCallback((op: HistoryOp) => {
     const now = Date.now();
@@ -668,9 +698,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       else if (op.kind === "update") applyUpdate(op.before);
       else if (op.kind === "updateMany") applyUpdateMany(op.before);
       else if (op.kind === "remove") applyAdd(op.drawing);
-      else for (const d of op.drawings) applyAdd(d);
+      else applyAddMany(op.drawings);
     },
-    [applyAdd, applyUpdate, applyUpdateMany, applyRemove],
+    [applyAdd, applyAddMany, applyUpdate, applyUpdateMany, applyRemove],
   );
 
   const replayOp = useCallback(
@@ -679,9 +709,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       else if (op.kind === "update") applyUpdate(op.after);
       else if (op.kind === "updateMany") applyUpdateMany(op.after);
       else if (op.kind === "remove") applyRemove(op.drawing.id);
-      else for (const d of op.drawings) applyRemove(d.id);
+      else applyRemoveMany(op.drawings);
     },
-    [applyAdd, applyUpdate, applyUpdateMany, applyRemove],
+    [applyAdd, applyUpdate, applyUpdateMany, applyRemove,applyRemoveMany],
   );
 
   const undo = useCallback(() => {

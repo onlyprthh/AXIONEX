@@ -94,23 +94,38 @@ async function writeJSON(key: string, value: unknown): Promise<boolean> {
   }
 }
 
-const drawingWrites = new Map<string, Promise<unknown>>();
-function mutateDrawingList(key: string, update: (list: DrawingLine[]) => DrawingLine[] | null): Promise<boolean> {
-  const prior = drawingWrites.get(key) ?? Promise.resolve();
-  const apply = async () => {
-    const list = await readJSON<DrawingLine[] | null>(key, null);
-    if (list !== null && !Array.isArray(list)) return false;
-    const updated = update(list ?? []);
-    return updated !== null && writeJSON(key, updated);
-  };
-  const next = prior.catch(() => undefined).then(() => {
-    const locks = getLockManager();
-    return locks ? locks.request(key, apply) : apply();
+const drawingWrites=new Map<string,Promise<unknown>>();
+type DrawingMutation={update:(rows:DrawingLine[])=>DrawingLine[]|null;resolve:(ok:boolean)=>void};
+const drawingBatches=new Map<string,DrawingMutation[]>();
+/** Coalesce same-turn mutations under a single cross-tab lock and storage commit.
+ * Resolve each caller only after the combined snapshot has been persisted. */
+function mutateDrawingList(key:string,update:DrawingMutation["update"]):Promise<boolean>{
+  return new Promise(resolve=>{
+    const queued=drawingBatches.get(key);
+    if(queued){queued.push({update,resolve});return;}
+    const batch:DrawingMutation[]=[{update,resolve}];
+    drawingBatches.set(key,batch);
+    const prior=drawingWrites.get(key)??Promise.resolve();
+    const apply=async()=>{
+      if(drawingBatches.get(key)===batch)drawingBatches.delete(key);
+      const list=await readJSON<DrawingLine[]|null>(key,null);
+      if(list!==null&&!Array.isArray(list)){batch.forEach(job=>job.resolve(false));return;}
+      let rows=list??[];
+      const applied:DrawingMutation[]=[];
+      for(const job of batch){
+        try{const next=job.update(rows);if(next===null)job.resolve(false);else{rows=next;applied.push(job);}}
+        catch{job.resolve(false);}
+      }
+      const ok=applied.length>0&&await writeJSON(key,rows);
+      applied.forEach(job=>job.resolve(ok));
+    };
+    const next=prior.catch(()=>undefined).then(()=>{
+      const locks=getLockManager();
+      return locks?locks.request(key,apply):apply();
+    }).catch(()=>{if(drawingBatches.get(key)===batch)drawingBatches.delete(key);batch.forEach(job=>job.resolve(false));});
+    drawingWrites.set(key,next);
+    void next.then(()=>{if(drawingWrites.get(key)===next)drawingWrites.delete(key);});
   });
-  drawingWrites.set(key, next);
-  const release = () => { if (drawingWrites.get(key) === next) drawingWrites.delete(key); };
-  void next.then(release, release);
-  return next;
 }
 const chartDrawings = {
   list: async (symbol: string): Promise<DrawingLine[]> => {
@@ -126,6 +141,10 @@ const chartDrawings = {
   saveMany:async(symbol:string,_timeframe:string,drawings:DrawingLine[])=>{
     const saved=await mutateDrawingList(workspaceDrawingKey(symbol),rows=>{const byId=new Map(rows.map(d=>[d.id,d]));for(const drawing of drawings)byId.set(drawing.id,drawing);return [...byId.values()];});
     return {saved};
+  },
+  removeMany:async(symbol:string,ids:ReadonlySet<string>)=>{
+    const deleted=await mutateDrawingList(workspaceDrawingKey(symbol),rows=>rows.filter(d=>!ids.has(d.id)));
+    return {deleted};
   },
   remove: async (drawingId: string, symbol?: string) => {
     const scope = workspaceScope();
