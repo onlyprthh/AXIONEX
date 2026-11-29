@@ -190,7 +190,7 @@ export function useSupabasePrefsSync(enabled=true): void {
           }
         }
         if (localChanged && cloudChanged) {
-          recordConflict("chart_preferences", "global", local, remote.prefs, baseline?.revision ?? 0, remote.revision, { symbol: "" });
+          if (!recordConflict("chart_preferences", "global", local, remote.prefs, baseline?.revision ?? 0, remote.revision, { symbol: "" })) return;
           dispatchSyncStatus("conflict", "Chart preferences conflict — resolve in the sync panel");
         }
         applyingRemoteRef.current = true;

@@ -125,8 +125,8 @@ export function mergeRemoteDrawings(
     const cloudChanged = pending ? row.revision >= pending.revision : !written ||
       row.revision > written.revision || !matchesWrittenContent(row.drawing, written.hash);
     if (localChanged && cloudChanged) {
-      recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, baseline?.revision ?? 0, row.revision, { symbol, timeframe });
       conflicts += 1;
+      if (!recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, baseline?.revision ?? 0, row.revision, { symbol, timeframe })) continue;
       byId.set(row.drawing_id, row.drawing); // cloud shown, local preserved in the registry
       if (!pending) recordWritten(scope, row.revision, row.drawing);
     } else if (cloudChanged) {

@@ -195,12 +195,10 @@ export function getConflicts(): SyncConflict[] {
   }
 }
 
-function writeConflicts(conflicts: SyncConflict[]): void {
-  try {
-    safeStorage.setItem(workspaceKey(SYNC_CONFLICTS_KEY), JSON.stringify(conflicts));
-  } catch {
-    // A full store must not break sync.
-  }
+function writeConflicts(conflicts: SyncConflict[]): boolean {
+  const saved = safeStorage.setJSON(workspaceKey(SYNC_CONFLICTS_KEY), conflicts);
+  if (!saved) dispatchSyncStatus("offline", "Conflict recovery could not be saved; the local edit is retained.");
+  return saved;
 }
 
 /** Record (or refresh) a conflict for one table+key and notify listeners. */
@@ -212,25 +210,27 @@ export function recordConflict(
   localRevision: number,
   remoteRevision: number,
   meta?: Record<string, unknown>,
-): void {
+): boolean {
   const snapshot = getConflicts();
   const existing = snapshot.find((c) => c.table === table && c.key === key);
   // A delayed fetch must not rewind the conflict or replace its latest cloud copy.
-  if (existing && remoteRevision < existing.remoteRevision) return;
+  if (existing && remoteRevision < existing.remoteRevision) return false;
   const conflicts = snapshot.filter((c) => !(c.table === table && c.key === key));
   const entry: SyncConflict = existing
     ? { ...existing, remote, remoteRevision, detectedAt: nowIso(), ...(meta ? { meta } : {}) }
     : { table, key, local, remote, localRevision, remoteRevision, detectedAt: nowIso(), ...(meta ? { meta } : {}) };
   conflicts.push(entry);
-  writeConflicts(conflicts);
+  if (!writeConflicts(conflicts)) return false;
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT, { detail: { table, key } }));
   }
+  return true;
 }
 
-export function removeConflict(table: SyncTable, key: string): void {
-  writeConflicts(getConflicts().filter((c) => !(c.table === table && c.key === key)));
+export function removeConflict(table: SyncTable, key: string): boolean {
+  if (!writeConflicts(getConflicts().filter((c) => !(c.table === table && c.key === key)))) return false;
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT, { detail: { table, key } }));
+  return true;
 }
 
 export function clearConflicts(): void {
@@ -280,8 +280,7 @@ export function reconcileConfirmedConflict(table: SyncTable, key: string, remote
   if (table === "drawings" && conflict.meta?.symbol !== symbol) return false;
   if (getPending(table === "drawings" ? drawingScope(symbol, key) : prefsScope(symbol))) return false;
   if (!jsonContentEqual(conflict.local, remote)) return false;
-  removeConflict(table, key);
-  return !getConflicts().some(c => c.table === table && c.key === key);
+  return removeConflict(table, key);
 }
 
 /** Read all affected symbols, not merely the currently open chart. No cloud
@@ -563,7 +562,7 @@ export class SyncedCollection<T extends SyncRowBase> {
         if (local && local.revision > acknowledged) {
           if (row.revision <= acknowledged) continue;
           if (!rowDataEqual(local, row) || !local.deleted_at) {
-            recordConflict(this.table, key, local, row, local.revision, row.revision);
+            if (!recordConflict(this.table, key, local, row, local.revision, row.revision)) continue;
           }
         }
         byKey.set(key, { ...row, syncedRevision: row.revision });
@@ -590,7 +589,7 @@ export class SyncedCollection<T extends SyncRowBase> {
       const localChanged = local.revision > synced;
       const remoteChanged = row.revision > synced;
       if (localChanged && remoteChanged && !rowDataEqual(local, row)) {
-        recordConflict(this.table, key, local, row, local.revision, row.revision);
+        if (!recordConflict(this.table, key, local, row, local.revision, row.revision)) continue;
         byKey.set(key, { ...row, syncedRevision: row.revision });
         continue;
       }
@@ -2003,8 +2002,7 @@ export async function resolveConflict(table: SyncTable, key: string, choice: "mi
   const conflict = getConflicts().find((c) => c.table === table && c.key === key);
   if (!conflict) return false;
   if (choice === "cloud") {
-    removeConflict(table, key);
-    return true;
+    return removeConflict(table, key);
   }
   const scope = workspaceScope();
   let saved: boolean;
@@ -2039,7 +2037,7 @@ export async function resolveConflict(table: SyncTable, key: string, choice: "mi
   if (current.localRevision !== conflict.localRevision || current.remoteRevision !== conflict.remoteRevision ||
       !jsonContentEqual(current.local, conflict.local) || !jsonContentEqual(current.remote, conflict.remote) ||
       !jsonContentEqual(current.meta, conflict.meta)) return false;
-  removeConflict(table, key);
+  if (!removeConflict(table, key)) return false;
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_RESOLVED_EVENT, { detail: { table, key, local: conflict.local, meta: conflict.meta, scope } }));
   return true;
 }

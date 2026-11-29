@@ -6,6 +6,9 @@ import {
   isOwnerSession,
   isPersistenceActive,
   journalCollection,
+  recordConflict,
+  removeConflict,
+  getConflicts,
   journalEntryToRow,
   journalRowToEntry,
   loadPaperSnapshot,
@@ -156,6 +159,22 @@ describe("SyncedCollection local cache (offline-first)", () => {
     };
     const roundTripped = journalRowToEntry(journalEntryToRow(entry));
     expect(roundTripped).toEqual(entry);
+  });
+});
+
+describe("conflict recovery durability",()=>{
+  it("does not report a preserved or discarded conflict when storage refused the operation",()=>{
+    vi.stubEnv("VITE_SUPABASE_URL",`https://${REF}.supabase.co`);
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY","fixture");
+    signIn();
+    const checkpoint=vi.spyOn(safeStorage,"setJSON").mockReturnValue(false);
+    expect(recordConflict("drawings","d1",{price:1},{price:2},1,2,{symbol:"FX:EURUSD"})).toBe(false);
+    expect(getConflicts()).toHaveLength(0);
+    checkpoint.mockRestore();
+    expect(recordConflict("drawings","d1",{price:1},{price:2},1,2,{symbol:"FX:EURUSD"})).toBe(true);
+    vi.spyOn(safeStorage,"setJSON").mockReturnValue(false);
+    expect(removeConflict("drawings","d1")).toBe(false);
+    expect(getConflicts()).toHaveLength(1);
   });
 });
 
