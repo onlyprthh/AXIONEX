@@ -57,6 +57,23 @@ async function teardown(hook: ReturnType<typeof mountDrawings>) {
 }
 
 describe("chart drawings history (M1/M3/M4)", () => {
+  it("preserves locked drawings during bulk removal and supports explicit removal with undo", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    const locked = { ...d1, locked: true };
+    act(() => { hook.result.current.addDrawing(locked); hook.result.current.addDrawing(d2); });
+    act(() => hook.result.current.clearDrawings());
+    expect(hook.result.current.drawings).toEqual([locked]);
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.drawings).toEqual([locked, d2]);
+    act(() => hook.result.current.redo());
+    expect(hook.result.current.drawings).toEqual([locked]);
+    act(() => hook.result.current.clearDrawings(true));
+    expect(hook.result.current.drawings).toEqual([]);
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.drawings).toEqual([locked]);
+    await teardown(hook);
+  });
   it("clear all drawings preserves last-used tool styles and the account sync snapshot", async () => {
     const hook = mountDrawings();
     await act(async () => {});

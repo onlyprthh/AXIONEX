@@ -225,6 +225,7 @@ export function recordConflict(
 
 export function removeConflict(table: SyncTable, key: string): void {
   writeConflicts(getConflicts().filter((c) => !(c.table === table && c.key === key)));
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT, { detail: { table, key } }));
 }
 
 export function clearConflicts(): void {
@@ -1853,9 +1854,13 @@ export async function resolveConflict(table: SyncTable, key: string, choice: "mi
   }
   if (!saved || workspaceScope() !== scope) return false;
   const current = getConflicts().find((c) => c.table === table && c.key === key);
-  if (JSON.stringify(current) === JSON.stringify(conflict)) {
-    removeConflict(table, key);
-    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_RESOLVED_EVENT, { detail: { table, key, local: conflict.local, meta: conflict.meta, scope } }));
-  }
+  if (!current) return true;
+  // A refresh can update detectedAt without changing either version.
+  // Do not report success if a genuinely newer conflict appeared mid-write.
+  if (current.localRevision !== conflict.localRevision || current.remoteRevision !== conflict.remoteRevision ||
+      !jsonContentEqual(current.local, conflict.local) || !jsonContentEqual(current.remote, conflict.remote) ||
+      !jsonContentEqual(current.meta, conflict.meta)) return false;
+  removeConflict(table, key);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_RESOLVED_EVENT, { detail: { table, key, local: conflict.local, meta: conflict.meta, scope } }));
   return true;
 }

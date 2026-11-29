@@ -800,6 +800,16 @@ function DateTimeInput({ label, time, onChange }: { label: string; time: number;
   );
 }
 
+// Keep a partially typed coordinate editable even when it temporarily
+// lies outside the loaded bar window. Commit only a valid complete value.
+function CoordinateBarInput({ value, label, onCommit }: { value: number | null | undefined; label: string; onCommit: (value: number) => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  return <input type="number" step="1" aria-label={label} value={editing ?? value ?? ""} onChange={e => setEditing(e.target.value)} onBlur={e => {
+    if (e.target.value !== "" && Number.isFinite(e.target.valueAsNumber)) onCommit(Math.round(e.target.valueAsNumber));
+    setEditing(null);
+  }} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }} />;
+}
+
 function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEditorProps) {
   const isPos = drawing.type === "position";
   const isFib = drawing.type === "fibonacci" || drawing.type === "fibextension";
@@ -836,7 +846,7 @@ function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEdit
         else patch(index===0 ? {price:p.price??drawing.price,time:p.time??drawing.time} : {price2:p.price??drawing.price2,time2:p.time??drawing.time2});
       };
       const hasBar = !!barIndexOf && !!barTimeAt;
-      return <div key={index} className="fib-coordinate-row"><span>#{index+1} (price, {hasBar?"bar":"time"})</span><input type="number" step="any" aria-label={`Price ${index+1}`} value={point.price??""} onChange={e=>{if(e.target.value!==""&&Number.isFinite(e.target.valueAsNumber))update({price:e.target.valueAsNumber});}}/><input type="number" step="1" aria-label={hasBar?`Bar ${index+1}`:`Time ${index+1} (Unix seconds)`} value={point.time==null?"":hasBar?barIndexOf!(point.time)??"":point.time} onChange={e=>{if(e.target.value==="")return;const v=e.target.valueAsNumber;if(!Number.isFinite(v))return;const time=hasBar?barTimeAt!(Math.round(v)):Math.round(v);if(time!=null)update({time});}}/></div>;
+      return <div key={index} className="fib-coordinate-row"><span>#{index+1} (price, {hasBar?"bar":"time"})</span><input type="number" step="any" aria-label={`Price ${index+1}`} value={point.price??""} onChange={e=>{if(e.target.value!==""&&Number.isFinite(e.target.valueAsNumber))update({price:e.target.valueAsNumber});}}/><CoordinateBarInput label={hasBar?`Bar ${index+1}`:`Time ${index+1} (Unix seconds)`} value={point.time==null?null:hasBar?barIndexOf!(point.time):point.time} onCommit={v=>{const time=hasBar?barTimeAt!(v):v;if(time!=null)update({time});}}/></div>;
     })}</div>;
   }
   if (drawing.points?.length) return <div className="space-y-3">

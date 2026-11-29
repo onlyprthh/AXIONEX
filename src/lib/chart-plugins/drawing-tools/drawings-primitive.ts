@@ -710,11 +710,11 @@ export class DrawingsPrimitive extends PluginBase {
   }
 
   priceAxisPaneViews(): readonly ISeriesPrimitivePaneView[] {
-    return this._priceBand;
+    return []; // Selection marks the drawing and its labels, not a filled axis band.
   }
 
   timeAxisPaneViews(): readonly ISeriesPrimitivePaneView[] {
-    return this._timeBand;
+    return [];
   }
 
   paneViews(): readonly ISeriesPrimitivePaneView[] {

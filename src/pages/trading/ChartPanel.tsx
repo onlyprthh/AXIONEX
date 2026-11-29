@@ -366,7 +366,7 @@ export interface ChartPanelProps {
   /** Context-menu quick order at the clicked price (opens the confirm dialog). */
   onQuickOrder?: (side: "BUY" | "SELL", type: "LIMIT" | "STOP", price: number) => void;
   /** Context-menu "Remove N drawings". */
-  onClearDrawings?: () => void;
+  onClearDrawings?: (includeLocked?: boolean) => void;
   /** Context-menu "Remove N indicators". */
   onClearIndicators?: () => void;
   /**
@@ -3560,6 +3560,12 @@ export function ChartPanel({
           rightMarginRef.current,
         );
         if (carried) chartRef.current?.timeScale().setVisibleLogicalRange(carried);
+        // Refit an automatic range to the newly visible bars; retain an
+        // explicitly panned or zoomed price range.
+        const fitted = fittedRangeRef.current;
+        if (!priceOverrideRef.current || (fitted && priceOverrideRef.current.min === fitted.min && priceOverrideRef.current.max === fitted.max)) {
+          applyDefaultRangeRef.current?.(carried);
+        }
         // Phase 6 issue 4: the new timeframe's history may land in a later
         // load (stale refetch) — that load must not re-fit the price scale.
         carriedTfRef.current = true;

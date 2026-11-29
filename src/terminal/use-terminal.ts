@@ -94,7 +94,7 @@ export interface TerminalContextValue {
   addDrawing: (drawing: DrawingLine) => void;
   updateDrawing: (drawing: DrawingLine) => void;
   removeDrawing: (id: string) => void;
-  clearDrawings: () => void;
+  clearDrawings: (includeLocked?: boolean) => void;
   undoDrawing: () => void;
   redoDrawing: () => void;
 

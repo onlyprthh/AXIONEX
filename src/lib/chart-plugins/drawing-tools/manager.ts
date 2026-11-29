@@ -680,7 +680,7 @@ export class DrawingToolsManager {
       e.stopPropagation();
       this.hoverHit(null);
       this.select(this.selectedIds.filter((id) => id !== hit.id));
-      this.cb.onRemove(hit.id);
+      if (!this.drawings.find(d => d.id === hit.id)?.locked) this.cb.onRemove(hit.id);
       return;
     }
     if (this.tool !== "none") {
@@ -921,7 +921,7 @@ export class DrawingToolsManager {
       e.stopPropagation();
       this.hoverHit(null);
       this.select(this.selectedIds.filter((id) => id !== hit.id));
-      this.cb.onRemove(hit.id);
+      if (!this.drawings.find(d => d.id === hit.id)?.locked) this.cb.onRemove(hit.id);
       return;
     }
     if (this.tool !== "none") {
@@ -2119,7 +2119,8 @@ export class DrawingToolsManager {
   // ── State helpers ──────────────────────────────────────────────────
 
   private removeSelected(): void {
-    const ids = this.selectedIds;
+    const ids = this.selectedIds.filter(id => !this.drawings.find(d => d.id === id)?.locked);
+    if (!ids.length) return;
     this.select([]);
     this.drawings = this.drawings.filter((d) => !ids.includes(d.id));
     this.primitive.setDrawings(this.drawings);

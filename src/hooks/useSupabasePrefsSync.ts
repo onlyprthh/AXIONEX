@@ -158,7 +158,8 @@ export function useSupabasePrefsSync(): void {
         const localChanged = !!pending || (written
           ? !matchesWrittenContent(local, written.hash)
           : !prefsEqual(local as unknown as Record<string, unknown>, remote.prefs));
-        const cloudChanged = baseline ? remote.revision >= baseline.revision : true;
+        const cloudChanged = pending ? remote.revision >= pending.revision : !written ||
+          remote.revision > written.revision || !matchesWrittenContent(remote.prefs, written.hash);
         if (!cloudChanged) return;
         // When both devices edited different settings, merge without forcing
         // the owner to choose an entire settings snapshot.

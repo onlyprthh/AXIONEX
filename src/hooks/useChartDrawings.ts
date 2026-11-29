@@ -668,30 +668,13 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     [pushHistory, applyRemove, symbol],
   );
 
-  const clearDrawings = useCallback(() => {
-    if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol || !drawingsRef.current.length) return;
-    mutationRef.current++;
-    pendingSupabaseRef.current.clear();
-    const cleared = drawingsRef.current;
-    if (cleared.length > 0) {
-      pushHistory({ kind: "clear", drawings: cleared });
-    }
-    drawingsRef.current = [];
-    setDrawings([]);
-    reportLocalWrite(api.chartDrawings.clear(symbol).then(({ cleared }) => cleared));
-    const scope = workspaceScope();
-    if (scope && ownerRef.current === scope) {
-      // Tombstone every drawing (one batch), each with a bumped revision,
-      // so the deletion propagates instead of resurrecting on another
-      // device. The drawings are captured before the clear above.
-      const revisions=bumpRevisions(cleared.map(d=>drawingScope(symbol,d.id)));
-      const rows=cleared.map(d=>({drawing:d,revision:revisions[drawingScope(symbol,d.id)]!}));
-      void supabaseDrawings.clear(symbol, rows, timeframe).then((ok) => {
-        if (workspaceScope() !== scope) return;
-        dispatchSyncStatus(ok ? "supabase" : "offline", ok ? "Saved to Supabase" : "Saved locally — Supabase sync failed");
-      });
-    }
-  }, [pushHistory, setDrawings, symbol, timeframe]);
+  const clearDrawings = useCallback((includeLocked = false) => {
+    if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+    const cleared = drawingsRef.current.filter(d => includeLocked || !d.locked);
+    if (!cleared.length) return;
+    pushHistory({ kind: "clear", drawings: cleared });
+    applyRemoveMany(cleared);
+  }, [pushHistory, applyRemoveMany, symbol]);
 
   // ── Undo / redo ──
 

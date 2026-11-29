@@ -376,7 +376,7 @@ export interface LeftToolbarProps {
   onToggleStayInDrawingMode: () => void;
   drawings: DrawingLine[];
   onUpdateDrawing: (d: DrawingLine) => void;
-  onClearDrawings: () => void;
+  onClearDrawings: (includeLocked?: boolean) => void;
   indicatorCount: number;
   onClearIndicators: () => void;
   positionsShown: boolean;
@@ -610,6 +610,8 @@ export function LeftToolbar(p: LeftToolbarProps) {
     for (const d of p.drawings) p.onUpdateDrawing({ ...d, ...patch });
   };
   const nDrawings = p.drawings.length;
+  const [includeLocked, setIncludeLocked] = useState(false);
+  const removableCount = includeLocked ? nDrawings : p.drawings.filter(d => !d.locked).length;
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
   return (
@@ -827,21 +829,26 @@ export function LeftToolbar(p: LeftToolbarProps) {
         chevronLabel="Remove options"
         menuOpen={open === "remove"}
       >
-        <MenuItem disabled={nDrawings === 0} onClick={() => { p.onClearDrawings(); setOpen(null); }}>
-          Remove {plural(nDrawings, "drawing")}
+        <label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-xs">
+          <input type="checkbox" checked={includeLocked} onChange={e => setIncludeLocked(e.target.checked)} />
+          Include locked drawings
+        </label>
+        <MenuItem disabled={removableCount === 0} onClick={() => { p.onClearDrawings(includeLocked); setIncludeLocked(false); setOpen(null); }}>
+          Remove {plural(removableCount, "drawing")}
         </MenuItem>
         <MenuItem disabled={p.indicatorCount === 0} onClick={() => { p.onClearIndicators(); setOpen(null); }}>
           Remove {plural(p.indicatorCount, "indicator")}
         </MenuItem>
         <MenuItem
-          disabled={nDrawings === 0 && p.indicatorCount === 0}
+          disabled={removableCount === 0 && p.indicatorCount === 0}
           onClick={() => {
-            p.onClearDrawings();
+            p.onClearDrawings(includeLocked);
+            setIncludeLocked(false);
             p.onClearIndicators();
             setOpen(null);
           }}
         >
-          Remove {plural(nDrawings, "drawing")} & {plural(p.indicatorCount, "indicator")}
+          Remove {plural(removableCount, "drawing")} & {plural(p.indicatorCount, "indicator")}
         </MenuItem>
       </ToolCell>
     </div>
