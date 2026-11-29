@@ -23,7 +23,7 @@ function renderDialog(
 ) {
   const onRemove = vi.fn();
   const onClose = vi.fn();
-  render(
+  const view = render(
     <DrawingSettingsDialog
       drawing={drawing}
       currentTf="15m"
@@ -35,7 +35,7 @@ function renderDialog(
       onClose={onClose}
     />,
   );
-  return { onUpdate, onRemove, onClose };
+  return { ...view, onUpdate, onRemove, onClose };
 }
 
 describe("drawing settings dialog", () => {

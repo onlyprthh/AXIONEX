@@ -270,7 +270,7 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
         return <div key={slot} className="fib-level-cell" data-enabled={active.includes(level)}>
           <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))}/>
           <RatioInput level={level} onCommit={raw => changeRatio(level,raw)}/>
-          <FibPopup label={`Level ${level} appearance`} preview={<span className="fib-swatch" style={{background: color, opacity: drawing.fibLevelOpacities?.[String(level)] ?? 1}}/>}>{() => <>
+          <FibPopup label={`Level ${level} appearance`} preview={<span className="fib-swatch" style={{background: color, opacity: drawing.fibLevelOpacities?.[String(level)] ?? 1}}/>}>{close => <>
             <ColorPicker color={baseHex(color)} opacity={drawing.fibLevelOpacities?.[String(level)] ?? 1} onColorChange={value => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:value}})} onOpacityChange={value => setLevelOpacity(level,value*100)} onClose={() => {}}/>
             <div className="fib-picker-extra">
               <label className="flex items-center justify-between gap-2">Custom color<input aria-label={`Color level ${level}`} type="color" value={baseHex(color)} onChange={e => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:e.target.value}})}/></label>
@@ -278,7 +278,7 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
               <span>Thickness</span><WidthButtons current={style?.width ?? drawing.fibLevelsWidth ?? 2} onPick={width => setLevelStyle(level,{width})}/>
               <span>Line style</span><LineStyleButtons current={style?.lineStyle ?? drawing.fibLevelsLineStyle ?? "solid"} onPick={lineStyle => setLevelStyle(level,{lineStyle})}/>
               <input aria-label={`Text level ${level}`} type="text" placeholder="Level text" value={drawing.fibLevelTexts?.[String(level)] ?? ""} onChange={e => patch({fibLevelTexts:{...drawing.fibLevelTexts,[String(level)]:e.target.value}})} className="fib-control"/>
-              {isCustom && <button type="button" aria-label={`Remove level ${level}`} onClick={() => removeLevel(level)} className="text-[#f23645]">Remove custom level</button>}
+              {isCustom && <button type="button" aria-label={`Remove level ${level}`} onClick={() => { close(); removeLevel(level); }} className="text-[#f23645]">Remove custom level</button>}
             </div>
           </>}</FibPopup>
         </div>;
