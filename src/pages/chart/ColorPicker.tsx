@@ -276,6 +276,7 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
       <div className="relative flex items-center">
         <input
           type="text"
+          aria-label="Opacity percent"
           value={input}
           onChange={(e) => {
             const v = e.currentTarget.value;

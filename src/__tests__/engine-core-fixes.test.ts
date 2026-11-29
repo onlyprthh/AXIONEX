@@ -211,13 +211,13 @@ describe("H2 — touch eraser / measure", () => {
 });
 
 describe("H3 — highlighter width survives load", () => {
-  it("validateDrawing keeps a 20px highlighter at 20px", () => {
+  it("keeps highlighter widths independent of precision strokes", () => {
     const base = { id: "h1", color: "rgba(242, 54, 69, 0.2)", createdTf: "1h" } as DrawingLine;
     expect(validateDrawing({ ...base, type: "highlighter", width: 20 }).width).toBe(20);
     expect(validateDrawing({ ...base, type: "highlighter", width: 31 }).width).toBe(30);
-    expect(validateDrawing({ ...base, type: "brush", width: 30 }).width).toBe(30);
-    expect(validateDrawing({ ...base, type: "trendline", width: 20 }).width).toBe(4);
-    expect(validateDrawing({ ...base, type: "trendline", width: 0 }).width).toBe(1);
+    expect(validateDrawing({ ...base, type: "brush", width: 30 }).width).toBe(1);
+    expect(validateDrawing({ ...base, type: "trendline", width: 20 }).width).toBe(1);
+    expect(validateDrawing({ ...base, type: "trendline", width: 0 }).width).toBe(0.5);
   });
 
   it("a persisted 20px highlighter still drags at 20px after setDrawings", () => {

@@ -45,7 +45,7 @@ describe("drawing settings schemas", () => {
   it("arrow defaults carry TV's teal, the end head on, and Top + Center text alignment", () => {
     expect(schemaDefaultsFor("arrow")).toMatchObject({
       color: "#07BCD4",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       arrowEnd: true,
       arrowStart: false,
@@ -82,7 +82,7 @@ describe("drawing settings schemas", () => {
   it("trendline defaults carry the new middle-point and price-label flags", () => {
     expect(schemaDefaultsFor("trendline")).toMatchObject({
       color: "#2962ff",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       middlePoint: false,
       showPriceLabels: false,
@@ -122,9 +122,8 @@ describe("drawing settings schemas", () => {
       riskMode: "percent",
       leverage: 10000,
       pointValue: 1,
-      // TV's Lines row: grey, 1px, solid (live-TV settings test, 29 Nov 2026).
       color: "#787b86",
-      width: 1,
+      width: 0.75,
       lineStyle: "solid",
       positionProfitColor: "#089981",
       positionProfitOpacity: 0.2,
@@ -219,7 +218,7 @@ describe("drawing settings schemas", () => {
     // they were dropped because the schema did not declare them).
     expect(schemaDefaultsFor("datepricerange")).toMatchObject({
       color: "#2962ff",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       fillOpacity: 0.2,
       rangeShowBorder: false,
@@ -303,6 +302,7 @@ describe("drawing settings schemas", () => {
       "width",
       "lineStyle",
       "showMiddleLine",
+      "middleLineWidth",
       "middleLineColor",
       "middleLineStyle",
       "showBackground",
@@ -324,7 +324,7 @@ describe("drawing settings schemas", () => {
       extendLeft: false,
       extendRight: false,
       color: "#9c27b0",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       showMiddleLine: false,
       middleLineColor: "#9c27b0",

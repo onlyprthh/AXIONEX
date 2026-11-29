@@ -161,10 +161,12 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
 
   it("rectangle Text tab keeps its Background and Border rows", async () => {
     const user = userEvent.setup();
-    renderDialog({ ...trendline, type: "rectangle" });
+    const { onUpdate } = renderDialog({ ...trendline, type: "rectangle" });
     await user.click(screen.getByRole("tab", { name: "Text" }));
-    expect(screen.getByLabelText("Background")).toBeInTheDocument();
-    expect(screen.getByLabelText("Border")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Background" }));
+    await user.click(screen.getByRole("checkbox", { name: "Border" }));
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ textBg: true, textBorder: true }));
   });
 
   it("trendline Style tab has end markers, middle point, price labels and line opacity (T7)", async () => {
@@ -994,6 +996,7 @@ describe("range dialog (drawings-recon 03)", () => {
     };
     const { onUpdate } = renderDialog(range);
     await user.click(screen.getByLabelText("Border"));
+    await user.click(screen.getByRole("button", { name: "Stats" }));
     await user.click(screen.getByLabelText("Volume"));
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
@@ -320,31 +320,37 @@ describe("range Style tab checklist and Label rows (live-TV settings test, 29 No
     color: "#2962ff",
   };
 
-  it("shows the 6-row INFO checklist and the Label rows, not the old toggles", () => {
+  it("shows the six statistics and independent label palettes", async () => {
+    const user = userEvent.setup();
     renderDialog(rangeDrawing);
+    await user.click(screen.getByRole("button", { name: "Stats" }));
+    const stats = within(screen.getByRole("menu", { name: "Stats" }));
+    expect(stats.getAllByRole("checkbox")).toHaveLength(6);
     for (const label of ["Price range", "Percent change", "Change in pips", "Bars range", "Date/time range", "Volume"]) {
-      expect(screen.getByLabelText(label)).toBeInTheDocument();
+      expect(stats.getByRole("checkbox", { name: label })).toBeChecked();
     }
     expect(screen.queryByLabelText("Show statistics")).toBeNull();
     expect(screen.queryByLabelText("Statistics background")).toBeNull();
     expect(screen.queryByLabelText("Statistics text")).toBeNull();
     expect(screen.queryByLabelText("Statistics font size")).toBeNull();
-    expect(screen.getByLabelText("Label", { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText("Label opacity")).toBeInTheDocument();
     expect(screen.getByLabelText("Label font size")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background color")).toBeInTheDocument();
-    expect(screen.getByLabelText("Label background opacity")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Label background" })).toBeChecked();
+    for (const name of ["Label", "Label background color"]) {
+      await user.click(screen.getByRole("button", { name, exact: true }));
+      const palette = within(screen.getByRole("menu", { name, exact: true }));
+      expect(palette.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", "100");
+    }
   });
 
   it("unchecks one checklist row and commits only that row off", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(rangeDrawing);
-    await user.click(screen.getByLabelText("Percent change"));
+    await user.click(screen.getByRole("button", { name: "Stats" }));
+    await user.click(screen.getByRole("checkbox", { name: "Percent change" }));
     await user.click(screen.getByRole("button", { name: "Ok" }));
-    expect(onUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ statsFields: expect.objectContaining({ pct: false }) }),
-    );
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      statsFields: { pct: false },
+    }));
   });
 
   it("shows the Extend row only on the variant TV documents", () => {
@@ -450,31 +456,42 @@ describe("position Style tab zone opacities (live-TV settings test, 29 Nov 2026)
     color: "#787b86",
   };
 
-  it("shows per-zone opacity sliders and no global Background opacity", async () => {
+  it("shows independent opacity controls in the stop and target palettes", async () => {
     const user = userEvent.setup();
-    renderDialog(longPos);
+    renderDialog({ ...longPos, positionStopOpacity: 0.31, positionProfitOpacity: 0.46 });
     await user.click(screen.getByRole("tab", { name: "Style" }));
-    expect(screen.getByLabelText("Stop zone opacity")).toBeInTheDocument();
-    expect(screen.getByLabelText("Profit zone opacity")).toBeInTheDocument();
+    for (const [name, percentage] of [["Stop color", "31"], ["Target color", "46"]]) {
+      await user.click(screen.getByRole("button", { name }));
+      const palette = within(screen.getByRole("menu", { name }));
+      expect(palette.getByRole("slider", { name: "Opacity" })).toHaveAttribute("aria-valuenow", percentage);
+    }
     expect(screen.queryByLabelText("Background opacity")).toBeNull();
   });
 
-  it("shows the Lines row in grey with 1px solid", async () => {
+  it("shows the grey solid line and the three precision widths", async () => {
     const user = userEvent.setup();
     renderDialog(longPos);
     await user.click(screen.getByRole("tab", { name: "Style" }));
-    expect(screen.getByLabelText("Line color")).toBeInTheDocument();
-    expect((screen.getByLabelText("Line color") as HTMLInputElement).value).toBe("#787b86");
-    expect(screen.getByTitle("1px")).toBeInTheDocument();
-    expect(screen.getByTitle("solid")).toBeInTheDocument();
+    const lines = screen.getByRole("button", { name: "Line appearance" });
+    const stroke = lines.querySelector("path");
+    expect(stroke).toHaveAttribute("stroke-width", "0.75");
+    expect(stroke).not.toHaveAttribute("stroke-dasharray");
+    expect(lines.querySelector(".position-color-checker span")).toHaveStyle({ background: "#787b86" });
+    await user.click(lines);
+    const palette = within(screen.getByRole("menu", { name: "Line appearance" }));
+    expect(palette.getAllByRole("button", { name: /px$/ }).map((button) => button.getAttribute("aria-label")))
+      .toEqual(["0.5px", "0.75px", "1px"]);
   });
 
-  it("commits a zone opacity change through Ok", async () => {
+  it("commits stop opacity without changing target opacity", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(longPos);
     await user.click(screen.getByRole("tab", { name: "Style" }));
-    fireEvent.change(screen.getByLabelText("Stop zone opacity"), { target: { value: "0.5" } });
+    await user.click(screen.getByRole("button", { name: "Stop color" }));
+    const palette = within(screen.getByRole("menu", { name: "Stop color" }));
+    fireEvent.change(palette.getByRole("textbox", { name: "Opacity percent" }), { target: { value: "50" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ positionStopOpacity: 0.5 }));
+    expect(onUpdate.mock.calls[0]?.[0]).not.toHaveProperty("positionProfitOpacity");
   });
 });

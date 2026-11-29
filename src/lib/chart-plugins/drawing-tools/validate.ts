@@ -57,7 +57,7 @@ export function curveAnchors(d: DrawingLine): { time: number; price: number }[] 
 }
 
 /** Line-width ceiling per type: the brush family draws fat strokes
- * (the highlighter is 20px by default), everything else caps at 4px. */
+ * (the highlighter is 20px by default), and precision strokes cap at 1px. */
 
 
 /** Validate + repair one drawing; returns the repaired copy. */

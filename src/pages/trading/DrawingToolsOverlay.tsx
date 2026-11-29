@@ -1355,7 +1355,7 @@ function TextTab({
         help-page Text screenshot) — and neither does the Date / Price
         range Text tab (live-TV settings test, 29 Nov 2026). They stay
         for tools whose Text tab offers them. */}
-      {!compactLine && drawing.type !== "arrow" && !RANGE_TYPES.has(drawing.type) && (
+      {(drawing.type === "rectangle" || (!compactLine && drawing.type !== "arrow" && !RANGE_TYPES.has(drawing.type))) && (
         <>
           <TextToggleRow
             label="Background"
