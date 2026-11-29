@@ -567,7 +567,8 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
     const { onUpdate } = renderDialog(fib);
     expect(screen.getByRole("dialog", { name: "Fib retracement settings" })).toBeInTheDocument();
     // The 0.618 row carries its own width + line-style buttons.
-    const row = screen.getByLabelText("Ratio 0.618").parentElement!.parentElement as HTMLElement;
+    await user.click(screen.getByRole("button", { name: "Level 0.618 appearance" }));
+    const row = screen.getByRole("menu");
     await user.click(row.querySelector('[title="1px"]') as HTMLElement);
     await user.click(row.querySelector('[title="dashed"]') as HTMLElement);
     await user.click(screen.getByRole("button", { name: "Ok" }));
@@ -576,14 +577,17 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
     );
   });
 
-  it("shows a custom-added hidden level in its SDK colour", () => {
+  it("shows a custom-added hidden level in its SDK colour", async () => {
+    const user = userEvent.setup();
     renderDialog({ ...fib, fibLevels: [0, 0.5, 1.272] });
+    await user.click(screen.getByRole("button", { name: "Level 1.272 appearance" }));
     expect(screen.getByLabelText("Color level 1.272")).toHaveValue("#ff9800");
   });
 
   it("removes a custom level for good and toggles the background off", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog({ ...fib, fibLevels: [0, 0.5, 0.75] });
+    await user.click(screen.getByRole("button", { name: "Level 0.75 appearance" }));
     await user.click(screen.getByRole("button", { name: "Remove level 0.75" }));
     await user.click(screen.getByLabelText("Background"));
     await user.click(screen.getByRole("button", { name: "Ok" }));
@@ -607,6 +611,7 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
   it("sets a per-level opacity and custom text (F7)", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(fib);
+    await user.click(screen.getByRole("button", { name: "Level 0.618 appearance" }));
     const opacity = screen.getByLabelText("Opacity level 0.618");
     await user.clear(opacity);
     await user.type(opacity, "50");
@@ -637,9 +642,10 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
   it("sets the shared Levels line width/style (F7)", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(fib);
-    const row = screen.getByText("Levels line").closest("div") as HTMLElement;
-    await user.click(row.querySelector('[title="1px"]') as HTMLElement);
-    await user.click(row.querySelector('[title="dashed"]') as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Levels line width" }));
+    await user.click(screen.getByRole("menu").querySelector('[title="1px"]') as HTMLElement);
+    await user.click(screen.getByRole("button", { name: "Levels line style" }));
+    await user.click(screen.getByRole("menu").querySelector('[title="dashed"]') as HTMLElement);
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ fibLevelsWidth: 1, fibLevelsLineStyle: "dashed" }),

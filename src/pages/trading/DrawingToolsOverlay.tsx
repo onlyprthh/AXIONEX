@@ -35,6 +35,8 @@ import { FILLABLE_TYPES } from "./drawing-settings-schema.ts";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { resolveRangeStatsFields } from "../../lib/chart-plugins/drawing-tools/range-stats.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
+import { ColorPicker } from "../chart/ColorPicker.tsx";
+import { Popover } from "../chart/ui.tsx";
 import {
   ColorRow,
   ExtendToggles,
@@ -128,6 +130,62 @@ function EndMarkerRow({
   );
 }
 
+function FibPopup({ label, preview, children }: { label: string; preview: React.ReactNode; children: (close: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return <Popover open={open} onClose={close} side="right" className="fib-picker" trigger={
+    <button type="button" aria-label={label} aria-expanded={open} className="fib-control fib-popup-trigger" onClick={() => setOpen(v => !v)}>{preview}</button>
+  }>{children(close)}</Popover>;
+}
+function FibLinePreview({ width, style = "solid" }: { width: number; style?: DrawingLine["lineStyle"] }) {
+  return <svg width="54" height="14" viewBox="0 0 54 14" aria-hidden="true"><path d="M2 7 H52" stroke="currentColor" strokeWidth={width} strokeDasharray={style === "dashed" ? "6 4" : style === "dotted" ? "1 4" : undefined}/></svg>;
+}
+function FibWidthMenu({ current, onPick }: { current: number; onPick: (v: number) => void }) {
+  return <FibPopup label="Levels line width" preview={<FibLinePreview width={current}/>}>{close => <div className="fib-menu-list">{[1,2,3,4].map(width => <button key={width} type="button" title={`${width}px`} aria-pressed={current === width} onClick={() => { onPick(width); close(); }}><FibLinePreview width={width}/></button>)}</div>}</FibPopup>;
+}
+function FibStyleMenu({ current, onPick }: { current: NonNullable<DrawingLine["lineStyle"]>; onPick: (v: NonNullable<DrawingLine["lineStyle"]>) => void }) {
+  return <FibPopup label="Levels line style" preview={<FibLinePreview width={1} style={current}/>}>{close => <div className="fib-menu-list">{(["solid","dashed","dotted"] as const).map(style => <button key={style} type="button" title={style} aria-pressed={current === style} onClick={() => { onPick(style); close(); }}><FibLinePreview width={1} style={style}/><span>{style === "solid" ? "Line" : style === "dashed" ? "Dashed line" : "Dotted line"}</span></button>)}</div>}</FibPopup>;
+}
+function FibConnectorControl({ drawing, patch }: DrawingEditorProps) {
+  return <div className="fib-form-row"><ToggleRow label="Trend line" checked={drawing.fibShowConnector !== false} onChange={fibShowConnector => patch({fibShowConnector})}/>
+    <FibPopup label="Trend line appearance" preview={<><span className="fib-swatch" style={{background: drawing.color}}/><FibLinePreview width={drawing.width ?? 1} style={drawing.lineStyle ?? "dashed"}/></>}>{() => <>
+      <ColorPicker color={baseHex(drawing.color)} opacity={hexAlpha(drawing.color)} onColorChange={color => patch({color:withOpacity(color,hexAlpha(drawing.color))})} onOpacityChange={opacity => patch({color:withOpacity(drawing.color,opacity)})} onClose={() => {}}/>
+      <div className="fib-picker-extra"><span>Thickness</span><WidthButtons fine current={drawing.width ?? 1} onPick={width => patch({width})}/><span>Line style</span><LineStyleButtons current={drawing.lineStyle ?? "dashed"} onPick={lineStyle => patch({lineStyle})}/></div>
+    </>}</FibPopup>
+  </div>;
+}
+
+function FibStyleSection({drawing,patch}:DrawingEditorProps) {
+  return <div className="fib-style-form">
+    <FibConnectorControl drawing={drawing} patch={patch}/>
+    <div className="fib-form-row"><span>Levels line</span><div className="flex gap-2"><FibWidthMenu current={drawing.fibLevelsWidth ?? 2} onPick={fibLevelsWidth=>patch({fibLevelsWidth})}/><FibStyleMenu current={drawing.fibLevelsLineStyle ?? "solid"} onPick={fibLevelsLineStyle=>patch({fibLevelsLineStyle})}/></div></div>
+    <div className="fib-form-row"><span>Extend</span><select aria-label="Extend" className="fib-control" value={drawing.extendLeft ? drawing.extendRight ? "both" : "left" : drawing.extendRight ? "right" : "none"} onChange={e=>patch({extendLeft:e.target.value==="left"||e.target.value==="both",extendRight:e.target.value==="right"||e.target.value==="both"})}><option value="none">Don't extend</option><option value="left">Extend left</option><option value="right">Extend right</option><option value="both">Extend both ways</option></select></div>
+    <FibLevelsRow drawing={drawing} patch={patch}/>
+    <UseOneColorRow drawing={drawing} patch={patch}/>
+    <div className="fib-form-row"><ToggleRow label="Background" checked={drawing.fibShowBackground !== false} onChange={fibShowBackground=>patch({fibShowBackground})}/><div className="flex items-center gap-2"><input aria-label="Background opacity" type="range" min={0} max={1} step={0.01} disabled={drawing.fibShowBackground===false} value={drawing.fillOpacity??0.2} onChange={e=>patch({fillOpacity:Number(e.target.value)})}/><span className="text-xs">{Math.round((drawing.fillOpacity??0.2)*100)}%</span></div></div>
+          <ToggleRow label="Reverse" checked={drawing.reverse ?? false} onChange={(reverse) => patch({ reverse })} />
+          <ToggleRow label="Prices" checked={drawing.fibShowPrices !== false} onChange={(fibShowPrices) => patch({ fibShowPrices })} />
+          <SettingsRow label="Levels">
+            <div className="flex items-center gap-2">
+              <input type="checkbox" aria-label="Levels" checked={drawing.fibShowLevels !== false} onChange={(e) => patch({ fibShowLevels: e.target.checked })} />
+              <select disabled={drawing.fibShowLevels === false} aria-label="Levels display" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLevelsMode ?? "values"} onChange={(e) => patch({ fibLevelsMode: e.target.value as "values" | "percents" })}>
+                <option value="values">Values</option>
+                <option value="percents">Percents</option>
+              </select>
+            </div>
+          </SettingsRow>
+          <SettingsRow label="Labels"><select aria-label="Label position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelSide ?? "left"} onChange={(e) => patch({ fibLabelSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
+          <SettingsRow label="Text">
+            <div className="flex items-center gap-2">
+              <input type="checkbox" aria-label="Text" checked={drawing.fibShowText !== false} onChange={(e) => patch({ fibShowText: e.target.checked })} />
+              <select disabled={drawing.fibShowText === false} aria-label="Text position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibTextSide ?? "left"} onChange={(e) => patch({ fibTextSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select>
+            </div>
+          </SettingsRow>
+          <SettingsRow label="Label font size"><select aria-label="Label font size" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelFontSize ?? 12} onChange={(e) => patch({ fibLabelFontSize: Number(e.target.value) })}>{FONT_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}</select></SettingsRow>
+    <label className="flex items-center gap-2 text-muted-foreground"><input type="checkbox" disabled/>Fib levels based on log scale</label>
+  </div>;
+}
+
 function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
   const defaults: readonly number[] = drawing.type === "fibextension" ? FIB_EXT_LEVELS : FIB_LEVELS;
   const active = drawing.fibLevels ?? [...defaults];
@@ -146,15 +204,17 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
   // TradingView lists all 24 levels (FIB_LEVELS_TV) with a checkbox each —
   // the 11 factory-visible ones on, the 13 hidden ones off. Custom levels
   // (not in the table) join the list and can be removed for good.
-  const levels = [...new Set([...FIB_LEVELS_TV.map(([c]) => c), ...extra, ...active])].sort((a, b) => a - b);
+  const storedCustom = Object.keys(drawing.fibLevelColors ?? {}).map(Number).filter(Number.isFinite);
+  const levels = [...new Set([...FIB_LEVELS_TV.map(([c]) => c), ...extra, ...active, ...storedCustom])].sort((a, b) => a - b);
   const setActive = (next: number[]) => patch({ fibLevels: [...new Set(next)].sort((a, b) => a - b) });
   const changeRatio = (old: number, raw: string) => {
     if (!raw.trim()) return;
     const ratio = Number(raw);
-    if (!Number.isFinite(ratio) || ratio === old) return;
+    if (!Number.isFinite(ratio) || ratio === old || levels.includes(ratio)) return;
     setExtra((prev) => [...new Set([...prev.filter((v) => v !== old), ratio])]);
     const colors = { ...drawing.fibLevelColors };
     colors[String(ratio)] = colors[String(old)] ?? fibLevelColor(old) ?? "#2962ff";
+    if (!FIB_LEVELS_TV.some(([c]) => c === old)) delete colors[String(old)];
     const styles = { ...drawing.fibLevelStyles };
     if (styles[String(old)]) { styles[String(ratio)] = styles[String(old)]!; delete styles[String(old)]; }
     const opacities = { ...drawing.fibLevelOpacities };
@@ -188,27 +248,25 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
     patch({ fibLevelOpacities: opacities });
   };
   return <div className="space-y-3">
-    <div className="space-y-2 border-t border-border pt-3">
+    <div className="fib-level-grid">
       {levels.map((level) => {
         const style = drawing.fibLevelStyles?.[String(level)];
         const isCustom = !FIB_LEVELS_TV.some(([c]) => c === level);
-        return <div key={level} className="space-y-1.5 border-b border-border/50 pb-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))} />
-            <RatioInput key={level} level={level} onCommit={(raw) => changeRatio(level, raw)} />
-            <input aria-label={`Color level ${level}`} type="color" value={drawing.fibLevelColors?.[String(level)] ?? fibLevelColor(level) ?? "#2962ff"} onChange={(e) => patch({ fibLevelColors: { ...drawing.fibLevelColors, [String(level)]: e.target.value } })} className="h-6 w-7 shrink-0 cursor-pointer bg-transparent border-0 p-0" />
-            <OpacityInput level={level} value={Math.round((drawing.fibLevelOpacities?.[String(level)] ?? 1) * 100)} onCommit={(pct) => setLevelOpacity(level, pct)} />
-            {isCustom && <button type="button" aria-label={`Remove level ${level}`} title="Remove this custom level" onClick={() => removeLevel(level)} className="shrink-0 rounded px-1.5 py-0.5 text-xs text-[#f23645] hover:bg-[#f23645]/10">×</button>}
-          </div>
-          <div className="flex items-center gap-3 pl-6">
-            <span className="text-[11px] text-muted-foreground">Line</span>
-            <WidthButtons current={style?.width ?? drawing.fibLevelsWidth ?? 2} onPick={(width) => setLevelStyle(level, { width })} />
-            <LineStyleButtons current={style?.lineStyle ?? drawing.fibLevelsLineStyle ?? "solid"} onPick={(lineStyle) => setLevelStyle(level, { lineStyle })} />
-          </div>
-          <div className="flex items-center gap-2 pl-6">
-            <span className="text-[11px] text-muted-foreground">Text</span>
-            <input aria-label={`Text level ${level}`} type="text" placeholder="Text" value={drawing.fibLevelTexts?.[String(level)] ?? ""} onChange={(e) => patch({ fibLevelTexts: { ...drawing.fibLevelTexts, [String(level)]: e.target.value } })} className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs" />
-          </div>
+        const color = drawing.fibLevelColors?.[String(level)] ?? fibLevelColor(level) ?? "#2962ff";
+        return <div key={level} className="fib-level-cell" data-enabled={active.includes(level)}>
+          <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))}/>
+          <RatioInput key={level} level={level} onCommit={raw => changeRatio(level,raw)}/>
+          <FibPopup label={`Level ${level} appearance`} preview={<span className="fib-swatch" style={{background: color, opacity: drawing.fibLevelOpacities?.[String(level)] ?? 1}}/>}>{() => <>
+            <ColorPicker color={baseHex(color)} opacity={drawing.fibLevelOpacities?.[String(level)] ?? 1} onColorChange={value => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:value}})} onOpacityChange={value => setLevelOpacity(level,value*100)} onClose={() => {}}/>
+            <div className="fib-picker-extra">
+              <label className="flex items-center justify-between gap-2">Custom color<input aria-label={`Color level ${level}`} type="color" value={baseHex(color)} onChange={e => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:e.target.value}})}/></label>
+              <OpacityInput level={level} value={Math.round((drawing.fibLevelOpacities?.[String(level)] ?? 1)*100)} onCommit={pct => setLevelOpacity(level,pct)}/>
+              <span>Thickness</span><WidthButtons current={style?.width ?? drawing.fibLevelsWidth ?? 2} onPick={width => setLevelStyle(level,{width})}/>
+              <span>Line style</span><LineStyleButtons current={style?.lineStyle ?? drawing.fibLevelsLineStyle ?? "solid"} onPick={lineStyle => setLevelStyle(level,{lineStyle})}/>
+              <input aria-label={`Text level ${level}`} type="text" placeholder="Level text" value={drawing.fibLevelTexts?.[String(level)] ?? ""} onChange={e => patch({fibLevelTexts:{...drawing.fibLevelTexts,[String(level)]:e.target.value}})} className="fib-control"/>
+              {isCustom && <button type="button" aria-label={`Remove level ${level}`} onClick={() => removeLevel(level)} className="text-[#f23645]">Remove custom level</button>}
+            </div>
+          </>}</FibPopup>
         </div>;
       })}
     </div>
@@ -276,7 +334,7 @@ function RatioInput({ level, onCommit }: { level: number; onCommit: (raw: string
       step="any"
       value={text}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => onCommit(text)}
+      onBlur={() => { onCommit(text); setText(String(level)); }}
       onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
       className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs tabular-nums"
     />
@@ -658,6 +716,7 @@ function DateTimeInput({ label, time, onChange }: { label: string; time: number;
 
 function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEditorProps) {
   const isPos = drawing.type === "position";
+  const isFib = drawing.type === "fibonacci" || drawing.type === "fibextension";
   const isCurve = drawing.type === "curve" || drawing.type === "doublecurve";
   // Live-TV settings test (29 Nov 2026): TV's Coordinates tab for the
   // volume profiles shows ONLY "#1 (bar)" and "#2 (bar)" for FRVP and
@@ -677,6 +736,17 @@ function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEdit
     controls[index] = { ...current, ...p };
     patch({ controlPoints: controls });
   };
+  if (isFib) {
+    const anchors = drawing.points?.length ? drawing.points.slice(0,2) : [{price:drawing.price,time:drawing.time},{price:drawing.price2,time:drawing.time2}];
+    return <div className="fib-coordinates">{anchors.map((point,index) => {
+      const update = (p:Partial<{price:number;time:number}>) => {
+        if (drawing.points?.length) setPoint(index,p);
+        else patch(index===0 ? {price:p.price??drawing.price,time:p.time??drawing.time} : {price2:p.price??drawing.price2,time2:p.time??drawing.time2});
+      };
+      const hasBar = !!barIndexOf && !!barTimeAt;
+      return <div key={index} className="fib-coordinate-row"><span>#{index+1} (price, {hasBar?"bar":"time"})</span><input type="number" step="any" aria-label={`Price ${index+1}`} value={point.price??""} onChange={e=>{if(e.target.value!==""&&Number.isFinite(e.target.valueAsNumber))update({price:e.target.valueAsNumber});}}/><input type="number" step="1" aria-label={hasBar?`Bar ${index+1}`:`Time ${index+1} (Unix seconds)`} value={point.time==null?"":hasBar?barIndexOf!(point.time)??"":point.time} onChange={e=>{if(e.target.value==="")return;const v=e.target.valueAsNumber;if(!Number.isFinite(v))return;const time=hasBar?barTimeAt!(Math.round(v)):Math.round(v);if(time!=null)update({time});}}/></div>;
+    })}</div>;
+  }
   if (drawing.points?.length) return <div className="space-y-3">
     {drawing.points.map((point, index) => <div key={index} className="space-y-2 border-b border-border/50 pb-2">
       {isProfile ? (
@@ -1068,50 +1138,7 @@ function LineStyleSection({
         </div>
       </div>}
       {RANGE_TYPES.has(drawing.type) && <RangeSettings drawing={drawing} patch={patch} />}
-      {(drawing.type === "fibonacci" || drawing.type === "fibextension") && (
-        <div className="space-y-3">
-          {/* TradingView's Fib Retracement help page, Style-tab order:
-              Trend line, Levels line, Extend, Additional levels, Use one
-              color, Background, Reverse, Prices, Levels, Labels, Text,
-              Font size. The generic Color / Width / Style rows above are
-              the Trend line's own line (the dashed diagonal connector);
-              the levels have their own shared style in the Levels line
-              row below. No Text tab on TV for fib — per-level text lives
-              in the Style tab, so there are no text-alignment controls
-              to match (value labels and text sit at their chosen side). */}
-          <ToggleRow label="Trend line" checked={drawing.fibShowConnector !== false} onChange={(fibShowConnector) => patch({ fibShowConnector })} />
-          <SettingsRow label="Levels line">
-            <div className="flex items-center gap-3">
-              <WidthButtons current={drawing.fibLevelsWidth ?? 2} onPick={(fibLevelsWidth) => patch({ fibLevelsWidth })} />
-              <LineStyleButtons current={drawing.fibLevelsLineStyle ?? "solid"} onPick={(fibLevelsLineStyle) => patch({ fibLevelsLineStyle })} />
-            </div>
-          </SettingsRow>
-          <ExtendToggles drawing={drawing} patch={patch} />
-          <FibLevelsRow drawing={drawing} patch={patch} />
-          <UseOneColorRow drawing={drawing} patch={patch} />
-          <ToggleRow label="Background" checked={drawing.fibShowBackground !== false} onChange={(fibShowBackground) => patch({ fibShowBackground })} />
-          <OpacityRow drawing={drawing} patch={patch} />
-          <ToggleRow label="Reverse" checked={drawing.reverse ?? false} onChange={(reverse) => patch({ reverse })} />
-          <ToggleRow label="Prices" checked={drawing.fibShowPrices !== false} onChange={(fibShowPrices) => patch({ fibShowPrices })} />
-          <SettingsRow label="Levels">
-            <div className="flex items-center gap-2">
-              <input type="checkbox" aria-label="Levels" checked={drawing.fibShowLevels !== false} onChange={(e) => patch({ fibShowLevels: e.target.checked })} />
-              <select aria-label="Levels display" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLevelsMode ?? "values"} onChange={(e) => patch({ fibLevelsMode: e.target.value as "values" | "percents" })}>
-                <option value="values">Values</option>
-                <option value="percents">Percents</option>
-              </select>
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Labels"><select aria-label="Label position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelSide ?? "left"} onChange={(e) => patch({ fibLabelSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
-          <SettingsRow label="Text">
-            <div className="flex items-center gap-2">
-              <input type="checkbox" aria-label="Text" checked={drawing.fibShowText !== false} onChange={(e) => patch({ fibShowText: e.target.checked })} />
-              <select aria-label="Text position" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibTextSide ?? "left"} onChange={(e) => patch({ fibTextSide: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select>
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Label font size"><select aria-label="Label font size" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.fibLabelFontSize ?? 12} onChange={(e) => patch({ fibLabelFontSize: Number(e.target.value) })}>{FONT_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}</select></SettingsRow>
-        </div>
-      )}
+
     </>
   );
 }
@@ -1394,6 +1421,7 @@ export function DrawingSettingsDialog({
 }: DrawingSettingsProps) {
   const drag = useDragOffset();
   const isText = drawing.type === "text";
+  const isFib = drawing.type === "fibonacci" || drawing.type === "fibextension";
   // Tab set + default tab + title come from the per-tool schema (01 §6.3),
   // not from hand-written type branches.
   const schema = getToolSchema(drawing.type);
@@ -1466,7 +1494,7 @@ export function DrawingSettingsDialog({
             closeDialog();
           }
         }}
-        className="tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] w-[440px] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl"
+        className={cn("tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl", isFib ? "fib-settings w-[540px]" : "w-[440px]")}
       >
         <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip flex items-center justify-between pb-2">
           <span className="text-sm font-semibold">{title}</span>
@@ -1505,7 +1533,7 @@ export function DrawingSettingsDialog({
           {tab === "inputs" && isProfile && <ProfileInputs drawing={draft} patch={patch} tickSize={tickSize} />}
           {tab === "style" && (
             <div className="space-y-3">
-              <LineStyleSection drawing={draft} patch={patch} />
+              {isFib ? <FibStyleSection drawing={draft} patch={patch}/> : <LineStyleSection drawing={draft} patch={patch} />}
               <StyleTools
                 drawing={draft}
                 pendingDefault={pendingDefault}

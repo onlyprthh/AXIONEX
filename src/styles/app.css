@@ -504,3 +504,32 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 @media(prefers-reduced-transparency:reduce){
   :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel){background:#171717}
 }
+
+/* Fibonacci inspector: compact two-column matrix and reference-style selectors. */
+.opencharts .fib-settings{padding:20px;max-width:calc(100% - 24px);font-size:13px}
+.opencharts .fib-settings .nexus-dialog-grip>span{font-size:19px;font-weight:600}
+.opencharts .fib-settings [role=tab]{font-size:14px;padding:10px 12px}
+.opencharts .fib-settings [role=tablist]{gap:4px;overflow:visible;border-bottom:3px solid var(--settings-edge,hsl(var(--border)))}
+.opencharts .fib-settings [role=tab][aria-selected=true]{border-bottom:3px solid var(--settings-ink,hsl(var(--foreground)))}
+.opencharts .fib-style-form{display:flex;flex-direction:column;gap:14px;padding:8px 0}
+.opencharts .fib-style-form label,.opencharts .fib-style-form>div>span{font-size:13px}
+.opencharts .fib-style-form input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:var(--settings-action,#eee)}
+.opencharts .fib-form-row{display:grid;grid-template-columns:116px minmax(0,1fr);align-items:center;gap:12px;min-height:34px}
+.opencharts .fib-control,.opencharts .fib-settings select,.opencharts .fib-coordinate-row input{border:1px solid var(--settings-edge,hsl(var(--border)));border-radius:7px;min-height:34px;padding:6px 9px;background:var(--settings-field,hsl(var(--background)));color:inherit}
+.opencharts .fib-popup-trigger{display:flex;align-items:center;justify-content:center;gap:7px;min-width:34px;padding:5px}
+.opencharts .fib-popup-trigger[aria-expanded=true],.opencharts .fib-control:focus-visible{outline:1px solid #2962ff;outline-offset:1px}
+.opencharts .fib-swatch{display:block;width:22px;height:22px;border-radius:4px;box-shadow:inset 0 0 0 1px #8884}
+.opencharts .fib-level-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 20px}
+.opencharts .fib-level-cell{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0}
+.opencharts .fib-level-cell input[type=number]{width:100%;height:34px;border-radius:7px;padding:6px 8px}
+.opencharts .fib-level-cell[data-enabled=false] input[type=number]{opacity:.52}
+.opencharts .fib-level-cell[data-enabled=false] .fib-swatch{opacity:.4!important}
+.opencharts .fib-picker{max-width:290px;overflow-y:auto}
+.opencharts .fib-picker-extra{display:flex;flex-direction:column;gap:8px;padding:8px 12px;font-size:12px}
+.opencharts .fib-menu-list{display:grid;gap:3px;padding:4px 8px}
+.opencharts .fib-menu-list button{display:flex;align-items:center;gap:9px;min-height:32px;border-radius:5px;padding:5px 10px}
+.opencharts .fib-menu-list button:hover,.opencharts .fib-menu-list button[aria-pressed=true]{background:var(--settings-active,hsl(var(--secondary)))}
+.opencharts .fib-coordinates{display:grid;gap:14px;padding:16px 0 24px}
+.opencharts .fib-coordinate-row{display:grid;grid-template-columns:112px minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center}
+.opencharts .fib-coordinate-row input{width:100%;min-width:0;font-variant-numeric:tabular-nums}
+@media(max-width:500px){.opencharts .fib-settings{padding:12px}.opencharts .fib-level-grid{gap:6px 10px}.opencharts .fib-form-row{grid-template-columns:92px minmax(0,1fr)}.opencharts .fib-coordinate-row{grid-template-columns:80px minmax(0,1fr) minmax(0,1fr)}}
