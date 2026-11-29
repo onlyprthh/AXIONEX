@@ -10,7 +10,7 @@ import {
   supabasePrefs,
 } from "../services/supabase.ts";
 import { bumpRevision, currentRevision, getPending, getWritten, observeRevision, prefsScope, recordPending, recordWritten } from "../services/revisions.ts";
-import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
+import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
 import { jsonContentEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 
@@ -133,6 +133,7 @@ export function useSupabasePrefsSync(): void {
         // device: keep the local copy (it re-uploads on the next change).
         if (remote.deleted_at) return;
         observeRevision(prefsScope(""), remote.revision);
+        reconcileConfirmedConflict("chart_preferences", "global", remote.prefs, remote.revision, "");
         const local = getChartPreferencesFromStorage();
         const patch: Partial<ChartPreferences> = {};
         for (const [key, value] of Object.entries(remote.prefs)) {

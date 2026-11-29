@@ -62,6 +62,8 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const [quarantined, setQuarantined] = useState<string | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
   const [resolutionError, setResolutionError] = useState("");
+  const [rechecking, setRechecking] = useState(false);
+  const [recheckResult, setRecheckResult] = useState("");
   const resolvingRef = useRef(false);
   const [deadLetterBusy, setDeadLetterBusy] = useState<string | null>(null);
 
@@ -192,6 +194,17 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     }
   };
 
+  const recheck = async () => {
+    if (rechecking || resolvingRef.current) return;
+    setRechecking(true); setRecheckResult("");
+    try {
+      const { recheckRecordedConflicts } = await import("../services/persistence.ts");
+      const result = await recheckRecordedConflicts();
+      setRecheckResult(`${result.confirmed} confirmed and cleared · ${result.remaining} still need review${result.unavailable ? ` · ${result.unavailable} readbacks unavailable` : ""}. No competing edit discarded.`);
+    } catch { setRecheckResult("Cloud verification failed; all conflict copies retained."); }
+    finally { setRechecking(false); void refresh(); }
+  };
+
   const realtimeLabel =
     diag?.realtime.status === "connected"
       ? "Realtime — live"
@@ -242,6 +255,47 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                     ? "Nothing has been synced yet — every table is local-only. Sign in and make a change to start syncing."
                     : "No queued writes or recorded conflicts. Verify the drawings above to check actual cloud content."}
           </p>
+          {recheckResult && <p role="status" className="text-muted-foreground">{recheckResult}</p>}
+          {/* Conflicts */}
+          {diag.conflicts.length > 0 && (
+            <div>
+              <p className="font-semibold">Conflicts (all symbols and tables)</p>
+              <p className="mt-1 text-muted-foreground">Saved competing versions, not necessarily failed current writes.</p>
+              <button type="button" disabled={rechecking || resolving !== null} onClick={()=>void recheck()} className="mt-2 rounded border border-border px-2 py-1">{rechecking?"Checking database…":"Recheck all conflicts against database"}</button>
+              {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
+              <div className="mt-1 space-y-1.5">
+                {diag.conflicts.map((c) => (
+                  <div key={`${c.table}:${c.key}`} className="rounded border border-red-500/40 px-2 py-1.5">
+                    <p>
+                      {c.table} · {typeof c.meta?.symbol === "string" && c.meta.symbol ? `${c.meta.symbol} · ` : ""}{c.key} — changed on this device and in the cloud (local rev {c.localRevision}, cloud rev{" "}
+                      {c.remoteRevision}).
+                    </p>
+                    <p className="mt-0.5 text-muted-foreground">The cloud version is shown; the local version is preserved here.</p>
+                    <div className="mt-1.5 flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void resolve(c.table, c.key, "mine")}
+                        disabled={resolving !== null || rechecking}
+                        className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
+                      >
+                        Keep mine
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void resolve(c.table, c.key, "cloud")}
+                        disabled={resolving !== null || rechecking}
+                        className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
+                      >
+                        Keep cloud
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+
 
           {/* Per-table state */}
           <div>
@@ -369,43 +423,6 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
               {diag.realtime.lastError ? ` · ${diag.realtime.lastError}` : ""}
             </p>
           </div>
-
-          {/* Conflicts */}
-          {diag.conflicts.length > 0 && (
-            <div>
-              <p className="font-semibold">Conflicts (all symbols and tables)</p>
-              {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
-              <div className="mt-1 space-y-1.5">
-                {diag.conflicts.map((c) => (
-                  <div key={`${c.table}:${c.key}`} className="rounded border border-red-500/40 px-2 py-1.5">
-                    <p>
-                      {c.table} · {typeof c.meta?.symbol === "string" && c.meta.symbol ? `${c.meta.symbol} · ` : ""}{c.key} — changed on this device and in the cloud (local rev {c.localRevision}, cloud rev{" "}
-                      {c.remoteRevision}).
-                    </p>
-                    <p className="mt-0.5 text-muted-foreground">The cloud version is shown; the local version is preserved here.</p>
-                    <div className="mt-1.5 flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void resolve(c.table, c.key, "mine")}
-                        disabled={resolving !== null}
-                        className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
-                      >
-                        Keep mine
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void resolve(c.table, c.key, "cloud")}
-                        disabled={resolving !== null}
-                        className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
-                      >
-                        Keep cloud
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Migration */}
           <div>

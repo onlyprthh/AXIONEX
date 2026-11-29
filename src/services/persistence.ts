@@ -38,7 +38,7 @@ import {
   supabaseRows,
   type SyncTable,
 } from "./supabase.ts";
-import { bumpRevision, drawingScope, observeRevision, prefsScope } from "./revisions.ts";
+import { bumpRevision, drawingScope, getPending, observeRevision, prefsScope } from "./revisions.ts";
 import { workspaceKey, workspaceScope } from "./workspace-scope.ts";
 import { getLockManager } from "../lib/web-locks.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -230,6 +230,50 @@ export function removeConflict(table: SyncTable, key: string): void {
 
 export function clearConflicts(): void {
   writeConflicts([]);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT));
+}
+
+/** Only dismiss a conflict automatically when the preserved local version
+ * itself is confirmed in the live database. Matching the displayed cloud
+ * copy is insufficient: that could discard the preserved competing edit. */
+export function reconcileConfirmedConflict(table: SyncTable, key: string, remote: unknown, revision: number, symbol: string): boolean {
+  const conflict = getConflicts().find(c => c.table === table && c.key === key);
+  if (!conflict || !Number.isFinite(revision) || revision < conflict.remoteRevision) return false;
+  if (table !== "drawings" && table !== "chart_preferences") return false;
+  if (table === "drawings" && conflict.meta?.symbol !== symbol) return false;
+  if (getPending(table === "drawings" ? drawingScope(symbol, key) : prefsScope(symbol))) return false;
+  if (!jsonContentEqual(conflict.local, remote)) return false;
+  removeConflict(table, key);
+  return !getConflicts().some(c => c.table === table && c.key === key);
+}
+
+/** Read all affected symbols, not merely the currently open chart. No cloud
+ * writes or local drawing mutations occur during this check. */
+export async function recheckRecordedConflicts(): Promise<{ confirmed: number; remaining: number; unavailable: number }> {
+  const owner = workspaceScope();
+  const conflicts = getConflicts();
+  const symbols = [...new Set(conflicts.filter(c => c.table === "drawings" && typeof c.meta?.symbol === "string").map(c => c.meta!.symbol as string))];
+  const reads = await Promise.all(symbols.map(async symbol => {
+    try { return [symbol, await supabaseDrawings.list(symbol)] as const; }
+    catch { return [symbol, null] as const; }
+  }));
+  const rows = new Map(reads);
+  const prefs = conflicts.some(c => c.table === "chart_preferences") ? await supabasePrefs.load("").catch(() => null) : null;
+  let confirmed = 0, unavailable = 0;
+  if (!owner || owner !== workspaceScope()) return { confirmed, remaining: getConflicts().length, unavailable: conflicts.length };
+  for (const c of conflicts) {
+    if (c.table === "drawings") {
+      const symbol = typeof c.meta?.symbol === "string" ? c.meta.symbol : "";
+      const list = rows.get(symbol);
+      if (!list) { unavailable++; continue; }
+      const row = list.find(r => r.drawing_id === c.key);
+      if (row && !row.deleted_at && reconcileConfirmedConflict(c.table, c.key, row.drawing, row.revision, symbol)) confirmed++;
+    } else if (c.table === "chart_preferences") {
+      if (!prefs) { unavailable++; continue; }
+      if (!prefs.deleted_at && reconcileConfirmedConflict(c.table, c.key, prefs.prefs, prefs.revision, "")) confirmed++;
+    }
+  }
+  return { confirmed, remaining: getConflicts().length, unavailable };
 }
 
 /**

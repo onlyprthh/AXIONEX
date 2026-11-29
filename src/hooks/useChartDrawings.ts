@@ -9,7 +9,7 @@ import {
   supabaseDrawings,
 } from "../services/supabase";
 import { bumpRevision, bumpRevisions, currentRevision, drawingScope, getPending, getWritten, observeRevision, recordWritten } from "../services/revisions";
-import { recordConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
+import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
 import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceDrawingKey, workspaceScope } from "../services/workspace-scope.ts";
 
@@ -95,6 +95,7 @@ export function mergeRemoteDrawings(
     const pending = getPending(scope);
     if (row.revision < known || (pending && row.revision < pending.revision)) continue;
     observeRevision(scope, row.revision);
+    if (!row.deleted_at) reconcileConfirmedConflict("drawings", row.drawing_id, row.drawing, row.revision, symbol);
     const localDrawing = byId.get(row.drawing_id);
     if (row.deleted_at) {
       if (!localDrawing) continue;

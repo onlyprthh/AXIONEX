@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createMarketMiddleware } from "../server/market-bridge.ts";
+import { createMarketMiddleware } from "../server/market-bridge.js";
 
 const middleware = createMarketMiddleware({ providers: ["tradingview"], tvSession: process.env.TV_SESSIONID, tvSignature: process.env.TV_SESSIONID_SIGN });
 const actions = new Set(["search", "symbol", "candles", "quotes", "stream"]);

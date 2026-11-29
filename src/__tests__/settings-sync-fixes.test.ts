@@ -9,7 +9,7 @@ import {
   supabaseDrawings,
 } from "../services/supabase.ts";
 import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, recordPending, recordWritten, clearPending } from "../services/revisions.ts";
-import { getConflicts, recordConflict } from "../services/persistence.ts";
+import { getConflicts, recordConflict, reconcileConfirmedConflict } from "../services/persistence.ts";
 import { mergePreferenceSnapshots, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
@@ -165,6 +165,20 @@ describe("outbox capacity and loss prevention (M8)", () => {
 });
 
 describe("conflict registry (L11)", () => {
+  it("clears a conflict only when live readback matches the preserved local version", () => {
+    signIn();
+    const remote = { ...d1, color: "blue" };
+    recordConflict("drawings", "d1", d1, remote, 1, 2, { symbol: "FX:EURUSD" });
+    expect(reconcileConfirmedConflict("drawings", "d1", remote, 2, "FX:EURUSD")).toBe(false);
+    expect(reconcileConfirmedConflict("drawings", "d1", d1, 1, "FX:EURUSD")).toBe(false);
+    expect(reconcileConfirmedConflict("drawings", "d1", d1, 3, "FX:GBPUSD")).toBe(false);
+    recordPending(SCOPE, 4, d1);
+    expect(reconcileConfirmedConflict("drawings", "d1", d1, 3, "FX:EURUSD")).toBe(false);
+    clearPending(SCOPE, 4);
+    expect(reconcileConfirmedConflict("drawings", "d1", d1, 3, "FX:EURUSD")).toBe(true);
+    expect(getConflicts()).toEqual([]);
+  });
+
   it("ignores an older delayed cloud conflict without losing the preserved local copy", () => {
     recordConflict("drawings", "d1", { id: "d1", color: "red" }, { id: "d1", color: "blue" }, 1, 9);
     recordConflict("drawings", "d1", { id: "d1", color: "green" }, { id: "d1", color: "yellow" }, 2, 8);

@@ -12,6 +12,8 @@ export function deriveSyncStatus(raw:SyncStatus):SyncStatus{
   if(conflicts)return {state:"conflict",detail:conflicts+" unresolved sync conflicts"};
   if(dead||health.status==="corrupt"||health.status==="oversized"||getRetryState().stuck)return {state:"stuck",detail:"Sync needs recovery; open diagnostics"};
   if(queued)return {state:raw.state==="offline"?"offline":"saving",detail:queued+" queued writes waiting for database acknowledgement"};
+  // The registry, not a historical event, is authoritative for conflicts.
+  if(raw.state==="conflict")return {state:"local",detail:"No unresolved conflict records; verify cloud contents in diagnostics"};
   return raw;
 }
 export function useSyncStatus():SyncStatus{
