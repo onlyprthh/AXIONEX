@@ -1777,7 +1777,7 @@ export function ChartPanel({
   const syncStatus = useSyncStatus();
   const [showMigration, setShowMigration] = useState(false);
   const [showSync, setShowSync] = useState(false);
-  useEffect(()=>warmPanels([loadDrawingSettings,loadChartSettings,loadSyncPanel,loadMigrationPanel],900),[]);
+  useEffect(()=>warmPanels([loadDrawingSettings,loadChartSettings,loadSyncPanel,loadMigrationPanel]),[]);
   useEffect(() => {
     const diagnostics = () => {setShowMigration(false);setShowSync(true);};
     const migration = () => {setShowSync(false);setShowMigration(true);};

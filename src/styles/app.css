@@ -473,8 +473,8 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell .axionex-panel-motion{position:relative;flex:none;min-width:0;min-height:0;transition:none}
 .nexus-shell .axionex-panel-x{width:var(--panel-size)}
 .nexus-shell .axionex-panel-y{height:var(--panel-size)}
-.nexus-shell .axionex-panel-inner{width:100%;height:100%;min-width:0;min-height:0;animation:axionex-content-in 150ms ease-out}
-.nexus-shell .axionex-panel-page{animation:axionex-content-in 120ms ease-out}
+.nexus-shell .axionex-panel-inner{width:100%;height:100%;min-width:0;min-height:0;animation:axionex-content-in 60ms ease-out}
+.nexus-shell .axionex-panel-page{animation:axionex-content-in 60ms ease-out}
 @keyframes axionex-content-in{from{opacity:.78}to{opacity:1}}
 .nexus-shell .axionex-panel-loading{display:grid;place-items:center;height:100%;min-height:40px;color:hsl(var(--muted-foreground));font-size:12px}
 .nexus-shell[data-panel-resizing="true"] .axionex-panel-inner{animation:none}

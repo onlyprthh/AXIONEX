@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe("progressive chart history", () => {
-  it("retains the first request beyond 400 ms and deepens only after its bars arrive", async () => {
+  it("retains the first request and deepens at the next frame after its bars arrive", async () => {
     vi.useFakeTimers();
     const { load, wrapper } = setup();
     let resolve!: (data: MarketDataCandlesPayload) => void;
@@ -41,7 +41,7 @@ describe("progressive chart history", () => {
     });
     expect(result.current?.candles[0]?.close).toBe(1);
 
-    await act(() => vi.advanceTimersByTimeAsync(405));
+    await act(() => vi.advanceTimersByTimeAsync(40));
     expect(load.mock.calls.map(([, , limit]) => limit)).toEqual([400, 8000]);
     await act(() => vi.advanceTimersByTimeAsync(5));
     expect(result.current?.candles[0]?.close).toBe(2);

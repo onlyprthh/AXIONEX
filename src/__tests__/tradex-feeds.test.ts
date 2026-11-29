@@ -63,16 +63,14 @@ describe("feed manifests", () => {
     }
   });
 
-  it("lists the poll-based fallbacks separately, never as live feeds", () => {
-    // Phase 4 issue 1: Yahoo / TradingView are real data sources the chart
-    // can be fed by, so the strip shows them — but they are poll-based
-    // fallbacks, not TradeX streaming feeds, so they live in their own
-    // list and are never "official" / "online".
+  it("lists non-official bridge fallbacks separately from native feeds", () => {
+    // Yahoo polls; TradingView uses an optional streaming bridge. Neither
+    // is an official native TradeX feed.
     expect(FALLBACK_MANIFESTS.map((m) => m.id)).toEqual(["yahoo", "tradingview"]);
     expect(FALLBACK_MANIFESTS.map((m) => m.short)).toEqual(["YAH", "TRA"]);
     for (const m of FALLBACK_MANIFESTS) {
       expect(m.official).toBe(false);
-      expect(m.notice).toMatch(/poll/i);
+      expect(m.notice).toMatch(m.id === "yahoo" ? /poll/i : /bridge/i);
     }
   });
 });

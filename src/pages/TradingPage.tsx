@@ -165,7 +165,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const warmTradePanels = () => { void Promise.all([loadPaperTrading(), loadOrderTicket()]).catch(() => undefined); };
   useEffect(() => {
     if (!hosted || !chartApi) return;
-    return warmPanels([loadObjectTree,loadPaperTrading,loadOrderTicket,()=>import("./chart/SymbolSearchDialog.tsx"),()=>import("./chart/IndicatorsDialog.tsx"),()=>import("./chart/CreateAlertPanel.tsx"),()=>import("./chart/ReplayTradingPanel.tsx"),()=>import("./chart/WorkspaceCommands.tsx"),()=>import("./chart/WorkspaceImportDialog.tsx")],1400);
+    return warmPanels([loadObjectTree,loadPaperTrading,loadOrderTicket,()=>import("./chart/SymbolSearchDialog.tsx"),()=>import("./chart/IndicatorsDialog.tsx"),()=>import("./chart/CreateAlertPanel.tsx"),()=>import("./chart/ReplayTradingPanel.tsx"),()=>import("./chart/WorkspaceCommands.tsx"),()=>import("./chart/WorkspaceImportDialog.tsx")]);
   }, [hosted, chartApi]);
   const toggleTrade = () => { if (replayOn) return; warmTradePanels(); setFocusMode(false); setPaperCollapsed(false); setTradeOpen(v => focusMode || (v && paperCollapsed) || !v); };
 
@@ -212,8 +212,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   }, [chartApi, t.candles, t.replayCandles, t.timeframe]);
   useEffect(() => {
     // Runs again whenever new bars land, until the requested span is shown.
-    const id = window.setTimeout(applyRange, 50);
-    return () => window.clearTimeout(id);
+    if (!pendingRange.current) return;
+    const id = window.requestAnimationFrame(applyRange);
+    return () => window.cancelAnimationFrame(id);
   }, [applyRange]);
 
   const goTo = (timeSec: number) => {

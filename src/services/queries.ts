@@ -189,8 +189,10 @@ export function useChartHistoryState(symbol: string, timeframe: string, firstLim
   const hasFirst = !!first.data?.candles.length;
   useEffect(() => {
     if (!hasFirst || hasDeep || deepenedFor === key || firstLimit === deepLimit) return;
-    const timer = window.setTimeout(() => setDeepenedFor(key), 400);
-    return () => window.clearTimeout(timer);
+    // Start the deeper request at the next paint opportunity, only after
+    // the first window has arrived. No fixed 400 ms sleep.
+    const frame = window.requestAnimationFrame(() => setDeepenedFor(key));
+    return () => window.cancelAnimationFrame(frame);
   }, [hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
   const loading = deep.isFetching || first.isFetching;
   if (deep.data && first.data && deep.data.metadata.historyProvider === first.data.metadata.historyProvider && deep.data.candles.length < first.data.candles.length) {
