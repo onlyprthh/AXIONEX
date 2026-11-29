@@ -173,9 +173,9 @@ function FibStyleMenu({ current, onPick }: { current: NonNullable<DrawingLine["l
   return <FibPopup label="Levels line style" preview={<FibLinePreview width={1} style={current}/>}>{close => <div className="fib-menu-list">{(["solid","dashed","dotted"] as const).map(style => <button key={style} type="button" title={style} aria-pressed={current === style} onClick={() => { onPick(style); close(); }}><FibLinePreview width={1} style={style}/><span>{style === "solid" ? "Line" : style === "dashed" ? "Dashed line" : "Dotted line"}</span></button>)}</div>}</FibPopup>;
 }
 /** Compact trendline-specific controls. All patches use the same dialog draft. */
-function PrecisionLinePicker({drawing,patch,showStyle=true}:DrawingEditorProps & {showStyle?:boolean}) {
+function PrecisionLinePicker({drawing,patch,showStyle=true,label="Line appearance"}:DrawingEditorProps & {showStyle?:boolean;label?:string}) {
   return (
-      <FibPopup label="Line appearance" preview={<><span className="fib-swatch" style={{background:drawing.color}}/><FibLinePreview width={drawing.width??DEFAULT_DRAWING_STROKE} style={drawing.lineStyle}/></>}>{()=> <>
+      <FibPopup label={label} preview={<><span className="position-color-checker"><span style={{background:baseHex(drawing.color),opacity:hexAlpha(drawing.color)}}/></span><FibLinePreview width={drawing.width??DEFAULT_DRAWING_STROKE} style={drawing.lineStyle}/></>}>{()=> <>
         <ColorPicker color={baseHex(drawing.color)} opacity={hexAlpha(drawing.color)} onColorChange={color=>patch({color:withOpacity(color,hexAlpha(drawing.color))})} onOpacityChange={opacity=>patch({color:withOpacity(drawing.color,opacity)})} onClose={()=>{}}/>
         <div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={drawing.width??DEFAULT_DRAWING_STROKE} onPick={width=>patch({width})}/>{showStyle&&<><span>Line style</span><LineStyleButtons current={drawing.lineStyle??"solid"} onPick={lineStyle=>patch({lineStyle})}/></>}</div>
       </>}</FibPopup>);
@@ -682,6 +682,18 @@ const RANGE_TYPES = new Set(["daterange", "pricerange", "datepricerange"]);
 function InspectorColor({label,color,opacity,onColor,onOpacity}:{label:string;color:string;opacity:number;onColor:(v:string)=>void;onOpacity:(v:number)=>void}) {
   return <FibPopup label={label} preview={<span className="position-color-checker"><span style={{background:baseHex(color),opacity}}/></span>}>{()=> <ColorPicker color={baseHex(color)} opacity={opacity} onColorChange={onColor} onOpacityChange={onOpacity} onClose={()=>{}}/>}</FibPopup>;
 }
+function RectangleStyle({drawing,patch}:DrawingEditorProps) {
+  const midColor=drawing.middleLineColor??"#9c27b0";
+  const midWidth=drawing.middleLineWidth??1;
+  const midStyle=drawing.middleLineStyle??"dashed";
+  return <div className="trendline-style-form rectangle-style-form">
+    <div className="fib-form-row"><span>Extend</span><select aria-label="Extend" value={drawing.extendLeft?drawing.extendRight?"both":"left":drawing.extendRight?"right":"none"} onChange={e=>patch({extendLeft:e.target.value==="left"||e.target.value==="both",extendRight:e.target.value==="right"||e.target.value==="both"})}><option value="none">Don't extend</option><option value="left">Extend left</option><option value="right">Extend right</option><option value="both">Extend both ways</option></select></div>
+    <div className="fib-form-row"><span>Border</span><div><PrecisionLinePicker drawing={drawing} patch={patch} label="Border appearance"/></div></div>
+    <div className="fib-form-row"><ToggleRow label="Middle line" checked={drawing.showMiddleLine??false} onChange={showMiddleLine=>patch({showMiddleLine})}/><div><FibPopup label="Middle line appearance" preview={<><span className="position-color-checker"><span style={{background:baseHex(midColor),opacity:hexAlpha(midColor)}}/></span><FibLinePreview width={midWidth} style={midStyle}/></>}>{()=> <><ColorPicker color={baseHex(midColor)} opacity={hexAlpha(midColor)} onColorChange={color=>patch({middleLineColor:withOpacity(color,hexAlpha(midColor))})} onOpacityChange={opacity=>patch({middleLineColor:withOpacity(midColor,opacity)})} onClose={()=>{}}/><div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={midWidth} onPick={middleLineWidth=>patch({middleLineWidth})}/><span>Line style</span><LineStyleButtons current={midStyle} onPick={middleLineStyle=>patch({middleLineStyle})}/></div></>}</FibPopup></div></div>
+    <div className="fib-form-row"><ToggleRow label="Background" checked={drawing.showBackground!==false} onChange={showBackground=>patch({showBackground})}/><div><InspectorColor label="Fill color" color={drawing.fillColor??drawing.color} opacity={drawing.fillOpacity??DEFAULT_FILL_OPACITY} onColor={fillColor=>patch({fillColor})} onOpacity={fillOpacity=>patch({fillOpacity})}/></div></div>
+  </div>;
+}
+
 function CombinedRangeStyle({drawing,patch}:DrawingEditorProps) {
   const fields=resolveRangeStatsFields(drawing);
   const options=[["price","Price range"],["pct","Percent change"],["pips","Change in pips"],["bars","Bars range"],["datetime","Date/time range"],["volume","Volume"]] as const;
@@ -810,7 +822,7 @@ function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEdit
     controls[index] = { ...current, ...p };
     patch({ controlPoints: controls });
   };
-  if (isFib || drawing.type === "horzray" || drawing.type === "datepricerange" || drawing.type === "curve" || (drawing.type === "trendline" && barIndexOf && barTimeAt)) {
+  if (isFib || drawing.type === "horzray" || drawing.type === "datepricerange" || drawing.type === "rectangle" || drawing.type === "curve" || (drawing.type === "trendline" && barIndexOf && barTimeAt)) {
     const baseAnchors = drawing.type === "horzray" ? [drawing.points?.[0] ?? {price:drawing.price,time:drawing.time}] : drawing.points?.length ? drawing.points.slice(0,2) : [{price:drawing.price,time:drawing.time},{price:drawing.price2,time:drawing.time2}];
     const controls = drawing.controlPoints?.length ? drawing.controlPoints : drawing.points?.slice(2) ?? [];
     const anchors = drawing.type === "curve" ? [...baseAnchors,...controls] : baseAnchors;
@@ -1275,7 +1287,7 @@ function TextTab({
   drawing: DrawingLine;
   patch: (p: Partial<DrawingLine>) => void;
 }) {
-  const compactLine = drawing.type === "trendline" || drawing.type === "horzray" || drawing.type === "datepricerange";
+  const compactLine = drawing.type === "trendline" || drawing.type === "horzray" || drawing.type === "datepricerange" || drawing.type === "rectangle";
   const defaultH =
     drawing.type === "trendline" || drawing.type === "horizontal" || drawing.type === "horzray"
       ? "right"
@@ -1427,7 +1439,7 @@ function VisibilityTab({
   };
   const setRange = <K extends keyof VisibilityRanges>(key: K, value: VisibilityRanges[K]) =>
     setRanges({ ...ranges, [key]: value });
-  if (drawing.type==="fibonacci"||drawing.type==="fibextension"||drawing.type==="trendline"||drawing.type==="horzray"||drawing.type==="position"||drawing.type==="datepricerange"||drawing.type==="curve") {
+  if (drawing.type==="fibonacci"||drawing.type==="fibextension"||drawing.type==="trendline"||drawing.type==="horzray"||drawing.type==="position"||drawing.type==="datepricerange"||drawing.type==="curve"||drawing.type==="rectangle") {
     const rows = [["Seconds","seconds","secondsOn",59],["Minutes","minutes","minutesOn",59],["Hours","hours","hoursOn",24],["Days","days","daysOn",366],["Weeks","weeks","weeksOn",52],["Months","months","monthsOn",12]] as const;
     return <div className="fib-visibility">
       {drawing.visibility==="tf"&&<ToggleRow label={`Only ${drawing.createdTf??currentTf}`} checked onChange={checked=>patch({visibility:checked?"tf":"all"})}/>}
@@ -1531,7 +1543,8 @@ export function DrawingSettingsDialog({
   const isRay = drawing.type === "horzray";
   const isCombinedRange = drawing.type === "datepricerange";
   const isCurve = drawing.type === "curve";
-  const compactLine = isTrendline || isRay || drawing.type === "position" || isCombinedRange || isCurve;
+  const isRectangle = drawing.type === "rectangle";
+  const compactLine = isTrendline || isRay || drawing.type === "position" || isCombinedRange || isCurve || isRectangle;
   const isFib = drawing.type === "fibonacci" || drawing.type === "fibextension";
   // Tab set + default tab + title come from the per-tool schema (01 §6.3),
   // not from hand-written type branches.
@@ -1605,7 +1618,7 @@ export function DrawingSettingsDialog({
             closeDialog();
           }
         }}
-        className={cn("tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl", isFib ? "fib-settings w-[540px]" : compactLine ? cn("trendline-settings",tab==="visibility"?"trendline-visibility-settings w-[540px]":"w-[480px]",isRay&&"horizontal-ray-settings",isPosition&&"position-settings",isCombinedRange&&"combined-range-settings",isCurve&&"curve-settings") : "w-[440px]")}
+        className={cn("tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl", isFib ? "fib-settings w-[540px]" : compactLine ? cn("trendline-settings",tab==="visibility"?"trendline-visibility-settings w-[540px]":"w-[480px]",isRay&&"horizontal-ray-settings",isPosition&&"position-settings",isCombinedRange&&"combined-range-settings",isCurve&&"curve-settings",isRectangle&&"rectangle-settings") : "w-[440px]")}
       >
         <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip flex items-center justify-between pb-2">
           <span className="text-sm font-semibold">{title}</span>
@@ -1644,7 +1657,7 @@ export function DrawingSettingsDialog({
           {tab === "inputs" && isProfile && <ProfileInputs drawing={draft} patch={patch} tickSize={tickSize} />}
           {tab === "style" && (
             <div className="space-y-3">
-              {isFib ? <FibStyleSection drawing={draft} patch={patch}/> : isTrendline ? <TrendlineStyleSection drawing={draft} patch={patch}/> : isRay ? <HorizontalRayStyleSection drawing={draft} patch={patch}/> : isPosition ? <PositionStyleSection drawing={draft} patch={patch}/> : isCombinedRange ? <CombinedRangeStyle drawing={draft} patch={patch}/> : isCurve ? <CurveStyle drawing={draft} patch={patch}/> : <LineStyleSection drawing={draft} patch={patch} />}
+              {isFib ? <FibStyleSection drawing={draft} patch={patch}/> : isTrendline ? <TrendlineStyleSection drawing={draft} patch={patch}/> : isRay ? <HorizontalRayStyleSection drawing={draft} patch={patch}/> : isPosition ? <PositionStyleSection drawing={draft} patch={patch}/> : isCombinedRange ? <CombinedRangeStyle drawing={draft} patch={patch}/> : isCurve ? <CurveStyle drawing={draft} patch={patch}/> : isRectangle ? <RectangleStyle drawing={draft} patch={patch}/> : <LineStyleSection drawing={draft} patch={patch} />}
               {!compactLine&&<StyleTools
                 drawing={draft}
                 pendingDefault={pendingDefault}

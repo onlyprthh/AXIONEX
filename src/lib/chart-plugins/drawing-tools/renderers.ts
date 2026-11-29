@@ -367,7 +367,7 @@ function renderEllipse(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry)
   ctx.fillStyle = hexToRgba(e.d.fillColor ?? e.d.color, e.d.fillOpacity ?? RECT_FILL_ALPHA);
   ctx.fill();
   ctx.strokeStyle = e.d.color;
-  ctx.lineWidth = (e.d.width ?? 1.5) * scope.verticalPixelRatio;
+  ctx.lineWidth = sharpDrawingWidth(e.d.width) * scope.verticalPixelRatio;
   applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
   ctx.stroke();
   ctx.restore();
@@ -941,8 +941,8 @@ export function renderRectangle(scope: BitmapCoordinatesRenderingScope, e: Resol
       { x: Math.min(a.x, b.x), y: midY },
       { x: Math.max(a.x, b.x), y: midY },
       e.d.middleLineColor ?? "#9c27b0",
-      1,
-      dashFor(e.d.middleLineStyle ?? "dashed", 1),
+      sharpDrawingWidth(e.d.middleLineWidth ?? 1),
+      dashFor(e.d.middleLineStyle ?? "dashed", sharpDrawingWidth(e.d.middleLineWidth ?? 1)),
     );
   }
   ctx.restore();

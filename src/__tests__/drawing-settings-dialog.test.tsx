@@ -233,7 +233,8 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
   it("rectangle Fill controls round-trip through Ok (R1)", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog({ ...trendline, type: "rectangle", fillColor: "#9c27b0", fillOpacity: 0.14 });
-    const slider = screen.getByLabelText("Fill opacity");
+    await user.click(screen.getByRole("button",{name:"Fill color"}));
+    const slider = screen.getByLabelText("Opacity");
     fireEvent.change(slider, { target: { value: "0.5" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({ fillOpacity: 0.5 });
@@ -243,22 +244,23 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog({ ...trendline, type: "rectangle" });
     // Extend: Left / Right checkboxes (TV "Don't extend" by default).
-    expect(screen.getByRole("checkbox", { name: "Left" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Right" })).not.toBeChecked();
-    // Middle line: off, and its colour control is disabled until it is on.
+    expect(screen.getByLabelText("Extend")).toHaveValue("none");
+    // Middle line: off, but its style can be configured independently.
     const middle = screen.getByRole("checkbox", { name: "Middle line" });
     expect(middle).not.toBeChecked();
-    expect(screen.getByLabelText("Middle line color")).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Middle line appearance"})).toBeInTheDocument();
     // Background: on by default.
     expect(screen.getByRole("checkbox", { name: "Background" })).toBeChecked();
-    await user.click(screen.getByRole("checkbox", { name: "Left" }));
+    await user.selectOptions(screen.getByLabelText("Extend"),"left");
     await user.click(middle);
     await user.click(screen.getByRole("checkbox", { name: "Background" }));
-    expect(screen.getByLabelText("Middle line color")).not.toBeDisabled();
+    await user.click(screen.getByRole("button",{name:"Middle line appearance"}));
+    await user.click(screen.getByRole("button",{name:"0.5px"}));
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({
       extendLeft: true,
       showMiddleLine: true,
+      middleLineWidth: 0.5,
       showBackground: false,
     });
   });

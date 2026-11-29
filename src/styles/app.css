@@ -607,3 +607,7 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .opencharts .curve-settings .curve-style-form{gap:20px;padding-bottom:20px}
 .opencharts .curve-settings .curve-reset-link{justify-self:start;font-size:11px;color:var(--settings-muted);padding:3px 0}
 @media(max-width:480px){.opencharts .combined-range-settings .range-style-form .fib-form-row{grid-template-columns:minmax(105px,1fr) minmax(0,1fr)}}
+
+.opencharts .rectangle-settings .rectangle-style-form{gap:18px;padding:14px 0 32px}
+.opencharts .rectangle-settings .rectangle-style-form .fib-form-row{grid-template-columns:minmax(118px,1fr) minmax(0,1.6fr)}
+.opencharts .rectangle-settings .rectangle-style-form select{max-width:220px}
