@@ -2176,6 +2176,7 @@ export function ChartPanel({
     timeframe,
     tickSize: symbolInfo?.tickSize,
     managerRef: drawingManagerRef,
+    chartEpoch,
     activeProvider,
     replayEnd: replayCursorEnd,
   });

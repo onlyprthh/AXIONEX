@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { getAdapter, hasAdapter } from "../../adapter/registry.ts";
 import type { LiveMarketData } from "../../market/composite.ts";
 import { isAbortError } from "../../market/abort.ts";
@@ -55,6 +55,8 @@ export interface ProfileTickBackfillInput {
   timeframe: string;
   tickSize?: number;
   managerRef: RefObject<DrawingToolsManager | null>;
+  /** Changes when the chart recreates its drawing manager. */
+  chartEpoch?: number;
   /** Active provider serving `selectedSymbol`; part of the invalidation key. */
   activeProvider: string | null;
   /** Inclusive last usable second while replaying (barEndSec of the cursor bar − 1); null when not replaying. */
@@ -95,7 +97,21 @@ function normalizedProfileBars(candles: Candle[]): VolumeProfileBar[] {
 type ActiveJob = Job & { key: [string, string, number, number]; grid?: { bars: readonly ProfileBar[]; timeframe: string } };
 
 export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
-  const { drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd } = input;
+  const { drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd, chartEpoch } = input;
+  // Live quotes replace the current candle many times per second. Do not
+  // restart a historical request on every price movement or cosmetic edit.
+  const latestInputs = useRef({ drawings, candles });
+  useLayoutEffect(() => { latestInputs.current = { drawings, candles }; }, [drawings, candles]);
+  const profilesKey = JSON.stringify(drawings.filter(d => d.type === "frvp" || d.type === "avp").map(d => [d.id, d.type, d.hidden, isDrawingVisibleOn(d, timeframe), d.time, d.time2, d.points?.map(p => p.time), d.profileExtendRight, d.profileRows, d.profileValueArea, d.profileRowLayout, d.profileRowSize]));
+  const volumeCount = candles.reduce((count, bar) => count + (typeof bar.volume === "number" && Number.isFinite(bar.volume) && bar.volume >= 0 ? 1 : 0), 0);
+  const coverageKey = JSON.stringify([candles.length, candles[0] ? barTimeSec(candles[0]) : null, candles.at(-1) ? barTimeSec(candles.at(-1)!) : null, volumeCount]);
+  const [refreshEpoch, setRefreshEpoch] = useState(0);
+  const refreshLive = replayEnd == null && volumeCount > 0 && drawings.some(d => !d.hidden && isDrawingVisibleOn(d, timeframe) && (d.type === "avp" || (d.type === "frvp" && d.profileExtendRight)));
+  useEffect(() => {
+    if (!refreshLive) return;
+    const timer = window.setInterval(() => setRefreshEpoch(n => n + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshLive]);
   const snapshotsRef = useRef(new Map<string, TickProfileSnapshot>());
   const prevViewRef = useRef("");
   /** Last backfill job per drawing id, for the incremental live-tick path. */
@@ -120,7 +136,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     const manager = managerRef.current;
     // A provider/instrument/timeframe switch invalidates every snapshot:
     // ticks must never be reused across providers, instruments or timeframes.
-    const view = `${activeProvider ?? "?"}:${selectedSymbol}:${timeframe}`;
+    const view = `${activeProvider ?? "?"}:${selectedSymbol}:${timeframe}:${chartEpoch ?? 0}`;
     if (prevViewRef.current !== "" && prevViewRef.current !== view) {
       snapshotsRef.current.clear();
       jobsRef.current.clear();
@@ -145,10 +161,11 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         }
       }
     }
-  }, [activeProvider, selectedSymbol, timeframe, replayEnd, managerRef]);
+  }, [activeProvider, selectedSymbol, timeframe, replayEnd, managerRef, chartEpoch]);
 
   useEffect(() => {
     const manager = managerRef.current;
+    const { drawings, candles } = latestInputs.current;
 
     const profiles = drawings.filter(
       (d) =>
@@ -450,7 +467,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       window.clearTimeout(timer);
       for (const controller of controllers.values()) controller.abort();
     };
-  }, [drawings, candles, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd, setSnap, setLtf]);
+  }, [profilesKey, coverageKey, refreshEpoch, chartEpoch, selectedSymbol, timeframe, tickSize, managerRef, activeProvider, replayEnd, setSnap, setLtf]);
 
   // P4 — incremental AVP live updates: a live Deriv quote tick inside a
   // tick-mode profile's range is appended to the cached page and the

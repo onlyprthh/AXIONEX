@@ -357,6 +357,7 @@ export class DrawingsPrimitive extends PluginBase {
       const ids = new Set(drawings.map(drawing => drawing.id));
       for (const id of this._profiles.keys()) if (!ids.has(id)) this._profiles.delete(id);
     }
+    this._profileAxisKeys.clear();
     this._rebuildAxisViews();
     this.requestUpdate();
   }
@@ -652,7 +653,9 @@ export class DrawingsPrimitive extends PluginBase {
     // extend-right continues to the pane edge as before.
     const right = extendRight ? Math.max(left + 12, width, otherX) :
       Math.max(left + 12, entry.x1, otherX, anchored ? latestX ?? entry.x1 : -Infinity);
-    if (right <= 0 || left >= width) return entry;
+    // Right-placed AVP remains visible at the price scale even when
+    // its last candle has scrolled left of the visible pane.
+    if ((right <= 0 && !(anchored && (drawing.profilePlacement ?? "right") === "right")) || left >= width) return entry;
     const highY = profile ? ctx.series.priceToCoordinate(profile.hi) : null;
     const lowY = profile ? ctx.series.priceToCoordinate(profile.lo) : null;
     const label = {

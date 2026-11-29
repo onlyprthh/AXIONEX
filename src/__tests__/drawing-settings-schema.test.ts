@@ -449,6 +449,8 @@ describe("per-tool defaults and templates", () => {
     // The anchored profile shares the dialog; only the title differs.
     expect(getToolSchema("avp").tabs).toEqual(s.tabs);
     expect(getToolSchema("avp").title({} as DrawingLine)).toBe("Anchored volume profile");
+    expect(schemaDefaultsFor("avp")).toMatchObject({ profilePlacement: "right", profileShowPriceScaleLabels: true });
+    expect(validateStylePatch("avp", { profileShowDevelopingPoc: true, profileDevelopingPocWidth: 9, profileShowPriceScaleLabels: false })).toEqual({ profileShowDevelopingPoc: true, profileDevelopingPocWidth: 4, profileShowPriceScaleLabels: false });
     // Delta mode and placement survive validation; bad values are dropped.
     expect(validateStylePatch("frvp", {
       profileVolumeMode: "delta", profilePlacement: "right", profileWidth: 2, profileBoxOpacity: 2,
