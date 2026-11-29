@@ -41,6 +41,40 @@ function prefsEqual(a: Record<string, unknown>, b: Record<string, unknown>): boo
   return true;
 }
 
+/** Merge independent preference changes against the last acknowledged snapshot.
+ * Arrays and each drawing tool's complete configuration remain atomic. */
+export function mergePreferenceSnapshots(base: Record<string,unknown>,local:Record<string,unknown>,remote:Record<string,unknown>) {
+  const merged={...local};
+  const conflicts:string[]=[];
+  let upload=false;
+  const merge=(key:string,b:unknown,l:unknown,r:unknown)=>{
+    if(jsonContentEqual(l,r))return l;
+    if(jsonContentEqual(l,b))return r;
+    if(jsonContentEqual(r,b)){upload=true;return l;}
+    conflicts.push(key);return r;
+  };
+  const object=(value:unknown):Record<string,unknown>|null=>{
+    try{const v=typeof value==="string"?JSON.parse(value):value;return v&&typeof v==="object"&&!Array.isArray(v)?v:null;}catch{return null;}
+  };
+  for(const key of Object.keys(remote)){
+    if(!(key in local))continue;
+    if(key==="drawingDefaults"){
+      const b=object(base[key]),l=object(local[key]),r=object(remote[key]);
+      if(b&&l&&r){
+        const result:Record<string,unknown>={};
+        for(const tool of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){
+          const value=merge(key+"."+tool,b[tool],l[tool],r[tool]);
+          if(value!==undefined)result[tool]=value;
+        }
+        merged[key]=JSON.stringify(result);
+        continue;
+      }
+    }
+    merged[key]=merge(key,base[key],local[key],remote[key]);
+  }
+  return {merged,conflicts,upload};
+}
+
 export function useSupabasePrefsSync(): void {
   const applyingRemoteRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -125,6 +159,30 @@ export function useSupabasePrefsSync(): void {
           : !prefsEqual(local as unknown as Record<string, unknown>, remote.prefs));
         const cloudChanged = baseline ? remote.revision >= baseline.revision : true;
         if (!cloudChanged) return;
+        // When both devices edited different settings, merge without forcing
+        // the owner to choose an entire settings snapshot.
+        if (localChanged && cloudChanged && written && !pending) {
+          let base:Record<string,unknown>|null=null;
+          try {base=JSON.parse(written.hash) as Record<string,unknown>;} catch { /* retain conservative conflict handling */ }
+          if(base && typeof base==="object" && !Array.isArray(base)){
+            const outcome=mergePreferenceSnapshots(base,local as unknown as Record<string,unknown>,remote.prefs);
+            if(!outcome.conflicts.length){
+              applyingRemoteRef.current=true;
+              try{
+                updateChartPreferences(outcome.merged as Partial<ChartPreferences>);
+                const current=getChartPreferencesFromStorage() as unknown as Record<string,unknown>;
+                if(outcome.upload){
+                  const revision=bumpRevision(prefsScope(""));
+                  if(!supabasePrefs.saveSync("",current,revision)){
+                    pendingPrefsRef.current={owner,prefs:current};
+                    dispatchSyncStatus("offline","Merged preferences saved locally — will retry");
+                  }
+                }else recordWritten(prefsScope(""),remote.revision,current);
+              }finally{applyingRemoteRef.current=false;}
+              return;
+            }
+          }
+        }
         if (localChanged && cloudChanged) {
           recordConflict("chart_preferences", "global", local, remote.prefs, baseline?.revision ?? 0, remote.revision, { symbol: "" });
           dispatchSyncStatus("conflict", "Chart preferences conflict — resolve in the sync panel");
@@ -192,10 +250,13 @@ export function useSupabasePrefsSync(): void {
       const pending = pendingPrefsRef.current;
       if (!pending || pending.owner !== workspaceScope()) { pendingPrefsRef.current = null; return; }
       const revision = bumpRevision(prefsScope(""));
-      const ok = supabasePrefs.saveSync("", pending.prefs, revision);
+      // Same-origin tabs share this persisted snapshot: never upload an older
+      // snapshot captured before another tab changed a different setting.
+      const latest = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
+      const ok = supabasePrefs.saveSync("", latest, revision);
       // M6-sync: a sync enqueue is not a database ack — record a pending
       // baseline (the drain promotes it on ack) instead of a written one.
-      if (ok) { recordPending(prefsScope(""), revision, pending.prefs); pendingPrefsRef.current = null; }
+      if (ok) { recordPending(prefsScope(""), revision, latest); pendingPrefsRef.current = null; }
       else dispatchSyncStatus("offline", "Saved locally — preferences will retry");
     };
     const onPrefsUpdated = () => {

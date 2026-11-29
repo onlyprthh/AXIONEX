@@ -898,6 +898,21 @@ export function isOutboxFull(): boolean {
   return !!owner && countOutboxEntries(owner) >= MAX_WRITES;
 }
 
+function splitRejectedDrawingBatch(userId:string,op:PendingWrite):boolean {
+  if(op.method!=="POST"||tableOfPath(op.path)!=="drawings"||op.prefer?.includes("ignore-duplicates"))return false;
+  try{
+    const rows:unknown=JSON.parse(op.body??"null");
+    if(!Array.isArray(rows)||rows.length<2||countOutboxEntries(userId)+rows.length>MAX_WRITES)return false;
+    for(let i=0;i<rows.length;i++){
+      const child:PendingWrite={...op,id:op.id+":row:"+String(i).padStart(4,"0"),body:JSON.stringify([rows[i]]),failures:0};
+      // The original remains until every child is durable. Duplicate replay
+      // is harmless because the revision guard rejects stale mutations.
+      if(safeStorage.getItem(outboxEntryKey(userId,child))===null&&!persistOutboxEntry(userId,child))return false;
+    }
+    return removeOutboxEntry(userId,op);
+  }catch{return false;}
+}
+
 async function drainOutbox(userId: string): Promise<boolean> {
   // NOTE (F2.3): appends no longer take any lock — a per-entry key needs
   // none. The drain lock (scheduleWrite, key + ":drain") is the only
@@ -965,9 +980,10 @@ async function drainOutbox(userId: string): Promise<boolean> {
     if (syncUserId() !== userId) return false;
     if (!result.ok && !alreadyApplied) {
       const status = result.status;
+      if(status===409 && splitRejectedDrawingBatch(userId,op))continue;
       if (table) updateLedger(userId, table, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, table)?.errors ?? 0) + 1) });
       if (status && PERMANENT_SYNC_STATUSES.has(status)) {
-        const failures = (op.failures ?? 0) + 1;
+        const failures = status===409 && op.id.includes(":row:") ? DEAD_LETTER_AFTER_FAILURES : (op.failures ?? 0) + 1;
         if (failures >= DEAD_LETTER_AFTER_FAILURES) {
           // Permanently rejected: move it aside (kept in the
           // dead-letter store) and let the queue move on.

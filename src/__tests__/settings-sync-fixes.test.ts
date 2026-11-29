@@ -10,7 +10,7 @@ import {
 } from "../services/supabase.ts";
 import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, recordPending, recordWritten, clearPending } from "../services/revisions.ts";
 import { getConflicts, recordConflict } from "../services/persistence.ts";
-import { useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
+import { mergePreferenceSnapshots, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -211,5 +211,23 @@ describe("revision isolation", () => {
     signIn("other-user");
     expect(getPending(SCOPE)).toBeNull();
     expect(getWritten(SCOPE)).toBeNull();
+  });
+});
+
+
+describe("independent preference edits",()=>{
+  it("merges independent settings and drawing tool defaults without a conflict",()=>{
+    const base={cursorMode:"cross",showGrid:true,drawingDefaults:JSON.stringify({trendline:{width:1},rectangle:{width:1}})};
+    const local={...base,showGrid:false,drawingDefaults:JSON.stringify({trendline:{width:0.5},rectangle:{width:1}})};
+    const remote={...base,cursorMode:"dot",drawingDefaults:JSON.stringify({trendline:{width:1},rectangle:{width:0.75}})};
+    const outcome=mergePreferenceSnapshots(base,local,remote);
+    expect(outcome.conflicts).toEqual([]);
+    expect(outcome.upload).toBe(true);
+    expect(outcome.merged).toMatchObject({cursorMode:"dot",showGrid:false});
+    expect(JSON.parse(outcome.merged.drawingDefaults as string)).toEqual({trendline:{width:0.5},rectangle:{width:0.75}});
+  });
+  it("preserves a real same-field conflict rather than silently claiming success",()=>{
+    const result=mergePreferenceSnapshots({cursorMode:"cross"},{cursorMode:"dot"},{cursorMode:"arrow"});
+    expect(result.conflicts).toEqual(["cursorMode"]);
   });
 });
