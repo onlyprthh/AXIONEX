@@ -300,11 +300,17 @@ test("keeps a failed drawing write in the owner outbox and acknowledges a retry"
   const pendingDrawing = () => page.evaluate((owner) => Object.keys(localStorage).some(key =>
     key.startsWith("nexus-sync-v1:") && key.includes(`:${owner}:entry:`) && (localStorage.getItem(key)?.includes("drawing_id") ?? false)), fixtureOwnerId);
   await expect.poll(pendingDrawing).toBe(true);
-  fixture.setWritable(true);
+  await expect.poll(() => fixture.writes.some(write => write.path.endsWith("/drawings"))).toBe(true);
+  expect(fixture.savedDrawings()).toHaveLength(0);
   await runCommand(page, "Cloud synchronization status");
-  await page.getByRole("button", { name: "Retry now" }).click();
+  const queue = page.getByRole("dialog", { name: "Sync diagnostics" }).locator("details").filter({ has: page.getByText("Save queue & recovery", { exact: true }) });
+  const retry = queue.getByRole("button", { name: "Retry now" });
+  if (!await retry.isVisible()) await queue.locator("summary").click();
+  await expect(retry).toBeEnabled();
+  fixture.setWritable(true);
+  await retry.click();
   await expect.poll(pendingDrawing).toBe(false);
-  expect(fixture.writes.some(write => write.path.endsWith("/drawings") && Array.isArray(write.body) && write.body.some(row => row.user_id === fixtureOwnerId))).toBe(true);
+  await expect.poll(() => fixture.savedDrawings().filter(row => row.user_id === fixtureOwnerId && row.symbol === "BYBIT:BTCUSDT" && !row.deleted_at).length).toBe(1);
 });
 
 test("reports a rejected browser outbox write without acknowledging cloud sync", async ({ page, context, baseURL }) => {
@@ -575,12 +581,15 @@ test("cloud ack is recorded in the diagnostics ledger with latency", async ({ pa
     return (JSON.parse(raw) as { lastAckDurationMs?: number | null }).lastAckDurationMs ?? null;
   }, key);
   await expect.poll(readLatency).toBeGreaterThanOrEqual(0);
-  // And the panel surfaces it — scoped to the Drawings row (every
-  // synced table shows its own "Ack took N ms" line).
+  // The per-category section is collapsed by design on healthy sync.
   await runCommand(page, "Cloud synchronization status");
-  const drawingsRow = page.getByRole("dialog", { name: "Sync diagnostics" })
-    .locator("div.rounded.border", { hasText: "Drawings" });
-  await expect(drawingsRow.getByText(/Ack took \d+ ms/)).toBeVisible();
+  const category = page.getByRole("dialog", { name: "Sync diagnostics" }).locator("details").filter({ has: page.locator("summary").filter({ hasText: "Saved data by category" }) });
+  const drawingsRow = category.getByRole("group", { name: "Drawings", exact: true });
+  if (!await drawingsRow.isVisible()) await category.locator("summary").click();
+  await expect(drawingsRow.getByText(/Save took \d+ ms/)).toBeVisible();
+  const latency = await readLatency();
+  expect(latency).not.toBeNull();
+  await expect(drawingsRow.getByText(new RegExp(`Save took ${latency} ms`))).toBeVisible();
 });
 
 test("session restore keeps alarms", async ({ page, context, baseURL }) => {

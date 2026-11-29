@@ -125,6 +125,7 @@ export async function mockHosted(context: BrowserContext, origin: string, owner 
   return {
     refreshes: () => refreshes,
     writes,
+    savedDrawings: () => [...remote.values()],
     setWritable(value: boolean) { writable = value; },
     async switchOwner(page: Page, id: string) {
       user = { ...user, id };

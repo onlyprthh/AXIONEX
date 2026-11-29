@@ -301,7 +301,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
             <p className="mt-2 text-muted-foreground">No recent confirmation means no write was acknowledged since the reset; it does not mean cloud data was lost.</p>
             <div className="mt-1 space-y-1">
               {diag.tables.map((t) => (
-                <div key={t.table} className="rounded border border-border px-2 py-1.5">
+                <div key={t.table} role="group" aria-label={t.label} className="rounded border border-border px-2 py-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5">
                       <span className={`inline-block h-2 w-2 rounded-full ${STATE_DOT[t.state]}`} aria-hidden="true" />
