@@ -116,7 +116,10 @@ export function mergeRemoteDrawings(
     // A queued mutation is not proof that the remote holds it. Preserve
     // a differing unacknowledged local edit on a revision collision.
     const localChanged = !!pending || !written || !matchesWrittenContent(localDrawing, written.hash);
-    const cloudChanged = baseline ? row.revision >= baseline.revision : true;
+    // An unchanged acknowledged cloud row is not a concurrent edit. Equal
+    // revisions still require a content check (notably on a pending collision).
+    const cloudChanged = pending ? row.revision >= pending.revision : !written ||
+      row.revision > written.revision || !matchesWrittenContent(row.drawing, written.hash);
     if (localChanged && cloudChanged) {
       recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, baseline?.revision ?? 0, row.revision, { symbol, timeframe });
       conflicts += 1;

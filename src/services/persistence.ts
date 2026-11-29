@@ -26,6 +26,7 @@
  */
 
 import { isUuid, uid } from "../lib/uid.ts";
+import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import {
   canSyncToSupabase,
@@ -37,7 +38,7 @@ import {
   supabaseRows,
   type SyncTable,
 } from "./supabase.ts";
-import { bumpRevision, drawingScope, prefsScope } from "./revisions.ts";
+import { bumpRevision, drawingScope, observeRevision, prefsScope } from "./revisions.ts";
 import { workspaceKey, workspaceScope } from "./workspace-scope.ts";
 import { getLockManager } from "../lib/web-locks.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -207,8 +208,11 @@ export function recordConflict(
   remoteRevision: number,
   meta?: Record<string, unknown>,
 ): void {
-  const existing = getConflicts().find((c) => c.table === table && c.key === key);
-  const conflicts = getConflicts().filter((c) => !(c.table === table && c.key === key));
+  const snapshot = getConflicts();
+  const existing = snapshot.find((c) => c.table === table && c.key === key);
+  // A delayed fetch must not rewind the conflict or replace its latest cloud copy.
+  if (existing && remoteRevision < existing.remoteRevision) return;
+  const conflicts = snapshot.filter((c) => !(c.table === table && c.key === key));
   const entry: SyncConflict = existing
     ? { ...existing, remote, remoteRevision, detectedAt: nowIso(), ...(meta ? { meta } : {}) }
     : { table, key, local, remote, localRevision, remoteRevision, detectedAt: nowIso(), ...(meta ? { meta } : {}) };
@@ -241,7 +245,7 @@ function rowDataEqual(a: SyncRowBase, b: SyncRowBase): boolean {
     }
     return out;
   };
-  return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+  return jsonContentEqual(strip(a), strip(b));
 }
 
 // ── SyncedCollection ──────────────────────────────────────────────────────
@@ -1831,13 +1835,17 @@ export async function resolveConflict(table: SyncTable, key: string, choice: "mi
     const timeframe = typeof conflict.meta?.timeframe === "string" ? conflict.meta.timeframe : "";
     const drawing = conflict.local as DrawingLine;
     if (!symbol || !drawing || typeof drawing !== "object" || typeof (drawing as DrawingLine).id !== "string") return false;
-    saved = await supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(drawingScope(symbol, drawing.id)));
+    const revisionScope = drawingScope(symbol, drawing.id);
+    observeRevision(revisionScope, conflict.remoteRevision);
+    saved = await supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(revisionScope));
   } else if (table === "chart_preferences") {
     // Prefs are not a SyncedCollection either (one row per user, symbol
     // ""). The local version is the full prefs object in the conflict.
     const prefs = conflict.local as Record<string, unknown>;
     if (!prefs || typeof prefs !== "object") return false;
-    saved = await supabasePrefs.save("", prefs, bumpRevision(prefsScope("")));
+    const revisionScope = prefsScope("");
+    observeRevision(revisionScope, conflict.remoteRevision);
+    saved = await supabasePrefs.save("", prefs, bumpRevision(revisionScope));
   } else {
     const col = COLLECTIONS_BY_TABLE[table];
     if (!col) return false;

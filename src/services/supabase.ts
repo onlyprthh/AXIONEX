@@ -865,7 +865,7 @@ async function verifyAlreadyApplied(userId: string, op: PendingWrite, table: Syn
   try {
     const parsed: unknown = JSON.parse(op.body ?? "null");
     const rows = (Array.isArray(parsed) ? parsed : [parsed]) as Array<Record<string, unknown>>;
-    if (!rows.length || rows.some(row => !row || row.user_id !== userId || typeof row.symbol !== "string" || typeof row.revision !== "number" || row.deleted_at !== null)) return null;
+    if (!rows.length || rows.some(row => !row || row.user_id !== userId || typeof row.symbol !== "string" || typeof row.revision !== "number" || (row.deleted_at !== null && typeof row.deleted_at !== "string"))) return null;
     const symbol = rows[0]!.symbol as string;
     if (rows.some(row => row.symbol !== symbol)) return null;
     const columns = table === "drawings" ? "user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at" : "user_id,symbol,prefs,revision,deleted_at";
@@ -876,8 +876,15 @@ async function verifyAlreadyApplied(userId: string, op: PendingWrite, table: Syn
     const confirmed: Array<Record<string, unknown>> = [];
     for (const row of rows) {
       const remote = result.data.find(r => r && r.user_id === userId && r.symbol === symbol && (table !== "drawings" || r.drawing_id === row.drawing_id));
-      if (!remote || remote.deleted_at !== null || typeof remote.revision !== "number" || !Number.isFinite(remote.revision) || remote.revision < (row.revision as number)) return null;
-      if (table === "drawings" ? (remote.timeframe !== row.timeframe || !sameJson(remote.drawing, row.drawing)) : !sameJson(remote.prefs, row.prefs)) return null;
+      if (!remote || typeof remote.revision !== "number" || !Number.isFinite(remote.revision) || remote.revision < (row.revision as number)) return null;
+      // The desired end state of a deletion is an authoritative tombstone,
+      // not a matching timestamp or the historical payload of the deleted row.
+      if (row.deleted_at !== null) {
+        if (typeof remote.deleted_at !== "string" || !remote.deleted_at) return null;
+      } else {
+        if (remote.deleted_at !== null) return null;
+        if (table === "drawings" ? (remote.timeframe !== row.timeframe || !sameJson(remote.drawing, row.drawing)) : !sameJson(remote.prefs, row.prefs)) return null;
+      }
       confirmed.push({ ...row, revision: remote.revision });
     }
     return { ...op, body: JSON.stringify(Array.isArray(parsed) ? confirmed : confirmed[0]) };

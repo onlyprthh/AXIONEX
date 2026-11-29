@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { drawingScope,getDrawingWrittenSnapshot } from "../services/revisions.ts";
 import { drawingsEqual,matchesWrittenContent } from "../lib/drawing-equals.ts";
@@ -55,11 +55,14 @@ const STATE_DOT: Record<TableDiagnostic["state"], string> = {
 export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: () => void;symbol?:string;drawings?:DrawingLine[] }) {
   const [verification,setVerification]=useState<{symbol:string;drawings:DrawingLine[];matched:number;cloud:number;extra:number;at:string}|null>(null);
   const [verifying,setVerifying]=useState(false);
+  const verificationGeneration = useRef(0);
   const [verifyError,setVerifyError]=useState("");
   const [diag, setDiag] = useState<SyncDiagnostics | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [quarantined, setQuarantined] = useState<string | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
+  const [resolutionError, setResolutionError] = useState("");
+  const resolvingRef = useRef(false);
   const [deadLetterBusy, setDeadLetterBusy] = useState<string | null>(null);
 
   const ackTimestamp=diag?.tables.find(t=>t.table==="drawings")?.lastAckAt;
@@ -69,15 +72,17 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const stillVerified=useMemo(()=>{if(!verification||verification.symbol!==symbol||verification.drawings.length!==drawings.length)return false;const byId=new Map(drawings.map(d=>[d.id,d]));return verification.drawings.every(d=>{const next=byId.get(d.id);return !!next&&drawingsEqual(next,d);});},[verification,symbol,drawings]);
   const verify=async()=>{
     if(!symbol)return;
+    const generation = ++verificationGeneration.current;
     setVerifying(true);setVerifyError("");setVerification(null);
     try{
       const rows=await supabaseDrawings.list(symbol);
+      if (generation !== verificationGeneration.current) return;
       if(!rows)throw new Error("Database readback unavailable");
       const active=rows.filter(r=>!r.deleted_at);
       const byId=new Map(active.map(r=>[r.drawing_id,r.drawing]));
       const localIds=new Set(drawings.map(d=>d.id));
       setVerification({symbol,drawings:[...drawings],matched:drawings.filter(d=>{const remote=byId.get(d.id);return !!remote&&drawingsEqual(d,remote);}).length,cloud:active.length,extra:active.filter(r=>!localIds.has(r.drawing_id)).length,at:new Date().toISOString()});
-    }catch{setVerifyError("Could not verify cloud drawings. Local drawings were not changed.");}finally{setVerifying(false);}
+    }catch{if(generation===verificationGeneration.current)setVerifyError("Could not verify cloud drawings. Local drawings were not changed.");}finally{if(generation===verificationGeneration.current)setVerifying(false);}
   };
   const refresh = async () => {
     try{const diagMod=await import("../services/syncDiagnostics.ts");
@@ -97,7 +102,16 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     };
     window.addEventListener(SUPABASE_SYNC_EVENT, onChange);
     window.addEventListener(SYNC_CONFLICT_EVENT, onChange);
-    window.addEventListener(SYNC_REMOTE_EVENT, onChange);
+    const onRemoteChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
+      if (detail?.table === "drawings" || detail?.poll) {
+        verificationGeneration.current++;
+        setVerification(null);
+        setVerifying(false);
+      }
+      onChange();
+    };
+    window.addEventListener(SYNC_REMOTE_EVENT, onRemoteChange);
     window.addEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
     window.addEventListener("nexus-sync-ledger",onChange);
     window.addEventListener("storage",onChange);
@@ -110,7 +124,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
       cancelled = true;
       window.removeEventListener(SUPABASE_SYNC_EVENT, onChange);
       window.removeEventListener(SYNC_CONFLICT_EVENT, onChange);
-      window.removeEventListener(SYNC_REMOTE_EVENT, onChange);
+      window.removeEventListener(SYNC_REMOTE_EVENT, onRemoteChange);
       window.removeEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
       window.removeEventListener("nexus-sync-ledger",onChange);
       window.removeEventListener("storage",onChange);
@@ -160,11 +174,19 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   };
 
   const resolve = async (table: string, key: string, choice: "mine" | "cloud") => {
+    if (resolvingRef.current) return;
+    resolvingRef.current = true;
+    setResolutionError("");
     setResolving(`${table}:${key}:${choice}`);
     try {
       const { resolveConflict } = await import("../services/persistence.ts");
-      await resolveConflict(table as never, key, choice);
+      if (!await resolveConflict(table as never, key, choice)) {
+        setResolutionError("Resolution was not confirmed. Your saved conflict remains available for recovery.");
+      }
+    } catch {
+      setResolutionError("Resolution failed. Review the conflict and retry.");
     } finally {
+      resolvingRef.current = false;
       setResolving(null);
       void refresh();
     }
@@ -351,12 +373,13 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
           {/* Conflicts */}
           {diag.conflicts.length > 0 && (
             <div>
-              <p className="font-semibold">Conflicts</p>
+              <p className="font-semibold">Conflicts (all symbols and tables)</p>
+              {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
               <div className="mt-1 space-y-1.5">
                 {diag.conflicts.map((c) => (
                   <div key={`${c.table}:${c.key}`} className="rounded border border-red-500/40 px-2 py-1.5">
                     <p>
-                      {c.table} · {c.key} — changed on this device and in the cloud (local rev {c.localRevision}, cloud rev{" "}
+                      {c.table} · {typeof c.meta?.symbol === "string" && c.meta.symbol ? `${c.meta.symbol} · ` : ""}{c.key} — changed on this device and in the cloud (local rev {c.localRevision}, cloud rev{" "}
                       {c.remoteRevision}).
                     </p>
                     <p className="mt-0.5 text-muted-foreground">The cloud version is shown; the local version is preserved here.</p>
@@ -364,7 +387,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                       <button
                         type="button"
                         onClick={() => void resolve(c.table, c.key, "mine")}
-                        disabled={resolving === `${c.table}:${c.key}:mine`}
+                        disabled={resolving !== null}
                         className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
                       >
                         Keep mine
@@ -372,7 +395,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                       <button
                         type="button"
                         onClick={() => void resolve(c.table, c.key, "cloud")}
-                        disabled={resolving === `${c.table}:${c.key}:cloud`}
+                        disabled={resolving !== null}
                         className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
                       >
                         Keep cloud

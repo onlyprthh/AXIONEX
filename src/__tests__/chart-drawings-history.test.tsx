@@ -201,6 +201,15 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
     expect(getConflicts()).toEqual([]);
   });
 
+  it("keeps a local edit when the cloud still holds the acknowledged revision and content", () => {
+    recordWritten(scope, 5, d1);
+    const edited = { ...d1, color: "#ff0000" };
+    const result = mergeRemoteDrawings([edited], [{ ...cloudBlue, drawing: d1 }], "FX:EURUSD", "1h");
+    expect(result.merged).toEqual([edited]);
+    expect(result.conflicts).toBe(0);
+    expect(getConflicts()).toEqual([]);
+  });
+
   it("written baseline: unchanged local takes the cloud, no conflict", () => {
     recordWritten(scope, 5, d1);
     const { merged, conflicts } = mergeRemoteDrawings([d1], [{ ...cloudBlue, revision: 6 }], "FX:EURUSD", "1h");

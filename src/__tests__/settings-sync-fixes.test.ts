@@ -94,6 +94,17 @@ describe("409 reconciliation without lost updates (M9)", () => {
     expect(currentRevision(SCOPE)).toBe(7);
   });
 
+  it("acknowledges an already-applied tombstone without retrying or resurrecting it", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubGlobal("fetch", fetch409(() => [{ user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: d1, revision: 7, deleted_at: "2026-11-29T00:00:00Z" }]));
+    expect(await supabaseDrawings.remove("FX:EURUSD", "d1", 3, d1, "1h")).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    expect(getPending(SCOPE)).toBeNull();
+    expect(currentRevision(SCOPE)).toBe(7);
+    expect(listDeadLetters()).toEqual([]);
+  });
+
   it("cloud holds different content: do not silently overwrite it", async () => {
     installLocksMock();
     signIn();
@@ -154,6 +165,13 @@ describe("outbox capacity and loss prevention (M8)", () => {
 });
 
 describe("conflict registry (L11)", () => {
+  it("ignores an older delayed cloud conflict without losing the preserved local copy", () => {
+    recordConflict("drawings", "d1", { id: "d1", color: "red" }, { id: "d1", color: "blue" }, 1, 9);
+    recordConflict("drawings", "d1", { id: "d1", color: "green" }, { id: "d1", color: "yellow" }, 2, 8);
+    expect(getConflicts()).toHaveLength(1);
+    expect(getConflicts()[0]).toMatchObject({ local: { color: "red" }, remote: { color: "blue" }, remoteRevision: 9 });
+  });
+
   it("re-recording a conflict keeps the earliest preserved local and refreshes the remote", () => {
     recordConflict("drawings", "d1", { id: "d1", color: "red" }, { id: "d1", color: "blue" }, 1, 2, { symbol: "FX:EURUSD" });
     recordConflict("drawings", "d1", { id: "d1", color: "green" }, { id: "d1", color: "yellow" }, 1, 3, { symbol: "FX:EURUSD" });
