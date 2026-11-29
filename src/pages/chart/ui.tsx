@@ -242,6 +242,8 @@ export function Modal({
   width = 720,
   height,
   manageFocus = false,
+  modeless = false,
+  ignoreOutsideSelector,
   children,
 }: {
   open: boolean;
@@ -250,9 +252,11 @@ export function Modal({
   width?: number;
   height?: number | string;
   manageFocus?: boolean;
+  modeless?: boolean;
+  ignoreOutsideSelector?: string;
   children: ReactNode;
 }) {
-  const ref = useDismiss<HTMLDivElement>(open, onClose);
+  const ref = useDismiss<HTMLDivElement>(open, onClose, ignoreOutsideSelector);
   const { reset, style, onPointerDown } = useDragOffset();
   useEffect(() => { if (!open) reset(); }, [open, reset]);
   useLayoutEffect(() => {
@@ -287,14 +291,14 @@ export function Modal({
       {/* Centred in the middle, like Settings — not near the top. The shell
           is the Settings plate (rgba(39,39,42,0.82)): only the colour and
           transparency, never the layout or content. */}
-      <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
+      <div className={cn("fixed inset-0 z-[100] flex items-center justify-center px-4", modeless && !manageFocus && "pointer-events-none")}>
         <div
           ref={ref}
           role="dialog"
           aria-modal={manageFocus || undefined}
           onKeyDown={trapTab}
           aria-label={typeof title === "string" ? title : undefined}
-          className="tv-plate nexus-shared-dialog flex max-h-[calc(100vh-110px)] w-full flex-col overflow-hidden rounded-[16px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
+          className={cn("tv-plate nexus-shared-dialog flex max-h-[calc(100vh-110px)] w-full flex-col overflow-hidden rounded-[16px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]", modeless && !manageFocus && "pointer-events-auto")}
           style={{ maxWidth: width, height, ...style }}
         >
           <div onPointerDown={onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip nexus-settings-header flex h-[66px] shrink-0 items-center justify-between pl-5 pr-4">

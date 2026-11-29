@@ -29,7 +29,7 @@ const CATALOG_SYNC_DEBOUNCE_MS = 800;
 
 /** Hooks and constants shared by the chart page's components. */
 
-export function useDismiss<T extends HTMLElement>(open: boolean, onClose: () => void): RefObject<T | null> {
+export function useDismiss<T extends HTMLElement>(open: boolean, onClose: () => void, ignoreOutsideSelector?: string): RefObject<T | null> {
   const ref = useRef<T | null>(null);
   const close = useRef(onClose);
   useEffect(() => {
@@ -38,6 +38,7 @@ export function useDismiss<T extends HTMLElement>(open: boolean, onClose: () => 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
+      if (ignoreOutsideSelector && e.target instanceof Element && e.target.closest(ignoreOutsideSelector)) return;
       if (ref.current && !ref.current.contains(e.target as Node)) close.current();
     };
     const onKey = (e: KeyboardEvent) => {
@@ -53,7 +54,7 @@ export function useDismiss<T extends HTMLElement>(open: boolean, onClose: () => 
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, ignoreOutsideSelector]);
   return ref;
 }
 

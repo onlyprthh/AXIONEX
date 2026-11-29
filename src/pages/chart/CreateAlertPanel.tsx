@@ -51,7 +51,7 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
   }
   async function remove(row:AlertRow){const p=alertsCollection.remove(row.id);refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));await p.catch(()=>false);}
   async function rearm(row:AlertRow){await enableAlertAudio();const p=alertsCollection.save({...row,enabled:true});refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));await p.catch(()=>false);}
-  return <Modal open={open} title="Price alerts" onClose={onClose} width={440}>
+  return <Modal open={open} title="Price alerts" onClose={onClose} width={440} modeless ignoreOutsideSelector="[data-alert-toggle]">
     <div className="nexus-alert-form overflow-y-auto px-5 pb-5 text-sm">
       <p className="mb-3 text-muted-foreground">{displayTicker(symbol)} · Live price notification, not an order</p>
       <form className="space-y-3" onSubmit={e=>{e.preventDefault();void create();}}>

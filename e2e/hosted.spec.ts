@@ -631,11 +631,22 @@ test("rapidly reverses workspace panel transitions without replacing the chart",
   await expect(page.locator(".axionex-order-motion")).toHaveCSS("width", "318px");
   await expect(page.locator(".nexus-order-surface")).toHaveCount(1);
   await trading.click();
-  await expect(page.locator(".axionex-order-motion")).toHaveCSS("width", "0px");
+  await expect(page.locator(".axionex-order-motion")).toHaveCount(0);
   await expect(page.locator(".nexus-order-surface")).toHaveCount(0);
   expect(await canvas!.evaluate(el => el.isConnected)).toBe(true);
+  const alerts = rail.getByRole("button", { name: "Alerts", exact: true });
+  await alerts.click();
+  await expect(page.getByRole("dialog", { name: "Price alerts" })).toBeVisible();
+  await alerts.click();
+  await expect(page.getByRole("dialog", { name: "Price alerts" })).toHaveCount(0);
+  await alerts.click();
+  await expect(page.getByRole("dialog", { name: "Price alerts" })).toBeVisible();
+  await markets.click();
+  await expect(page.getByRole("dialog", { name: "Price alerts" })).toHaveCount(0);
+  await expect(markets).toHaveAttribute("aria-pressed", "true");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(page.locator(".axionex-order-motion")).toHaveCSS("transition-duration", "0s");
+  await trading.click();
+  await expect(page.locator(".axionex-order-motion > .axionex-panel-inner")).toHaveCSS("animation-name", "none");
 });
 
 test("hosted workstation uses one toolbar and a functional right navigation rail", async ({ page, context, baseURL }) => {
