@@ -103,6 +103,10 @@ export function validateDrawing(d: DrawingLine): DrawingLine {
     const { pointValue: _pointValue, ...rest } = out;
     out = rest as DrawingLine;
   }
+  if (out.fibLevelOrder !== undefined) {
+    const order = Array.isArray(out.fibLevelOrder) ? [...new Set(out.fibLevelOrder.filter(n => typeof n === "number" && Number.isFinite(n)))] : undefined;
+    if (!order || order.length !== out.fibLevelOrder.length) out = { ...out, fibLevelOrder: order };
+  }
   if (out.fibLevelStyles) {
     const cleaned: Record<string, { width?: number; lineStyle?: DrawingLine["lineStyle"] }> = {};
     let changed = false;

@@ -212,43 +212,35 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
   const defaults: readonly number[] = drawing.type === "fibextension" ? FIB_EXT_LEVELS : FIB_LEVELS;
   const active = drawing.fibLevels ?? [...defaults];
   const [custom, setCustom] = useState("");
-  const [extra, setExtra] = useState<number[]>(() => active.filter((n) => !defaults.includes(n)));
-  // L2: `extra` is derived from the drawing's level set — when the set
-  // changes underneath the dialog (undo, template, remote merge), the
-  // extra levels re-derive instead of resurrecting a removed custom
-  // level. Adjusted during render (React's documented pattern for
-  // prop-driven state), not in an effect.
-  const [prevFibLevels, setPrevFibLevels] = useState(drawing.fibLevels);
-  if (prevFibLevels !== drawing.fibLevels) {
-    setPrevFibLevels(drawing.fibLevels);
-    setExtra(active.filter((n) => !defaults.includes(n)));
-  }
-  // TradingView lists all 24 levels (FIB_LEVELS_TV) with a checkbox each —
-  // the 11 factory-visible ones on, the 13 hidden ones off. Custom levels
-  // (not in the table) join the list and can be removed for good.
+  // The editor has an explicit slot order, separate from the sorted set
+  // used for price geometry. Old drawings without slots retain their
+  // previous initial ordering; after an edit no factory row is reinserted.
   const storedCustom = Object.keys(drawing.fibLevelColors ?? {}).map(Number).filter(Number.isFinite);
-  const levels = [...new Set([...FIB_LEVELS_TV.map(([c]) => c), ...extra, ...active, ...storedCustom])].sort((a, b) => a - b);
-  const setActive = (next: number[]) => patch({ fibLevels: [...new Set(next)].sort((a, b) => a - b) });
+  const initial = [...new Set([...FIB_LEVELS_TV.map(([c]) => c), ...active, ...storedCustom])].sort((a,b)=>a-b);
+  const levels = drawing.fibLevelOrder
+    ? [...new Set([...drawing.fibLevelOrder.filter(Number.isFinite), ...active.filter(Number.isFinite)])]
+    : initial;
+  const setActive = (next: number[]) => patch({ fibLevels: [...new Set(next)].sort((a,b)=>a-b) });
   const changeRatio = (old: number, raw: string) => {
-    if (!raw.trim()) return;
+    if (!raw.trim()) return old;
     const ratio = Number(raw);
-    if (!Number.isFinite(ratio) || ratio === old || levels.includes(ratio)) return;
-    setExtra((prev) => [...new Set([...prev.filter((v) => v !== old), ratio])]);
+    if (!Number.isFinite(ratio) || ratio === old || levels.includes(ratio)) return old;
     const colors = { ...drawing.fibLevelColors };
     colors[String(ratio)] = colors[String(old)] ?? fibLevelColor(old) ?? "#2962ff";
-    if (!FIB_LEVELS_TV.some(([c]) => c === old)) delete colors[String(old)];
+    delete colors[String(old)];
     const styles = { ...drawing.fibLevelStyles };
     if (styles[String(old)]) { styles[String(ratio)] = styles[String(old)]!; delete styles[String(old)]; }
     const opacities = { ...drawing.fibLevelOpacities };
     if (opacities[String(old)] !== undefined) { opacities[String(ratio)] = opacities[String(old)]!; delete opacities[String(old)]; }
     const texts = { ...drawing.fibLevelTexts };
     if (texts[String(old)] !== undefined) { texts[String(ratio)] = texts[String(old)]!; delete texts[String(old)]; }
-    patch({ fibLevelColors: colors, fibLevelStyles: styles, fibLevelOpacities: opacities, fibLevelTexts: texts, fibLevels: active.includes(old) ? [...new Set(active.map((v) => v === old ? ratio : v))].sort((a, b) => a - b) : active });
+    patch({ fibLevelOrder: levels.map(v => v === old ? ratio : v), fibLevelColors: colors, fibLevelStyles: styles, fibLevelOpacities: opacities, fibLevelTexts: texts, fibLevels: active.includes(old) ? [...new Set(active.map((v) => v === old ? ratio : v))].sort((a, b) => a - b) : active });
+    return ratio;
   };
   // F3: a custom level can be removed for good — prune it from `extra`
   // and from the active set, so reopening the dialog does not resurrect it.
   const removeLevel = (level: number) => {
-    setExtra((prev) => prev.filter((v) => v !== level));
+
     const colors = { ...drawing.fibLevelColors };
     delete colors[String(level)];
     const styles = { ...drawing.fibLevelStyles };
@@ -257,7 +249,7 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
     delete opacities[String(level)];
     const texts = { ...drawing.fibLevelTexts };
     delete texts[String(level)];
-    patch({ fibLevels: active.filter((n) => n !== level), fibLevelColors: colors, fibLevelStyles: styles, fibLevelOpacities: opacities, fibLevelTexts: texts });
+    patch({ fibLevelOrder: levels.filter(n => n !== level), fibLevels: active.filter((n) => n !== level), fibLevelColors: colors, fibLevelStyles: styles, fibLevelOpacities: opacities, fibLevelTexts: texts });
   };
   const setLevelStyle = (level: number, style: Partial<{ width: number; lineStyle: DrawingLine["lineStyle"] }>) => {
     const prev = drawing.fibLevelStyles?.[String(level)] ?? {};
@@ -271,13 +263,13 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
   };
   return <div className="space-y-3">
     <div className="fib-level-grid">
-      {levels.map((level) => {
+      {levels.map((level, slot) => {
         const style = drawing.fibLevelStyles?.[String(level)];
         const isCustom = !FIB_LEVELS_TV.some(([c]) => c === level);
         const color = drawing.fibLevelColors?.[String(level)] ?? fibLevelColor(level) ?? "#2962ff";
-        return <div key={level} className="fib-level-cell" data-enabled={active.includes(level)}>
+        return <div key={slot} className="fib-level-cell" data-enabled={active.includes(level)}>
           <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))}/>
-          <RatioInput key={level} level={level} onCommit={raw => changeRatio(level,raw)}/>
+          <RatioInput level={level} onCommit={raw => changeRatio(level,raw)}/>
           <FibPopup label={`Level ${level} appearance`} preview={<span className="fib-swatch" style={{background: color, opacity: drawing.fibLevelOpacities?.[String(level)] ?? 1}}/>}>{() => <>
             <ColorPicker color={baseHex(color)} opacity={drawing.fibLevelOpacities?.[String(level)] ?? 1} onColorChange={value => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:value}})} onOpacityChange={value => setLevelOpacity(level,value*100)} onClose={() => {}}/>
             <div className="fib-picker-extra">
@@ -292,7 +284,7 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
         </div>;
       })}
     </div>
-    <div className="flex gap-2"><input aria-label="Custom Fibonacci level" type="number" step="any" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Custom level" className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs" /><button type="button" className="rounded border border-border px-3 py-1 text-xs hover:bg-secondary disabled:opacity-40" disabled={!custom.trim() || !Number.isFinite(Number(custom))} onClick={() => { const ratio = Number(custom); setExtra((prev) => [...new Set([...prev, ratio])]); setActive([...active, ratio]); setCustom(""); }}>Add level</button></div>
+    <div className="flex gap-2"><input aria-label="Custom Fibonacci level" type="number" step="any" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Custom level" className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs" /><button type="button" className="rounded border border-border px-3 py-1 text-xs hover:bg-secondary disabled:opacity-40" disabled={!custom.trim() || !Number.isFinite(Number(custom))} onClick={() => { const ratio = Number(custom); patch({ fibLevelOrder: levels.includes(ratio) ? levels : [...levels, ratio], fibLevels: [...new Set([...active,ratio])].sort((a,b)=>a-b) }); setCustom(""); }}>Add level</button></div>
   </div>;
 }
 
@@ -347,8 +339,13 @@ function OpacityInput({ level, value, onCommit }: { level: number; value: number
 
 // F4: a controlled ratio input — the shown value follows the drawing
 // (edits elsewhere, or a reopened dialog, refresh it), committed on blur.
-function RatioInput({ level, onCommit }: { level: number; onCommit: (raw: string) => void }) {
+function RatioInput({ level, onCommit }: { level: number; onCommit: (raw: string) => number }) {
   const [text, setText] = useState(String(level));
+  const [previousLevel, setPreviousLevel] = useState(level);
+  if (previousLevel !== level) {
+    setPreviousLevel(level);
+    setText(String(level));
+  }
   return (
     <input
       aria-label={`Ratio ${level}`}
@@ -356,7 +353,7 @@ function RatioInput({ level, onCommit }: { level: number; onCommit: (raw: string
       step="any"
       value={text}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => { onCommit(text); setText(String(level)); }}
+      onBlur={() => setText(String(onCommit(text)))}
       onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
       className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs tabular-nums"
     />
@@ -1627,12 +1624,12 @@ export function DrawingSettingsDialog({
                     ...schemaDefaultsFor(drawing.type),
                     ...getStyleDefaults()[drawing.type],
                   };
-                  patch(defaults as Partial<DrawingLine>);
+                  patch(isFib ? { fibLevelOrder: undefined, ...defaults } as Partial<DrawingLine> : defaults as Partial<DrawingLine>);
                   return;
                 }
                 setSelectedTemplate(v);
                 const t = templates.find((x) => x.name === v);
-                if (t) patch(t.style);
+                if (t) patch(isFib ? { fibLevelOrder: undefined, ...t.style } : t.style);
               }}
               aria-label="Template"
               className="bg-secondary text-xs rounded px-1.5 py-1 border border-border max-w-28"

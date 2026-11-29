@@ -562,6 +562,51 @@ describe("fibonacci dialog (drawings-recon 03 F1/F2/F3)", () => {
     color: "#2962ff",
   };
 
+  it("keeps edited ratios in their original slots and preserves the next input focus", async () => {
+    const user = userEvent.setup();
+    const {onUpdate} = renderDialog({...fib, fibLevelColors: {"0.618":"#123456"}, fibLevelTexts: {"0.618":"Pocket"}});
+    const first = screen.getByLabelText("Ratio 0.618");
+    const next = screen.getByLabelText("Ratio 0.786");
+    const originalIndex = screen.getAllByRole("spinbutton").indexOf(first);
+    await user.clear(first);
+    await user.type(first,"0.91");
+    await user.click(next);
+    expect(screen.getByLabelText("Ratio 0.91")).toBe(first);
+    expect(screen.getAllByRole("spinbutton")[originalIndex]).toBe(first);
+    expect(first).toHaveValue(0.91);
+    expect(next).toHaveFocus();
+    expect(screen.queryByLabelText("Ratio 0.618")).not.toBeInTheDocument();
+    await user.clear(next);
+    await user.type(next,"0.82");
+    await user.click(screen.getByRole("button",{name:"Ok"}));
+    const saved = onUpdate.mock.calls[0]![0] as DrawingLine;
+    expect(saved.fibLevelOrder?.[originalIndex]).toBe(0.91);
+    expect(saved.fibLevels).toEqual(expect.arrayContaining([0.91,0.82]));
+    expect(saved.fibLevels).not.toContain(0.618);
+    expect(saved.fibLevelColors?.["0.91"]).toBe("#123456");
+    expect(saved.fibLevelTexts?.["0.91"]).toBe("Pocket");
+    expect(saved.fibLevelColors?.["0.618"]).toBeUndefined();
+  });
+
+  it("retains a renamed disabled slot and its position when reopened", async () => {
+    const user = userEvent.setup();
+    const dialog = renderDialog(fib);
+    const input = screen.getByLabelText("Ratio 1.272");
+    const index = screen.getAllByRole("spinbutton").indexOf(input);
+    await user.clear(input);
+    await user.type(input,"-0.255");
+    await user.click(screen.getByRole("button",{name:"Ok"}));
+    const saved = dialog.onUpdate.mock.calls[0]![0] as DrawingLine;
+    expect(saved.fibLevelOrder?.[index]).toBe(-0.255);
+    expect(saved.fibLevels).not.toContain(-0.255);
+    dialog.unmount();
+    renderDialog(saved);
+    const restored = screen.getByLabelText("Ratio -0.255");
+    expect(screen.getAllByRole("spinbutton")[index]).toBe(restored);
+    expect(screen.getByLabelText("Show level -0.255")).not.toBeChecked();
+    expect(screen.queryByLabelText("Ratio 1.272")).not.toBeInTheDocument();
+  });
+
   it("shows the full tool name and per-level width/style controls", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(fib);

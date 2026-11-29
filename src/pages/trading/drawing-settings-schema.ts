@@ -272,6 +272,7 @@ const fibFields = (): SettingsField[] => [
       { key: "fibShowBackground", kind: "toggle", label: "Background", tab: "style", default: true, consumes: "renderers.ts:renderFibonacci" },
       { key: "fibLabelFontSize", kind: "fontSize", label: "Label font size", tab: "style", default: 12, clamp: [8, 40], consumes: "renderers.ts:renderFibLevel" },
       { key: "fibLevels", kind: "fibLevels", label: "Levels", tab: "style", default: undefined, consumes: "resolve.ts:resolveFibLevels" },
+      { key: "fibLevelOrder", kind: "fibLevels", label: "Level slot order", tab: "style", default: undefined, consumes: "DrawingToolsOverlay.tsx:FibLevelsRow" },
       { key: "fibLevelColors", kind: "color", label: "Level colours", tab: "style", default: undefined, consumes: "resolve.ts:resolveFibLevels" },
       { key: "fibLevelOpacities", kind: "fibLevelOpacities", label: "Level opacities", tab: "style", default: undefined, consumes: "renderers.ts:renderFibLevel" },
       { key: "fibLevelTexts", kind: "fibLevelTexts", label: "Level texts", tab: "style", default: undefined, consumes: "renderers.ts:renderFibLevel" },
@@ -746,6 +747,10 @@ export function validateStylePatch(
     }
     if (key === "qtyPrecision") {
       if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 8) out[key] = value;
+      continue;
+    }
+    if (key === "fibLevelOrder") {
+      if (Array.isArray(value)) out[key] = [...new Set(value.filter((n): n is number => typeof n === "number" && Number.isFinite(n)))];
       continue;
     }
     if (key === "fibLevels" || key === "positionStats") {

@@ -506,6 +506,8 @@ export interface DrawingLine {
   schemaVersion?: number;
   /** Custom fibonacci levels (fractions); defaults applied when absent. */
   fibLevels?: number[];
+  /** Ordered editor slots (including disabled levels), independent of render order. */
+  fibLevelOrder?: number[];
   fibLevelColors?: Record<string, string>;
   /** Per-level line width / style (F1); absent = the shared Levels line style. */
   fibLevelStyles?: Record<string, { width?: number; lineStyle?: DrawingLineStyle }>;
