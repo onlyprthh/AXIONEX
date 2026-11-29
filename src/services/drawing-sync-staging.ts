@@ -88,7 +88,7 @@ export function flushDrawingWrites(): boolean {
         const revisions = nextRevisions(items.map(({ drawing }) => drawingScope(batch.symbol, drawing.id)));
         const rows = items.map((item) => ({ ...item, revision: revisions[drawingScope(batch.symbol, item.drawing.id)]! }));
         if (!supabaseDrawings.upsertManySync(batch.symbol, timeframe, rows)) {
-          dispatchSyncStatus("offline", "Drawings saved locally. Cloud queue storage will retry.");
+          dispatchSyncStatus("offline", "Drawings saved locally — queued batch could not be stored; will retry");
           scheduleDrawingFlush(2_000);
           complete = false;
           // Keep ordering within a symbol. Other symbols may still fit.
