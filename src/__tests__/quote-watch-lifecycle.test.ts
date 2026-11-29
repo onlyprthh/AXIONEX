@@ -45,6 +45,25 @@ describe("single-flight quote watcher",()=>{
     expect(a.stop).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledTimes(1);
   });
+  it("retires callbacks from a closed watcher before retrying the same symbols",async()=>{
+    vi.useFakeTimers();
+    const closed=pending<void>();
+    const first={...watch(),closed:closed.promise}, second=watch();
+    const open=vi.fn<(symbols:string[], current:()=>boolean)=>Promise<QuoteWatch>>()
+      .mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    const lifecycle=createQuoteWatchLifecycle(open,vi.fn());
+    lifecycle.setSymbols(["A"]);
+    await vi.advanceTimersByTimeAsync(150);
+    const oldCurrent=open.mock.calls[0]![1];
+    closed.resolve(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(oldCurrent()).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]![1]()).toBe(true);
+    lifecycle.setSymbols([]);
+    await vi.advanceTimersByTimeAsync(0);
+  });
   it("retries failures without overlapping and cancels retries after last listener",async()=>{
     vi.useFakeTimers();
     const a=watch();

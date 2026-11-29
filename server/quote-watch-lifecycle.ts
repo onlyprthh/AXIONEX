@@ -11,7 +11,7 @@ export function createQuoteWatchLifecycle(
   let desired: string[] = [];
   let desiredKey = "";
   let generation = 0;
-  let active: { key: string; generation: number; watch: QuoteWatch } | null = null;
+  let active: { generation: number; watch: QuoteWatch } | null = null;
   let busy = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   function schedule(delay: number) {
@@ -33,18 +33,21 @@ export function createQuoteWatchLifecycle(
         await stop(old.watch);
       }
       if (!desired.length) return;
-      const key = desiredKey, current = generation, symbols = [...desired];
+      const current = generation, symbols = [...desired];
       const isCurrent = () => generation === current;
       try {
         const watch = await open(symbols, isCurrent);
-        if (!isCurrent()) { await stop(watch); return; }
-        active = { key, generation: current, watch };
         const ended = () => {
           if (active?.watch !== watch) return;
           active = null;
+          // A closed watcher can still emit queued callbacks; retire its
+          // generation before retrying the same symbol set.
+          if (generation === current) generation++;
           if (desired.length) schedule(2000);
         };
         void watch.closed.then(ended, () => { reportError(); ended(); });
+        if (!isCurrent()) { await stop(watch); return; }
+        active = { generation: current, watch };
       } catch {
         reportError();
         retry = true;

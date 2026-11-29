@@ -274,7 +274,7 @@ describe("drawing settings schemas", () => {
   it("validateStylePatch keeps range fields and drops cross-tool keys for datepricerange", () => {
     const patched = validateStylePatch("datepricerange", {
       color: "#ff0000",
-      width: 0.75,
+      width: 3,
       lineStyle: "dashed",
       fillOpacity: 0.5,
       rangeShowBorder: true,
@@ -287,7 +287,7 @@ describe("drawing settings schemas", () => {
     });
     expect(patched).toEqual({
       color: "#ff0000",
-      width: 3,
+      width: 0.75,
       lineStyle: "dashed",
       fillOpacity: 0.5,
       rangeShowBorder: true,
