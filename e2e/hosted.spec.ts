@@ -834,3 +834,29 @@ test("starred drawing selection colors only the selected glyph", async ({ page, 
   await expect(extended).toHaveAttribute("aria-pressed","false");
   await expect(extended.locator("svg")).not.toHaveCSS("color","rgb(41, 98, 255)");
 });
+
+
+test("chart context alert opens the same sidebar price alert panel with the clicked level",async({page,context,baseURL})=>{
+  await mockHosted(context,baseURL!);
+  await openHosted(page);
+  await waitHostedReady(page);
+  const chart=page.getByLabel("Chart",{exact:true}).first();
+  const bounds=await chart.boundingBox();
+  expect(bounds).not.toBeNull();
+  await chart.click({button:"right",position:{x:Math.round(bounds!.width*0.35),y:Math.round(bounds!.height*0.45)}});
+  const menu=page.getByRole("menu",{name:"Chart actions"});
+  const action=menu.getByRole("button",{name:/Add alert on .* at /});
+  const label=await action.innerText();
+  const price=label.match(/ at ([\d.]+)/)?.[1];
+  expect(price).toBeTruthy();
+  await action.click();
+  const dialog=page.getByRole("dialog",{name:"Price alerts"});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("spinbutton",{name:"Target price"})).toHaveValue(price!);
+  const sidebar=page.getByRole("button",{name:"Alerts",exact:true});
+  await expect(sidebar).toHaveAttribute("aria-pressed","true");
+  await sidebar.click();
+  await expect(dialog).toHaveCount(0);
+  await sidebar.click();
+  await expect(dialog).toBeVisible();
+});

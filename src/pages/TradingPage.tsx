@@ -127,6 +127,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const activeProvider = useActiveProvider(t.selectedSymbol);
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const [alertPanelOpen, setAlertPanelOpen] = useState(false);
+  const [alertDraft, setAlertDraft] = useState<{price?:number; symbol?:string; request:number}>({request:0});
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsRequest, setSettingsRequest] = useState(0);
   const [sidePage, setSidePageState] = useState<SidePage | null>(readSidePage);
@@ -316,7 +317,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   };
 
   // Price-alert manager: persisted definitions and real in-session quote triggers.
-  const addAlert = () => {
+  const addAlert = (price?:number) => {
+    setAlertDraft(d=>({price:typeof price==="number"&&Number.isFinite(price)&&price>0?price:undefined,symbol:t.selectedSymbol,request:d.request+1}));
     setAlertPanelOpen(true);
   };
 
@@ -449,6 +451,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       if (e.key === "Escape" && r.mode === "picking") {
         r.exit();
         return;
+      }
+      if (e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === "KeyA") {
+        e.preventDefault(); addAlert(); return;
       }
       if (e.altKey && !e.shiftKey && e.code === "KeyR") {
         // Alt+R: reset the chart view (time scale, and price scale back to auto).
@@ -610,7 +615,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "reset", title: "Reset chart view", group: "Analysis", hint: "Alt R", run: () => navigateChart("reset") },
     { id: "undo", title: "Undo drawing", group: "Analysis", hint: "Ctrl Z", run: t.undoDrawing },
     { id: "redo", title: "Redo drawing", group: "Analysis", hint: "Ctrl Shift Z", run: t.redoDrawing },
-    { id: "alert", title: "Create price alert", group: "Market", run: addAlert },
+    { id: "alert", title: "Create price alert", group: "Market", run: ()=>addAlert() },
     { id: "replay", title: replayOn ? "Exit replay" : "Start replay", group: "Analysis", run: toggleReplay },
     { id: "paper", title: "Open paper trading", group: "Simulation", disabled: replayOn, run: () => { setFocusMode(false); setTradeOpen(true); setPaperCollapsed(false); } },
     { id: "sync", title: "Cloud synchronization status", group: "Infrastructure", run: () => window.dispatchEvent(new Event("nexus-open-sync")) },
@@ -654,7 +659,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           activePlugins={t.activePlugins}
           onTogglePlugin={t.togglePlugin}
           onSetPlugins={t.setPlugins}
-          onAddAlert={addAlert}
+          onAddAlert={()=>addAlert()}
           replayOn={replayOn}
           onToggleReplay={toggleReplay}
           onUndo={t.undoDrawing}
@@ -759,6 +764,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 accountEquity={replay.snapshot?.metrics.equity ?? t.account?.equity ?? t.account?.balance ?? 0}
                 accountId={t.activeAccountId}
                 onQuickOrder={t.quickOrder}
+                onAddAlert={addAlert}
                 onClearDrawings={t.clearDrawings}
                 onClearIndicators={t.clearIndicators}
                 replayPicking={replayPicking}
@@ -771,7 +777,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 settingsRequest={settingsRequest}
                 // Only while the Data window can show it: this fires on every mouse move.
                 onCrosshairBar={sidePage === "objtree" ? setCrosshairBar : undefined}
-                onOpenObjectTree={() => setSidePage("objtree")}
                 tradingConnected={tradeOpen || replay.mode === "running"}
               />
               <FavoriteDrawingToolbar
@@ -883,7 +888,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onPointerEnter={() => { void loadObjectTree().catch(() => undefined); }} onFocus={() => { void loadObjectTree().catch(() => undefined); }} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
             </div>
             <div role="group" aria-label="Trading actions" className="axionex-rail-group">
-              <button type="button" title="Alerts" aria-label="Alerts" data-alert-toggle="" aria-pressed={alertPanelOpen} onClick={() => setAlertPanelOpen(v => !v)}><AlarmClock size={22} strokeWidth={1.4}/></button>
+              <button type="button" title="Alerts" aria-label="Alerts" data-alert-toggle="" aria-pressed={alertPanelOpen} onClick={() => alertPanelOpen ? setAlertPanelOpen(false) : addAlert()}><AlarmClock size={22} strokeWidth={1.4}/></button>
               <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleTrade}><Wallet size={21} strokeWidth={1.4}/></button>
             </div>
             <div role="group" aria-label="Workspace tools" className="axionex-rail-group">
@@ -895,7 +900,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       </div>
 
       <PanelBoundary fallback={null}>
-      {alertPanelOpen && <CreateAlertPanel key={t.selectedSymbol} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={titlePrice} digits={t.pipDigits} />}
+      {alertPanelOpen && <CreateAlertPanel key={`${t.selectedSymbol}:${alertDraft.request}`} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={(alertDraft.symbol===t.selectedSymbol?alertDraft.price:undefined) ?? titlePrice} digits={t.pipDigits} />}
       {search.open && <SymbolSearchDialog
         key={search.mode}
         open={search.open}

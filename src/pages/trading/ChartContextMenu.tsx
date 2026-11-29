@@ -1,5 +1,4 @@
 import { AlarmClockPlus, ChevronDown, ChevronUp, RotateCcw, Settings, SquarePlus } from "lucide-react";
-import { notAvailable } from "../chart/notAvailable.ts";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 // ── Chart context menu (TradingView-style right-click menu) ──────────────────
@@ -15,6 +14,7 @@ export interface ChartContextMenuProps {
   symbol: string;
   tick?: { bid: number; ask: number };
   drawingsCount: number;
+  lockedDrawingsCount?: number;
   indicatorsCount: number;
   onClose: () => void;
   /** Reset the chart view (also Alt + R). */
@@ -22,8 +22,7 @@ export interface ChartContextMenuProps {
   onCopyPrice: (price: number) => void;
   onAddAlert?: (price: number) => void;
   onQuickOrder?: (side: "BUY" | "SELL", type: "LIMIT" | "STOP", price: number) => void;
-  onOpenObjectTree: () => void;
-  onRemoveAllDrawings?: () => void;
+  onRemoveAllDrawings?: (includeLocked?: boolean) => void;
   onClearIndicators?: () => void;
   onOpenSettings: () => void;
 }
@@ -32,18 +31,21 @@ function MenuItem({
   icon,
   label,
   hint,
+  disabled = false,
   onClick,
 }: {
   icon?: ReactNode;
   label: string;
   hint?: string;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex h-8 w-full items-center pl-2 pr-[10px] text-left text-[14px] text-foreground hover:bg-secondary"
+      disabled={disabled}
+      className="flex h-8 w-full items-center pl-2 pr-[10px] text-left text-[14px] text-foreground enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-40"
     >
       <span className="mr-[6px] flex w-[28px] shrink-0 items-center justify-center">{icon}</span>
       <span className="flex-1 truncate">{label}</span>
@@ -135,11 +137,11 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
     price,
     pipDigits,
     drawingsCount,
+    lockedDrawingsCount = 0,
     indicatorsCount,
     onClose,
     onResetView,
     onCopyPrice,
-    onOpenObjectTree,
     onRemoveAllDrawings,
     onClearIndicators,
     onOpenSettings,
@@ -147,6 +149,9 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
 
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
+  const [includeLocked, setIncludeLocked] = useState(false);
+  const removable = includeLocked ? drawingsCount : Math.max(0, drawingsCount - lockedDrawingsCount);
+  const plural = (n:number, noun:string) => `${n} ${noun}${n===1 ? "" : "s"}`;
 
   // Clamp into the viewport once the real menu size is known.
   useLayoutEffect(() => {
@@ -154,10 +159,10 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
     if (!el) return;
     const rect = el.getBoundingClientRect();
     setPos({
-      x: Math.min(x, window.innerWidth - rect.width - 8),
-      y: Math.min(y, window.innerHeight - rect.height - 8),
+      x: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
+      y: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)),
     });
-  }, [x, y]);
+  }, [x, y, lockedDrawingsCount]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -181,7 +186,8 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
       <div
         ref={menuRef}
         style={{ left: pos.x, top: pos.y }}
-        className="tv-scroll fixed z-50 min-w-[312px] rounded-[6px] bg-popover py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]"
+        role="menu" aria-label="Chart actions"
+        className="tv-scroll fixed z-50 min-w-[312px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[6px] bg-popover py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]"
       >
         {onResetView && (
           <MenuItem
@@ -212,54 +218,26 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
             onClose();
           }}
         />
-        {price != null && (
+        {price != null && (props.onAddAlert || (props.onQuickOrder && props.tick)) && (
           <>
             <Separator />
             <TradeSection {...props} price={price} />
           </>
         )}
-        <Separator />
-        <MenuItem
-          label="Lock vertical cursor line by time"
-          onClick={() => {
-            onClose();
-            notAvailable("Locking the cursor line");
-          }}
-        />
-        <Separator />
-        <MenuItem
-          label="Table view"
-          onClick={() => {
-            onClose();
-            notAvailable("Table view");
-          }}
-        />
-        <MenuItem
-          label="Object tree"
-          onClick={() => {
-            onOpenObjectTree();
-            onClose();
-          }}
-        />
-        {(drawingsCount > 0 || indicatorsCount > 0) && <Separator />}
-        {drawingsCount > 0 && onRemoveAllDrawings && (
-          <MenuItem
-            label={`Remove ${drawingsCount} drawing${drawingsCount === 1 ? "" : "s"}`}
-            onClick={() => {
-              onRemoveAllDrawings();
-              onClose();
-            }}
-          />
-        )}
-        {indicatorsCount > 0 && onClearIndicators && (
-          <MenuItem
-            label={`Remove ${indicatorsCount} indicator${indicatorsCount === 1 ? "" : "s"}`}
-            onClick={() => {
-              onClearIndicators();
-              onClose();
-            }}
-          />
-        )}
+        {(onRemoveAllDrawings || onClearIndicators) && <>
+          <Separator />
+          {lockedDrawingsCount > 0 && onRemoveAllDrawings && <label className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={includeLocked} onChange={e=>setIncludeLocked(e.target.checked)} />
+            Include locked drawings
+          </label>}
+          <MenuItem label={`Remove ${plural(removable,"drawing")}`} disabled={!onRemoveAllDrawings || removable===0}
+            onClick={()=>{onRemoveAllDrawings?.(includeLocked);onClose();}} />
+          <MenuItem label={`Remove ${plural(indicatorsCount,"indicator")}`} disabled={!onClearIndicators || indicatorsCount===0}
+            onClick={()=>{onClearIndicators?.();onClose();}} />
+          <MenuItem label={`Remove ${plural(removable,"drawing")} & ${plural(indicatorsCount,"indicator")}`}
+            disabled={(!onRemoveAllDrawings && !onClearIndicators) || ((!onRemoveAllDrawings || removable===0) && (!onClearIndicators || indicatorsCount===0))}
+            onClick={()=>{if(removable)onRemoveAllDrawings?.(includeLocked);if(indicatorsCount)onClearIndicators?.();onClose();}} />
+        </>}
         <Separator />
         <MenuItem
           icon={<Settings className="h-[18px] w-[18px]" strokeWidth={1.25} />}

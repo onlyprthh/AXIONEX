@@ -365,6 +365,8 @@ export interface ChartPanelProps {
   accountId?: string | null;
   /** Context-menu quick order at the clicked price (opens the confirm dialog). */
   onQuickOrder?: (side: "BUY" | "SELL", type: "LIMIT" | "STOP", price: number) => void;
+  /** Open the shared workspace price-alert panel at the clicked price. */
+  onAddAlert?: (price:number) => void;
   /** Context-menu "Remove N drawings". */
   onClearDrawings?: (includeLocked?: boolean) => void;
   /** Context-menu "Remove N indicators". */
@@ -1679,6 +1681,7 @@ export function ChartPanel({
   accountEquity = 0,
   accountId,
   onQuickOrder,
+  onAddAlert,
   onClearDrawings,
   onClearIndicators,
   isReplaying = false,
@@ -1692,7 +1695,6 @@ export function ChartPanel({
   snapshotLegendRef,
   settingsRequest = 0,
   onCrosshairBar,
-  onOpenObjectTree,
   tradingConnected = false,
 }: ChartPanelProps) {
   const queryClient = useQueryClient();
@@ -2404,22 +2406,6 @@ export function ChartPanel({
         .catch(() => toast.error("Copy failed", "Clipboard unavailable"));
     },
     [pipDigits],
-  );
-
-  const handleAddAlert = useCallback(
-    (price: number) => {
-      const rounded = parseFloat(price.toFixed(pipDigits));
-      onAddDrawing({
-        id: uid(),
-        type: "horizontal",
-        price: rounded,
-        color: "#f0b90b",
-        alertEnabled: true,
-        createdTf: timeframe,
-      });
-      toast.info("Alert set", `${selectedSymbol} at ${rounded}`);
-    },
-    [onAddDrawing, pipDigits, timeframe, selectedSymbol],
   );
 
   useIndicators(chartRef, candleSeriesRef, chartData, indicators, isDark, chartEpoch, chartPrefs.indicatorsPriceLabelMode, volumeData);
@@ -4086,9 +4072,8 @@ export function ChartPanel({
           onToggleLock={() =>
             onUpdateDrawing?.({ ...selectedDrawing, locked: !selectedDrawing.locked })
           }
-          onToggleAlert={() =>
-            onUpdateDrawing?.({ ...selectedDrawing, alertEnabled: !selectedDrawing.alertEnabled })
-          }
+          onToggleAlert={selectedDrawing.alertEnabled ? () => onUpdateDrawing?.({ ...selectedDrawing, alertEnabled: false }) : undefined}
+          onAddPriceAlert={selectedDrawing.type === "horizontal" && onAddAlert ? () => onAddAlert(selectedDrawing.price) : undefined}
           onRemove={() => onRemoveDrawing?.(selectedDrawing.id)}
         /></PanelBoundary>
       )}
@@ -4117,14 +4102,14 @@ export function ChartPanel({
           pipDigits={pipDigits}
           symbol={selectedSymbol}
           tick={tick}
-          drawingsCount={visibleDrawings.length}
+          drawingsCount={drawings.length}
+          lockedDrawingsCount={drawings.filter(d=>d.locked).length}
           indicatorsCount={indicators.length}
           onClose={() => setChartMenu(null)}
           onResetView={handleResetView}
           onCopyPrice={handleCopyPrice}
-          onAddAlert={handleAddAlert}
+          onAddAlert={onAddAlert}
           onQuickOrder={onQuickOrder}
-          onOpenObjectTree={() => onOpenObjectTree?.()}
           onRemoveAllDrawings={onClearDrawings}
           onClearIndicators={onClearIndicators}
           onOpenSettings={() => setShowChartSettings(true)}

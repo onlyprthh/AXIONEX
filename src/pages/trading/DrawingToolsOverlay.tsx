@@ -1797,7 +1797,8 @@ export interface DrawingContextMenuProps {
   onDuplicate: () => void;
   onReorder: (dir: "front" | "back") => void;
   onToggleLock: () => void;
-  onToggleAlert: () => void;
+  onToggleAlert?: () => void;
+  onAddPriceAlert?: () => void;
   onRemove: () => void;
 }
 
@@ -1837,9 +1838,9 @@ export function DrawingContextMenu({
   onReorder,
   onToggleLock,
   onToggleAlert,
+  onAddPriceAlert,
   onRemove,
 }: DrawingContextMenuProps) {
-  const canAlert = drawing.type === "horizontal" || drawing.type === "trendline";
   const act = (fn: () => void) => () => {
     fn();
     onClose();
@@ -1870,13 +1871,8 @@ export function DrawingContextMenu({
           label={drawing.locked ? "Unlock" : "Lock"}
           onClick={act(onToggleLock)}
         />
-        {canAlert && (
-          <MenuItem
-            icon={Bell}
-            label={drawing.alertEnabled ? "Remove alert" : "Add alert"}
-            onClick={act(onToggleAlert)}
-          />
-        )}
+        {onAddPriceAlert && <MenuItem icon={Bell} label="Add price alert" onClick={act(onAddPriceAlert)} />}
+        {drawing.alertEnabled && onToggleAlert && <MenuItem icon={Bell} label="Remove legacy drawing alert" onClick={act(onToggleAlert)} />}
         <div className="my-1 border-t border-border/60" />
         <MenuItem icon={Trash2} label="Delete" danger onClick={act(onRemove)} />
       </div>
