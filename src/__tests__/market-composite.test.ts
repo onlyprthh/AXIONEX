@@ -31,7 +31,7 @@ describe("composite market data", () => {
   it("warms several instruments immediately without changing their venue or fetching them twice", async () => {
     const getCandles = vi.fn(async (request: CandleRequest) => [candle(60, request.symbol === "FX:EURUSD" ? 1 : 2)]);
     const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["1h"], getCandles })], { hybrid: true });
-    md.connect();
+    md.connect?.();
     try {
       const a = req({ symbol: "FX:EURUSD" });
       const b = req({ symbol: "FX:GBPUSD" });
@@ -43,7 +43,7 @@ describe("composite market data", () => {
       expect(await md.getCandles(a)).toEqual([candle(60, 1)]);
       expect(await md.getCandles(b)).toEqual([candle(60, 2)]);
       expect(getCandles).toHaveBeenCalledTimes(2);
-    } finally { md.disconnect(); }
+    } finally { md.disconnect?.(); }
   });
   it("falls back to the next provider when one is rate-limited, and remembers who served", async () => {
     const yahoo = fakeProvider("yahoo", {

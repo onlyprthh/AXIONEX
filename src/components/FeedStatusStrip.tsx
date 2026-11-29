@@ -66,7 +66,7 @@ export function FeedStatusStrip({
   const statuses = useFeedStatus();
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [monitor, setMonitor] = useState(false);
-  useEffect(()=>warmPanels([()=>import("./MarketMonitor.tsx")],2000),[]);
+  useEffect(()=>warmPanels([()=>import("./MarketMonitor.tsx")]),[]);
   // Start the per-feed health checks on mount (live adapter only; the
   // demo adapter has no startFeedHealth, so this is a no-op there).
   // Stopped on unmount. The runner is idempotent, so a StrictMode
