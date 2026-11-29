@@ -409,7 +409,7 @@ function regressionSegments(d: DrawingLine, ctx: ResolveCtx): LineSeg[] | undefi
   const [t1, t2] = [d.points?.[0]?.time, d.points?.[1]?.time];
   if (t1 == null || t2 == null) return undefined;
   const bars = (ctx.data as unknown as readonly { time: Time; close?: number }[])
-    .map((b) => ({ time: fromChartTime(b.time as number), close: b.close }))
+    .map((b) => ({ time: chartClockFor(ctx.chart).from(b.time as number), close: b.close }))
     .filter((b): b is { time: number; close: number } => typeof b.close === "number" && Number.isFinite(b.close));
   const fit = regressionFit(bars, t1, t2);
   if (!fit) return undefined;
