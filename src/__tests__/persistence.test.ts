@@ -179,6 +179,16 @@ describe("conflict recovery durability",()=>{
 });
 
 describe("collection checkpoint failures", () => {
+  it.each(["{","null","{\"rows\":[null]}","{\"rows\":[],\"tombstones\":42}"])("preserves unreadable collection bytes %s",async(raw)=>{
+    vi.stubEnv("VITE_SUPABASE_URL","");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY","");
+    const key="nexus:journal:v1:scope:local";
+    localStorage.setItem(key,raw);
+    const row=journalEntryToRow({id:"new",accountId:"demo",tags:[],notes:"new",createdAt:"2026-11-30T00:00:00Z"});
+    expect(await journalCollection.save(row)).toBe(false);
+    expect(journalCollection.saveLocal([row])).toBe(false);
+    expect(localStorage.getItem(key)).toBe(raw);
+  });
   it("never sends mutations when the local checkpoint was rejected",async()=>{
     vi.stubEnv("VITE_SUPABASE_URL",`https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY","fixture");
