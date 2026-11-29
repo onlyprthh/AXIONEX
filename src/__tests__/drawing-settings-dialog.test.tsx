@@ -86,7 +86,7 @@ describe("drawing settings dialog", () => {
     await user.click(screen.getByRole("tab", { name: "Visibility" }));
     // Max inputs showing 59, in tab order: Seconds, then Minutes.
     // (user.clear does not clear number inputs under jsdom, so set it directly.)
-    const max = screen.getAllByDisplayValue("59")[1]!;
+    const max = screen.getByLabelText("Minutes to");
     fireEvent.change(max, { target: { value: "30" } });
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({

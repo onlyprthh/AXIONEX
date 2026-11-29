@@ -1723,7 +1723,7 @@ export function DrawingSettingsDialog({
                 // Staged defaults/templates commit only on Ok.
                 if (pendingTemplateDelete) deleteTemplate(pendingTemplateDelete, drawing.type);
                 if (pendingDefault) setTypeDefault(drawing.type, draft);
-                else rememberDrawingStyle(drawing, draft);
+                else rememberDrawingStyle(normalizeDrawingStrokeWidths(drawing), draft);
                 if (pendingTemplateName) saveTemplate(pendingTemplateName, draft);
                 previewRef.current?.(null);
                 onUpdate({ ...draft, schemaVersion: SCHEMA_VERSION });

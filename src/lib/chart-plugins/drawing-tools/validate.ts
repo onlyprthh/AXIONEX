@@ -63,6 +63,8 @@ export function curveAnchors(d: DrawingLine): { time: number; price: number }[] 
 /** Validate + repair one drawing; returns the repaired copy. */
 export function validateDrawing(d: DrawingLine): DrawingLine {
   let out: DrawingLine = normalizeDrawingStrokeWidths(migrateCurveDrawing({ ...d }));
+  // Missing optional width is not a stored edit. Renderers supply the visual default.
+  if (d.width === undefined) delete out.width;
   const warn = (msg: string) => {
     if (typeof console !== "undefined") console.warn(`[drawings] repairing ${d.id}: ${msg}`);
   };
