@@ -28,7 +28,7 @@ const date = (ms: number) =>
 describe("HistoryShortfallBanner (compact honest diagnostic)", () => {
   it("shows counts, provider, coverage dates, pages tried, stop reason and recovery", () => {
     const { container } = render(
-      <HistoryShortfallBanner shortfall={base} engineState={{ inFlight: false, cooldownMs: 0 }} />,
+      <HistoryShortfallBanner debug shortfall={base} engineState={{ inFlight: false, cooldownMs: 0 }} />,
     );
     const text = container.textContent ?? "";
     expect(text).toContain("Only 260 of 2,000 requested 1d bars loaded");
@@ -46,7 +46,7 @@ describe("HistoryShortfallBanner (compact honest diagnostic)", () => {
 
   it("says the deadline and that retrying may load more when the walk stopped early", () => {
     const { container } = render(
-      <HistoryShortfallBanner
+      <HistoryShortfallBanner debug
         shortfall={{ ...base, stopReason: "ended-deadline", budgetMs: 23_000, retryPossible: true }}
         engineState={{ inFlight: true }}
       />,
@@ -59,7 +59,7 @@ describe("HistoryShortfallBanner (compact honest diagnostic)", () => {
 
   it("names the rate-limit cooldown honestly instead of spinning", () => {
     const { container } = render(
-      <HistoryShortfallBanner
+      <HistoryShortfallBanner debug
         shortfall={{ ...base, stopReason: "ended-rate-limit", retryPossible: true }}
         engineState={{ inFlight: false, cooldownMs: 45_000 }}
       />,
@@ -72,7 +72,7 @@ describe("HistoryShortfallBanner (compact honest diagnostic)", () => {
 
   it("says 'cause under investigation' only when the reason genuinely is unknown", () => {
     const { container } = render(
-      <HistoryShortfallBanner
+      <HistoryShortfallBanner debug
         shortfall={{ ...base, stopReason: "unknown", retryPossible: undefined, pagesTried: undefined }}
       />,
     );
@@ -84,7 +84,7 @@ describe("HistoryShortfallBanner (compact honest diagnostic)", () => {
 
   it("keeps main's budget wording when the per-load budget is hit", () => {
     const { container } = render(
-      <HistoryShortfallBanner
+      <HistoryShortfallBanner debug
         shortfall={{
           ...base,
           loaded: 478,
@@ -95,12 +95,20 @@ describe("HistoryShortfallBanner (compact honest diagnostic)", () => {
       />,
     );
     expect(container.textContent).toContain(
-      "NEXUS reached its Deriv history-load budget of 32,000 1d bars. Additional history requires further backfill.",
+      "AXIONEX reached its Deriv history-load budget of 32,000 1d bars. Additional history requires further backfill.",
     );
   });
 
   it("renders nothing when there is no shortfall", () => {
-    const { container } = render(<HistoryShortfallBanner shortfall={null} />);
+    const { container } = render(<HistoryShortfallBanner debug shortfall={null} />);
     expect(container).toBeEmptyDOMElement();
   });
+});
+
+it("keeps the actual shortfall available to diagnostics without consuming chart space", () => {
+  const {container} = render(<HistoryShortfallBanner shortfall={base} debug={false}/>);
+  const diagnostic = container.querySelector('[data-axionex-diagnostic="history-shortfall"]');
+  expect(diagnostic).not.toBeVisible();
+  expect(diagnostic).toHaveTextContent("Only 260 of 2,000 requested 1d bars loaded");
+  expect(screen.queryByRole("status")).toBeNull();
 });

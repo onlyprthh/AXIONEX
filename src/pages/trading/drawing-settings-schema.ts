@@ -707,7 +707,7 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   textAlignH: ["left", "center", "right"],
   textAlignV: ["top", "middle", "bottom"],
   riskMode: ["percent", "amount"],
-  statsPosition: ["end", "middle", "start"],
+  statsPosition: ["end", "middle", "start", "auto"],
   profileVolumeMode: ["upDown", "total", "delta"],
   profilePlacement: ["left", "right"],
   profileRowLayout: ["rows", "ticksPerRow"],

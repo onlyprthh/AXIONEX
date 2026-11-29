@@ -551,3 +551,31 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .opencharts .fib-range-track input[type=range]::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border:2px solid var(--settings-ink,#eee);border-radius:50%;background:var(--settings-shell,#151515);pointer-events:auto;cursor:ew-resize}
 .opencharts .fib-range-track input[type=range]::-moz-range-thumb{width:10px;height:10px;border:2px solid var(--settings-ink,#eee);border-radius:50%;background:var(--settings-shell,#151515);pointer-events:auto;cursor:ew-resize}
 @media(max-width:500px){.opencharts .fib-visibility-row{grid-template-columns:76px minmax(0,1fr) minmax(48px,1fr) minmax(0,1fr);gap:5px}}
+
+/* Trendline inspector: use the existing hosted theme and compact reference rows. */
+.opencharts .trendline-settings{padding:22px;max-width:calc(100% - 24px);font-size:14px}
+.opencharts .trendline-settings .nexus-dialog-grip{padding-bottom:10px}
+.opencharts .trendline-settings .nexus-dialog-grip>span{font-size:22px;font-weight:600}
+.opencharts .trendline-settings .nexus-dialog-grip svg{width:20px;height:20px}
+.opencharts .trendline-settings [role=tablist]{gap:10px;border-bottom:3px solid var(--settings-edge);overflow:visible}
+.opencharts .trendline-settings [role=tab]{padding:12px 0;margin-right:8px;font-size:14px;font-weight:600;border-bottom:3px solid transparent}
+.opencharts.nexus-hosted .trendline-settings [role=tab][aria-selected=true]{border-color:var(--settings-ink)}
+.opencharts .trendline-settings .trendline-style-form{display:grid;gap:20px;padding:14px 0 24px}
+.opencharts .trendline-settings .fib-form-row{grid-template-columns:112px minmax(0,1fr);gap:10px}
+.opencharts .trendline-settings label,.opencharts .trendline-settings .fib-form-row>span{font-size:14px}
+.opencharts .trendline-settings input[type=checkbox]{width:19px;height:19px;flex:none;accent-color:var(--settings-action)}
+.opencharts .trendline-settings select,.opencharts .trendline-settings .fib-control{min-height:36px;border:1px solid var(--settings-edge);border-radius:8px;padding:7px 9px;font-size:14px}
+.opencharts .trendline-settings .trendline-info{font-size:11px;color:var(--settings-muted);margin-top:4px}
+.opencharts .trendline-settings .trendline-text-form{padding:12px 0 24px;display:grid;gap:15px}
+.opencharts .trendline-settings .trendline-text-form>div:first-child>button{width:36px;height:36px;font-size:17px}
+.opencharts .trendline-settings .trendline-text-form>div:first-child>select{width:110px}
+.opencharts .trendline-settings textarea{min-height:114px;font-size:14px;border-radius:8px}
+.opencharts .trendline-settings .trendline-text-align{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.opencharts .trendline-settings .trendline-text-align>span{font-size:13px}
+.opencharts .trendline-settings .fib-coordinates{padding:16px 0 32px}
+.opencharts .trendline-settings .fib-coordinate-row{grid-template-columns:118px minmax(0,1fr) minmax(0,1fr)}
+.opencharts .trendline-settings .fib-visibility{gap:20px}
+.opencharts .trendline-settings .fib-visibility-row{grid-template-columns:86px minmax(0,1fr) minmax(64px,1fr) minmax(0,1fr)}
+.opencharts .trendline-settings>div:last-child{padding-top:16px;border-top:0}
+.opencharts .trendline-settings>div:last-child button{font-size:14px;padding:9px 14px;border-radius:8px}
+@media(max-width:480px){.opencharts .trendline-settings{padding:12px}.opencharts .trendline-settings [role=tablist]{gap:5px}.opencharts .trendline-settings [role=tab]{font-size:12px;margin-right:3px}.opencharts .trendline-settings .fib-form-row{grid-template-columns:85px minmax(0,1fr)}.opencharts .trendline-settings .fib-visibility-row{grid-template-columns:66px minmax(0,1fr) minmax(42px,1fr) minmax(0,1fr);gap:5px}.opencharts .trendline-settings .fib-coordinate-row{grid-template-columns:88px minmax(0,1fr) minmax(0,1fr)}}

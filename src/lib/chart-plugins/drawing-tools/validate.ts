@@ -112,7 +112,7 @@ export function validateDrawing(d: DrawingLine): DrawingLine {
     let changed = false;
     for (const [level, style] of Object.entries(out.fibLevelStyles)) {
       if (!style || typeof style !== "object") { changed = true; continue; }
-      const width = style.width == null ? undefined : clampNum(style.width, 0.5, 1.5, 0.75);
+      const width = style.width == null ? undefined : clampNum(style.width, 0.5, 1, 0.75);
       const lineStyle = style.lineStyle != null && ["solid", "dashed", "dotted"].includes(style.lineStyle) ? style.lineStyle : undefined;
       if (width !== style.width || lineStyle !== style.lineStyle) changed = true;
       cleaned[level] = { ...(width !== undefined ? { width } : {}), ...(lineStyle ? { lineStyle } : {}) };

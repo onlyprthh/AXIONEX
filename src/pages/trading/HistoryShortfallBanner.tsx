@@ -46,9 +46,15 @@ export interface HistoryEngineState {
   cooldownMs?: number | null;
 }
 
-export function HistoryShortfallBanner({ shortfall, engineState }: {
+/** Explicit developer opt-in; no claim of additional history coverage. */
+function diagnosticsEnabled(): boolean {
+  try { return typeof window !== "undefined" && window.localStorage.getItem("axionex_internal_debug") === "1"; }
+  catch { return false; }
+}
+export function HistoryShortfallBanner({ shortfall, engineState, debug = diagnosticsEnabled() }: {
   shortfall: HistoryShortfall | null;
   engineState?: HistoryEngineState;
+  debug?: boolean;
 }) {
   if (!shortfall) return null;
   const provider = shortfall.provider === "deriv" ? "Deriv" : shortfall.provider;
@@ -57,7 +63,7 @@ export function HistoryShortfallBanner({ shortfall, engineState }: {
   const head =
     shortfall.baseLimit != null && shortfall.baseLoaded >= shortfall.baseLimit
       ? `Only ${loaded} of ${requested} requested ${shortfall.timeframe} bars loaded — ` +
-        `NEXUS reached its ${provider} history-load budget of ${shortfall.baseLimit.toLocaleString()} ${shortfall.baseTimeframe} bars. ` +
+        `AXIONEX reached its ${provider} history-load budget of ${shortfall.baseLimit.toLocaleString()} ${shortfall.baseTimeframe} bars. ` +
         `Additional history requires further backfill.`
       : `Only ${loaded} of ${requested} requested ${shortfall.timeframe} bars loaded — ` +
         `the feed returned only ${shortfall.baseLoaded.toLocaleString()} ${shortfall.baseTimeframe} bars for this interval.`;
@@ -91,8 +97,11 @@ export function HistoryShortfallBanner({ shortfall, engineState }: {
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      data-axionex-diagnostic="history-shortfall"
+      hidden={!debug}
+      style={debug ? undefined : {display:"none"}}
+      role={debug ? "status" : undefined}
+      aria-live={debug ? "polite" : undefined}
       className="flex items-center justify-center gap-2 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-600 dark:text-amber-400"
     >
       <TriangleAlert className="h-3 w-3 shrink-0" />

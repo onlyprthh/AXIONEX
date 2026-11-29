@@ -131,7 +131,7 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
   it("trendline Style tab has all seven Statistics rows, in TradingView order (T1)", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog();
-    await user.click(screen.getByRole("checkbox", { name: "Show statistics" }));
+    await user.selectOptions(screen.getByLabelText("Stats"), "visible");
     for (const label of [
       "Price range",
       "Percent change",
@@ -176,12 +176,13 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     expect(screen.getByRole("checkbox", { name: "Price labels" })).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Middle point" }));
     await user.click(screen.getByRole("checkbox", { name: "Price labels" }));
-    fireEvent.change(screen.getByLabelText("Line opacity"), { target: { value: "0.5" } });
+    await user.click(screen.getByRole("button", { name: "Line appearance" }));
+    await user.click(screen.getByRole("button", {name:"0.5px"}));
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({
       middlePoint: true,
       showPriceLabels: true,
-      color: "#2962ff80",
+      width: 0.5,
     });
   });
 
@@ -1227,7 +1228,7 @@ describe("dialog draft sync, staged templates, preview cleanup (H5/M5/M6)", () =
     expect(screen.getByPlaceholderText("Add text")).toHaveValue("QM");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 1.5 });
+    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 1 });
   });
 
   it("H5: a touched field wins over an external change to the same field", async () => {
