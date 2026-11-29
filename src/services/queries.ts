@@ -141,6 +141,9 @@ function candleOptions(symbol: string, timeframe: string, limit?: number) {
     // latest-load-wins controller.
     queryFn: ({ signal }) => api.getCandlesWithMeta(symbol, timeframe, limit, undefined, signal),
     staleTime: 30_000,
+    // Keep small previously visited chart windows available for fast returns.
+    // Deep windows keep the existing shorter retention to limit memory.
+    gcTime: limit != null && limit <= 500 ? 15 * 60_000 : 5 * 60_000,
     refetchInterval: (query) => (query.state.data?.metadata?.isPartial ? 3_000 : 5 * 60_000),
   });
 }

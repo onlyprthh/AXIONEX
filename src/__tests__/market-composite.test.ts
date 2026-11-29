@@ -28,6 +28,23 @@ function fakeProvider(id: string, opts: Partial<MarketProvider> & { handles?: (s
 const req = (over: Partial<CandleRequest> = {}): CandleRequest => ({ symbol: "NASDAQ:AAPL", timeframe: "1h", limit: 10, ...over });
 
 describe("composite market data", () => {
+  it("warms several instruments immediately without changing their venue or fetching them twice", async () => {
+    const getCandles = vi.fn(async (request: CandleRequest) => [candle(60, request.symbol === "FX:EURUSD" ? 1 : 2)]);
+    const md = createCompositeMarketData([fakeProvider("deriv", { timeframes: ["1h"], getCandles })], { hybrid: true });
+    md.connect();
+    try {
+      const a = req({ symbol: "FX:EURUSD" });
+      const b = req({ symbol: "FX:GBPUSD" });
+      await Promise.all([md.prefetchChartHistory(a), md.prefetchChartHistory(b)]);
+      expect(getCandles).toHaveBeenCalledTimes(2);
+      expect(md.getActiveProvider(a.symbol)).toBeNull();
+      expect(md.getActiveProvider(b.symbol)).toBeNull();
+      await md.prefetchChartHistory(a);
+      expect(await md.getCandles(a)).toEqual([candle(60, 1)]);
+      expect(await md.getCandles(b)).toEqual([candle(60, 2)]);
+      expect(getCandles).toHaveBeenCalledTimes(2);
+    } finally { md.disconnect(); }
+  });
   it("falls back to the next provider when one is rate-limited, and remembers who served", async () => {
     const yahoo = fakeProvider("yahoo", {
       getCandles: vi.fn(async () => {

@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { warmPanels } from "../lib/warm-panels.ts";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsFeedConnected } from "../components/ConnectionIndicator.tsx";
 import { TerminalContext, type TerminalContextValue } from "./use-terminal.ts";
@@ -20,6 +21,7 @@ import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
 import {
   useCancelOrder,
   useChartHistoryState,
+  queryKeys,
   useCloseAllPositions,
   useClosePosition,
   useCreateJournalEntry,
@@ -502,10 +504,20 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (connection?.saveData || connection?.effectiveType?.endsWith("2g")) return;
     const md = getAdapter().marketData as Partial<LiveMarketData>;
-    void md.prefetchChartHistory?.({
-      symbol, timeframe: timeframeBySymbol[symbol] ?? readStoredTimeframe(symbol), limit: firstPaintCandleLimit,
-    });
-  }, [isReplaying, selectedSymbol, timeframeBySymbol, firstPaintCandleLimit]);
+    const tf = timeframeBySymbol[symbol] ?? readStoredTimeframe(symbol);
+    const cached = queryClient.getQueryState([...queryKeys.market.candles(symbol, tf), firstPaintCandleLimit]);
+    if (cached?.status === "success" && Date.now() - cached.dataUpdatedAt < 30_000) return;
+    return md.prefetchChartHistory?.({ symbol, timeframe: tf, limit: firstPaintCandleLimit });
+  }, [isReplaying, selectedSymbol, timeframeBySymbol, firstPaintCandleLimit, queryClient]);
+  const chartHasHistory = candles.length > 0;
+  useEffect(() => {
+    if (!chartHasHistory || isReplaying || import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1") return;
+    // Warm the four main FX views only after the current chart has painted.
+    // Idle scheduling and the composite's per-key limits protect foreground work.
+    return warmPanels(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"]
+      .filter(symbol => symbol !== selectedSymbol)
+      .map(symbol => () => Promise.resolve(prefetchSymbol(symbol))));
+  }, [chartHasHistory, isReplaying, selectedSymbol, prefetchSymbol]);
   const replayCandles = replay.snapshot?.candles ?? null;
   const replayTradeEvents = useMemo(
     () => (replay.snapshot ? replayMarkers(replay.snapshot) : undefined),

@@ -227,7 +227,7 @@ export interface LiveMarketData extends MarketDataSource {
 }
 
 export function createCompositeMarketData(providers: MarketProvider[], options: { hybrid?: boolean } = {}): LiveMarketData {
-  const history = options.hybrid ? new HistoryCache() : null;
+  const history = options.hybrid ? new HistoryCache({ latestTtlMs: 15_000 }) : null;
   const handlers = new Set<(event: MarketEvent) => void>();
   const symbolListeners = new Set<() => void>();
   const providerListeners = new Set<() => void>();
@@ -296,7 +296,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   /** Last timeframe asked for per symbol, so a gap-fill knows which bars to recover. */
   const lastTf = new Map<string, string>();
   let primaryHistoryView: { symbol: string; timeframe: string } | undefined;
-  let prefetchAfter = 0;
+  const prefetchAfter = new Map<string, number>();
+  const prefetching = new Set<string>();
   /** Last tick from any provider (Yahoo / TradingView don't report status). */
   let lastTickAt = 0;
   /** Gap-fill throttle: one recovery per symbol per window. */
@@ -691,15 +692,19 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
     async prefetchChartHistory(req) {
       const now = Date.now();
-      if (!history || !streamEnabled || now < prefetchAfter || req.signal?.aborted) return;
+      if (!history || !streamEnabled || req.signal?.aborted || prefetching.size >= 2) return;
       const provider = providerFor(req.symbol);
       // Warm only native intervals on the preferred venue. Custom
       // aggregation and failover are reserved for deliberate chart loads.
       if (!provider || (cooling.get(provider.id) ?? 0) > now ||
           !provider.timeframes?.includes(req.timeframe) || req.limit == null || req.limit < 1 || req.limit > 500) return;
-      prefetchAfter = now + 10_000;
+      const key = JSON.stringify([provider.id, req.symbol, req.timeframe, req.limit]);
+      if (prefetching.has(key) || (prefetchAfter.get(key) ?? 0) > now) return;
+      prefetching.add(key);
+      prefetchAfter.set(key, now + 15_000);
+      while (prefetchAfter.size > 128) prefetchAfter.delete(prefetchAfter.keys().next().value!);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3_000);
+      const timer = setTimeout(() => controller.abort(), 8_000);
       try {
         await history.read(provider.id, { ...req, signal: combineSignals(req.signal, controller.signal) }, (signal) =>
           candlesFromMeta(provider, { ...req, signal }));
@@ -707,6 +712,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         if (!isAbortError(error)) noteFailure(provider.id, error);
       } finally {
         clearTimeout(timer);
+        prefetching.delete(key);
       }
     },
 
@@ -912,6 +918,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       lastQuote.clear();
       quoteSources.clear();
       history?.clear();
+      prefetchAfter.clear();
       statsCache.clear();
       for (const p of providers) { p.setInterest([], () => undefined); p.dispose?.(); }
       refreshConnState();

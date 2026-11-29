@@ -643,11 +643,8 @@ function WatchRow({
   onRemove: () => void;
 }) {
   const ticker = displayTicker(symbol);
-  const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const stopPrefetch = () => { if (hover.current !== null) clearTimeout(hover.current); };
-  useEffect(() => () => { if (hover.current !== null) clearTimeout(hover.current); }, []);
   const prefetch = () => {
-    if (!active && ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"].includes(ticker)) onPrefetch?.(symbol);
+    if (!active) onPrefetch?.(symbol);
   };
   const tone = (value: number | undefined) => value == null || value === 0 ? "" : value > 0 ? "text-success" : "text-destructive";
   const d = stat ? priceDigits(stat.last) : 2;
@@ -671,11 +668,9 @@ function WatchRow({
       tabIndex={0}
       onClick={onSelect}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "mouse") return;
-        stopPrefetch();
-        hover.current = setTimeout(prefetch, 120);
+        if (event.pointerType === "mouse") prefetch();
       }}
-      onPointerLeave={stopPrefetch}
+      onPointerDown={prefetch}
       onFocus={(event) => { if (event.currentTarget === event.target && event.currentTarget.matches(":focus-visible")) prefetch(); }}
       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelect(); } }}
       title={symbol}

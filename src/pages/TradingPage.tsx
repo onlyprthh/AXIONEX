@@ -561,6 +561,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             selected={t.selectedSymbol}
             symbolInfo={t.symbolInfo}
             onSelect={t.setSelectedSymbol}
+            onPrefetch={t.prefetchSymbol}
             onAdd={() => setSearch({ open: true, query: "", mode: "add" })}
             watchlist={watchlist}
           />
