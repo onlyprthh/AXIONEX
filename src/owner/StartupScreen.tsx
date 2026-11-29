@@ -21,19 +21,20 @@ export function NexusBrand({ compact = false }: { compact?: boolean } = {}) {
 }
 
 export function StartupScreen({ phase, leaving = false, stalled = false }: { phase: string; leaving?: boolean; stalled?: boolean }) {
-  const section = /session|access/i.test(phase) ? "Session access" : /market data/i.test(phase) ? "Market data" : "Workspace";
   return (
     <div className={`nexus-startup axionex-boot${leaving ? " nexus-startup-exit" : ""}`} data-state={stalled ? "stalled" : "loading"}>
-      <div className="axionex-boot-card">
-        <div className="axionex-boot-brand"><img src="/workstation.svg" alt="" width="56" height="56" /><div><strong>Axionex</strong><small>Private financial workstation</small></div></div>
+      <div className="axionex-boot-glass" aria-hidden="true" />
+      <div className="axionex-boot-content">
+        <div className="axionex-boot-signature">
+          <img src="/axionex-mark.svg" alt="" width="64" height="64" />
+          <strong>Axionex</strong>
+        </div>
         <div className="axionex-boot-status" role="status" aria-live="polite" aria-atomic="true">
-          <div className="axionex-boot-caption"><span>{section}</span><span className="axionex-boot-state"><i aria-hidden="true" />{stalled ? "Delayed" : "Initializing"}</span></div>
-          <p className="nexus-startup-phase">{phase}</p>
-          <div className="nexus-progress" aria-hidden="true"><span /></div>
+          <span className="axionex-boot-light" aria-hidden="true" />
+          <p>{phase}</p>
           {stalled && <p className="axionex-boot-delay">This stage is taking longer than expected.</p>}
         </div>
-        {stalled && <button type="button" className="nexus-startup-retry" onClick={() => window.location.reload()}>Reload workspace <span aria-hidden="true">↻</span></button>}
-        <div className="axionex-boot-footer"><span>Market analysis</span><span>Paper trading</span></div>
+        {stalled && <button type="button" className="axionex-boot-retry" onClick={() => window.location.reload()}>Reload workspace</button>}
       </div>
     </div>
   );

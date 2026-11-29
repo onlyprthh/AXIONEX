@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Activity } from "lucide-react";
+import { Activity, ChevronDown } from "lucide-react";
+import { MenuDivider, MenuItem, MenuTitle, Popover } from "../pages/chart/ui.tsx";
 const MarketMonitor = lazy(() => import("./MarketMonitor.tsx").then((m) => ({ default: m.MarketMonitor })));
 import { useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
@@ -50,15 +51,18 @@ export function useFeedStatus(): Record<string, FeedStatus> {
 }
 
 export function FeedStatusStrip({
+  compact = false,
   currentSource,
   onSourceClick,
 }: {
+  compact?: boolean;
   /** Provider id serving the current symbol (highlighted), if any. */
   currentSource?: string | null;
   /** Click a source → open Symbol Search filtered to it. */
   onSourceClick?: (source: string) => void;
 }) {
   const statuses = useFeedStatus();
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [monitor, setMonitor] = useState(false);
   // Start the per-feed health checks on mount (live adapter only; the
   // demo adapter has no startFeedHealth, so this is a no-op there).
@@ -74,6 +78,53 @@ export function FeedStatusStrip({
   // reading Disconnected while the chart has data (Phase 4 issue 1).
   const configured = new Set(getConfiguredProviders());
   const sources = [...FEED_MANIFESTS, ...FALLBACK_MANIFESTS].filter(m => configured.has(m.id));
+  function sourceButton(m: (typeof sources)[number]) {
+    const s = statuses[m.id] ?? { state: "idle" as FeedState, msg: "not contacted yet", updatedAt: 0 };
+    const label = FEED_STATE_LABEL[s.state];
+    const active = currentSource === m.id;
+    const age = s.lastTickAt ? ` · last tick ${new Date(s.lastTickAt).toLocaleTimeString()}` : "";
+    return (
+      <button
+        key={m.id}
+        type="button"
+        data-testid={`feed-status-${m.id}`}
+        data-feed={m.id}
+        data-state={s.state}
+        title={`${m.name} — ${label}${s.msg ? ` · ${s.msg}` : ""}${age}${m.id === "biquote" ? " · Market data by biquote" : ""}`}
+        onClick={() => { if (compact) setSourcesOpen(false); onSourceClick?.(m.id); }}
+        className={cn(
+          "flex shrink-0 items-center leading-none transition-colors hover:bg-secondary",
+          compact ? "h-8 w-full gap-2 px-3 text-[13px]" : "h-[22px] gap-1.5 rounded px-1.5 text-[11px]",
+          active ? "bg-secondary font-semibold text-foreground ring-1 ring-border" : "text-muted-foreground",
+        )}
+      >
+        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT[s.state])} />
+        <span>{compact ? m.name : m.short}</span>
+        {compact && <span className="ml-auto pl-4 text-[11px] text-muted-foreground">{label}</span>}
+      </button>
+    );
+  }
+  if (compact) {
+    const current = sources.find(source => source.id === currentSource);
+    return (
+      <div data-testid="feed-status-strip" className="axionex-feed-menu">
+        <Popover open={sourcesOpen} onClose={() => setSourcesOpen(false)} align="right" trigger={
+          <button type="button" aria-label="Market data sources" aria-haspopup="menu" aria-expanded={sourcesOpen}
+            title="Market data sources" onClick={() => setSourcesOpen(open => !open)}>
+            <Activity size={15} /><span>{current?.short ?? "Feeds"}</span><ChevronDown size={11} />
+          </button>
+        }>
+          <MenuTitle>Market data sources</MenuTitle>
+          {sources.map(sourceButton)}
+          <MenuDivider />
+          <MenuItem icon={<Activity size={15} />} onClick={() => { setSourcesOpen(false); setMonitor(true); }}>
+            Market infrastructure monitor
+          </MenuItem>
+        </Popover>
+        {monitor && <Suspense fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></Suspense>}
+      </div>
+    );
+  }
   return (
     <div
       data-testid="feed-status-strip"
@@ -83,30 +134,7 @@ export function FeedStatusStrip({
     >
       <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
       {monitor && <Suspense fallback={null}><MarketMonitor onClose={() => setMonitor(false)} /></Suspense>}
-      {sources.map((m) => {
-        const s = statuses[m.id] ?? { state: "idle" as FeedState, msg: "not contacted yet", updatedAt: 0 };
-        const label = FEED_STATE_LABEL[s.state];
-        const active = currentSource === m.id;
-        const age = s.lastTickAt ? ` · last tick ${new Date(s.lastTickAt).toLocaleTimeString()}` : "";
-        return (
-          <button
-            key={m.id}
-            type="button"
-            data-testid={`feed-status-${m.id}`}
-            data-feed={m.id}
-            data-state={s.state}
-            title={`${m.name} — ${label}${s.msg ? ` · ${s.msg}` : ""}${age}${m.id === "biquote" ? " · Market data by biquote" : ""}`}
-            onClick={() => onSourceClick?.(m.id)}
-            className={cn(
-              "flex h-[22px] shrink-0 items-center gap-1.5 rounded px-1.5 text-[11px] leading-none transition-colors hover:bg-secondary",
-              active ? "bg-secondary font-semibold text-foreground ring-1 ring-border" : "text-muted-foreground",
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT[s.state])} />
-            <span>{m.short}</span>
-          </button>
-        );
-      })}
+      {sources.map(sourceButton)}
     </div>
   );
 }

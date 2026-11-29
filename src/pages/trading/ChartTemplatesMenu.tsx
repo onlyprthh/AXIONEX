@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Copy, Download, FolderOpen, Info, Pencil, Plus, Save, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, FolderOpen, PanelsTopLeft, Info, Pencil, Plus, Save, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type ChartPreferences,
@@ -30,6 +30,7 @@ const AUTOSAVE_DEBOUNCE_MS = 1_500;
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export interface ChartTemplatesMenuProps {
+  compact?: boolean;
   activeIndicators: IndicatorType[];
   onSetIndicators: (indicators: IndicatorType[]) => void;
   activePlugins: string[];
@@ -319,7 +320,13 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
       onClose={() => setOpen(false)}
       align="right"
       className="w-[300px] rounded-md border border-border py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.2)]"
-      trigger={
+      trigger={props.compact ? (
+        <button type="button" title={activeName ? `Manage layouts · ${activeName}` : "Manage layouts"} aria-label="Manage layouts"
+          aria-expanded={open} onClick={() => setOpen(value => !value)}
+          className="flex h-8 w-8 items-center justify-center rounded hover:bg-secondary">
+          <PanelsTopLeft size={18} />
+        </button>
+      ) : (
         <div className="hidden h-[38px] items-center md:flex">
           {/* TradingView's layout name (72px) and its 24px "Manage layouts" chevron. */}
           <button
@@ -344,7 +351,7 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
             </span>
           </button>
         </div>
-      }
+      )}
     >
             <MenuRow
               icon={<Save className="h-4 w-4" />}

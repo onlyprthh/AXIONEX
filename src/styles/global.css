@@ -115,8 +115,7 @@
   }
   input:focus,
   select:focus {
-    /* TradingView: a plain blue border on focus, no glow. */
-    border-color: #2962ff;
+    border-color: hsl(var(--ring));
     box-shadow: none;
   }
 
@@ -530,4 +529,29 @@
 .tv-settings-v4 input[type="range"].tv-opacity-slider:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* Header and rows share intrinsic tracks, including user-enabled columns. */
+.axionex-watch-table { display: grid; min-width: 100%; width: max-content; }
+.axionex-watch-group,
+.axionex-watch-table [data-testid="watchlist-header"],
+.axionex-watch-table [data-nexus-watch-row] {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.axionex-watch-table .nexus-watch-section { grid-column: 1 / -1; }
+.axionex-watch-table .nexus-watch-symbol { max-width: 15ch; }
+.axionex-watch-table :is(.nexus-watch-value, [data-testid="watchlist-header"] > span) {
+  padding-inline: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.axionex-watch-table [data-testid="watchlist-header"] > span:first-child { padding-left: 12px; }
+.axionex-section-count { margin-left: auto; padding-inline: 5px; font-size: 11px; color: hsl(var(--muted-foreground)); }
+.axionex-quote-facts { margin-top: 12px; border-top: 1px solid hsl(var(--border)); }
+.axionex-quote-facts summary { padding-top: 8px; color: hsl(var(--muted-foreground)); font-size: 12px; cursor: pointer; }
+
+@media (max-width: 768px) {
+  .axionex-watch-table [data-nexus-watch-row] > button { min-width: 24px; min-height: 24px; }
 }

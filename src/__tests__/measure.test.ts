@@ -332,6 +332,7 @@ describe("volume profile drawing settings", () => {
     };
     const scope = {
       context,
+      mediaSize: chart.paneSize(),
       horizontalPixelRatio: 1,
       verticalPixelRatio: 1,
     } as unknown as BitmapCoordinatesRenderingScope;

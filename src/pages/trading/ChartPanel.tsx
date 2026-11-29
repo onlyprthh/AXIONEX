@@ -2339,9 +2339,15 @@ export function ChartPanel({
   const chartDataRef = useRef<{ data: CandlestickData<Time>[]; volume: HistogramData<Time>[] }>({ data: [], volume: [] });
   useEffect(() => {
     chartDataRef.current = { data: chartData, volume: volumeData };
-    const last = chartData.length - 1;
-    if (last >= 0) onCrosshairBarRef.current?.(barAt(chartData, volumeData, last));
-  }, [chartData, volumeData]);
+    if (!onCrosshairBar) return;
+    const last = chartData.at(-1);
+    const live = lastCandleRef.current;
+    if (last && live && Number(live.time) > Number(last.time)) {
+      onCrosshairBar(liveBarAt(live, last.close, legendVolRef.current));
+    } else {
+      onCrosshairBar(last ? barAt(chartData, volumeData, chartData.length - 1) : null);
+    }
+  }, [chartData, volumeData, onCrosshairBar]);
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;

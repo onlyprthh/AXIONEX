@@ -148,9 +148,8 @@ export function WatchlistPage({
   const stats = useQuoteStats(all);
   const groups = useMemo(() => groupSymbols(watchlist.sections, display.groupBy), [watchlist.sections, display.groupBy]);
   const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
-  // Identical tracks for header and rows; reserve the final track for actions.
-  const gridTemplateColumns = ["minmax(106px,1fr)", ...enabledColumns.map(c=>`${c.width}px`), "26px"].join(" ");
-  const minTableWidth = 106 + enabledColumns.reduce((n,c)=>n+c.width,0) + 26;
+  // One intrinsic grid sizes every numeric column to its widest visible quote.
+  const tracks = ["minmax(92px, 1fr)", ...enabledColumns.map(() => "max-content"), "24px"].join(" ");
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
 
   return (
@@ -205,19 +204,19 @@ export function WatchlistPage({
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <div style={{minWidth:minTableWidth}}>
-          <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground" style={{gridTemplateColumns}}>
+        <div className="axionex-watch-table" style={{ gridTemplateColumns: tracks }}>
+          <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground">
             <span className="min-w-0 pl-3">Symbol</span>
             {enabledColumns.map(c=><span key={c.key} className="h-full border-l border-border pr-2 text-right leading-[28px]">{c.label}</span>)}
             <span className="h-full border-l border-border" aria-label="Row actions" />
           </div>
         {totalSymbols === 0 && (
-          <div className="px-4 py-6 text-[13px] text-muted-foreground">
+          <div className="col-span-full px-4 py-6 text-[13px] text-muted-foreground">
             This watchlist is empty — use + to add symbols.
           </div>
         )}
         {groups.map((group) => (
-          <div key={`${display.groupBy}:${group.group}`}>
+          <div className="axionex-watch-group" key={`${display.groupBy}:${group.group}`}>
             {display.groupBy !== "none" && (
               <div className="nexus-watch-section group/section flex h-[32px] items-center pr-2 text-muted-foreground">
                 {sectionEdit?.listId === watchlist.activeId && sectionEdit.previous === group.group && display.groupBy === "custom" ? (
@@ -231,6 +230,7 @@ export function WatchlistPage({
                     <button type="button" aria-expanded={!collapsed[group.group]} onClick={() => setCollapsed(c => ({ ...c, [group.group]: !c[group.group] }))} className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-4 text-left text-[11px] tracking-[0.4px] hover:bg-secondary">
                       <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", collapsed[group.group] && "-rotate-90")} />
                       <span className="truncate">{group.group}</span>
+                      <span className="axionex-section-count" aria-hidden="true">{group.symbols.length}</span>
                     </button>
                     {display.groupBy === "custom" && watchlist.activeList.kind === "created" && <button type="button" title="Rename section" aria-label={`Rename section ${group.group}`} onClick={() => setSectionEdit({ listId: watchlist.activeId, previous: group.group, value: group.group })} className="flex h-7 w-7 shrink-0 items-center justify-center rounded opacity-0 hover:bg-secondary focus-visible:opacity-100 group-hover/section:opacity-100"><Pencil size={13}/></button>}
                   </>
@@ -246,7 +246,6 @@ export function WatchlistPage({
                   active={s === selected}
                   display={display}
                   enabledColumns={enabledColumns}
-                  gridTemplateColumns={gridTemplateColumns}
                   onSelect={() => onSelect(s)}
                   onPrefetch={onPrefetch}
                   onRemove={() => watchlist.remove(s)}
@@ -630,7 +629,6 @@ function WatchRow({
   active,
   display,
   enabledColumns,
-  gridTemplateColumns,
   onSelect,
   onPrefetch,
   onRemove,
@@ -640,7 +638,6 @@ function WatchRow({
   active: boolean;
   display: WatchlistDisplayPrefs;
   enabledColumns: readonly { key: ColumnKey; label: string; width: number }[];
-  gridTemplateColumns: string;
   onSelect: () => void;
   onPrefetch?: (symbol: string) => void;
   onRemove: () => void;
@@ -684,7 +681,7 @@ function WatchRow({
       title={symbol}
       aria-current={active ? "true" : undefined}
       data-nexus-watch-row=""
-      style={{gridTemplateColumns}}
+
       className={cn(
         "group relative grid cursor-default items-center rounded-[4px] text-[13px] tabular-nums",
         display.tableView ? "h-[26px]" : "h-[30px]",
@@ -749,7 +746,7 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
         <SymbolFlags symbol={symbol} size={24} category={symbolInfo?.category} />
         <span className="nexus-detail-ticker text-[16px] font-semibold">{ticker}</span>
       </div>
-      <div className="nexus-detail-description mt-2 text-[14px]">
+      <div className="nexus-detail-description mt-1 text-[14px]">
         {symbolInfo?.displayName ?? ticker}
         {exchange && <span className="text-muted-foreground"> · {exchange}</span>}
       </div>
@@ -779,12 +776,15 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
         </div>
       )}
       {stat && (
-        <div className="nexus-detail-stats mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px]">
-          <DetailCell label="Volume" value={stat.volume != null && Number.isFinite(stat.volume) ? compact(stat.volume) : "N/A"} />
-          <DetailCell label="Prev. close" value={stat.prevClose != null ? fmt(stat.prevClose, d) : "—"} right />
-          <DetailCell label="Day's range" value={stat.low != null && stat.high != null ? `${fmt(stat.low, d)} – ${fmt(stat.high, d)}` : "—"} wide />
-          <DetailCell label="Open" value={stat.open != null ? fmt(stat.open, d) : "—"} right />
-        </div>
+        <details className="axionex-quote-facts" open>
+          <summary>Session details</summary>
+          <div className="nexus-detail-stats mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px]">
+            <DetailCell label="Open" value={stat.open != null ? fmt(stat.open, d) : "—"} />
+            <DetailCell label="Prev. close" value={stat.prevClose != null ? fmt(stat.prevClose, d) : "—"} right />
+            <DetailCell label="Volume" value={stat.volume != null && Number.isFinite(stat.volume) ? compact(stat.volume) : "N/A"} />
+            <DetailCell label="Day's range" value={stat.low != null && stat.high != null ? `${fmt(stat.low, d)} – ${fmt(stat.high, d)}` : "—"} wide />
+          </div>
+        </details>
       )}
     </div>
   );

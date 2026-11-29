@@ -680,3 +680,47 @@ test("precision terminal keeps readable watchlist typography and a single toolba
   await expect(page.locator(".nexus-detail-price")).toHaveCSS("flex-direction", "column");
   await expect(page.locator(".nexus-workspace-rail")).toBeVisible();
 });
+
+test("keeps feed access and selected quote columns usable in a phone inspector", async ({ page, context, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockHosted(context, baseURL!);
+  await openHosted(page);
+  const sources = page.getByRole("button", { name: "Market data sources" });
+  await sources.click();
+  await expect(page.getByRole("button", { name: /market infrastructure monitor/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sources).toHaveAttribute("aria-expanded", "false");
+  await runCommand(page, "Open watchlist");
+  const panel = page.locator(".nexus-inspector-panel");
+  await expect(panel).toBeVisible();
+  const tracks = (selector: string) => panel.locator(selector).first().evaluate(el =>
+    [...el.children].map(cell => Math.round(cell.getBoundingClientRect().right)));
+  expect(await tracks("[data-nexus-watch-row]")).toEqual(await tracks("[data-testid=watchlist-header]"));
+  await panel.getByRole("button", { name: "Close inspector" }).click();
+  await expect(panel).toBeHidden();
+  await expect(page.locator(".nexus-chart-surface canvas").first()).toBeVisible();
+});
+
+test("holds the live startup phase during a delayed module and releases it when ready", async ({ page, context, baseURL }) => {
+  await mockHosted(context, baseURL!);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.install();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/assets/OwnerAccess-*.js", async route => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(chartRoute, { waitUntil: "domcontentloaded" });
+  const overlay = page.locator(".axionex-boot");
+  try {
+    await expect(overlay.getByRole("status")).toContainText("Checking workstation access");
+    await expect(overlay).toHaveCSS("width", "1440px");
+    await page.clock.fastForward(25_100);
+    await expect(overlay.getByRole("button", { name: "Reload workspace" })).toBeVisible();
+  } finally {
+    release();
+  }
+  await waitHostedReady(page);
+  await expect(overlay).toHaveCount(0);
+});

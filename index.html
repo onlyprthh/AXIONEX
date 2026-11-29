@@ -5,7 +5,7 @@
     <link rel="icon" type="image/svg+xml" href="/workstation.svg" />
     <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
     <link rel="manifest" href="/manifest.json" />
-    <link rel="stylesheet" href="/axionex-boot.css?v=2" />
+    <link rel="stylesheet" href="/axionex-boot.css?v=3" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta
       name="description"
@@ -25,7 +25,21 @@
     <title>Axionex | Private Financial Workstation</title>
   </head>
   <body>
-    <div id="root"><div class="nexus-startup axionex-boot" data-state="loading"><div class="axionex-boot-card"><div class="axionex-boot-brand"><img src="/workstation.svg" alt="" width="56" height="56" /><div><strong>Axionex</strong><small>Private financial workstation</small></div></div><div class="axionex-boot-status" role="status" aria-live="polite" aria-atomic="true"><div class="axionex-boot-caption"><span>Workspace</span><span class="axionex-boot-state"><i aria-hidden="true"></i>Initializing</span></div><p class="nexus-startup-phase">Initializing workspace…</p><div class="nexus-progress" aria-hidden="true"><span></span></div></div><div class="axionex-boot-footer"><span>Market analysis</span><span>Paper trading</span></div></div></div></div>
+    <div id="root">
+      <div class="nexus-startup axionex-boot" data-state="loading">
+        <div class="axionex-boot-glass" aria-hidden="true"></div>
+        <div class="axionex-boot-content">
+          <div class="axionex-boot-signature">
+            <img src="/axionex-mark.svg" alt="" width="64" height="64" />
+            <strong>Axionex</strong>
+          </div>
+          <div class="axionex-boot-status" role="status" aria-live="polite" aria-atomic="true">
+            <span class="axionex-boot-light" aria-hidden="true"></span>
+            <p>Initializing workspace…</p>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

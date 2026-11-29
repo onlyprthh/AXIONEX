@@ -1,30 +1,82 @@
-/* Shared by pre-React paint and the real startup overlay. No minimum wait or fake progress. */
-.axionex-boot.axionex-boot{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 36%,#2a2a2a 0%,#191919 32%,#0d0d0d 77%);color:#ebebeb;font:14px/1.5 "Segoe UI",system-ui,sans-serif;transition:opacity .38s ease}
-.axionex-boot.nexus-startup-exit{opacity:0;pointer-events:none}
-.axionex-boot-card{position:relative;box-sizing:border-box;width:min(390px,calc(100vw - 40px));padding:28px 29px 20px;overflow:hidden;border-radius:19px;border:1px solid #b7b7b73b;background:linear-gradient(137deg,#e4e4e413,transparent 48%),linear-gradient(160deg,#2e2e2ed9,#191919ed);box-shadow:inset 0 1px 0 #ffffff1b,0 28px 75px #0006;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-.axionex-boot-card::before{content:"";position:absolute;inset:-60%;pointer-events:none;background:linear-gradient(117deg,transparent 45%,#e7e7e709 50%,transparent 55%);animation:axionex-boot-reflection 5.2s ease-in-out infinite}
-.axionex-boot-brand{position:relative;display:flex;align-items:center;gap:15px}
-.axionex-boot-brand img{display:block;flex-shrink:0;border-radius:12px;box-shadow:0 8px 20px #0004}
-.axionex-boot-brand strong{display:block;font-size:25px;font-weight:600;letter-spacing:-.025em;line-height:1.15}
-.axionex-boot-brand small{display:block;font-size:12px;color:#b7b7b7;margin-top:5px}
-.axionex-boot-status{position:relative;margin-top:25px;padding-top:17px;border-top:1px solid #b7b7b71e}
-.axionex-boot .nexus-startup-phase{margin:9px 0 14px;min-height:21px;font-size:14px;font-weight:500;color:#ededed;line-height:1.5}
-.axionex-boot .nexus-progress{height:2px;width:100%;margin:0;background:#424242;border-radius:2px;overflow:hidden}
-.axionex-boot .nexus-progress span{display:block;width:36%;height:100%;background:linear-gradient(90deg,transparent,#bfbfbf,transparent);animation:axionex-boot-scan 1.65s cubic-bezier(.4,0,.6,1) infinite}
-.axionex-boot .nexus-startup-retry{position:relative;margin-top:16px;width:100%;text-align:left}
-@keyframes axionex-boot-reflection{0%,20%{transform:translateX(-65%)}75%,100%{transform:translateX(65%)}}
-@keyframes axionex-boot-scan{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
-@media(prefers-reduced-motion:reduce){.axionex-boot,.axionex-boot *,.axionex-boot *::before{animation:none!important;transition:none!important}.axionex-boot .nexus-progress span{width:100%;opacity:.5}}
-@media(prefers-reduced-transparency:reduce){.axionex-boot-card{background:#252525;backdrop-filter:none;-webkit-backdrop-filter:none}}
-
-.axionex-boot-caption{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#b7b7b7;font-size:11px;font-weight:500}
-.axionex-boot-state{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.axionex-boot-state i{display:block;width:6px;height:6px;border-radius:50%;background:#bcbcbc;box-shadow:0 0 0 3px #ffffff0b}
-.axionex-boot-footer{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #ffffff10;margin-top:21px;padding-top:14px;color:#a9a9a9;font-size:11px}
-.axionex-boot-delay{font-size:12px;line-height:1.5;color:#c9c9c9;margin:12px 0 0}
-.axionex-boot[data-state="stalled"] .nexus-progress span{animation:none;width:100%;opacity:.25}
-.axionex-boot[data-state="stalled"] .axionex-boot-card::before{animation-play-state:paused}
-.axionex-boot .nexus-startup-retry{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;color:#e3e3e3;border:1px solid #4b4b4b;border-radius:7px;background:#2b2b2b;font-size:12px}
-.axionex-boot .nexus-startup-retry:hover{background:#373737}
-.axionex-boot .nexus-startup-retry:focus-visible{outline:2px solid #bcbcbc;outline-offset:3px}
-@media(max-width:360px){.axionex-boot-card{padding:21px 19px 17px}.axionex-boot-brand{gap:11px}.axionex-boot-brand strong{font-size:23px}.axionex-boot-brand small{font-size:11px}}
+/* The document and React share this first paint while session and history resolve. */
+.axionex-boot {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  isolation: isolate;
+  color: #ededed;
+  background: radial-gradient(ellipse at 64% 0%, #353535 0%, #171717 37%, #090909 75%);
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+  transition: opacity 380ms cubic-bezier(.22,.68,.22,1);
+}
+.axionex-boot.nexus-startup-exit { opacity: 0; pointer-events: none; }
+.axionex-boot-glass { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.axionex-boot-glass::before,
+.axionex-boot-glass::after {
+  content: "";
+  position: absolute;
+  width: 135%;
+  height: 82%;
+  border-radius: 0 0 55% 48%;
+  transform: rotate(-20deg);
+  transform-origin: center;
+}
+.axionex-boot-glass::before {
+  top: -48%;
+  left: -32%;
+  background: linear-gradient(170deg, #0b0b0b 30%, #212121 66%, #303030 88%, #474747);
+  box-shadow: inset 0 -1px 0 #ffffff48, inset 0 -9px 26px #ffffff05, 0 28px 60px #0007;
+  animation: axionex-drift 12s ease-in-out infinite alternate;
+}
+.axionex-boot-glass::after {
+  top: 75%;
+  left: 6%;
+  border-radius: 55% 45% 0 0;
+  background: linear-gradient(166deg, #303030 2%, #191919 16%, #0c0c0c 42%);
+  box-shadow: inset 0 1px 0 #ffffff30, inset 0 4px 15px #ffffff04, 0 -22px 65px #0003;
+}
+.axionex-boot-content {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  width: min(90vw, 26rem);
+  text-align: center;
+}
+.axionex-boot-signature { display: flex; align-items: center; gap: 12px; }
+.axionex-boot-signature img { display: block; width: 52px; height: 52px; }
+.axionex-boot-signature strong { font-size: clamp(30px, 4vw, 38px); font-weight: 550; letter-spacing: -.045em; }
+.axionex-boot-status { position: relative; margin-top: 22px; color: #bdbdbd; font-size: 13px; }
+.axionex-boot-status p { margin: 10px 0 0; }
+.axionex-boot-light {
+  display: block;
+  overflow: hidden;
+  width: 84px;
+  height: 2px;
+  margin: auto;
+  background: #ffffff16;
+  border-radius: 100%;
+}
+.axionex-boot-light::after {
+  content: "";
+  display: block;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #dedede, transparent);
+  animation: axionex-refract 1.9s cubic-bezier(.45,0,.4,1) infinite;
+}
+.axionex-boot-delay { color: #a9a9a9; }
+.axionex-boot-retry { margin-top: 16px; padding: 7px 14px; border: 1px solid #626262; border-radius: 6px; background: #292929; color: #eee; font: inherit; cursor: pointer; }
+.axionex-boot-retry:hover { background: #353535; }
+.axionex-boot-retry:focus-visible { outline: 2px solid #d7d7d7; outline-offset: 3px; }
+.axionex-boot[data-state="stalled"] .axionex-boot-light::after,
+.axionex-boot[data-state="stalled"] .axionex-boot-glass::before { animation-play-state: paused; }
+@keyframes axionex-refract { from { transform: translateX(-100%); } to { transform: translateX(188%); } }
+@keyframes axionex-drift { to { transform: translate(1.5%, 1%) rotate(-18deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .axionex-boot, .axionex-boot-glass::before, .axionex-boot-light::after { animation: none; transition: none; }
+  .axionex-boot-light::after { margin: auto; }
+}

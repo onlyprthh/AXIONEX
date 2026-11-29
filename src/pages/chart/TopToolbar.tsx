@@ -2,6 +2,7 @@ import { displayTicker } from "../../market/symbols.ts";
 import {
   AlarmClockPlus,
   Activity,
+  Ellipsis,
   ChartArea,
   ChartBarIncreasing,
   ChartLine,
@@ -159,6 +160,7 @@ const PLUGIN_ITEMS: { id: string; label: string }[] = [
 ];
 
 export interface TopToolbarProps {
+  hosted?: boolean;
   showProfile?: boolean;
   showFeedStatus?: boolean;
   symbol: string;
@@ -213,6 +215,8 @@ export function TopToolbar(p: TopToolbarProps) {
   const chartStyles = useFavorites("opencharts_favorite_chart_styles");
   const chartType = useChartPreferences().chartType || "Candles";
   const close = () => setMenu(null);
+  const overviewLabel = p.overviewOn ? "Single chart layout" : "Four chart FX overview";
+  const toggleOverview = () => p.onToggleOverview ? p.onToggleOverview() : notAvailable("Multiple chart layouts");
   // Whether the data layer can build an interval for this symbol (natively,
   // or by merging finer bars); without the live composite, assume it can.
   const canServe = hasAdapter() ? getAdapter().marketData.canServeTimeframe : undefined;
@@ -258,11 +262,6 @@ export function TopToolbar(p: TopToolbarProps) {
         </span>
       </button>
 
-      <HeaderButton className="ml-1" title="Compare symbols" onClick={() => setCompareOpen(true)}>
-        <CirclePlus className="h-[22px] w-[22px]" strokeWidth={1.25} />
-      </HeaderButton>
-      {compareOpen && <Suspense fallback={null}><SymbolComparison symbol={p.symbol} timeframe={p.timeframe} onClose={() => setCompareOpen(false)} /></Suspense>}
-
       <ToolbarSeparator />
 
       {p.pinnedIntervals.length > 0 && (
@@ -307,8 +306,10 @@ export function TopToolbar(p: TopToolbarProps) {
             innerClassName="min-w-0"
             onClick={() => setMenu(menu === "interval" ? null : "interval")}
           >
-            {!p.pinnedIntervals.includes(p.timeframe) && (
-              <span className="min-w-[22px] text-center">{intervalShort(p.timeframe)}</span>
+            {(p.hosted || !p.pinnedIntervals.includes(p.timeframe)) && (
+              <span className={cn("min-w-[22px] text-center", p.pinnedIntervals.includes(p.timeframe) && "axionex-pinned-current hidden")}>
+                {intervalShort(p.timeframe)}
+              </span>
             )}
             <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
           </HeaderButton>
@@ -354,6 +355,10 @@ export function TopToolbar(p: TopToolbarProps) {
 
       <ToolbarSeparator />
 
+      <HeaderButton className="ml-1" title="Compare symbols" onClick={() => setCompareOpen(true)}>
+        <CirclePlus className="h-[22px] w-[22px]" strokeWidth={1.25} />
+      </HeaderButton>
+      {compareOpen && <Suspense fallback={null}><SymbolComparison symbol={p.symbol} timeframe={p.timeframe} onClose={() => setCompareOpen(false)} /></Suspense>}
       {chartStyles.favorites.length > 0 && (
         <div role="group" aria-label="Starred chart styles" className="flex shrink-0 items-center">
           {CHART_TYPES.filter(({ label }) => chartStyles.favorites.includes(label)).map(({ label, Icon }) => (
@@ -396,9 +401,9 @@ export function TopToolbar(p: TopToolbarProps) {
 
       <ToolbarSeparator />
 
-      <HeaderButton id="header-toolbar-indicators" className="lg:w-[108px]" title="Indicators, metrics, and strategies" onClick={p.onOpenIndicators}>
+      <HeaderButton id="header-toolbar-indicators" className="axionex-toolbar-label lg:w-[108px]" title="Indicators, metrics, and strategies" onClick={p.onOpenIndicators}>
         <ChartNoAxesCombined className="h-[22px] w-[22px]" strokeWidth={1.25} />
-        <span className="hidden lg:inline">Indicators</span>
+        <span className="axionex-action-text hidden lg:inline">Indicators</span>
         {p.activeIndicators.length > 0 && (
           <span className="rounded-full bg-primary px-1.5 text-[11px] leading-[16px] text-primary-foreground">
             {p.activeIndicators.length}
@@ -414,7 +419,7 @@ export function TopToolbar(p: TopToolbarProps) {
           // chart plugins.
           <HeaderButton
             className="!min-w-[24px] w-[24px] !px-0"
-            title="Favorite indicators and indicators templates"
+            title="Chart plugins"
             active={menu === "layout"}
             onClick={() => setMenu(menu === "layout" ? null : "layout")}
           >
@@ -436,37 +441,37 @@ export function TopToolbar(p: TopToolbarProps) {
 
       <ToolbarSeparator />
 
-      <HeaderButton className="lg:w-[76px]" title="Create alert at the last price" onClick={p.onAddAlert}>
+      <HeaderButton className="axionex-toolbar-label lg:w-[76px]" title="Create alert at the last price" onClick={p.onAddAlert}>
         <AlarmClockPlus className="h-[22px] w-[22px]" strokeWidth={1.25} />
-        <span className="hidden lg:inline">Alert</span>
+        <span className="axionex-action-text hidden lg:inline">Alert</span>
       </HeaderButton>
 
-      <HeaderButton id="header-toolbar-replay" className="lg:w-[90px]" title="Bar replay" pressed={p.replayOn} onClick={p.onToggleReplay}>
+      <HeaderButton id="header-toolbar-replay" className="axionex-toolbar-label lg:w-[90px]" title="Bar replay" pressed={p.replayOn} onClick={p.onToggleReplay}>
         <Rewind className="h-[22px] w-[22px]" strokeWidth={1.25} />
-        <span className="hidden lg:inline">Replay</span>
+        <span className="axionex-action-text hidden lg:inline">Replay</span>
       </HeaderButton>
 
       <ToolbarSeparator />
 
-      <HeaderButton title="Undo (Ctrl + Z)" onClick={p.onUndo}>
-        <Undo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
-      </HeaderButton>
-      <HeaderButton title="Redo (Ctrl + Shift + Z / Ctrl + Y)" onClick={p.onRedo}>
-        <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
-      </HeaderButton>
+      {!p.hosted && <>
+        <HeaderButton title="Undo (Ctrl + Z)" onClick={p.onUndo}>
+          <Undo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
+        </HeaderButton>
+        <HeaderButton title="Redo (Ctrl + Shift + Z / Ctrl + Y)" onClick={p.onRedo}>
+          <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
+        </HeaderButton>
+      </>}
 
-      <div className="flex min-w-0 flex-1 items-center overflow-hidden">
-        {/* Feed-status lights in the toolbar's empty right area (Phase 4
-            issue 1, revised): dot + 3-letter code per source, TradeX's
-            per-feed health behind them. The separate strip row is gone. */}
-        {p.showFeedStatus !== false && <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />}
-      </div>
+      {p.showFeedStatus !== false && <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+        <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
+      </div>}
 
-      <HeaderButton title={p.overviewOn ? "Single chart layout" : "Four chart FX overview"} active={p.overviewOn} onClick={() => p.onToggleOverview ? p.onToggleOverview() : notAvailable("Multiple chart layouts")}>
+      {!p.hosted && <HeaderButton title={overviewLabel} active={p.overviewOn} onClick={toggleOverview}>
         <Square className="h-[22px] w-[22px]" strokeWidth={1.25} />
-      </HeaderButton>
+      </HeaderButton>}
 
       <Suspense fallback={null}><ChartTemplatesMenu
+        compact={p.hosted}
         activeIndicators={p.activeIndicators}
         onSetIndicators={p.onSetIndicators}
         activePlugins={p.activePlugins}
@@ -481,25 +486,35 @@ export function TopToolbar(p: TopToolbarProps) {
       <HeaderButton title="Settings" onClick={p.onOpenSettings}>
         <Settings className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
-      <HeaderButton title="Fullscreen mode" onClick={p.onFullscreen}>
+      {!p.hosted && <HeaderButton title="Fullscreen mode" onClick={p.onFullscreen}>
         <Maximize className="h-[22px] w-[22px]" strokeWidth={1.25} />
-      </HeaderButton>
+      </HeaderButton>}
       <Popover
         open={menu === "snapshot"}
         onClose={() => setMenu(null)}
         align="right"
         trigger={
           <HeaderButton
-            title="Take a snapshot"
+            title={p.hosted ? "Chart actions" : "Take a snapshot"}
             active={menu === "snapshot"}
             onClick={() => setMenu(menu === "snapshot" ? null : "snapshot")}
           >
-            <Camera className="h-[22px] w-[22px]" strokeWidth={1.25} />
+            {p.hosted ? <Ellipsis size={20} /> : <Camera className="h-[22px] w-[22px]" strokeWidth={1.25} />}
           </HeaderButton>
         }
       >
         {/* TradingView's snapshot menu. Link / new tab / post need its image
             hosting, which this app does not offer. */}
+        {p.hosted && <>
+          <MenuTitle>Drawings</MenuTitle>
+          <MenuItem icon={<Undo2 size={16} />} onClick={() => { close(); p.onUndo(); }}>Undo</MenuItem>
+          <MenuItem icon={<Redo2 size={16} />} onClick={() => { close(); p.onRedo(); }}>Redo</MenuItem>
+          <MenuDivider />
+          <MenuTitle>View</MenuTitle>
+          <MenuItem icon={<Square size={16} />} onClick={() => { close(); toggleOverview(); }}>{overviewLabel}</MenuItem>
+          <MenuItem icon={<Maximize size={16} />} onClick={() => { close(); p.onFullscreen(); }}>Fullscreen mode</MenuItem>
+          <MenuDivider />
+        </>}
         <MenuTitle>Chart snapshot</MenuTitle>
         <MenuItem icon={<Download className="h-[18px] w-[18px]" strokeWidth={1.25} />} hint={SNAPSHOT_KEYS.download} onClick={() => { setMenu(null); p.onSnapshot("download"); }}>
           Download image

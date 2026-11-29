@@ -613,7 +613,7 @@ export function LeftToolbar(p: LeftToolbarProps) {
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
   return (
-    <div className="flex h-full w-[52px] flex-col items-center overflow-visible py-1.5">
+    <div role="toolbar" aria-label="Drawing tools" aria-orientation="vertical" className="flex h-full w-[52px] flex-col items-center overflow-visible py-1.5">
       {GROUPS.flatMap((g) => {
         if (g.id === "cursors") {
           const cursor = CURSOR_TOOLS.find((c) => c.mode === p.cursorMode) ?? CURSOR_TOOLS[0]!;
@@ -879,7 +879,7 @@ function ToolCell({
         type="button"
         title={title}
         aria-label={title}
-        aria-pressed={active || undefined}
+        aria-pressed={active}
         disabled={disabled}
         onClick={onClick}
         // The whole 52 × 38 cell is the button on TradingView.
@@ -903,7 +903,7 @@ function ToolCell({
           onClick={onChevron}
           className={cn(
             "absolute right-0 top-[2px] z-10 flex h-[34px] w-[11px] items-center justify-center rounded-sm text-muted-foreground transition-opacity",
-            menuOpen ? "bg-secondary opacity-100" : "opacity-0 hover:bg-secondary group-hover:opacity-100",
+            menuOpen ? "bg-secondary opacity-100" : "opacity-0 hover:bg-secondary group-hover:opacity-100 group-focus-within:opacity-100",
           )}
         >
           <svg viewBox="0 0 4 8" className="h-2 w-1" fill="currentColor" aria-hidden="true">

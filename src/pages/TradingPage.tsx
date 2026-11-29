@@ -1,7 +1,7 @@
 import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";
-import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet } from "lucide-react";
+import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
@@ -27,7 +27,6 @@ import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWat
 import { ChangeIntervalBox } from "./chart/ChangeIntervalBox.tsx";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { OwnerProfile } from "../owner/OwnerProfile.tsx";
-import { NexusBrand } from "../owner/StartupScreen.tsx";
 import { useSyncStatus } from "../hooks/useSyncStatus.ts";
 import { usePriceAlerts } from "../hooks/usePriceAlerts.ts";
 import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
@@ -110,7 +109,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsRequest, setSettingsRequest] = useState(0);
   const [sidePage, setSidePageState] = useState<SidePage | null>(readSidePage);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const setSidePage = (p: SidePage | null) => {
+    setMobileInspectorOpen(hosted && p !== null && window.matchMedia("(max-width: 767px)").matches);
     setSidePageState(p);
     safeStorage.setItem(SIDE_PAGE_KEY, p ?? "none");
   };
@@ -586,6 +587,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
 
   const mainMenu = (
     <MainMenu
+      hosted={hosted}
       dark={theme === "dark"}
       onToggleTheme={toggleTheme}
       onShortcuts={() => setShortcutsOpen(true)}
@@ -597,10 +599,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     <div data-focus={hosted && focusMode} className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
       <ActivePriceAlarm />
       <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
-        {hosted && <div className="nexus-toolbar-brand"><NexusBrand compact /></div>}
         {mainMenu}
         {hosted && <button type="button" className="nexus-mobile-commands" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={18}/></button>}
         <TopToolbar
+          hosted={hosted}
           showProfile={!hosted}
           showFeedStatus={!hosted}
           symbol={t.selectedSymbol}
@@ -638,7 +640,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         {hosted && (
           <div className="nexus-command-end">
             <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
-            <div className="nexus-command-feeds"><FeedStatusStrip currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
+            <div className="nexus-command-feeds"><FeedStatusStrip compact currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
             <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Saved" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Offline" : "Sync"}</button>
             <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
           </div>
@@ -818,7 +820,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           </div>
         )}
 
-        <div className="nexus-inspector relative hidden shrink-0 md:flex">
+        <div className="nexus-inspector relative hidden shrink-0 md:flex" data-mobile-open={mobileInspectorOpen}>
           {sidePage && (
             <>
               {/* TradingView's widgetbar handle: a 5px ew-resize strip over the gutter. */}
@@ -829,8 +831,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDoubleClick={() => setSideWidth(clampSideWidth(260, window.innerWidth))}
                 onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setSideWidth(w => clampSideWidth(w + (e.key === "ArrowLeft" ? 16 : -16), window.innerWidth)); } }}
               />
-              <div className="nexus-inspector-panel overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
-                {sidePageBody}
+              <div className="nexus-inspector-panel flex flex-col overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
+                {hosted && <div className="axionex-inspector-bar">
+                  <span>{sidePage === "watchlist" ? "Markets" : "Objects"}</span>
+                  <button type="button" aria-label="Close inspector" onClick={() => setMobileInspectorOpen(false)}><X size={17} /></button>
+                </div>}
+                <div className="min-h-0 flex-1 overflow-hidden">{sidePageBody}</div>
               </div>
             </>
           )}
@@ -840,13 +846,18 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         </div>
         {hosted && (
           <nav className="nexus-utility-rail nexus-workspace-rail" aria-label="Workspace panels">
-            <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
-            <button type="button" title="Alerts" aria-label="Alerts" aria-pressed={alertPanelOpen} onClick={addAlert}><AlarmClock size={22} strokeWidth={1.4}/></button>
-            <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
-            <div className="nexus-rail-divider" />
-            <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}><Wallet size={21} strokeWidth={1.4}/></button>
-            <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
-            <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={21} strokeWidth={1.4}/></button>
+            <div role="group" aria-label="Inspectors" className="axionex-rail-group">
+              <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
+              <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
+            </div>
+            <div role="group" aria-label="Trading actions" className="axionex-rail-group">
+              <button type="button" title="Alerts" aria-label="Alerts" aria-pressed={alertPanelOpen} onClick={addAlert}><AlarmClock size={22} strokeWidth={1.4}/></button>
+              <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={!focusMode && tradeOpen && !replayOn} onClick={() => { setFocusMode(false); setTradeOpen(v => focusMode || !v); }}><Wallet size={21} strokeWidth={1.4}/></button>
+            </div>
+            <div role="group" aria-label="Workspace tools" className="axionex-rail-group">
+              <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
+              <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={21} strokeWidth={1.4}/></button>
+            </div>
           </nav>
         )}
       </div>
@@ -931,11 +942,13 @@ function PaperTradingBar({ onOpen }: { onOpen: () => void }) {
 
 /** The terminal menu holds appearance, shortcuts, settings, and credits. */
 function MainMenu({
+  hosted,
   dark,
   onToggleTheme,
   onShortcuts,
   onSettings,
 }: {
+  hosted: boolean;
   dark: boolean;
   onToggleTheme: () => void;
   onShortcuts: () => void;
@@ -943,7 +956,7 @@ function MainMenu({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="flex w-[52px] shrink-0 justify-center">
+    <div className={hosted ? "axionex-menu" : "flex w-[52px] shrink-0 justify-center"}>
       <Popover
         open={open}
         onClose={() => setOpen(false)}
@@ -956,10 +969,13 @@ function MainMenu({
             onClick={() => setOpen((v) => !v)}
             className="group flex h-[38px] w-[52px] items-center justify-center"
           >
-            {/* The whole 52 × 38 cell is the button, as TradingView's user-menu cell. */}
-            <span className="flex h-[34px] w-[34px] items-center justify-center rounded group-hover:bg-secondary">
-              <Menu className="h-[22px] w-[22px]" strokeWidth={1.4} />
-            </span>
+            {hosted ? (
+              <><img src="/axionex-mark.svg" width="28" height="28" alt="Axionex" /><ChevronDown size={11} /></>
+            ) : (
+              <span className="flex h-[34px] w-[34px] items-center justify-center rounded group-hover:bg-secondary">
+                <Menu className="h-[22px] w-[22px]" strokeWidth={1.4} />
+              </span>
+            )}
           </button>
         }
       >

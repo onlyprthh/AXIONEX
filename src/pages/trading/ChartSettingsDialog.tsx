@@ -1679,7 +1679,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
           style={drag.style}
           className="tv-plate tv-settings-v4 nexus-chart-settings pointer-events-auto flex h-[min(670px,calc(100dvh-32px))] w-[min(870px,calc(100vw-32px))] flex-col overflow-hidden"
         >
-          <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[64px] shrink-0 items-center justify-between px-5">
+          <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[48px] shrink-0 items-center justify-between px-5">
             <h2 className="text-[18px] font-semibold">Settings</h2>
             <button
               type="button"
@@ -1691,12 +1691,13 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
             </button>
           </header>
           <div className="flex min-h-0 flex-1">
-            <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[200px] shrink-0 flex-col gap-1 overflow-y-auto p-3">
+            <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[176px] shrink-0 flex-col gap-1 overflow-y-auto p-3">
               {SECTIONS.map(({ id, label, Icon }) => (
                 <button
                   key={id}
                   type="button"
                   aria-pressed={section === id}
+                  title={label}
                   onClick={() => setSection(id)}
                   className={cn(
                     "nexus-settings-tab flex min-h-10 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md px-3 text-left text-[13px]",
@@ -1724,7 +1725,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
               />
             </div>
           </div>
-          <footer className="nexus-settings-footer flex h-[62px] shrink-0 items-center justify-between px-5">
+          <footer className="nexus-settings-footer flex h-[52px] shrink-0 items-center justify-between px-5">
             <TemplateMenu settings={settings} set={set} />
             <div className="ml-auto flex items-center gap-3"><span className="nexus-settings-live-note">Live preview · Apply to save</span>
               <button
