@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MarketDataBridge } from "../components/MarketDataBridge.tsx";
 import { useTradingStore } from "../services/store.tsx";
 import { wsClient } from "../services/ws.ts";
+import { queryKeys } from "../services/queries.ts";
 import { setAdapter } from "../adapter/registry.ts";
 import { type MarketEvent, type MarketDataSource } from "../adapter/types.ts";
 
@@ -57,5 +58,37 @@ describe("market event integrity", () => {
       expect(handler).not.toHaveBeenCalled();
       expect(wsClient.state).toBe("disconnected");
     } finally { off(); wsClient.disconnect(); restore(); }
+  });
+});
+
+describe("position event ordering",()=>{
+  it("does not resurrect a position closed before its batched open is flushed",()=>{
+    vi.useFakeTimers();
+    const client=new QueryClient();
+    const view=render(<QueryClientProvider client={client}><MarketDataBridge /></QueryClientProvider>);
+    const accountId="account-ordering",positionId="position-ordering";
+    const key=queryKeys.trading.positions(accountId);
+    try {
+      act(()=>{
+        wsClient.emit("positions",{eventType:"PositionOpened",accountId,positionId,_entity:{id:positionId,symbolName:"FX:EURUSD",side:"BUY",quantity:1}});
+        wsClient.emit("positions",{eventType:"PositionClosed",accountId,positionId});
+        vi.advanceTimersByTime(60);
+      });
+      expect(client.getQueryData(key)).toEqual([]);
+    } finally {view.unmount();client.clear();vi.useRealTimers();}
+  });
+  it("retains an update received before a buffered open is flushed",()=>{
+    vi.useFakeTimers();
+    const client=new QueryClient();
+    const view=render(<QueryClientProvider client={client}><MarketDataBridge /></QueryClientProvider>);
+    const accountId="account-update",positionId="position-update";
+    try {
+      act(()=>{
+        wsClient.emit("positions",{eventType:"PositionOpened",accountId,positionId,_entity:{id:positionId,symbolName:"FX:EURUSD",side:"BUY",quantity:1}});
+        wsClient.emit("positions",{eventType:"PositionUpdated",accountId,positionId,quantity:2,unrealizedPnl:9});
+        vi.advanceTimersByTime(60);
+      });
+      expect(client.getQueryData(queryKeys.trading.positions(accountId))).toEqual([expect.objectContaining({id:positionId,quantity:2,unrealizedPnl:9})]);
+    } finally {view.unmount();client.clear();vi.useRealTimers();}
   });
 });

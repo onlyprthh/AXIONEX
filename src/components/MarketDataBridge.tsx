@@ -73,8 +73,7 @@ function coalesceInvalidation(
   delayMs = 150,
 ) {
   const key = JSON.stringify(queryKey);
-  const existing = _invalidateTimers.get(key);
-  if (existing) clearTimeout(existing);
+  if (_invalidateTimers.has(key)) return; // Bounded window: continuous traffic cannot starve refresh.
   _invalidateTimers.set(
     key,
     setTimeout(() => {
@@ -103,12 +102,13 @@ function bufferPositionOpened(
   posKey: readonly unknown[],
 ) {
   const existing = _positionBatchBuffers.get(accountId) ?? [];
-  existing.push(entity);
+  const index = existing.findIndex(p => p.id === entity.id);
+  if (index === -1) existing.push(entity);
+  else existing[index] = entity;
   _positionBatchBuffers.set(accountId, existing);
 
-  // Reset the flush timer on each new arrival
-  const prev = _positionBatchTimers.get(accountId);
-  if (prev) clearTimeout(prev);
+  // Keep a fixed 50ms window rather than delaying indefinitely under load.
+  if (_positionBatchTimers.has(accountId)) return;
   _positionBatchTimers.set(
     accountId,
     setTimeout(() => {
@@ -270,6 +270,11 @@ export function MarketDataBridge() {
       }
 
       if (ev.eventType === "PositionUpdated") {
+        const pending = _positionBatchBuffers.get(ev.accountId);
+        if (pending) _positionBatchBuffers.set(ev.accountId, pending.map(p => p.id === ev.positionId ? {
+          ...p, unrealizedPnl: ev.unrealizedPnl ?? p.unrealizedPnl, quantity: ev.quantity ?? p.quantity,
+          entryPrice: ev.averagePrice ?? p.entryPrice,
+        } : p));
         startTransition(() => {
           queryClient.setQueryData<Position[]>(posKey, (old) =>
             (old ?? []).map((p) =>
@@ -288,6 +293,8 @@ export function MarketDataBridge() {
       }
 
       if (ev.eventType === "PositionClosed") {
+        const pending = _positionBatchBuffers.get(ev.accountId);
+        if (pending) _positionBatchBuffers.set(ev.accountId, pending.filter(p => p.id !== ev.positionId));
         startTransition(() => {
           queryClient.setQueryData<Position[]>(posKey, (old) =>
             (old ?? []).filter((p) => p.id !== ev.positionId),
