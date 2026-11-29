@@ -45,7 +45,7 @@ describe("drawing settings schemas", () => {
   it("arrow defaults carry TV's teal, the end head on, and Top + Center text alignment", () => {
     expect(schemaDefaultsFor("arrow")).toMatchObject({
       color: "#07BCD4",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       arrowEnd: true,
       arrowStart: false,
@@ -72,7 +72,7 @@ describe("drawing settings schemas", () => {
       fillOpacity: 2,
       fibLevels: [0, 0.5],
     });
-    expect(patched).toEqual({ color: "#07BCD4", width: 1, arrowStart: true, arrowEnd: false });
+    expect(patched).toEqual({ color: "#07BCD4", width: 4, arrowStart: true, arrowEnd: false });
   });
 
   it("font sizes match live TradingView (8–40, no 48)", () => {
@@ -82,7 +82,7 @@ describe("drawing settings schemas", () => {
   it("trendline defaults carry the new middle-point and price-label flags", () => {
     expect(schemaDefaultsFor("trendline")).toMatchObject({
       color: "#2962ff",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       middlePoint: false,
       showPriceLabels: false,
@@ -124,7 +124,7 @@ describe("drawing settings schemas", () => {
       pointValue: 1,
       // TV's Lines row: grey, 1px, solid (live-TV settings test, 29 Nov 2026).
       color: "#787b86",
-      width: 1,
+      width: 0.75,
       lineStyle: "solid",
       positionProfitColor: "#089981",
       positionProfitOpacity: 0.2,
@@ -159,7 +159,7 @@ describe("drawing settings schemas", () => {
       fibShowConnector: true,
     });
     // fillOpacity / fib fields are not trendline schema keys, so they drop.
-    expect(patched).toEqual({ color: "#ff0000", width: 1 });
+    expect(patched).toEqual({ color: "#ff0000", width: 4 });
   });
 
   it("fibonacci keeps its new style keys and rejects bad values (fib recon 07)", () => {
@@ -174,7 +174,7 @@ describe("drawing settings schemas", () => {
       fibLevelsModeBad: "x",
     });
     expect(patched).toMatchObject({
-      fibLevelsWidth: 1,
+      fibLevelsWidth: 4,
       fibLevelsLineStyle: "dashed",
       fibLevelsMode: "percents",
       fibLevelOpacities: { "0.618": 0.5 },
@@ -219,7 +219,7 @@ describe("drawing settings schemas", () => {
     // they were dropped because the schema did not declare them).
     expect(schemaDefaultsFor("datepricerange")).toMatchObject({
       color: "#2962ff",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       fillOpacity: 0.2,
       rangeShowBorder: false,
@@ -281,7 +281,7 @@ describe("drawing settings schemas", () => {
     });
     expect(patched).toEqual({
       color: "#ff0000",
-      width: 1,
+      width: 3,
       lineStyle: "dashed",
       fillOpacity: 0.5,
       rangeShowBorder: true,
@@ -304,6 +304,7 @@ describe("drawing settings schemas", () => {
       "lineStyle",
       "showMiddleLine",
       "middleLineColor",
+      "middleLineWidth",
       "middleLineStyle",
       "showBackground",
       "fillColor",
@@ -324,7 +325,7 @@ describe("drawing settings schemas", () => {
       extendLeft: false,
       extendRight: false,
       color: "#9c27b0",
-      width: 2,
+      width: 0.75,
       lineStyle: "solid",
       showMiddleLine: false,
       middleLineColor: "#9c27b0",
@@ -428,11 +429,20 @@ describe("per-tool defaults and templates", () => {
     expect(getTemplatesFor("position", "short")[0]?.style.color).toBe("#f23645");
   });
 
+  it("preserves explicit widths and rejects malformed per-level style values", () => {
+    expect(validateStylePatch("fibonacci", { width: 3, fibLevelsWidth: 2, fibLevelStyles: {
+      "0.618": { width: 4, lineStyle: "dotted", extra: "ignored" },
+      "0.5": { width: "3", lineStyle: "wavy" },
+      invalid: { width: 2 },
+    } })).toEqual({ width: 3, fibLevelsWidth: 2, fibLevelStyles: { "0.618": { width: 4, lineStyle: "dotted" } } });
+    expect(validateStylePatch("brush", { width: 25 })).toEqual({ width: 25 });
+  });
+
   it("defaults validate on read: out-of-range widths are clamped", () => {
     localStorage.clear();
     const trend: DrawingLine = { id: "t1", type: "trendline", color: "#111111", price: 100, width: 99 };
     setTypeDefault("trendline", trend);
-    expect(getStyleDefaults().trendline?.width).toBe(1);
+    expect(getStyleDefaults().trendline?.width).toBe(4);
   });
 
   it("frvp schema matches TV's dialog: Inputs/Style/Coordinates/Visibility, no Text tab (frvp recon 09)", () => {

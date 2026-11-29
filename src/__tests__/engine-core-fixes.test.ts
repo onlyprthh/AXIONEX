@@ -217,7 +217,9 @@ describe("H3 — highlighter width survives load", () => {
     expect(validateDrawing({ ...base, type: "highlighter", width: 31 }).width).toBe(30);
     expect(validateDrawing({ ...base, type: "brush", width: 30 }).width).toBe(30);
     expect(validateDrawing({ ...base, type: "trendline", width: 20 }).width).toBe(4);
-    expect(validateDrawing({ ...base, type: "trendline", width: 0 }).width).toBe(1);
+    expect(validateDrawing({ ...base, type: "trendline", width: 0 }).width).toBe(0.5);
+    expect(validateDrawing({ ...base, type: "trendline", width: 2 }).width).toBe(2);
+    expect(validateDrawing({ ...base, type: "fibonacci", fibLevelsWidth: 3, fibLevelStyles: { "0.618": { width: 4 } } })).toMatchObject({ fibLevelsWidth: 3, fibLevelStyles: { "0.618": { width: 4 } } });
   });
 
   it("a persisted 20px highlighter still drags at 20px after setDrawings", () => {

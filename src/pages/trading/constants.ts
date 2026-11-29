@@ -617,16 +617,18 @@ export const DRAWING_COLORS = [
   "#ffffff",
 ] as const;
 
-export const DRAWING_WIDTHS = [0.5, 0.75, 1] as const;
-export const FINE_DRAWING_WIDTHS = DRAWING_WIDTHS;
+export const FINE_DRAWING_WIDTHS = [0.5, 0.75, 1] as const;
+export const DRAWING_WIDTHS = [...FINE_DRAWING_WIDTHS, 2, 3, 4] as const;
 export const DEFAULT_DRAWING_STROKE = 0.75;
-export const MAX_DRAWING_STROKE = 1;
+export const MAX_DRAWING_STROKE = 4;
+const FREEHAND_WIDTHS = [...DRAWING_WIDTHS, 5, 10, 20, 30] as const;
+const isFreehandStroke = (type: string): boolean => type === "brush" || type === "highlighter";
 export const DRAWING_SELECTION_ACCENT = "#527d89";
 export function drawingWidthsFor(type: string): readonly number[] {
-  return type === "highlighter" ? [2, 5, 10, 20, 30] : DRAWING_WIDTHS;
+  return isFreehandStroke(type) ? FREEHAND_WIDTHS : DRAWING_WIDTHS;
 }
 export function maximumDrawingWidth(type: string): number {
-  return type === "highlighter" ? 30 : MAX_DRAWING_STROKE;
+  return isFreehandStroke(type) ? 30 : MAX_DRAWING_STROKE;
 }
 export function sharpDrawingWidth(width: number | undefined, type = ""): number {
   return Math.max(0.5, Math.min(maximumDrawingWidth(type), typeof width === "number" && Number.isFinite(width) ? width : type === "highlighter" ? 20 : DEFAULT_DRAWING_STROKE));

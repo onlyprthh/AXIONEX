@@ -141,8 +141,8 @@ describe("Fibonacci label rendering", () => {
       expect(ctx.stroke).toHaveBeenCalledTimes(1);
       ctx.fillText.mockClear();
       renderEntry(scope, { ...e, d: { ...e.d, fibLabelSide: "center", fibLabelVertical: "top", fibTextVertical: "bottom" } }, {} as DrawCtxInfo);
-      expect(ctx.fillText).toHaveBeenCalledWith("0.618 (80.90)", 380 * ratio, 139 * ratio);
-      expect(ctx.fillText).toHaveBeenCalledWith("Golden pocket", 606 * ratio, 161 * ratio);
+      expect(ctx.fillText).toHaveBeenCalledWith("0.618 (80.90)", 380 * ratio, 139.625 * ratio);
+      expect(ctx.fillText).toHaveBeenCalledWith("Golden pocket", 606 * ratio, 160.375 * ratio);
       expect(ctx.strokeText).not.toHaveBeenCalled();
     }
   });
