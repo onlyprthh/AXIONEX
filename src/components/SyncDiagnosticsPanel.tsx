@@ -63,7 +63,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const [deadLetterBusy, setDeadLetterBusy] = useState<string | null>(null);
 
   const matched = useMemo(()=>{const written=getDrawingWrittenSnapshot();return drawings.filter(d=>matchesWrittenContent(d,written[drawingScope(symbol??"",d.id)]?.hash)).length;},[diag,drawings,symbol]);
-  const stillVerified=verification?.symbol===symbol && verification.drawings.length===drawings.length && verification.drawings.every(d=>drawings.some(x=>x.id===d.id&&drawingsEqual(x,d)));
+  const stillVerified=verification!==null && verification.symbol===symbol && verification.drawings.length===drawings.length && verification.drawings.every(d=>drawings.some(x=>x.id===d.id&&drawingsEqual(x,d)));
   const verify=async()=>{
     if(!symbol)return;
     setVerifying(true);setVerifyError("");setVerification(null);
