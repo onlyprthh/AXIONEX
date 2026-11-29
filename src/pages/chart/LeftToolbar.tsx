@@ -1,6 +1,6 @@
 import { GripVertical, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "../../lib/utils.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";

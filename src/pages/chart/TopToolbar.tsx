@@ -159,6 +159,8 @@ const PLUGIN_ITEMS: { id: string; label: string }[] = [
   { id: "delta-tooltip", label: "Delta tooltip" },
 ];
 
+import { PANE_LAYOUTS, type PaneLayoutId } from "../../lib/chart-panes.ts";
+
 export interface TopToolbarProps {
   hosted?: boolean;
   showProfile?: boolean;
@@ -185,6 +187,8 @@ export interface TopToolbarProps {
   onFullscreen: () => void;
   overviewOn?: boolean;
   onToggleOverview?: () => void;
+  paneLayout?: PaneLayoutId;
+  onPaneLayout?: (layout:PaneLayoutId)=>void;
   /** Take a snapshot's menu: download or copy the chart image. */
   onSnapshot: (action: "download" | "copy") => void;
   /** Layout menu: download the charted bars as a CSV file. */
@@ -207,7 +211,7 @@ const SNAPSHOT_KEYS = IS_MAC
  * Symbol and chart navigation sit before analysis, history and workspace actions.
  */
 export function TopToolbar(p: TopToolbarProps) {
-  const [menu, setMenu] = useState<"interval" | "type" | "layout" | "snapshot" | null>(null);
+  const [menu, setMenu] = useState<"interval" | "type" | "layout" | "snapshot" | "panes" | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [customInitial, setCustomInitial] = useState("");
@@ -466,7 +470,15 @@ export function TopToolbar(p: TopToolbarProps) {
         <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
       </div>}
 
-      {!p.hosted && <HeaderButton title={overviewLabel} active={p.overviewOn} onClick={toggleOverview}>
+      {p.onPaneLayout ? <Popover open={menu==="panes"} onClose={close} trigger={
+        <HeaderButton title="Chart layouts" active={menu==="panes"} onClick={()=>setMenu(menu==="panes"?null:"panes")} disabled={p.replayOn}>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M3 12h9"/></svg>
+        </HeaderButton>
+      }>
+        <MenuTitle>Chart layouts</MenuTitle>
+        {PANE_LAYOUTS.map(layout=><MenuItem key={layout.id} onClick={()=>{close();p.onPaneLayout?.(layout.id);}} hint={p.paneLayout===layout.id?"Selected":undefined}>{layout.label}</MenuItem>)}
+        <div className="px-3 py-2 text-[11px] text-muted-foreground">Each chart scrolls independently. Select a pane to edit it.</div>
+      </Popover> : !p.hosted && <HeaderButton title={overviewLabel} active={p.overviewOn} onClick={toggleOverview}>
         <Square className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>}
 

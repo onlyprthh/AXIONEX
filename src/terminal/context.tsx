@@ -147,7 +147,10 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   // Field by field: subscribing to the whole store re-rendered the terminal
   // (and everything under it) on every tick of every symbol.
   const selectedSymbol = useTradingStore((s) => s.selectedSymbol);
-  const setSelectedSymbol = useTradingStore((s) => s.setSelectedSymbol);
+  const selectStoreSymbol = useTradingStore((s) => s.setSelectedSymbol);
+  const [paneInterval,setPaneInterval]=useState<{symbol:string;timeframe:Timeframe}|null>(null);
+  const setSelectedSymbol=useCallback((symbol:string)=>{setPaneInterval(null);selectStoreSymbol(symbol);},[selectStoreSymbol]);
+  const activatePaneSymbol=useCallback((symbol:string,tf:Timeframe)=>{setPaneInterval({symbol,timeframe:tf});selectStoreSymbol(symbol);},[selectStoreSymbol]);
   const updateTick = useTradingStore((s) => s.updateTick);
   const activeAccountId = useTradingStore((s) => s.activeAccountId);
 
@@ -160,7 +163,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     },
   );
   const timeframe: Timeframe =
-    timeframeBySymbol[selectedSymbol] ?? readStoredTimeframe(selectedSymbol);
+    (paneInterval?.symbol===selectedSymbol?paneInterval.timeframe:undefined) ?? timeframeBySymbol[selectedSymbol] ?? readStoredTimeframe(selectedSymbol);
   // Per-symbol timeframe stays in the workspace's offline cache and
   // follows the owner across devices through its chart_preferences row.
   const symbolTimeframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -187,6 +190,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   }, [selectedSymbol]);
   const setTimeframe = useCallback(
     (tf: Timeframe) => {
+      if(paneInterval?.symbol===selectedSymbol)setPaneInterval({symbol:selectedSymbol,timeframe:tf});
       setTimeframeBySymbol((prev) => ({ ...prev, [selectedSymbol]: tf }));
       const scope = workspaceScope();
       safeStorage.setItem(workspaceKey(`tf_${selectedSymbol}`, scope), tf);
@@ -200,7 +204,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
         }, 800);
       }
     },
-    [selectedSymbol],
+    [selectedSymbol,paneInterval],
   );
 
   // A bare /chart/ reopens the last symbol, as TradingView does.
@@ -684,6 +688,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   const value: TerminalContextValue = {
     selectedSymbol,
     setSelectedSymbol,
+    activatePaneSymbol,
     prefetchSymbol,
     symbols,
     symbolInfo,

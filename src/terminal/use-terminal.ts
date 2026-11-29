@@ -38,6 +38,7 @@ export interface TerminalContextValue {
   // Instrument
   selectedSymbol: string;
   setSelectedSymbol: (symbol: string) => void;
+  activatePaneSymbol: (symbol:string,timeframe:Timeframe)=>void;
   prefetchSymbol: (symbol: string) => void;
   symbols: Symbol[];
   symbolInfo: Symbol | undefined;

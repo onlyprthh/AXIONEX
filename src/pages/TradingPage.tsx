@@ -3,6 +3,7 @@ import { warmPanels } from "../lib/warm-panels.ts";
 import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";
+import { CHART_PANE_KEY, paneLayout, normalizePaneSymbols, replacePaneSymbol, paneSpan, paneViewKey, type PaneLayoutId, type PaneRange } from "../lib/chart-panes.ts";
 import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet, X } from "lucide-react";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
@@ -23,7 +24,7 @@ import { ChartControlsBar, ReplayToolbarRow, type ChartNavigationAction } from "
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
 import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
-import { toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
+import { fromChartTime, toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
 import type { LegendLine } from "../lib/chart-snapshot.ts";
 import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
 import { ChangeIntervalBox } from "./chart/ChangeIntervalBox.tsx";
@@ -35,7 +36,7 @@ import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { CHANGE_INTERVAL_EVENT, ChartPanel, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { HistoryShortfallBanner } from "./trading/HistoryShortfallBanner.tsx";
-import type { CursorMode } from "./trading/constants.ts";
+import { isTimeframe, type Timeframe, type CursorMode } from "./trading/constants.ts";
 
 // Heavy dialogs and trading panels load only when explicitly opened.
 const WorkspaceCommands = lazy(() => import("./chart/WorkspaceCommands.tsx").then(m => ({ default: m.WorkspaceCommands })));
@@ -43,7 +44,6 @@ const WorkspaceImportDialog = lazy(() => import("./chart/WorkspaceImportDialog.t
 const loadObjectTree = () => import("./chart/ObjectTreePage.tsx");
 const ObjectTreePage = lazy(() => loadObjectTree().then((m) => ({ default: m.ObjectTreePage })));
 const MarketOverviewPane = lazy(() => import("./trading/MarketOverviewPane.tsx").then((m) => ({ default: m.MarketOverviewPane })));
-const FX_OVERVIEW = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"];
 const IndicatorsDialog = lazy(() => import("./chart/IndicatorsDialog.tsx").then((m) => ({ default: m.IndicatorsDialog })));
 const SymbolSearchDialog = lazy(() => import("./chart/SymbolSearchDialog.tsx").then((m) => ({ default: m.SymbolSearchDialog })));
 const CreateAlertPanel = lazy(() => import("./chart/CreateAlertPanel.tsx").then((m) => ({ default: m.CreateAlertPanel })));
@@ -154,7 +154,46 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // The bottom panel shows Replay Trading while a replay is on.
   const replayOn = replay.mode !== "off";
   const overviewOn = overview && !replayOn;
-  const companionSymbols = FX_OVERVIEW.filter((s) => s !== t.selectedSymbol).slice(0, 3);
+  const [initialPanes]=useState(()=>safeStorage.getJSON<{layout?:PaneLayoutId;symbols?:string[];intervals?:string[];active?:number}>(CHART_PANE_KEY,{}));
+  const [multiLayout,setMultiLayout]=useState<PaneLayoutId>(()=>{const saved=paneLayout(initialPanes.layout);return saved.id==="single"?"four-grid":saved.id;});
+  const [activePane,setActivePane]=useState(()=>Number.isInteger(initialPanes.active)&&initialPanes.active!>=0&&initialPanes.active!<paneLayout(multiLayout).count?initialPanes.active!:0);
+  const [paneSymbols,setPaneSymbols]=useState(()=>replacePaneSymbol(normalizePaneSymbols(initialPanes.symbols,t.selectedSymbol),activePane,t.selectedSymbol));
+  const [paneIntervals,setPaneIntervals]=useState<Timeframe[]>(()=>Array.from({length:4},(_,i)=>{const value=initialPanes.intervals?.[i];return isTimeframe(value)?value:t.timeframe;}));
+  const paneRanges=useRef(new Map<string,PaneRange>());
+  const [activationRange,setActivationRange]=useState<{key:string;range:PaneRange}|null>(null);
+  const activeLayout=paneLayout(overviewOn?multiLayout:"single");
+  const activeIndex=overviewOn?activePane:0;
+  // Watchlist and symbol search change only the active slot. Duplicate
+  // instruments are intentionally allowed in other slots.
+  const visibleSymbols=useMemo(()=>replacePaneSymbol(paneSymbols,activePane,t.selectedSymbol),[paneSymbols,activePane,t.selectedSymbol]);
+  const visibleIntervals=useMemo(()=>paneIntervals.map((tf,i)=>i===activePane?t.timeframe:tf),[paneIntervals,activePane,t.timeframe]);
+  useEffect(()=>{safeStorage.setJSON(CHART_PANE_KEY,{layout:multiLayout,symbols:visibleSymbols,intervals:visibleIntervals,active:activePane});},[multiLayout,visibleSymbols,visibleIntervals,activePane]);
+  const activatePane=(index:number)=>{
+    if(index===activePane)return;
+    const range=chartApi?.timeScale().getVisibleRange();
+    if(range&&typeof range.from==="number"&&typeof range.to==="number"){
+      paneRanges.current.set(paneViewKey(activePane,t.selectedSymbol,t.timeframe),{from:fromChartTime(range.from),to:fromChartTime(range.to)});
+    }
+    const symbol=visibleSymbols[index]!;
+    const tf=visibleIntervals[index]!;
+    const key=paneViewKey(index,symbol,tf);
+    const saved=paneRanges.current.get(key);
+    setActivationRange(saved?{key,range:saved}:null);
+    setPaneSymbols(visibleSymbols);
+    setPaneIntervals(visibleIntervals);
+    setActivePane(index);
+    t.setDrawingTool("none");
+    t.activatePaneSymbol(symbol,tf);
+  };
+  const choosePaneLayout=(id:PaneLayoutId)=>{
+    if(replayOn)return;
+    if(id==="single"){changeWorkspaceMode("analysis");return;}
+    if(activePane>=paneLayout(id).count)activatePane(0);
+    setMultiLayout(id);
+    changeWorkspaceMode("overview");
+  };
+  const assignSymbol=useCallback((symbol:string)=>{if(overviewOn)t.activatePaneSymbol(symbol,t.timeframe);else t.setSelectedSymbol(symbol);},[overviewOn,t.activatePaneSymbol,t.timeframe,t.setSelectedSymbol]);
+  const companionSlots=Array.from({length:activeLayout.count},(_,index)=>index).filter(index=>index!==activeIndex);
   // TradingView shows "Replay Trading" as a collapsed bar under the chart;
   // it opens to full height from that bar.
   const [replayPanelOpen, setReplayPanelOpen] = useState(false);
@@ -565,7 +604,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <WatchlistPage
             selected={t.selectedSymbol}
             symbolInfo={t.symbolInfo}
-            onSelect={t.setSelectedSymbol}
+            onSelect={assignSymbol}
             onPrefetch={t.prefetchSymbol}
             onAdd={() => setSearch({ open: true, query: "", mode: "add" })}
             watchlist={watchlist}
@@ -591,7 +630,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       default:
         return null;
     }
-  }, [visibleSidePage, t, watchlist, crosshairBar, stats]);
+  }, [assignSymbol, visibleSidePage, t, watchlist, crosshairBar, stats]);
 
   const exportWorkspace = () => {
     const file = createWorkspaceFile({ mode: workspaceMode, sideWidth, bottomHeight }, theme, getChartPreferencesFromStorage());
@@ -667,9 +706,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           onOpenSettings={() => setSettingsRequest((n) => n + 1)}
           onFullscreen={fullscreen}
           overviewOn={overviewOn}
+          paneLayout={activeLayout.id}
+          onPaneLayout={choosePaneLayout}
           onToggleOverview={() => {
             if (replayOn) return;
-            changeWorkspaceMode(overview ? "analysis" : "overview");
+            choosePaneLayout(overview ? "single" : multiLayout);
           }}
           onSnapshot={snapshot}
           onDownloadChartData={downloadChartData}
@@ -722,9 +763,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
 
         <div className="nexus-chart-stack flex min-w-0 flex-1 flex-col gap-[4px]">
           <div className="nexus-chart-surface flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
-            <div className={overviewOn ? "grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-[4px] overflow-hidden bg-background" : "flex min-h-0 flex-1 flex-col"}>
-            <div className={`relative min-h-0 min-w-0 flex-1 overflow-hidden bg-card ${replayPicking ? "cursor-crosshair" : ""}`}>
+            <div className={overviewOn ? `grid min-h-0 flex-1 ${activeLayout.grid} gap-[4px] overflow-hidden bg-background` : "flex min-h-0 flex-1 flex-col"}>
+            <div data-pane-index={activeIndex} data-pane-active="true" data-pane-symbol={t.selectedSymbol} data-pane-timeframe={t.timeframe} style={{order:activeIndex}} className={`relative min-h-0 min-w-0 flex-1 overflow-hidden bg-card ${overviewOn?"ring-1 ring-inset ring-[#2962ff]":""} ${overviewOn?paneSpan(activeLayout.id,activeIndex):""} ${replayPicking ? "cursor-crosshair" : ""}`}>
+              {overviewOn&&<div className="absolute left-2 top-1 z-20 rounded border border-border bg-card/90 px-2 py-1 text-[10px] font-medium text-foreground pointer-events-none">Chart {activeIndex+1} · Active</div>}
               <ChartPanel
+                key={activePane}
+                initialPaneRange={overviewOn&&activationRange?.key===paneViewKey(activePane,t.selectedSymbol,t.timeframe)?activationRange.range:undefined}
                 showAttributionLogo={false}
                 candles={t.replayCandles ?? t.candles ?? []}
                 selectedSymbol={t.selectedSymbol}
@@ -788,7 +832,20 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onCursorMode={selectCursor}
               />
             </div>
-            {overviewOn && companionSymbols.map((symbol) => <PanelBoundary key={symbol} fallback={<div className="bg-card" />}><MarketOverviewPane key={symbol + ":" + t.timeframe} symbol={symbol} timeframe={t.timeframe} dark={theme === "dark"} primary={chartApi} onFocus={() => t.setSelectedSymbol(symbol)} /></PanelBoundary>)}
+            {overviewOn && companionSlots.map(index=>{
+              const symbol=visibleSymbols[index]!;
+              const tf=visibleIntervals[index]!;
+              const key=paneViewKey(index,symbol,tf);
+              return <div key={index} data-pane-index={index} data-pane-active="false" data-pane-symbol={symbol} data-pane-timeframe={tf} style={{order:index}} className={`flex min-h-0 min-w-0 overflow-hidden ${paneSpan(activeLayout.id,index)}`}>
+                <PanelBoundary fallback={<div className="bg-card flex-1" />}><MarketOverviewPane
+                  key={key} symbol={symbol} timeframe={tf} dark={theme==="dark"} prefs={t.chartPrefs}
+                  paneNumber={index+1} getInitialRange={()=>paneRanges.current.get(key)}
+                  onRange={range=>paneRanges.current.set(key,range)}
+                  onFocus={()=>activatePane(index)}
+                  onChangeSymbol={()=>{activatePane(index);setSearch({open:true,query:"",mode:"change"});}}
+                /></PanelBoundary>
+              </div>;
+            })}
             </div>
             {replayOn && (
               <ReplayToolbarRow
@@ -911,7 +968,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         multiAdd={search.mode === "add"}
         addedSymbols={watchlist.symbols}
         onClose={() => setSearch((s) => ({ ...s, open: false }))}
-        onPick={(s) => { if (search.mode === "add") { watchlist.add(s); } else { t.setSelectedSymbol(s); setSearch(prev => ({ ...prev, open: false })); } }}
+        onPick={(s) => { if (search.mode === "add") { watchlist.add(s); } else { assignSymbol(s); setSearch(prev => ({ ...prev, open: false })); } }}
       />}
       {indicatorsOpen && <IndicatorsDialog
         open={indicatorsOpen}

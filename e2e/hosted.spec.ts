@@ -891,3 +891,44 @@ test("right-click cancels an armed tool and restores the chart menu on the next 
   await chart.click({button:"right",position});
   await expect(menu).toBeVisible();
 });
+
+
+test("multi-chart layouts keep independent slots, duplicate symbols, and active-only toolbar controls",async({page,context,baseURL})=>{
+  await mockHosted(context,baseURL!);
+  await openHosted(page);
+  await waitHostedReady(page);
+  const choose=async(label:string)=>{
+    await page.getByRole("button",{name:"Chart layouts",exact:true}).click();
+    await page.getByText(label,{exact:true}).click();
+  };
+  const slots=page.locator("[data-pane-index]");
+  for(const [label,count] of [["2 charts · side by side",2],["2 charts · stacked",2],["3 charts · side by side",3],["3 charts · split",3],["4 charts · grid",4]] as const){
+    await choose(label);
+    await expect(slots).toHaveCount(count);
+  }
+  const first=page.locator('[data-pane-index="0"]');
+  const second=page.locator('[data-pane-index="1"]');
+  const original=await first.getAttribute("data-pane-symbol");
+  const originalTF=await first.getAttribute("data-pane-timeframe");
+  await page.getByRole("button",{name:"Select chart 2",exact:true}).click();
+  await expect(second).toHaveAttribute("data-pane-active","true");
+  await expect(first).toHaveAttribute("data-pane-active","false");
+  await page.getByRole("button",{name:"Chart layouts",exact:true}).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"Change symbol in chart 1",exact:true}).click();
+  await expect(first).toHaveAttribute("data-pane-active","true");
+  const search=page.getByRole("dialog",{name:"Symbol Search"});
+  await search.getByPlaceholder("Symbol, name, or keyword").fill("ETHUSDT");
+  await search.locator("[data-symbol-key]").first().click();
+  const assigned=await first.getAttribute("data-pane-symbol");
+  expect(assigned).toBeTruthy();
+  await page.getByRole("button",{name:"Change symbol in chart 2",exact:true}).click();
+  await search.getByPlaceholder("Symbol, name, or keyword").fill("ETHUSDT");
+  await search.locator("[data-symbol-key]").first().click();
+  await expect(first).toHaveAttribute("data-pane-symbol",assigned!);
+  await expect(second).toHaveAttribute("data-pane-symbol",assigned!);
+  await expect(first).toHaveAttribute("data-pane-timeframe",originalTF!);
+  expect(original).toBeTruthy();
+  await choose("1 chart");
+  await expect(slots).toHaveCount(1);
+});

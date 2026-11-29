@@ -1,0 +1,15 @@
+import {describe,it,expect} from "vitest";
+import {PANE_LAYOUTS,normalizePaneSymbols,replacePaneSymbol,paneLayout,paneSpan,paneViewKey} from "../lib/chart-panes.ts";
+describe("independent chart slots",()=>{
+ it("keeps duplicates and changes only the requested slot",()=>{
+  const slots=normalizePaneSymbols(["FX:EURUSD","FX:EURUSD","FX:USDJPY","FX:XAUUSD"],"FX:EURUSD");
+  expect(replacePaneSymbol(slots,2,"FX:EURUSD")).toEqual(["FX:EURUSD","FX:EURUSD","FX:EURUSD","FX:XAUUSD"]);
+  expect(slots[2]).toBe("FX:USDJPY");
+  expect(paneViewKey(0,"FX:EURUSD","1h")).not.toBe(paneViewKey(1,"FX:EURUSD","1h"));
+ });
+ it("supports all layout counts and validates unknown preferences",()=>{
+  expect(PANE_LAYOUTS.map(x=>x.count)).toEqual([1,2,2,3,3,4]);
+  expect(paneLayout("bogus").id).toBe("four-grid");
+  expect(paneSpan("three-grid",0)).toBe("col-span-2");
+ });
+});

@@ -302,6 +302,8 @@ function makeHistoryLoader(
 export interface ChartPanelProps {
   /** Disable the in-pane logo when the host displays the attribution separately. */
   showAttributionLogo?: boolean;
+  /** UTC viewport saved from this pane before activation. */
+  initialPaneRange?: {from:number;to:number};
   candles: Candle[];
   selectedSymbol: string;
   timeframe: Timeframe;
@@ -1647,6 +1649,7 @@ function DrawingOverlays({
 
 export function ChartPanel({
   showAttributionLogo = true,
+  initialPaneRange,
   candles,
   selectedSymbol,
   timeframe,
@@ -3602,7 +3605,17 @@ export function ChartPanel({
     // (~400, step 1000 on BTCUSD, 20 labels) while Reset fitted the
     // visible ~240 (step ~400, 30 labels) — the same bug v15 fixed for
     // Reset. Both now fit the visible bars, like real TradingView.
-    const range = initialView(chartRef.current, chartData.length, rightMarginRef.current);
+    let range = initialView(chartRef.current, chartData.length, rightMarginRef.current);
+    if(initialPaneRange && chartRef.current){
+      const from=toChartTime(initialPaneRange.from),to=toChartTime(initialPaneRange.to);
+      const start=chartData.findIndex(bar=>Number(bar.time)>=from);
+      let end=chartData.findIndex(bar=>Number(bar.time)>=to);
+      if(end<0)end=chartData.length-1;
+      if(start>=0&&end>start&&Number(chartData[0]?.time)<=to){
+        range={from:start,to:end};
+        chartRef.current.timeScale().setVisibleLogicalRange(range);
+      }
+    }
     // TradingView's default price-scale zoom: fit the visible bars (21-label floor) for the new chart.
     applyDefaultRangeRef.current?.(range);
     lastLoadKeyRef.current = loadKey;
@@ -3611,7 +3624,7 @@ export function ChartPanel({
     liveCandleTsRef.current = 0;
     replayBufferedLive(buffered, chartData, ctx);
     return scheduleStaleRefetch(chartData, ctx);
-  }, [chartData, volumeData, lastVolume, selectedSymbol, timeframe, makeRtCtx, isReplaying]);
+  }, [chartData, volumeData, lastVolume, selectedSymbol, timeframe, makeRtCtx, isReplaying, initialPaneRange]);
 
   // ── Real-time candle updates ──────────────────────────
 
