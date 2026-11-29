@@ -29,7 +29,9 @@ function createAdapter(): OpenChartsAdapter {
 }
 
 // Mount the actual chart under the startup overlay so history can load in parallel.
-// If a feed is unavailable, release the overlay and let the chart show its real status.
+// Give the initial history a short opportunity to paint, but don't hold the
+// whole workstation hostage to a slow network. The chart continues loading.
+const CHART_STARTUP_GRACE_MS = 600;
 function HostedChartStartup() {
   const { candles } = useTerminal();
   const hasHistory = !!candles?.length;
@@ -37,7 +39,7 @@ function HostedChartStartup() {
   const [released, setReleased] = useState(false);
   useEffect(() => {
     if (released) return;
-    const deadline = window.setTimeout(() => setDeadlineReached(true), 8500);
+    const deadline = window.setTimeout(() => setDeadlineReached(true), CHART_STARTUP_GRACE_MS);
     return () => window.clearTimeout(deadline);
   }, [released]);
   useEffect(() => {

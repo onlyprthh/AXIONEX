@@ -789,3 +789,21 @@ test("holds the live startup phase during a delayed module and releases it when 
   await waitHostedReady(page);
   await expect(overlay).toHaveCount(0);
 });
+
+
+test("slow candle history does not hold the full-screen startup overlay", async ({ page, context, baseURL }) => {
+  await mockHosted(context, baseURL!);
+  let releaseHistory!: () => void;
+  const holdHistory = new Promise<void>(resolve => { releaseHistory = resolve; });
+  await page.route(/https:\/\/api\.bybit\.com\/.*kline/, async route => {
+    await holdHistory;
+    await route.fallback();
+  });
+  try {
+    await page.goto(chartRoute);
+    await page.locator(".nexus-shell").waitFor();
+    await expect(page.locator(".nexus-startup")).toHaveCount(0, { timeout: 2500 });
+  } finally {
+    releaseHistory();
+  }
+});

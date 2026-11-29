@@ -44,7 +44,7 @@ export function Root() {
       setStartup(current => current !== startup ? current : startup.leaving
         ? { ...current, visible: false }
         : { ...current, stalled: true });
-    }, startup.leaving ? 400 : 25_000);
+    }, startup.leaving ? 140 : 15_000);
     return () => window.clearTimeout(timer);
   }, [startup]);
   const workspace = (
