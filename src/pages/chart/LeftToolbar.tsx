@@ -424,11 +424,12 @@ function FavoriteToolRow({ id, label, icon: IconComponent, hint, selected, onPic
 }
 
 const FAVORITE_POSITION_KEY = "opencharts_starred_toolbar_offset";
-const DOUBLE_PRESS_MS = 320;
+const DOUBLE_PRESS_MS = 550;
+const REORDER_DRAG_PX = 5;
 type ToolbarOffset = { x: number; y: number };
 type ToolbarGesture =
   | { kind: "move"; pointer: number; startX: number; startY: number; base: ToolbarOffset }
-  | { kind: "reorder"; pointer: number; id: string; target: string; startX: number; slots: { id:string; center:number }[]; step:number };
+  | { kind: "reorder"; pointer: number; id: string; target: string; startX: number; slots: { id:string; center:number }[]; step:number; dragging:boolean };
 
 export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, cursorMode, onCursorMode, onMoveFavorite }: Pick<
   LeftToolbarProps, "favorites" | "drawingTool" | "onDrawingTool" | "cursorMode" | "onCursorMode"
@@ -441,7 +442,6 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
   const offsetRef = useRef(offset);
   const gesture = useRef<ToolbarGesture | null>(null);
   const lastPress = useRef<{ id: string; at: number; x: number; y: number } | null>(null);
-  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClick = useRef(false);
   const [moving, setMoving] = useState(false);
   const [reorder, setReorder] = useState<{ id: string; target: string; dx:number; step:number } | null>(null);
@@ -449,8 +449,6 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
     const tool = FAVORITE_TOOLS.get(id);
     return tool ? [{ ...tool, id }] : [];
   });
-  const clearPending = () => { if (pending.current !== null) clearTimeout(pending.current); pending.current = null; };
-  useEffect(() => () => { if (pending.current !== null) clearTimeout(pending.current); }, []);
 
   const moveToolbar = useCallback((next: ToolbarOffset) => {
     const el = toolbar.current;
@@ -486,61 +484,79 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
   }, [moveToolbar, tools.length]);
 
   const start = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || gesture.current) return;
+    if (e.button !== 0 || !e.isPrimary || gesture.current) return;
     suppressClick.current = false;
     const button = (e.target as Element).closest<HTMLElement>("[data-starred-tool]");
     const id = button?.dataset.starredTool;
-    if (id) {
+    if (id && button) {
       const prev = lastPress.current, now = e.timeStamp;
-      lastPress.current = { id, at: now, x: e.clientX, y: e.clientY };
-      if (!prev || prev.id !== id || now - prev.at > DOUBLE_PRESS_MS || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 12) return;
-      clearPending();
-      lastPress.current = null;
+      const doublePress = !!prev && prev.id === id && now - prev.at <= DOUBLE_PRESS_MS &&
+        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 18;
+      lastPress.current = doublePress ? null : { id, at: now, x: e.clientX, y: e.clientY };
       const slots = Array.from(toolbar.current!.querySelectorAll<HTMLElement>("[data-starred-tool]")).map(el=>{
         const rect=el.getBoundingClientRect();
         return {id:el.dataset.starredTool!,center:rect.left+rect.width/2};
       });
-      const step=slots.length>1 ? slots[1]!.center-slots[0]!.center : button!.getBoundingClientRect().width;
-      gesture.current = { kind: "reorder", pointer: e.pointerId, id, target: id, startX:e.clientX, slots, step };
-      setReorder({ id, target: id, dx:0, step });
-    } else {
-      clearPending();
-      lastPress.current = null;
-      gesture.current = { kind: "move", pointer: e.pointerId, startX: e.clientX, startY: e.clientY, base: offsetRef.current };
-      setMoving(true);
+      const step=slots.length>1 ? slots[1]!.center-slots[0]!.center : button.getBoundingClientRect().width;
+      gesture.current = {kind:"reorder",pointer:e.pointerId,id,target:id,startX:e.clientX,slots,step,dragging:doublePress};
+      // Capture the actual button, not its parent: a normal click must
+      // still reach its own handler and select the tool immediately.
+      try { button.setPointerCapture(e.pointerId); } catch { /* pointer no longer active */ }
+      if(doublePress){
+        suppressClick.current=true;
+        setReorder({id,target:id,dx:0,step});
+        e.preventDefault();
+      }
+      e.stopPropagation();
+      return;
     }
-    suppressClick.current = true;
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    lastPress.current = null;
+    gesture.current = {kind:"move",pointer:e.pointerId,startX:e.clientX,startY:e.clientY,base:offsetRef.current};
+    setMoving(true);
+    suppressClick.current=true;
+    e.preventDefault();e.stopPropagation();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer no longer active */ }
   };
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const g = gesture.current;
-    if (!g || g.pointer !== e.pointerId) return;
-    if (g.kind === "move") {
-      moveToolbar({ x: g.base.x + e.clientX - g.startX, y: g.base.y + e.clientY - g.startY });
-    } else {
-      const origin=g.slots.find(slot=>slot.id===g.id);
-      if(!origin||!g.slots.length)return;
-      const center=Math.max(g.slots[0]!.center,Math.min(g.slots[g.slots.length-1]!.center,origin.center+e.clientX-g.startX));
-      const target=g.slots.reduce((best,slot)=>Math.abs(slot.center-center)<Math.abs(best.center-center)?slot:best);
-      g.target=target.id;
-      setReorder({id:g.id,target:g.target,dx:center-origin.center,step:g.step});
+    const g=gesture.current;
+    if(!g||g.pointer!==e.pointerId)return;
+    if(g.kind==="move"){
+      moveToolbar({x:g.base.x+e.clientX-g.startX,y:g.base.y+e.clientY-g.startY});
+      return;
     }
+    if(!g.dragging){
+      if(Math.abs(e.clientX-g.startX)<REORDER_DRAG_PX)return;
+      g.dragging=true;
+      lastPress.current=null;
+      suppressClick.current=true;
+    }
+    e.preventDefault();e.stopPropagation();
+    const origin=g.slots.find(slot=>slot.id===g.id);
+    if(!origin||!g.slots.length)return;
+    const center=Math.max(g.slots[0]!.center,Math.min(g.slots[g.slots.length-1]!.center,origin.center+e.clientX-g.startX));
+    const target=g.slots.reduce((best,slot)=>Math.abs(slot.center-center)<Math.abs(best.center-center)?slot:best);
+    g.target=target.id;
+    setReorder({id:g.id,target:g.target,dx:center-origin.center,step:g.step});
   };
   const finish = (e: ReactPointerEvent<HTMLDivElement>, cancelled = false) => {
-    const g = gesture.current;
-    if (!g || g.pointer !== e.pointerId) return;
-    gesture.current = null;
-    if (g.kind === "move") {
-      if (cancelled) moveToolbar(g.base);
-      safeStorage.setJSON(FAVORITE_POSITION_KEY, offsetRef.current);
+    const g=gesture.current;
+    if(!g||g.pointer!==e.pointerId)return;
+    if(!cancelled)move(e);
+    gesture.current=null;
+    if(g.kind==="move"){
+      if(cancelled)moveToolbar(g.base);
+      safeStorage.setJSON(FAVORITE_POSITION_KEY,offsetRef.current);
       setMoving(false);
-    } else {
-      if (!cancelled && g.id !== g.target) onMoveFavorite(g.id, g.target);
+    }else{
+      if(g.dragging||cancelled){
+        suppressClick.current=true;
+        lastPress.current=null;
+        if(!cancelled&&g.id!==g.target)onMoveFavorite(g.id,g.target);
+      }
       setReorder(null);
     }
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    // Pointer capture automatically releases on pointerup/cancel.
+    // Clearing our gesture first also makes lostpointercapture harmless.
   };
 
   if (!tools.length) return null;
@@ -553,7 +569,8 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
         style={{ transform: `translate(${offset.x}px,${offset.y}px)` }}
         onPointerDown={start}
         onPointerMove={move}
-        onPointerUp={finish}
+        onPointerUp={e => finish(e)}
+        onDragStart={e => e.preventDefault()}
         onPointerCancel={e => finish(e, true)}
         onLostPointerCapture={e => finish(e, true)}
         className={cn("nexus-starred-drawings pointer-events-auto flex max-w-full items-center gap-1 rounded-lg border p-1 text-foreground", moving && "nexus-starred-moving")}
@@ -580,17 +597,15 @@ export function FavoriteDrawingToolbar({ favorites, drawingTool, onDrawingTool, 
                 data-reorder-target={reorder?.target === id && reorder.id !== id || undefined}
                 style={reorder ? {transform:`translateX(${dx}px)`,transition:reorder.id===id?"none":"transform 120ms cubic-bezier(.2,.8,.2,1)",zIndex:reorder.id===id?2:undefined,position:"relative"} : undefined}
                 aria-label={label}
-                title={`${label} · Double-click and drag to reorder`}
+                title={`${label} · Drag horizontally or double-press and hold to reorder`}
                 aria-pressed={active}
-                onClick={e => {
-                  if (e.detail === 0) { clearPending(); suppressClick.current = false; pick(); return; }
+                onKeyDown={e=>{if(e.key==="Enter"||e.key===" ")suppressClick.current=false;}}
+                onClick={() => {
                   if (suppressClick.current) { suppressClick.current = false; return; }
-                  clearPending();
-                  // Defer the first mouse click only long enough to distinguish
-                  // it from a second press-and-drag. Keyboard activation stays instant.
-                  pending.current = setTimeout(() => { pending.current = null; pick(); }, DOUBLE_PRESS_MS);
+                  suppressClick.current = false;
+                  pick();
                 }}
-                className="nexus-starred-tool grid h-9 w-9 shrink-0 place-items-center rounded-md"
+                className="nexus-starred-tool grid h-9 w-9 shrink-0 touch-none select-none place-items-center rounded-md"
               >
                 <ToolIcon className="h-[28px] w-[28px]" />
               </button>

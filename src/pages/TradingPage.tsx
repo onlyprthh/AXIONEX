@@ -317,10 +317,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   };
 
   // Price-alert manager: persisted definitions and real in-session quote triggers.
-  const addAlert = (price?:number) => {
+  const addAlert = useCallback((price?:number) => {
     setAlertDraft(d=>({price:typeof price==="number"&&Number.isFinite(price)&&price>0?price:undefined,symbol:t.selectedSymbol,request:d.request+1}));
     setAlertPanelOpen(true);
-  };
+  }, [t.selectedSymbol]);
 
   const setIndicators = useCallback(
     (next: IndicatorType[]) => {
@@ -484,7 +484,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [hosted]);
+  }, [hosted, addAlert]);
 
   // Resizable panels use one cancellable pointer session. Keep the old keys
   // for compatibility with existing saved workspaces and embedded consumers.

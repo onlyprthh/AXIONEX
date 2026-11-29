@@ -66,6 +66,8 @@ function buildManager() {
   const onEditText = vi.fn((_id: string) => undefined);
   const onRequestSettings = vi.fn((_id: string) => undefined);
   const onSelectionChange = vi.fn((_ids: string[]) => undefined);
+  const onToolFinished = vi.fn();
+  const onContextMenu = vi.fn();
   const manager = new DrawingToolsManager({
     chart: chart as never,
     series: series as never,
@@ -76,14 +78,15 @@ function buildManager() {
       onAdd,
       onUpdate,
       onRemove: () => undefined,
-      onToolFinished: () => undefined,
+      onToolFinished,
+      onContextMenu,
       onSelectionChange,
       onRequestSettings,
       onEditText,
     },
   });
   manager.setTool("rectangle");
-  return { manager, container, onAdd, onUpdate, onEditText, onRequestSettings, onSelectionChange };
+  return { manager, container, onAdd, onUpdate, onEditText, onRequestSettings, onSelectionChange, onToolFinished, onContextMenu };
 }
 
 function mouse(type: string, target: EventTarget, x: number, y: number) {
@@ -191,22 +194,50 @@ describe("Rectangle inline-text open is deferred past the double-click window", 
 });
 
 
-describe("double-click cancels armed tools",()=>{
-  it.each(["rectangle","horizontal"] as const)("cancels %s without placing a drawing or opening settings",tool=>{
-    vi.useFakeTimers();
+describe("secondary click cancels an armed drawing tool",()=>{
+  function rightClick(b:ReturnType<typeof buildManager>,x=100,y=100){
+    const event=new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:x,clientY:y,button:2});
+    b.container.dispatchEvent(event);
+    return event;
+  }
+  it.each(["rectangle","horizontal"] as const)("cancels %s without a placement or menu, then allows normal right-click",tool=>{
     const b=buildManager();
     try{
       b.manager.setTool(tool);
-      for(const detail of [1,2]){
-        b.container.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true,clientX:100,clientY:100,button:0,detail}));
-        mouse("mouseup",window,100,100);
-      }
-      const event=new MouseEvent("dblclick",{bubbles:true,cancelable:true,clientX:100,clientY:100,button:0,detail:2});
-      b.container.dispatchEvent(event);
-      vi.advanceTimersByTime(400);
-      expect(event.defaultPrevented).toBe(true);
+      expect(rightClick(b).defaultPrevented).toBe(true);
+      expect(b.onToolFinished).toHaveBeenCalledTimes(1);
       expect(b.onAdd).not.toHaveBeenCalled();
       expect(b.onRequestSettings).not.toHaveBeenCalled();
-    }finally{b.manager.destroy();b.container.remove();vi.useRealTimers();}
+      expect(b.onContextMenu).not.toHaveBeenCalled();
+      expect(rightClick(b).defaultPrevented).toBe(false);
+    }finally{b.manager.destroy();b.container.remove();}
+  });
+  it("cancels an unfinished rectangle without removing existing drawings",()=>{
+    const b=buildManager();
+    try{
+      mouse("mousedown",b.container,100,100);
+      mouse("mouseup",window,100,100);
+      expect(rightClick(b,150,150).defaultPrevented).toBe(true);
+      expect(b.onAdd).not.toHaveBeenCalled();
+      expect(b.onToolFinished).toHaveBeenCalledTimes(1);
+    }finally{b.manager.destroy();b.container.remove();}
+  });
+  it("preserves immediate primary-click placement for a horizontal line",()=>{
+    const b=buildManager();
+    try{
+      b.manager.setTool("horizontal");
+      b.container.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true,clientX:100,clientY:100,button:0,detail:1}));
+      expect(b.onAdd).toHaveBeenCalledTimes(1);
+    }finally{b.manager.destroy();b.container.remove();}
+  });
+  it("deselects a completed drawing on empty-space right-click without deleting it",()=>{
+    const b=buildManager();
+    try{
+      const d=drawSelectedRectangle(b);
+      expect(rightClick(b,500,400).defaultPrevented).toBe(true);
+      expect(b.onSelectionChange).toHaveBeenLastCalledWith([]);
+      expect(rightClick(b,110,110).defaultPrevented).toBe(true);
+      expect(b.onContextMenu).toHaveBeenCalledWith(d.id,110,110);
+    }finally{b.manager.destroy();b.container.remove();}
   });
 });

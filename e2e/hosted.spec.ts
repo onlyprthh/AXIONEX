@@ -410,8 +410,17 @@ test("adds and switches watchlist symbols safely, reveals row removal and preser
   await expect(extended).not.toHaveAttribute("data-reordering","true");
   const order = () => favorites.locator("[data-starred-tool]").evaluateAll(items => items.map(item => item.getAttribute("data-starred-tool")));
   await expect.poll(order).toEqual(["horizontal", "extended"]);
+  // A regular hold-and-drag must also work on touchpads that do not emit a double press.
+  const first=(await horizontal.boundingBox())!, second=(await extended.boundingBox())!;
+  await page.mouse.move(first.x+first.width/2,first.y+first.height/2);
+  await page.mouse.down();
+  await page.mouse.move(second.x+second.width/2,second.y+second.height/2,{steps:6});
+  await expect(horizontal).toHaveAttribute("data-reordering","true");
+  await page.mouse.up();
+  await expect(horizontal).not.toHaveAttribute("data-reordering","true");
+  await expect.poll(order).toEqual(["extended", "horizontal"]);
   await page.reload();
-  await expect.poll(order).toEqual(["horizontal", "extended"]);
+  await expect.poll(order).toEqual(["extended", "horizontal"]);
 });
 
 test("routes the remaining commands and requires confirmation despite a device-level one-click opt-in", async ({ page, context, baseURL }) => {
@@ -859,4 +868,26 @@ test("chart context alert opens the same sidebar price alert panel with the clic
   await expect(dialog).toHaveCount(0);
   await sidebar.click();
   await expect(dialog).toBeVisible();
+});
+
+
+test("right-click cancels an armed tool and restores the chart menu on the next right-click",async({page,context,baseURL})=>{
+  await mockHosted(context,baseURL!);
+  await openHosted(page);
+  await waitHostedReady(page);
+  await page.getByRole("button",{name:"Trend line tools"}).click();
+  await page.getByRole("menu").getByRole("button",{name:"Star Extended line"}).click();
+  await page.keyboard.press("Escape");
+  const tool=page.getByRole("toolbar",{name:"Starred drawing tools"}).getByRole("button",{name:"Extended line",exact:true});
+  await tool.click();
+  await expect(tool).toHaveAttribute("aria-pressed","true");
+  const chart=page.getByLabel("Chart",{exact:true}).first();
+  const bounds=(await chart.boundingBox())!;
+  const position={x:Math.round(bounds.width*.35),y:Math.round(bounds.height*.55)};
+  await chart.click({button:"right",position});
+  await expect(tool).toHaveAttribute("aria-pressed","false");
+  const menu=page.getByRole("menu",{name:"Chart actions"});
+  await expect(menu).toHaveCount(0);
+  await chart.click({button:"right",position});
+  await expect(menu).toBeVisible();
 });

@@ -1841,10 +1841,6 @@ export function ChartPanel({
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
   // ── Chart-wide context menu + settings dialog ──
-  // When a right-click lands on a drawing the DrawingToolsManager opens the
-  // drawing menu and sets this flag synchronously (native listeners fire before
-  // React's delegated onContextMenu), so the chart menu stays closed.
-  const drawingMenuOpenedRef = useRef(false);
   const [chartMenu, setChartMenu] = useState<{ x: number; y: number; price: number | null } | null>(
     null,
   );
@@ -2288,9 +2284,13 @@ export function ChartPanel({
 
   // ── Chart context-menu actions ──
   const handleChartContextMenu = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented) return;
     e.preventDefault();
-    if (drawingMenuOpenedRef.current) {
-      drawingMenuOpenedRef.current = false;
+    // The drawing manager normally handles this at the native container.
+    // Also guard React's delegated route when it receives a secondary click.
+    if (drawingToolRef.current !== "none") {
+      if (!drawingManagerRef.current?.cancelContextGesture()) onDrawingCompleteRef.current?.();
+      setChartMenu(null);
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
@@ -2830,7 +2830,6 @@ export function ChartPanel({
         onEditText: (id, cell) => setTextEdit({ id, cell }),
         onPickImage: (id) => pickImageRef.current(id),
         onContextMenu: (id, clientX, clientY) => {
-          drawingMenuOpenedRef.current = true;
           setSelectedDrawingIds([id]);
           setContextMenu({ id, x: clientX, y: clientY });
         },
