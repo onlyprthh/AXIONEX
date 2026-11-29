@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { attemptChunkRecovery } from "../lib/chunk-recovery.ts";
+import { WorkspaceReloadButton } from "./WorkspaceReloadButton.tsx";
 
 interface Props {
   children: ReactNode;
@@ -31,15 +32,11 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error("[ErrorBoundary] Caught error:", error, info.componentStack);
 
-    attemptChunkRecovery(error);
+    void attemptChunkRecovery(error);
   }
 
   handleReset = () => {
     this.setState({ hasError: false, error: undefined });
-  };
-
-  handleReload = () => {
-    window.location.reload();
   };
 
   render() {
@@ -60,7 +57,7 @@ export class ErrorBoundary extends Component<Props, State> {
                   <RefreshCw className="h-4 w-4 mr-1" />
                   Try Again
                 </Button>
-                <Button onClick={this.handleReload}>Reload Page</Button>
+                <WorkspaceReloadButton className="rounded-md bg-primary px-4 py-2 text-primary-foreground">Reload Page</WorkspaceReloadButton>
               </div>
             </CardContent>
           </Card>

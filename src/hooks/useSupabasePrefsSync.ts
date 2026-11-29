@@ -13,6 +13,7 @@ import { bumpRevision, currentRevision, getPending, getWritten, observeRevision,
 import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
 import { jsonContentEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
+import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
 
 /**
  * Chart-preference autosave to Supabase (table `chart_preferences`).
@@ -181,6 +182,7 @@ export function useSupabasePrefsSync(enabled=true): void {
                   const revision=bumpRevision(prefsScope(""));
                   if(!supabasePrefs.saveSync("",current,revision)){
                     pendingPrefsRef.current={owner,prefs:current};
+                    markWorkspaceDirty();
                     dispatchSyncStatus("offline","Merged preferences saved locally — will retry");
                   }
                 }else recordWritten(prefsScope(""),remote.revision,current);
@@ -252,11 +254,11 @@ export function useSupabasePrefsSync(enabled=true): void {
     // the reloaded page's retry loop drains it — not cloud-acked.
     let lastStored = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
     const flushPending = () => {
-      if (!pendingPrefsRef.current) return;
+      if (!pendingPrefsRef.current) return true;
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = null;
       const pending = pendingPrefsRef.current;
-      if (!pending || pending.owner !== workspaceScope()) { pendingPrefsRef.current = null; return; }
+      if (!pending || pending.owner !== workspaceScope()) return false;
       const revision = bumpRevision(prefsScope(""));
       // Same-origin tabs share this persisted snapshot: never upload an older
       // snapshot captured before another tab changed a different setting.
@@ -266,7 +268,9 @@ export function useSupabasePrefsSync(enabled=true): void {
       // baseline (the drain promotes it on ack) instead of a written one.
       if (ok) { recordPending(prefsScope(""), revision, latest); pendingPrefsRef.current = null; }
       else dispatchSyncStatus("offline", "Saved locally — preferences will retry");
+      return ok;
     };
+    const unregisterFlush = registerWorkspaceFlush(flushPending);
     const onPrefsUpdated = () => {
       const prefs = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
       const changed=!prefsEqual(prefs,lastStored);
@@ -275,6 +279,7 @@ export function useSupabasePrefsSync(enabled=true): void {
       const owner=workspaceScope();
       if (!owner) return;
       pendingPrefsRef.current={owner,prefs};
+      markWorkspaceDirty();
       dispatchSyncStatus("saving","Saving…");
       if (!timerRef.current) timerRef.current=setTimeout(flushPending,PREFS_DEBOUNCE_MS);
     };
@@ -299,6 +304,7 @@ export function useSupabasePrefsSync(enabled=true): void {
       window.removeEventListener("beforeunload", onPageHide);
       window.removeEventListener(WORKSPACE_FLUSH_EVENT, onPageHide);
       flushPending();
+      unregisterFlush();
     };
   }, [enabled]);
 }

@@ -1,4 +1,5 @@
 import { safeSession } from "./safe-storage.ts";
+import { flushWorkspace } from "./workspace-flush.ts";
 
 export function isChunkLoadError(error: unknown): boolean {
   if (!error) return false;
@@ -10,20 +11,29 @@ export function isChunkLoadError(error: unknown): boolean {
     message.includes("ChunkLoadError") || /Failed to fetch.*\.(js|css)/.test(message);
 }
 
-/** Attempt recovery once per build in this tab, without clearing user data. */
-export function attemptChunkRecovery(error: unknown): boolean {
-  if (!isChunkLoadError(error) || typeof window === "undefined" || !navigator.onLine) return false;
-  const build = document.querySelector<HTMLMetaElement>('meta[name="workstation-build"]')?.content ?? "local";
-  const key = "nexus_chunk_recovery:" + build;
-  if (safeSession.getItem(key) || !safeSession.setItem(key, "1")) return false;
-  window.dispatchEvent(new Event("nexus-workspace-flush"));
-  window.location.reload();
-  return true;
+let reloadInFlight: Promise<boolean> | undefined;
+
+export function reloadWorkspace(mayReload: () => boolean = () => true): Promise<boolean> {
+  if (reloadInFlight) return reloadInFlight;
+  reloadInFlight = flushWorkspace().then((saved) => {
+    if (!saved || !mayReload()) return false;
+    window.location.reload();
+    return true;
+  }).catch(() => false).finally(() => { reloadInFlight = undefined; });
+  return reloadInFlight;
 }
 
-/** Vite emits the original import/preload error even if the caller catches it.
- * Leave the event uncancelled so an unsuccessful reload still reaches the
- * existing error boundary instead of silently resolving a failed import. */
-export function handleVitePreloadError(event: Event): void {
-  attemptChunkRecovery((event as Event & { payload?: unknown }).payload);
+/** Attempt automatic recovery once per build for an uncaught chunk failure. */
+export function attemptChunkRecovery(error: unknown): Promise<boolean> {
+  if (!isChunkLoadError(error) || typeof window === "undefined" || !navigator.onLine) return Promise.resolve(false);
+  const build = document.querySelector<HTMLMetaElement>('meta[name="workstation-build"]')?.content ?? "local";
+  const key = "nexus_chunk_recovery:" + build;
+  if (safeSession.getItem(key)) return Promise.resolve(false);
+  return reloadWorkspace(() => navigator.onLine && !safeSession.getItem(key) && safeSession.setItem(key, "1"));
+}
+
+/** Keep the original error event uncancelled. Optional caught panel errors
+ * must not be wired to this handler globally. */
+export function handleVitePreloadError(event: Event): Promise<boolean> {
+  return attemptChunkRecovery((event as Event & {payload?:unknown}).payload);
 }

@@ -748,6 +748,17 @@ export class SyncedCollection<T extends SyncRowBase> {
     return saved.map(row => this.markSynced(this.keyOf(row),row.revision)).every(Boolean);
   }
 
+  /** Readback for local-only recovery; an unreadable cache is never a match. */
+  matchesLocal(items: T[], exact = false): boolean {
+    const state = this.readState();
+    if (!state) return false;
+    const rows = state.rows.filter(row => !row.deleted_at && !state.tombstones[this.keyOf(row)]);
+    return (!exact || rows.length === items.length) && items.every(item => {
+      const row = rows.find(candidate => this.keyOf(candidate) === this.keyOf(item));
+      return !!row && rowDataEqual(row, item);
+    });
+  }
+
   /**
    * Update the local cache only (no Supabase write). For high-frequency
    * writers (e.g. replay profiles, saved after every move): the cache is

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
 import { pendingSupabaseWrites, retrySupabaseWrites } from "../services/supabase.ts";
-import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
+import { workspaceScope } from "../services/workspace-scope.ts";
+import { flushWorkspace } from "../lib/workspace-flush.ts";
 
 import { OWNER_EMAIL, isApprovedOwner } from "./owner-contract.js";
 
@@ -191,7 +192,9 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   async function signOut(keepPending = false) {
     if (!auth) throw new Error("Owner authentication is unavailable.");
     const scope = workspaceScope();
-    window.dispatchEvent(new Event(WORKSPACE_FLUSH_EVENT));
+    if (!(await flushWorkspace()) || workspaceScope() !== scope) {
+      throw new Error("Workspace changes could not be secured. The session remains open.");
+    }
     if (!keepPending && pendingSupabaseWrites() > 0) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
