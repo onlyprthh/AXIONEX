@@ -21,7 +21,10 @@ import { POSITION_DEFAULTS, POSITION_STATS, levelFromTicks, levelTicks, validate
 import { cn } from "../../lib/utils.ts";
 import {
   DEFAULT_FILL_OPACITY,
-  FINE_STROKE_TOOLS,
+  DRAWING_WIDTHS,
+  DEFAULT_DRAWING_STROKE,
+  MAX_DRAWING_STROKE,
+  normalizeDrawingStrokeWidths,
   type DrawingLine,
   type VisibilityRanges,
 } from "./constants.ts";
@@ -164,16 +167,16 @@ function FibLinePreview({ width, style = "solid" }: { width: number; style?: Dra
   return <svg width="54" height="14" viewBox="0 0 54 14" aria-hidden="true"><path d="M2 7 H52" stroke="currentColor" strokeWidth={width} strokeDasharray={style === "dashed" ? "6 4" : style === "dotted" ? "1 4" : undefined}/></svg>;
 }
 function FibWidthMenu({ current, onPick }: { current: number; onPick: (v: number) => void }) {
-  return <FibPopup label="Levels line width" preview={<FibLinePreview width={current}/>}>{close => <div className="fib-menu-list">{[1,2,3,4].map(width => <button key={width} type="button" title={`${width}px`} aria-pressed={current === width} onClick={() => { onPick(width); close(); }}><FibLinePreview width={width}/></button>)}</div>}</FibPopup>;
+  return <FibPopup label="Levels line width" preview={<FibLinePreview width={current}/>}>{close => <div className="fib-menu-list">{DRAWING_WIDTHS.map(width => <button key={width} type="button" title={`${width}px`} aria-pressed={current === width} onClick={() => { onPick(width); close(); }}><FibLinePreview width={width}/></button>)}</div>}</FibPopup>;
 }
 function FibStyleMenu({ current, onPick }: { current: NonNullable<DrawingLine["lineStyle"]>; onPick: (v: NonNullable<DrawingLine["lineStyle"]>) => void }) {
   return <FibPopup label="Levels line style" preview={<FibLinePreview width={1} style={current}/>}>{close => <div className="fib-menu-list">{(["solid","dashed","dotted"] as const).map(style => <button key={style} type="button" title={style} aria-pressed={current === style} onClick={() => { onPick(style); close(); }}><FibLinePreview width={1} style={style}/><span>{style === "solid" ? "Line" : style === "dashed" ? "Dashed line" : "Dotted line"}</span></button>)}</div>}</FibPopup>;
 }
 function FibConnectorControl({ drawing, patch }: DrawingEditorProps) {
   return <div className="fib-form-row"><ToggleRow label="Trend line" checked={drawing.fibShowConnector !== false} onChange={fibShowConnector => patch({fibShowConnector})}/>
-    <FibPopup label="Trend line appearance" preview={<><span className="fib-swatch" style={{background: drawing.color}}/><FibLinePreview width={drawing.width ?? 1} style={drawing.lineStyle ?? "dashed"}/></>}>{() => <>
+    <FibPopup label="Trend line appearance" preview={<><span className="fib-swatch" style={{background: drawing.color}}/><FibLinePreview width={drawing.width ?? DEFAULT_DRAWING_STROKE} style={drawing.lineStyle ?? "dashed"}/></>}>{() => <>
       <ColorPicker color={baseHex(drawing.color)} opacity={hexAlpha(drawing.color)} onColorChange={color => patch({color:withOpacity(color,hexAlpha(drawing.color))})} onOpacityChange={opacity => patch({color:withOpacity(drawing.color,opacity)})} onClose={() => {}}/>
-      <div className="fib-picker-extra"><span>Thickness</span><WidthButtons fine current={drawing.width ?? 1} onPick={width => patch({width})}/><span>Line style</span><LineStyleButtons current={drawing.lineStyle ?? "dashed"} onPick={lineStyle => patch({lineStyle})}/></div>
+      <div className="fib-picker-extra"><span>Thickness</span><WidthButtons fine current={drawing.width ?? DEFAULT_DRAWING_STROKE} onPick={width => patch({width})}/><span>Line style</span><LineStyleButtons current={drawing.lineStyle ?? "dashed"} onPick={lineStyle => patch({lineStyle})}/></div>
     </>}</FibPopup>
   </div>;
 }
@@ -181,7 +184,7 @@ function FibConnectorControl({ drawing, patch }: DrawingEditorProps) {
 function FibStyleSection({drawing,patch}:DrawingEditorProps) {
   return <div className="fib-style-form">
     <FibConnectorControl drawing={drawing} patch={patch}/>
-    <div className="fib-form-row"><span>Levels line</span><div className="flex gap-2"><FibWidthMenu current={drawing.fibLevelsWidth ?? 2} onPick={fibLevelsWidth=>patch({fibLevelsWidth})}/><FibStyleMenu current={drawing.fibLevelsLineStyle ?? "solid"} onPick={fibLevelsLineStyle=>patch({fibLevelsLineStyle})}/></div></div>
+    <div className="fib-form-row"><span>Levels line</span><div className="flex gap-2"><FibWidthMenu current={drawing.fibLevelsWidth ?? DEFAULT_DRAWING_STROKE} onPick={fibLevelsWidth=>patch({fibLevelsWidth})}/><FibStyleMenu current={drawing.fibLevelsLineStyle ?? "solid"} onPick={fibLevelsLineStyle=>patch({fibLevelsLineStyle})}/></div></div>
     <div className="fib-form-row"><span>Extend</span><select aria-label="Extend" className="fib-control" value={drawing.extendLeft ? drawing.extendRight ? "both" : "left" : drawing.extendRight ? "right" : "none"} onChange={e=>patch({extendLeft:e.target.value==="left"||e.target.value==="both",extendRight:e.target.value==="right"||e.target.value==="both"})}><option value="none">Don't extend</option><option value="left">Extend left</option><option value="right">Extend right</option><option value="both">Extend both ways</option></select></div>
     <FibLevelsRow drawing={drawing} patch={patch}/>
     <UseOneColorRow drawing={drawing} patch={patch}/>
@@ -276,7 +279,7 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
             <div className="fib-picker-extra">
               <label className="flex items-center justify-between gap-2">Custom color<input aria-label={`Color level ${level}`} type="color" value={baseHex(color)} onChange={e => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:e.target.value}})}/></label>
               <OpacityInput level={level} value={Math.round((drawing.fibLevelOpacities?.[String(level)] ?? 1)*100)} onCommit={pct => setLevelOpacity(level,pct)}/>
-              <span>Thickness</span><WidthButtons current={style?.width ?? drawing.fibLevelsWidth ?? 2} onPick={width => setLevelStyle(level,{width})}/>
+              <span>Thickness</span><WidthButtons current={style?.width ?? drawing.fibLevelsWidth ?? DEFAULT_DRAWING_STROKE} onPick={width => setLevelStyle(level,{width})}/>
               <span>Line style</span><LineStyleButtons current={style?.lineStyle ?? drawing.fibLevelsLineStyle ?? "solid"} onPick={lineStyle => setLevelStyle(level,{lineStyle})}/>
               <input aria-label={`Text level ${level}`} type="text" placeholder="Level text" value={drawing.fibLevelTexts?.[String(level)] ?? ""} onChange={e => patch({fibLevelTexts:{...drawing.fibLevelTexts,[String(level)]:e.target.value}})} className="fib-control"/>
               {isCustom && <button type="button" aria-label={`Remove level ${level}`} onClick={() => { close(); removeLevel(level); }} className="text-[#f23645]">Remove custom level</button>}
@@ -910,23 +913,23 @@ function LineStyleSection({
         <OpacitySlider label="Value area down opacity" value={(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82").length === 9 ? hexAlpha(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82") : 0.75} onChange={(o) => patch({ profileVaDownColor: withOpacity(baseHex(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82"), o) })} />
         <ToggleRow label="VAH" checked={drawing.profileShowVah !== false} onChange={(profileShowVah) => patch({ profileShowVah })} />
         <ColorRow label="VAH color" value={drawing.profileVahColor ?? "#089981"} onChange={(profileVahColor) => patch({ profileVahColor })} />
-        <NumRow label="VAH width" value={drawing.profileVahWidth ?? 1.5} min={0.5} max={4} onChange={(profileVahWidth) => patch({ profileVahWidth })} />
+        <NumRow label="VAH width" value={drawing.profileVahWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileVahWidth) => patch({ profileVahWidth })} />
         <SettingsRow label="VAH line style"><LineStyleButtons current={drawing.profileVahLineStyle ?? "solid"} onPick={(profileVahLineStyle) => patch({ profileVahLineStyle })} /></SettingsRow>
         <ToggleRow label="VAL" checked={drawing.profileShowVal !== false} onChange={(profileShowVal) => patch({ profileShowVal })} />
         <ColorRow label="VAL color" value={drawing.profileValColor ?? "#f23645"} onChange={(profileValColor) => patch({ profileValColor })} />
-        <NumRow label="VAL width" value={drawing.profileValWidth ?? 1.5} min={0.5} max={4} onChange={(profileValWidth) => patch({ profileValWidth })} />
+        <NumRow label="VAL width" value={drawing.profileValWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileValWidth) => patch({ profileValWidth })} />
         <SettingsRow label="VAL line style"><LineStyleButtons current={drawing.profileValLineStyle ?? "solid"} onPick={(profileValLineStyle) => patch({ profileValLineStyle })} /></SettingsRow>
         <ToggleRow label="POC" checked={drawing.profileShowPoc !== false} onChange={(profileShowPoc) => patch({ profileShowPoc })} />
         <ColorRow label="POC color" value={drawing.profilePocColor ?? "#000000"} onChange={(profilePocColor) => patch({ profilePocColor })} />
-        <NumRow label="POC width" value={drawing.profilePocWidth ?? 1.5} min={0.5} max={4} onChange={(profilePocWidth) => patch({ profilePocWidth })} />
+        <NumRow label="POC width" value={drawing.profilePocWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profilePocWidth) => patch({ profilePocWidth })} />
         <SettingsRow label="POC line style"><LineStyleButtons current={drawing.profilePocLineStyle ?? "solid"} onPick={(profilePocLineStyle) => patch({ profilePocLineStyle })} /></SettingsRow>
         <ToggleRow label="Developing POC" checked={drawing.profileShowDevelopingPoc ?? false} onChange={(profileShowDevelopingPoc) => patch({ profileShowDevelopingPoc })} />
         <ColorRow label="Developing POC color" value={drawing.profileDevelopingPocColor ?? "#000000"} onChange={(profileDevelopingPocColor) => patch({ profileDevelopingPocColor })} />
-        <NumRow label="Developing POC width" value={drawing.profileDevelopingPocWidth ?? 1} min={0.5} max={4} onChange={(profileDevelopingPocWidth) => patch({ profileDevelopingPocWidth })} />
+        <NumRow label="Developing POC width" value={drawing.profileDevelopingPocWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingPocWidth) => patch({ profileDevelopingPocWidth })} />
         <SettingsRow label="Developing POC line style"><LineStyleButtons current={drawing.profileDevelopingPocLineStyle ?? "solid"} onPick={(profileDevelopingPocLineStyle) => patch({ profileDevelopingPocLineStyle })} /></SettingsRow>
         <ToggleRow label="Developing VA" checked={drawing.profileShowDevelopingVa ?? false} onChange={(profileShowDevelopingVa) => patch({ profileShowDevelopingVa })} />
         <ColorRow label="Developing VA color" value={drawing.profileDevelopingVaColor ?? "#089981"} onChange={(profileDevelopingVaColor) => patch({ profileDevelopingVaColor })} />
-        <NumRow label="Developing VA width" value={drawing.profileDevelopingVaWidth ?? 1} min={0.5} max={4} onChange={(profileDevelopingVaWidth) => patch({ profileDevelopingVaWidth })} />
+        <NumRow label="Developing VA width" value={drawing.profileDevelopingVaWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingVaWidth) => patch({ profileDevelopingVaWidth })} />
         <SettingsRow label="Developing VA line style"><LineStyleButtons current={drawing.profileDevelopingVaLineStyle ?? "solid"} onPick={(profileDevelopingVaLineStyle) => patch({ profileDevelopingVaLineStyle })} /></SettingsRow>
         <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#37a6ef"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
         <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.06} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.06) * 100)}%</span></div></SettingsRow>
@@ -953,7 +956,7 @@ function LineStyleSection({
         </div>
       </SettingsRow>
       <SettingsRow label="Width">
-        <WidthButtons fine={FINE_STROKE_TOOLS.has(drawing.type)} current={drawing.width ?? 2} onPick={(width) => patch({ width })} />
+        <WidthButtons tool={drawing.type} current={drawing.width ?? DEFAULT_DRAWING_STROKE} onPick={(width) => patch({ width })} />
       </SettingsRow>
       <SettingsRow label="Style">
         <LineStyleButtons
@@ -1482,7 +1485,7 @@ export function DrawingSettingsDialog({
   // Edits are a draft until Ok — Cancel (or Escape, or the X) reverts, as on
   // TradingView. The chart live-previews the draft via onPreview while the
   // dialog is open; closing without Ok sends onPreview(null) to revert.
-  const [draft, setDraft] = useState(drawing);
+  const [draft, setDraft] = useState(() => normalizeDrawingStrokeWidths(drawing));
   const [tab, setTab] = useState<SettingsTab>(initialTab && schema.tabs.includes(initialTab) ? initialTab : schema.defaultTab);
   const [templates, setTemplates] = useState<DrawingTemplate[]>(() => getTemplatesFor(drawing.type, drawing.side));
   const [selectedTemplate, setSelectedTemplate] = useState("");
@@ -1504,7 +1507,7 @@ export function DrawingSettingsDialog({
   useEffect(() => {
     setDraft((prev) => {
       if (drawingsEqual(prev, drawing)) return prev;
-      const next = { ...drawing } as DrawingLine;
+      const next = normalizeDrawingStrokeWidths({ ...drawing });
       const rec = next as unknown as Record<string, unknown>;
       const prevRec = prev as unknown as Record<string, unknown>;
       for (const k of touchedRef.current) rec[k] = prevRec[k];

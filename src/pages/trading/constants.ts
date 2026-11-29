@@ -613,10 +613,40 @@ export const DRAWING_COLORS = [
   "#ffffff",
 ] as const;
 
-export const DRAWING_WIDTHS = [1, 2, 3, 4] as const;
-export const FINE_DRAWING_WIDTHS = [0.5, 0.75, 1, 2, 3, 4] as const;
+export const DRAWING_WIDTHS = [0.5, 0.75, 1, 1.25, 1.5] as const;
+export const FINE_DRAWING_WIDTHS = DRAWING_WIDTHS;
+export const DEFAULT_DRAWING_STROKE = 0.75;
+export const MAX_DRAWING_STROKE = 1.5;
+export const DRAWING_SELECTION_ACCENT = "#527d89";
+export function drawingWidthsFor(type: string): readonly number[] {
+  return type === "highlighter" ? [2, 5, 10, 20, 30] : DRAWING_WIDTHS;
+}
+export function maximumDrawingWidth(type: string): number {
+  return type === "highlighter" ? 30 : MAX_DRAWING_STROKE;
+}
+export function sharpDrawingWidth(width: number | undefined, type = ""): number {
+  return Math.max(0.5, Math.min(maximumDrawingWidth(type), typeof width === "number" && Number.isFinite(width) ? width : type === "highlighter" ? 20 : DEFAULT_DRAWING_STROKE));
+}
+const AUX_STROKES = ["fibLevelsWidth","profilePocWidth","profileVahWidth","profileValWidth","profileDevelopingPocWidth","profileDevelopingVaWidth"] as const;
+/** Pure width normalization: never changes anchors, ratios, fills or colours. */
+export function normalizeDrawingStrokeWidths(d: DrawingLine): DrawingLine {
+  let next = d;
+  const width = sharpDrawingWidth(d.width, d.type);
+  if (d.width !== width) next = {...next,width};
+  for (const key of AUX_STROKES) {
+    if (d[key] !== undefined && d[key] !== sharpDrawingWidth(d[key])) next = {...next,[key]:sharpDrawingWidth(d[key])};
+  }
+  if (d.fibLevelStyles) {
+    let styles = d.fibLevelStyles;
+    for (const [ratio,style] of Object.entries(styles)) {
+      if (style?.width !== undefined && style.width !== sharpDrawingWidth(style.width)) styles = {...styles,[ratio]:{...style,width:sharpDrawingWidth(style.width)}};
+    }
+    if (styles !== d.fibLevelStyles) next = {...next,fibLevelStyles:styles};
+  }
+  return next;
+}
 export const FINE_STROKE_TOOLS: ReadonlySet<string> = new Set(["rectangle", "curve", "doublecurve", "daterange", "pricerange", "datepricerange", "position", "horizontal", "horzray"]);
-export function minimumDrawingWidth(type: string): number { return FINE_STROKE_TOOLS.has(type) ? 0.5 : 1; }
+export function minimumDrawingWidth(_type: string): number { return 0.5; }
 
 /**
  * Single source of truth for a shape's default fill opacity (rectangle /

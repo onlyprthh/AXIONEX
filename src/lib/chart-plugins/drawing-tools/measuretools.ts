@@ -67,7 +67,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
   const ctx = scope.context;
   ctx.save();
   ctx.scale(scope.horizontalPixelRatio, scope.verticalPixelRatio);
-  const lw = d.width ?? 2;
+  const lw = d.width ?? 0.75;
   const type = d.type as MeasureToolType;
   const prices = (d.points ?? []).map((p) => p.price);
   const times = (d.points ?? []).map((p) => p.time);
@@ -536,9 +536,9 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
         if (y === null) return;
         line({ x: left, y }, { x: lineEnd, y }, color, width, dash(style, width));
       };
-      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#000000", d.profilePocWidth ?? 1.5, d.profilePocLineStyle);
-      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? "#089981", d.profileVahWidth ?? 1.5, d.profileVahLineStyle);
-      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? "#f23645", d.profileValWidth ?? 1.5, d.profileValLineStyle);
+      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#000000", d.profilePocWidth ?? 0.75, d.profilePocLineStyle);
+      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? "#089981", d.profileVahWidth ?? 0.75, d.profileVahLineStyle);
+      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? "#f23645", d.profileValWidth ?? 0.75, d.profileValLineStyle);
       const developingLine = (key: "pocPrice" | "vaHighPrice" | "vaLowPrice", color: string, width: number, style?: string) => {
         let previous: P | null = null;
         for (const point of vp.developing ?? []) {
@@ -551,10 +551,10 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           previous = { x, y };
         }
       };
-      if (d.profileShowDevelopingPoc) developingLine("pocPrice", d.profileDevelopingPocColor ?? "#000000", d.profileDevelopingPocWidth ?? 1, d.profileDevelopingPocLineStyle);
+      if (d.profileShowDevelopingPoc) developingLine("pocPrice", d.profileDevelopingPocColor ?? "#000000", d.profileDevelopingPocWidth ?? 0.75, d.profileDevelopingPocLineStyle);
       if (d.profileShowDevelopingVa) {
-        developingLine("vaHighPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 1, d.profileDevelopingVaLineStyle);
-        developingLine("vaLowPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 1, d.profileDevelopingVaLineStyle);
+        developingLine("vaHighPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 0.75, d.profileDevelopingVaLineStyle);
+        developingLine("vaLowPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 0.75, d.profileDevelopingVaLineStyle);
       }
       if (tickLines) {
         // Tick-derived: the exact "Tick volume · N ticks" lines are the

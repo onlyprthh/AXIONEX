@@ -1,4 +1,4 @@
-import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, minimumDrawingWidth, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
+import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, minimumDrawingWidth, maximumDrawingWidth, sharpDrawingWidth, DEFAULT_DRAWING_STROKE, MAX_DRAWING_STROKE, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
 
 /** Line-style samples for the dialog's style buttons. */
 export const LINE_STYLES: Array<{ style: DrawingLineStyle; dash: string }> = [
@@ -146,7 +146,7 @@ export const ALERTABLE_TYPES: ReadonlySet<string> = new Set(["horizontal", "tren
 
 const lineFields = (color: string, width: number, consumes: string, lineStyle: import("./constants").DrawingLineStyle = "solid"): SettingsField[] => [
   { key: "color", kind: "color", label: "Line", tab: "style", default: color, consumes },
-  { key: "width", kind: "width", label: "Width", tab: "style", default: width, clamp: [1, 4], consumes },
+  { key: "width", kind: "width", label: "Width", tab: "style", default: Math.min(width, DEFAULT_DRAWING_STROKE), clamp: [0.5, MAX_DRAWING_STROKE], consumes },
   { key: "lineStyle", kind: "lineStyle", label: "Style", tab: "style", default: lineStyle, consumes },
 ];
 
@@ -187,7 +187,7 @@ function schema(tool: DrawingType, fields: SettingsField[], opts: Partial<ToolSe
     title: (d) => d.type.charAt(0).toUpperCase() + d.type.slice(1),
     tabs,
     defaultTab,
-    fields: fields.map(f => f.key === "width" ? { ...f, clamp: numericClampFor(tool, "width")! } : f),
+    fields: fields.map(f => f.key === "width" ? { ...f, default: tool === "highlighter" ? 20 : f.default, clamp: numericClampFor(tool, "width")! } : f),
     inlineText: false,
     templateScope: "tool",
     ...rest,
@@ -255,7 +255,7 @@ const fibFields = (): SettingsField[] => [
       // their own shared style below (TV "Levels line" row).
       ...lineFields("#2962ff", 1, "renderers.ts:renderFibonacci", "dashed"),
       { key: "fibShowConnector", kind: "toggle", label: "Trend line", tab: "style", default: true, consumes: "renderers.ts:renderFibConnector" },
-      { key: "fibLevelsWidth", kind: "width", label: "Levels line width", tab: "style", default: 2, clamp: [1, 4], consumes: "resolve.ts:resolveFibLevels" },
+      { key: "fibLevelsWidth", kind: "width", label: "Levels line width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "resolve.ts:resolveFibLevels" },
       { key: "fibLevelsLineStyle", kind: "lineStyle", label: "Levels line style", tab: "style", default: "solid", consumes: "resolve.ts:resolveFibLevels" },
       { key: "extendLeft", kind: "toggle", label: "Extend left", tab: "style", default: false, consumes: "renderers.ts:renderFibonacci" },
       { key: "extendRight", kind: "toggle", label: "Extend right", tab: "style", default: false, consumes: "renderers.ts:renderFibonacci" },
@@ -321,23 +321,23 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profileVaDownColor", kind: "color", label: "Value area down", tab: "style", default: "#ce7a82", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowVah", kind: "toggle", label: "VAH", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileVahColor", kind: "color", label: "VAH", tab: "style", default: "#089981", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: 1.5, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileVahLineStyle", kind: "lineStyle", label: "VAH style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowVal", kind: "toggle", label: "VAL", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValColor", kind: "color", label: "VAL", tab: "style", default: "#f23645", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: 1.5, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValLineStyle", kind: "lineStyle", label: "VAL style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowPoc", kind: "toggle", label: "POC", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profilePocColor", kind: "color", label: "POC", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocWidth", kind: "number", label: "POC width", tab: "style", default: 1.5, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profilePocWidth", kind: "number", label: "POC width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profilePocLineStyle", kind: "lineStyle", label: "POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowDevelopingPoc", kind: "toggle", label: "Developing POC", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingPocColor", kind: "color", label: "Developing POC", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: 1, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingPocLineStyle", kind: "lineStyle", label: "Developing POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowDevelopingVa", kind: "toggle", label: "Developing VA", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaColor", kind: "color", label: "Developing VA", tab: "style", default: "#089981", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: 1, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#37a6ef", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.06, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
@@ -367,23 +367,23 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profileVaDownColor", kind: "color", label: "Value area down", tab: "style", default: "#ce7a82", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowVah", kind: "toggle", label: "VAH", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileVahColor", kind: "color", label: "VAH", tab: "style", default: "#089981", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: 1.5, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileVahLineStyle", kind: "lineStyle", label: "VAH style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowVal", kind: "toggle", label: "VAL", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValColor", kind: "color", label: "VAL", tab: "style", default: "#f23645", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: 1.5, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValLineStyle", kind: "lineStyle", label: "VAL style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowPoc", kind: "toggle", label: "POC", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profilePocColor", kind: "color", label: "POC", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocWidth", kind: "number", label: "POC width", tab: "style", default: 1.5, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profilePocWidth", kind: "number", label: "POC width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profilePocLineStyle", kind: "lineStyle", label: "POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowDevelopingPoc", kind: "toggle", label: "Developing POC", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingPocColor", kind: "color", label: "Developing POC", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: 1, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingPocLineStyle", kind: "lineStyle", label: "Developing POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowDevelopingVa", kind: "toggle", label: "Developing VA", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaColor", kind: "color", label: "Developing VA", tab: "style", default: "#089981", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: 1, clamp: [0.5, 4], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#37a6ef", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.06, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
@@ -668,11 +668,11 @@ export function styleFieldKeysFor(type: string): string[] {
 
 /** The effective clamp is tool-aware; the generic table remains the fallback. */
 export function numericClampFor(tool: string, key: string): [number, number] | undefined {
-  return key === "width" ? [minimumDrawingWidth(tool), 4] : NUMERIC_CLAMPS[key];
+  return key === "width" ? [minimumDrawingWidth(tool), maximumDrawingWidth(tool)] : NUMERIC_CLAMPS[key];
 }
 
 export const NUMERIC_CLAMPS: Record<string, [number, number]> = {
-  width: [1, 4],
+  width: [0.5, MAX_DRAWING_STROKE],
   fillOpacity: [0, 1],
   fontSize: [8, 40],
   riskPct: [0, 100],
@@ -682,14 +682,14 @@ export const NUMERIC_CLAMPS: Record<string, [number, number]> = {
   pointValue: [0.000001, 1e6],
   profileRowSize: [0.000001, 1e6],
   profileWidth: [0.05, 1],
-  profilePocWidth: [0.5, 4],
-  profileVahWidth: [0.5, 4],
-  profileValWidth: [0.5, 4],
-  profileDevelopingPocWidth: [0.5, 4],
-  profileDevelopingVaWidth: [0.5, 4],
+  profilePocWidth: [0.5, MAX_DRAWING_STROKE],
+  profileVahWidth: [0.5, MAX_DRAWING_STROKE],
+  profileValWidth: [0.5, MAX_DRAWING_STROKE],
+  profileDevelopingPocWidth: [0.5, MAX_DRAWING_STROKE],
+  profileDevelopingVaWidth: [0.5, MAX_DRAWING_STROKE],
   profileBoxOpacity: [0, 1],
   fibLabelFontSize: [8, 40],
-  fibLevelsWidth: [1, 4],
+  fibLevelsWidth: [0.5, MAX_DRAWING_STROKE],
   rangeLabelFontSize: [8, 40],
   rangeTextOpacity: [0, 1],
   rangeLabelBackgroundOpacity: [0, 1],
@@ -755,6 +755,18 @@ export function validateStylePatch(
     }
     if (key === "fibLevels" || key === "positionStats") {
       if (Array.isArray(value)) out[key] = value;
+      continue;
+    }
+    if (key === "fibLevelStyles") {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        const styles: Record<string, unknown> = {};
+        for (const [ratio, raw] of Object.entries(value)) {
+          if (!raw || typeof raw !== "object") continue;
+          const style = raw as {width?: number; lineStyle?: string};
+          styles[ratio] = {...style, ...(style.width === undefined ? {} : {width:sharpDrawingWidth(style.width)})};
+        }
+        out[key] = styles;
+      }
       continue;
     }
     if (OBJECT_KEYS.has(key)) {

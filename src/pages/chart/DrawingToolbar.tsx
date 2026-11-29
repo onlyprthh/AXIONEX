@@ -1,7 +1,7 @@
 import { AlarmClockPlus, Ellipsis, LayoutTemplate, Lock, LockOpen, Settings } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { cn } from "../../lib/utils.ts";
-import { DEFAULT_FILL_OPACITY, type DrawingLine, type DrawingLineStyle } from "../trading/constants.ts";
+import { DEFAULT_FILL_OPACITY, drawingWidthsFor, sharpDrawingWidth, type DrawingLine, type DrawingLineStyle } from "../trading/constants.ts";
 import { ALERTABLE_TYPES, FILLABLE_TYPES, TEXT_COLORED_TYPES, capabilitiesFor, schemaDefaultsFor } from "../trading/drawing-settings-schema.ts";
 import { getStyleDefaults, getTemplatesFor, saveTemplate } from "../trading/drawingStyles.ts";
 import { TrashIcon } from "./icons.tsx";
@@ -33,7 +33,7 @@ function shortcutFor(shortcut: string): string {
  * Each property is one button that opens its own popup, as there.
  */
 
-const WIDTHS = [1, 2, 3, 4];
+
 const STYLES: { style: DrawingLineStyle; label: string; dash?: string }[] = [
   { style: "solid", label: "Line" },
   { style: "dashed", label: "Dashed line", dash: "5 4" },
@@ -82,7 +82,7 @@ export function DrawingToolbar({
   // generic line controls. The background button stays: for profiles it
   // patches the histogram-box colour/opacity (TV's "Histogram Box").
   const isProfile = drawing.type === "frvp" || drawing.type === "avp";
-  const width = drawing.width ?? 2;
+  const width = sharpDrawingWidth(drawing.width,drawing.type);
 
   return (
     <div
@@ -202,12 +202,12 @@ export function DrawingToolbar({
           onClose={close}
           trigger={
             <Btn title="Line tool width" active={popup === "width"} onClick={() => toggle("width")} wide>
-              <span className="block w-[14px] rounded-full bg-current" style={{ height: Math.max(1, width) }} />
+              <span className="block w-[14px] rounded-full bg-current" style={{ height: width }} />
               <span className="text-[13px]">{width}px</span>
             </Btn>
           }
         >
-          {WIDTHS.map((w) => (
+          {drawingWidthsFor(drawing.type).map((w) => (
             <MenuItem key={w} selected={w === width} onClick={() => { patch({ width: w }); close(); }}>
               <span className="flex items-center gap-3 pr-2">
                 <span className="block w-[16px] rounded-full bg-current" style={{ height: w }} />

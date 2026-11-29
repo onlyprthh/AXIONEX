@@ -1,6 +1,8 @@
 import type { IChartApi, ISeriesApi, Logical, SeriesType } from "lightweight-charts";
 import {
   DEFAULT_FILL_OPACITY,
+  DEFAULT_DRAWING_STROKE,
+  normalizeDrawingStrokeWidths,
   type CursorMode,
   type DrawingLine,
   type DrawingTool,
@@ -460,7 +462,7 @@ export class DrawingToolsManager {
   private makeNew(tool: DrawingTool, p1: DataPoint, p2: DataPoint): DrawingLine {
     const d = this.buildNew(tool, p1, p2);
     const def = this.styleDefaults[d.type];
-    return def ? { ...d, ...definedOnly(def) } : d;
+    return normalizeDrawingStrokeWidths(def ? { ...d, ...definedOnly(def) } : d);
   }
 
   private buildNew(tool: DrawingTool, p1: DataPoint, p2: DataPoint): DrawingLine {
@@ -477,7 +479,7 @@ export class DrawingToolsManager {
       id: uid(),
       // TradingView's line tools start in its blue at 2px.
       color: "#2962ff",
-      width: 2,
+      width: DEFAULT_DRAWING_STROKE,
       createdTf: this.timeframe,
     };
     if (tool === "horizontal") return { ...base, type: "horizontal", price: p1.price };
@@ -488,7 +490,7 @@ export class DrawingToolsManager {
     // dashed diagonal on TradingView (help-page screenshot) — 1px dashed,
     // matching the fib schema defaults; the levels have their own style.
     if (tool === "fibonacci" || tool === "fibextension") {
-      return { ...two, type: tool as DrawingType, width: 1, lineStyle: "dashed" };
+      return { ...two, type: tool as DrawingType, width: DEFAULT_DRAWING_STROKE, lineStyle: "dashed" };
     }
     // TradingView's Info line: a trend line whose stats are always on.
     if (tool === "infoline") return { ...two, type: "trendline", showStats: true, alwaysShowStats: true };
@@ -517,7 +519,7 @@ export class DrawingToolsManager {
     let d: DrawingLine = {
       id: "preview",
       type,
-      width: 2,
+      width: DEFAULT_DRAWING_STROKE,
       color: pointToolSpec(type)!.color,
       createdTf: this.timeframe,
       time: first.time,
@@ -545,7 +547,7 @@ export class DrawingToolsManager {
     // stored per-type default still wins via the spread below, and the
     // renderer treats a missing field as on for legacy drawings.
     if (type === "path" && d.arrowEnd === undefined) d = { ...d, arrowEnd: true };
-    return { ...(def ? { ...d, ...definedOnly(def) } : d), id: uid() };
+    return normalizeDrawingStrokeWidths({ ...(def ? { ...d, ...definedOnly(def) } : d), id: uid() });
   }
 
   // TradingView's defaults: the brush in colorSkyBlue500 at 2px, the
@@ -557,7 +559,7 @@ export class DrawingToolsManager {
       id: uid(),
       type: kind,
       color: kind === "highlighter" ? "rgba(242, 54, 69, 0.2)" : "#00bcd4",
-      width: kind === "highlighter" ? 20 : 2,
+      width: kind === "highlighter" ? 20 : DEFAULT_DRAWING_STROKE,
       createdTf: this.timeframe,
       time: first.time,
       price: first.price,
@@ -566,7 +568,7 @@ export class DrawingToolsManager {
       points: points.map((p) => ({ time: p.time, price: p.price })),
     };
     const def = this.styleDefaults[kind];
-    return def ? { ...d, ...definedOnly(def) } : d;
+    return normalizeDrawingStrokeWidths(def ? { ...d, ...definedOnly(def) } : d);
   }
 
   // Position tool, placed with one click like TradingView's: the entry is the
@@ -588,7 +590,7 @@ export class DrawingToolsManager {
       // colour — the zones carry the green/red. A position's saved
       // default can still override this via styleDefaults.
       color: "#787b86",
-      width: 1,
+      width: DEFAULT_DRAWING_STROKE,
       createdTf: this.timeframe,
       price: entry,
       time: p1.time,

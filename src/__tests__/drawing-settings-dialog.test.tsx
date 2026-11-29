@@ -209,7 +209,7 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     await user.selectOptions(screen.getByLabelText("Template"), "__defaults__");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({
-      width: 2,
+      width: 0.75,
       color: "#2962ff",
       text: "QM",
     });
@@ -532,7 +532,7 @@ describe("arrow dialog (drawings-recon 11)", () => {
     await user.selectOptions(screen.getByLabelText("Template"), "__defaults__");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({
-      width: 2,
+      width: 0.75,
       color: "#07BCD4",
       text: "Hi",
     });
@@ -1033,7 +1033,7 @@ describe("range dialog (drawings-recon 03)", () => {
     });
     // Line controls the renderer consumes for the mid arrows / border…
     expect(screen.getByLabelText("Line color")).toBeInTheDocument();
-    expect(screen.getByTitle("2px")).toBeInTheDocument();
+    expect(screen.getByTitle("0.75px")).toBeInTheDocument();
     expect(screen.getByTitle("solid")).toBeInTheDocument();
     // …then the range section: Background + opacity, Border, the INFO
     // Stats checklist (TV's 6 rows), then TV's Label rows.
@@ -1227,7 +1227,7 @@ describe("dialog draft sync, staged templates, preview cleanup (H5/M5/M6)", () =
     expect(screen.getByPlaceholderText("Add text")).toHaveValue("QM");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 3 });
+    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 1.5 });
   });
 
   it("H5: a touched field wins over an external change to the same field", async () => {

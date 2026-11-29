@@ -72,7 +72,7 @@ describe("drawing settings schemas", () => {
       fillOpacity: 2,
       fibLevels: [0, 0.5],
     });
-    expect(patched).toEqual({ color: "#07BCD4", width: 4, arrowStart: true, arrowEnd: false });
+    expect(patched).toEqual({ color: "#07BCD4", width: 1.5, arrowStart: true, arrowEnd: false });
   });
 
   it("font sizes match live TradingView (8–40, no 48)", () => {
@@ -159,7 +159,7 @@ describe("drawing settings schemas", () => {
       fibShowConnector: true,
     });
     // fillOpacity / fib fields are not trendline schema keys, so they drop.
-    expect(patched).toEqual({ color: "#ff0000", width: 4 });
+    expect(patched).toEqual({ color: "#ff0000", width: 1.5 });
   });
 
   it("fibonacci keeps its new style keys and rejects bad values (fib recon 07)", () => {
@@ -174,7 +174,7 @@ describe("drawing settings schemas", () => {
       fibLevelsModeBad: "x",
     });
     expect(patched).toMatchObject({
-      fibLevelsWidth: 4,
+      fibLevelsWidth: 1.5,
       fibLevelsLineStyle: "dashed",
       fibLevelsMode: "percents",
       fibLevelOpacities: { "0.618": 0.5 },
@@ -187,7 +187,7 @@ describe("drawing settings schemas", () => {
       validateStylePatch("fibonacci", { fibLevelsMode: "sideways", fibTextSide: "middle", fibLevelOpacities: "nope", fibLevelTexts: 42 }),
     ).toEqual({});
     // The Trend line defaults to a thin dashed connector (TV's fib dialog).
-    expect(schemaDefaultsFor("fibonacci")).toMatchObject({ width: 1, lineStyle: "dashed" });
+    expect(schemaDefaultsFor("fibonacci")).toMatchObject({ width: 0.75, lineStyle: "dashed" });
   });
 
   it("pickStyle only keeps the tool's own schema keys", () => {
@@ -281,7 +281,7 @@ describe("drawing settings schemas", () => {
     });
     expect(patched).toEqual({
       color: "#ff0000",
-      width: 3,
+      width: 1.5,
       lineStyle: "dashed",
       fillOpacity: 0.5,
       rangeShowBorder: true,
@@ -416,7 +416,7 @@ describe("per-tool defaults and templates", () => {
     localStorage.clear();
     const trend: DrawingLine = { id: "t1", type: "trendline", color: "#111111", price: 100, width: 99 };
     setTypeDefault("trendline", trend);
-    expect(getStyleDefaults().trendline?.width).toBe(4);
+    expect(getStyleDefaults().trendline?.width).toBe(1.5);
   });
 
   it("frvp schema matches TV's dialog: Inputs/Style/Coordinates/Visibility, no Text tab (frvp recon 09)", () => {
@@ -450,7 +450,7 @@ describe("per-tool defaults and templates", () => {
     expect(getToolSchema("avp").tabs).toEqual(s.tabs);
     expect(getToolSchema("avp").title({} as DrawingLine)).toBe("Anchored volume profile");
     expect(schemaDefaultsFor("avp")).toMatchObject({ profilePlacement: "right", profileShowPriceScaleLabels: true });
-    expect(validateStylePatch("avp", { profileShowDevelopingPoc: true, profileDevelopingPocWidth: 9, profileShowPriceScaleLabels: false })).toEqual({ profileShowDevelopingPoc: true, profileDevelopingPocWidth: 4, profileShowPriceScaleLabels: false });
+    expect(validateStylePatch("avp", { profileShowDevelopingPoc: true, profileDevelopingPocWidth: 9, profileShowPriceScaleLabels: false })).toEqual({ profileShowDevelopingPoc: true, profileDevelopingPocWidth: 1.5, profileShowPriceScaleLabels: false });
     // Delta mode and placement survive validation; bad values are dropped.
     expect(validateStylePatch("frvp", {
       profileVolumeMode: "delta", profilePlacement: "right", profileWidth: 2, profileBoxOpacity: 2,

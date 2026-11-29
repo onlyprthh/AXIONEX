@@ -1,5 +1,5 @@
 import { cn } from "../../lib/utils.ts";
-import { DRAWING_WIDTHS, FINE_DRAWING_WIDTHS, type DrawingLine, type DrawingLineStyle } from "./constants.ts";
+import { drawingWidthsFor, type DrawingLine, type DrawingLineStyle } from "./constants.ts";
 import { FONT_SIZES, LINE_STYLES } from "./drawing-settings-schema.ts";
 
 // Field widgets for the drawing settings dialog, extracted from
@@ -16,10 +16,10 @@ export function SettingsRow({ label, children }: { label: string; children: Reac
   );
 }
 
-export function WidthButtons({ current, onPick, fine = false }: { current: number; onPick: (w: number) => void; fine?: boolean }) {
+export function WidthButtons({ current, onPick, tool = "" }: { current: number; onPick: (w: number) => void; fine?: boolean; tool?: string }) {
   return (
     <div className="flex items-center gap-0.5">
-      {(fine ? FINE_DRAWING_WIDTHS : DRAWING_WIDTHS).map((w) => (
+      {drawingWidthsFor(tool).map((w) => (
         <button
           key={w}
           type="button"
@@ -66,7 +66,7 @@ export function LineStyleButtons({
               x2="19"
               y2="2"
               stroke="currentColor"
-              strokeWidth="2"
+              strokeWidth="1"
               strokeDasharray={dash || undefined}
             />
           </svg>

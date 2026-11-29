@@ -1,6 +1,6 @@
 import { crispStrokeCenter, tvDash } from "./geometry";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
-import type { DrawingLineStyle } from "../../../pages/trading/constants";
+import { DEFAULT_DRAWING_STROKE, DRAWING_SELECTION_ACCENT, normalizeDrawingStrokeWidths, sharpDrawingWidth, type DrawingLineStyle } from "../../../pages/trading/constants";
 import { POSITION_DEFAULTS, formatQty, positionOutcome, positionSizing, positionStatEnabled, trimNumber, type PositionStatKey } from "./position-math";
 import type { DrawCtxInfo, ResolvedEntry, ResolvedFibLevel } from "./types";
 import { horizontalTextGap, renderDrawingLabel, trendlineTextGap } from "./drawingtext";
@@ -23,9 +23,9 @@ import { renderPattern } from "./patterns";
  */
 const HANDLE_RADIUS = 4.5;
 const HANDLE_FILL = "#202631";
-const HANDLE_COLOR = "#2962ff";
-const HANDLE_LINE_WIDTH = 2;
-const LINE_WIDTH = 2;
+const HANDLE_COLOR = DRAWING_SELECTION_ACCENT;
+const HANDLE_LINE_WIDTH = 1.25;
+const LINE_WIDTH = DEFAULT_DRAWING_STROKE;
 // TradingView fills fib bands at transparency 80.
 const FIB_BAND_ALPHA = 0.2;
 const RECT_FILL_ALPHA = 0.14;
@@ -109,6 +109,8 @@ export function renderEntry(
   info: DrawCtxInfo,
 ): void {
   if (e.unresolved) return;
+  const d = normalizeDrawingStrokeWidths(e.d);
+  e = d === e.d ? e : {...e,d};
   switch (e.d.type) {
     case "trendline":
       renderTrendline(scope, e, info);
@@ -1056,7 +1058,7 @@ function renderFibLevel(
   const y = Math.round(lvl.y * scope.verticalPixelRatio);
   // Per-level style, else the shared Levels line style (default 2 / solid) —
   // the drawing's own width/lineStyle belong to the Trend line, not the levels.
-  const w = lvl.width ?? 2;
+  const w = sharpDrawingWidth(lvl.width ?? e.d.fibLevelsWidth);
   const lineColor = hexToRgba(lvl.color, lvl.opacity ?? 1);
   strokeLine(scope, { x: xA, y }, { x: xB, y }, lineColor, w, dashFor(lvl.lineStyle ?? "solid", w));
   const ctx = scope.context;

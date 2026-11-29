@@ -1,4 +1,4 @@
-import { minimumDrawingWidth, type DrawingLine } from "../../../pages/trading/constants.ts";
+import { minimumDrawingWidth, maximumDrawingWidth, normalizeDrawingStrokeWidths, type DrawingLine } from "../../../pages/trading/constants.ts";
 
 /**
  * Runtime validation + repair for stored drawings (drawings-recon 02,
@@ -58,19 +58,19 @@ export function curveAnchors(d: DrawingLine): { time: number; price: number }[] 
 
 /** Line-width ceiling per type: the brush family draws fat strokes
  * (the highlighter is 20px by default), everything else caps at 4px. */
-const WIDTH_MAX: Record<string, number> = { brush: 30, highlighter: 30 };
+
 
 /** Validate + repair one drawing; returns the repaired copy. */
 export function validateDrawing(d: DrawingLine): DrawingLine {
-  let out: DrawingLine = migrateCurveDrawing({ ...d });
+  let out: DrawingLine = normalizeDrawingStrokeWidths(migrateCurveDrawing({ ...d }));
   const warn = (msg: string) => {
     if (typeof console !== "undefined") console.warn(`[drawings] repairing ${d.id}: ${msg}`);
   };
-  const maxWidth = WIDTH_MAX[out.type] ?? 4;
+  const maxWidth = maximumDrawingWidth(out.type);
   const minWidth = minimumDrawingWidth(out.type);
   if (out.width != null && (out.width < minWidth || out.width > maxWidth || !Number.isFinite(out.width))) {
     warn(`width ${out.width} clamped to ${minWidth}–${maxWidth}`);
-    out = { ...out, width: clampNum(out.width, minWidth, maxWidth, 2) };
+    out = { ...out, width: clampNum(out.width, minWidth, maxWidth, 0.75) };
   }
   if (out.lineStyle != null && !["solid", "dashed", "dotted"].includes(out.lineStyle)) {
     warn(`lineStyle ${out.lineStyle} dropped`);
@@ -112,7 +112,7 @@ export function validateDrawing(d: DrawingLine): DrawingLine {
     let changed = false;
     for (const [level, style] of Object.entries(out.fibLevelStyles)) {
       if (!style || typeof style !== "object") { changed = true; continue; }
-      const width = style.width == null ? undefined : clampNum(style.width, 1, 5, 2);
+      const width = style.width == null ? undefined : clampNum(style.width, 0.5, 1.5, 0.75);
       const lineStyle = style.lineStyle != null && ["solid", "dashed", "dotted"].includes(style.lineStyle) ? style.lineStyle : undefined;
       if (width !== style.width || lineStyle !== style.lineStyle) changed = true;
       cleaned[level] = { ...(width !== undefined ? { width } : {}), ...(lineStyle ? { lineStyle } : {}) };

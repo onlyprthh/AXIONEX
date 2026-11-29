@@ -6,7 +6,7 @@ import type {
   ISeriesPrimitivePaneView,
   SeriesType,
 } from "lightweight-charts";
-import type { DrawingLine } from "../../../pages/trading/constants";
+import { DRAWING_SELECTION_ACCENT, type DrawingLine } from "../../../pages/trading/constants";
 import { PluginBase } from "../plugin-base";
 import { parseTimeframe } from "../../../market/timeframes.ts";
 import { fromChartTime, toChartTime } from "../../chart-time.ts";
@@ -193,22 +193,22 @@ class AxisBandView implements ISeriesPrimitivePaneView {
   renderer(): ISeriesPrimitivePaneRenderer {
     const range = this._range;
     const axis = this._axis;
-    const color = AXIS_LABEL_BLUE;
+    const color = AXIS_SELECTION_COLOR;
     return {
       draw: (target: CanvasRenderingTarget2D) => {
         if (!range) return;
         target.useBitmapCoordinateSpace((scope) => {
           const ctx = scope.context;
           ctx.save();
-          ctx.fillStyle = hexWithAlpha(color, 0.25);
+          ctx.fillStyle = hexWithAlpha(color, 0.30);
           if (axis === "price") {
             const y1 = Math.round(Math.min(...range) * scope.verticalPixelRatio);
             const y2 = Math.round(Math.max(...range) * scope.verticalPixelRatio);
-            ctx.fillRect(0, y1, scope.bitmapSize.width, y2 - y1);
+            ctx.fillRect(0, y1, scope.bitmapSize.width, Math.max(2 * scope.verticalPixelRatio, y2 - y1));
           } else {
             const x1 = Math.round(Math.min(...range) * scope.horizontalPixelRatio);
             const x2 = Math.round(Math.max(...range) * scope.horizontalPixelRatio);
-            ctx.fillRect(x1, 0, x2 - x1, scope.bitmapSize.height);
+            ctx.fillRect(x1, 0, Math.max(2 * scope.horizontalPixelRatio, x2 - x1), scope.bitmapSize.height);
           }
           ctx.restore();
         });
@@ -258,17 +258,17 @@ function appendAxisViews(
   }
   if (d.type === "position" && (d.showPriceLabels ?? true)) {
     const colors = [d.positionProfitColor ?? "#089981", "#787b86", d.positionStopColor ?? "#f23645"];
-    spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_LABEL_BLUE)));
+    spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_SELECTION_COLOR)));
     return;
   }
   if (!selectedIds.has(d.id)) return;
   // Line tools label in TradingView's axisLabelBackgroundColor (tv-blue-500);
   // the position labels each level in its own colour.
   const colors = d.type === "position" ? [d.positionProfitColor ?? "#089981", "#787b86", d.positionStopColor ?? "#f23645"] : [];
-  spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_LABEL_BLUE)));
+  spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_SELECTION_COLOR)));
 }
 
-const AXIS_LABEL_BLUE = "#2962ff";
+const AXIS_SELECTION_COLOR = DRAWING_SELECTION_ACCENT;
 
 /** The prices a selected drawing marks on the price scale. */
 function spanPrices(d: DrawingLine): number[] {
@@ -325,7 +325,7 @@ export class DrawingsPrimitive extends PluginBase {
   private _selectedOne(): DrawingLine | null {
     if (this._selectedIds.size !== 1) return null;
     const [id] = this._selectedIds;
-    return this._drawings.find((d) => d.id === id) ?? null;
+    return this._drawings.find((d) => d.id === id && !d.hidden) ?? null;
   }
 
   /** Pixel span of the selected drawing on one axis, or null. */
@@ -334,13 +334,13 @@ export class DrawingsPrimitive extends PluginBase {
     if (!d) return null;
     if (axis === "price") {
       const prices = spanPrices(d);
-      if (prices.length < 2) return null;
+      if (!prices.length) return null;
       const ys = prices.map((p) => this.series.priceToCoordinate(p));
       if (ys.some((y) => y === null)) return null;
       return [Math.min(...(ys as number[])), Math.max(...(ys as number[]))];
     }
     const times = spanTimes(d);
-    if (times.length < 2) return null;
+    if (!times.length) return null;
     const ctx = this.resolveContext();
     const xs = times.map((t) => timeToX(ctx, t));
     if (xs.some((x) => x === null)) return null;
@@ -751,7 +751,7 @@ export class DrawingsPrimitive extends PluginBase {
       if (drawing.profileShowVal !== false) views.push(new PriceAxisLabelView(this, profile.vaLowPrice, drawing.profileValColor ?? "#f23645"));
     }
     this._axisViews = views;
-    const selectedTimes = one ? spanTimes(one).map((t) => new TimeAxisLabelView(this, t, AXIS_LABEL_BLUE)) : [];
+    const selectedTimes = one ? spanTimes(one).map((t) => new TimeAxisLabelView(this, t, AXIS_SELECTION_COLOR)) : [];
     // A crossline labels its time whether selected or not (showTime).
     const crossTimes = this._drawings
       .filter((d) => d.type === "crossline" && !d.hidden && d.points?.[0] && d.id !== one?.id)
