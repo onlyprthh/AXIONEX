@@ -1,9 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DrawingSettingsDialog } from "../pages/trading/DrawingToolsOverlay.tsx";
-import { getTemplatesFor, saveTemplate } from "../pages/trading/drawingStyles.ts";
+import { getTemplatesFor, getStyleDefaults, rememberDrawingStyle, saveTemplate } from "../pages/trading/drawingStyles.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
+
+beforeEach(() => { localStorage.clear(); });
 
 const trendline: DrawingLine = {
   id: "t1",
@@ -1371,4 +1373,40 @@ it("restores a valid remembered tab and emits navigation without mutating drawin
   await user.click(screen.getByRole("tab",{name:"Coordinates"}));
   expect(onTabChange).toHaveBeenCalledWith("coordinates");
   expect(onUpdate).not.toHaveBeenCalled();
+});
+
+
+describe("durable last-used drawing defaults", () => {
+  it("OK remembers a changed Fibonacci style without needing Set as default", async () => {
+    const user=userEvent.setup();
+    const fib:DrawingLine={...trendline,type:"fibonacci",fibLevels:[0,0.618,1]};
+    const dialog=renderDialog(fib);
+    const ratio=screen.getByLabelText("Ratio 0.618");
+    await user.clear(ratio);
+    await user.type(ratio,"0.91");
+    await user.click(screen.getByRole("button",{name:"Ok"}));
+    const saved=getStyleDefaults().fibonacci;
+    expect(saved?.fibLevels).toEqual([0,0.91,1]);
+    expect(saved?.fibLevelOrder).toContain(0.91);
+    dialog.unmount();
+    // There are no chart objects involved in reading the reusable default.
+    renderDialog({...fib,id:"new",...getStyleDefaults().fibonacci});
+    expect(screen.getByLabelText("Show level 0.91")).toBeChecked();
+    expect(screen.queryByLabelText("Ratio 0.618")).not.toBeInTheDocument();
+  });
+
+  it("keeps existing defaults on Cancel, unchanged OK and geometry-only edits", async () => {
+    const user=userEvent.setup();
+    rememberDrawingStyle(trendline,{...trendline,color:"#ff0000"});
+    const previous=getStyleDefaults().trendline;
+    rememberDrawingStyle(trendline,{...trendline,price:123,time:3000});
+    expect(getStyleDefaults().trendline).toEqual(previous);
+    const dialog=renderDialog(trendline);
+    await user.click(screen.getByRole("button",{name:"Ok"}));
+    expect(getStyleDefaults().trendline).toEqual(previous);
+    dialog.unmount();
+    renderDialog(trendline);
+    await user.click(screen.getByRole("button",{name:"Cancel"}));
+    expect(getStyleDefaults().trendline).toEqual(previous);
+  });
 });

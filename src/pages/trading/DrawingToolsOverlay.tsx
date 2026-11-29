@@ -60,6 +60,7 @@ import {
   getTemplatesFor,
   saveTemplate,
   setTypeDefault,
+  rememberDrawingStyle,
 } from "./drawingStyles.ts";
 
 // ── Floating toolbar (TradingView-style) shown while a drawing is selected ──
@@ -1674,6 +1675,7 @@ export function DrawingSettingsDialog({
                 // Staged defaults/templates commit only on Ok.
                 if (pendingTemplateDelete) deleteTemplate(pendingTemplateDelete, drawing.type);
                 if (pendingDefault) setTypeDefault(drawing.type, draft);
+                else rememberDrawingStyle(drawing, draft);
                 if (pendingTemplateName) saveTemplate(pendingTemplateName, draft);
                 previewRef.current?.(null);
                 onUpdate({ ...draft, schemaVersion: SCHEMA_VERSION });

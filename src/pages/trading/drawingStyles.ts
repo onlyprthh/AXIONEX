@@ -1,4 +1,6 @@
 import { readTraderPrefs, writeTraderPrefs } from "../../hooks/useTraderPreferences.ts";
+import { toast } from "../../services/toast.ts";
+import { drawingsEqual } from "../../lib/drawing-equals.ts";
 import { useAuthStore } from "../../services/store.tsx";
 import type { DrawingLine } from "./constants.ts";
 import { SCHEMA_VERSION, styleFieldKeysFor, validateStylePatch } from "./drawing-settings-schema.ts";
@@ -46,8 +48,17 @@ function parse<T>(raw: string | undefined, fallback: T): T {
 
 function persist(key: string, value: unknown): void {
   const id = userId();
-  writeTraderPrefs({ ...readTraderPrefs(id), [key]: JSON.stringify(value) }, id);
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(DRAWING_STYLES_EVENT));
+  const current = readTraderPrefs(id);
+  const encoded = JSON.stringify(value);
+  if (current[key] === encoded) return;
+  if (!writeTraderPrefs({ ...current, [key]: encoded }, id)) {
+    toast.warning("Drawing settings could not be saved", "Browser storage rejected the change.");
+    return;
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(DRAWING_STYLES_EVENT));
+    window.dispatchEvent(new Event("chart-preferences-updated"));
+  }
 }
 
 /** Style-only fields of a drawing, pruned to its tool's schema keys.
@@ -77,6 +88,33 @@ export function getStyleDefaults(): Record<string, StylePatch> {
 
 export function setTypeDefault(type: string, d: DrawingLine): void {
   persist(DEFAULTS_KEY, { ...getStyleDefaults(), [type]: pickStyle(d) });
+}
+
+/** Only explicit style edits update the reusable default. Moving/deleting a
+ * drawing, opening settings, Cancel, and unchanged OK never write defaults.
+ * A change to an older drawing only updates the fields actually edited. */
+export function rememberDrawingStyle(before: DrawingLine, after: DrawingLine): void {
+  if (before.type !== after.type) return;
+  const a = pickStyle(before) as Record<string, unknown>;
+  const b = pickStyle(after) as Record<string, unknown>;
+  const changed = Object.keys({...a,...b}).filter(key => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
+  if (!changed.length) return;
+  const defaults = getStyleDefaults();
+  const previous = defaults[after.type];
+  const next: Record<string, unknown> = {...(previous ?? b)};
+  for (const key of changed) {
+    if (b[key] === undefined) delete next[key];
+    else next[key] = b[key];
+  }
+  // Ratio edits move the order, active set and ratio-keyed styling as a
+  // unit; don't combine a new set of ratios with an older default's maps.
+  if (changed.some(key => key === "fibLevels" || key === "fibLevelOrder")) {
+    for (const key of ["fibLevels","fibLevelOrder","fibLevelColors","fibLevelStyles","fibLevelOpacities","fibLevelTexts"]) {
+      if (b[key] === undefined) delete next[key]; else next[key] = b[key];
+    }
+  }
+  if (previous && drawingsEqual(previous as DrawingLine, next as unknown as DrawingLine)) return;
+  persist(DEFAULTS_KEY, {...defaults,[after.type]:next});
 }
 
 export function getTemplates(): DrawingTemplate[] {

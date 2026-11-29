@@ -11,6 +11,9 @@ import {
 } from "./useTraderPreferences.ts";
 
 export interface ChartPreferences {
+  /** Serialized per-tool defaults and templates, synced with the account. */
+  drawingDefaults: string;
+  drawingTemplates: string;
   showBidLine: boolean;
   showAskLine: boolean;
   overlayPositionsOnChart: boolean;
@@ -252,6 +255,8 @@ type TraderPrefs = Record<string, string>;
 export const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
 
 export const DEFAULT_CHART_PREFS: ChartPreferences = {
+  drawingDefaults: "{}",
+  drawingTemplates: "[]",
   // TradingView shows one last-price label, not bid/ask lines.
   showBidLine: false,
   showAskLine: false,
@@ -490,6 +495,8 @@ const BOOL_PREF_KEYS = [
 
 /** String preference keys stored raw (empty string allowed). */
 const STRING_PREF_KEYS = [
+  "drawingDefaults",
+  "drawingTemplates",
   "chartType",
   "linePriceSource",
   "lineStyle",

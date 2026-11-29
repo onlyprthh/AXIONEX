@@ -149,7 +149,7 @@ const FUTURE_BARS = 1000;
 const CHART_FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 const DrawingContextMenu = lazy(() => import("./DrawingToolsOverlay.tsx").then((m) => ({ default: m.DrawingContextMenu })));
 const DrawingSettingsDialog = lazy(() => import("./DrawingToolsOverlay.tsx").then((m) => ({ default: m.DrawingSettingsDialog })));
-import { DRAWING_STYLES_EVENT, getStyleDefaults } from "./drawingStyles.ts";
+import { DRAWING_STYLES_EVENT, getStyleDefaults, rememberDrawingStyle } from "./drawingStyles.ts";
 import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
 import { useIndicators } from "./useIndicators.ts";
@@ -1629,7 +1629,7 @@ function DrawingOverlays({
   return (
     <DrawingToolbar
       drawing={drawing}
-      onUpdate={onUpdate}
+      onUpdate={(next) => { rememberDrawingStyle(drawing, next); onUpdate(next); }}
       onClone={onClone}
       onRemove={onRemove}
       onOpenSettings={onOpenSettings}
@@ -2059,8 +2059,15 @@ export function ChartPanel({
       styleDefaultsRef.current = getStyleDefaults();
       drawingManagerRef.current?.setStyleDefaults(styleDefaultsRef.current);
     };
+    refresh();
     window.addEventListener(DRAWING_STYLES_EVENT, refresh);
-    return () => window.removeEventListener(DRAWING_STYLES_EVENT, refresh);
+    window.addEventListener("chart-preferences-updated", refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(DRAWING_STYLES_EVENT, refresh);
+      window.removeEventListener("chart-preferences-updated", refresh);
+      window.removeEventListener("storage", refresh);
+    };
   }, []);
   useEffect(() => {
     stayInModeRef.current = stayInDrawingMode;
