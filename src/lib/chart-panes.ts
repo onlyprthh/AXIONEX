@@ -38,3 +38,8 @@ export function normalizePaneSync(value:unknown):PaneSyncOptions {
 export function effectivePaneValues<T>(slots:readonly T[],active:number,value:T,linked:boolean,count:number):T[]{
  return slots.map((previous,index)=>index===active||linked&&index<count?value:previous);
 }
+
+/** Refit only a pane that was following the latest bar and retains its default price window. */
+export function shouldRefitPaneHistory(followRight:boolean, carriedTf:boolean, bars:number, fitted:{bars:number;min:number;max:number}|null, override:{min:number;max:number}|null):boolean {
+ return followRight && !carriedTf && fitted!==null && bars-fitted.bars>50 && override?.min===fitted.min && override?.max===fitted.max;
+}

@@ -104,6 +104,7 @@ import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
 import { syncSeries, type SeriesSink } from "../../lib/series-sync.ts";
+import { shouldRefitPaneHistory } from "../../lib/chart-panes.ts";
 
 const loadChartSettings = () => import("./ChartSettingsDialog.tsx");
 const ChartSettingsDialog = lazy(() => loadChartSettings().then((m) => ({ default: m.ChartSettingsDialog })));
@@ -3526,7 +3527,8 @@ export function ChartPanel({
     const isNewTimeframe = lastLoadKeyRef.current !== loadKey;
     const followRight = showsLatest(chartRef.current, series.data().length);
 
-    syncSeries(series, ctx.colorByPreviousClose
+    const priorRange = !isNewSymbol && !isNewTimeframe && !followRight ? chartRef.current?.timeScale().getVisibleRange() : null;
+    const seriesResult = syncSeries(series, ctx.colorByPreviousClose
       ? chartData.map((bar, index) => colorCandle(bar, chartData[index - 1]?.close, ctx.colors.candles))
       : chartData);
     if (volumeSeriesRef.current) syncSeries(volumeSeriesRef.current, volumeData);
@@ -3535,6 +3537,7 @@ export function ChartPanel({
     if (futureSeriesRef.current) syncSeries(futureSeriesRef.current,
       futureBarTimes(chartData.map((c) => c.time as number), timeframe, FUTURE_BARS).map((t) => ({ time: t as Time })),
     );
+    if (seriesResult === "reset" && priorRange && chartRef.current) chartRef.current.timeScale().setVisibleRange(priorRange);
     sessionOffsetRef.current = sessionOpenOffset(chartData.map((c) => ({ time: chartClockFor(series).from(c.time as number) })));
     sessionOpenByDayRef.current = sessionOpenOffsets(chartData.map((c) => ({ time: chartClockFor(series).from(c.time as number) })));
     // These two refs are bookkeeping for the lightweight-charts instance — the
@@ -3605,18 +3608,8 @@ export function ChartPanel({
       // axis carries. Cleared here so a later genuine deep load can re-fit.
       const carriedTf = carriedTfRef.current;
       carriedTfRef.current = false;
-      // No followRight gate: prepending deep history shifts the logical
-      // indices, so the visible range no longer shows the latest bar and
-      // followRight reads false even though the user never panned away.
-      // The override check alone guards a real user pan/wheel (those
-      // replace the default fit), so re-anchor to the latest and re-fit.
-      if (
-        fitted &&
-        !carriedTf &&
-        chartData.length - fitted.bars > 50 &&
-        priceOverrideRef.current?.min === fitted.min &&
-        priceOverrideRef.current?.max === fitted.max
-      ) {
+      // Use the pre-update viewport; a horizontal pan must not be undone by deep history.
+      if (shouldRefitPaneHistory(followRight, carriedTf, chartData.length, fitted, priceOverrideRef.current)) {
         const range = initialView(chartRef.current, chartData.length, rightMarginRef.current);
         applyDefaultRangeRef.current?.(range);
       }

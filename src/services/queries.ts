@@ -170,7 +170,7 @@ export function useCandles(symbol: string, timeframe: string, limit?: number) {
  * Give the first window a chance to arrive on a slow connection before
  * deepening. Re-entering a cached view uses its deep window immediately.
  */
-export function useChartHistoryState(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): { data: MarketDataCandlesPayload | undefined; loading: boolean } {
+export function useChartHistoryState(symbol: string, timeframe: string, firstLimit: number, deepLimit: number, enabled = true): { data: MarketDataCandlesPayload | undefined; loading: boolean } {
   const client = useQueryClient();
   const [deepenedFor, setDeepenedFor] = useState<string | null>(null);
   const key = JSON.stringify([symbol, timeframe]);
@@ -178,7 +178,7 @@ export function useChartHistoryState(symbol: string, timeframe: string, firstLim
   const cachedDeep = client.getQueryData(deepOptions.queryKey);
   const deep = useQuery({
     ...deepOptions,
-    enabled: deepenedFor === key || !!cachedDeep?.candles.length,
+    enabled: enabled && (deepenedFor === key || !!cachedDeep?.candles.length),
     refetchInterval: (query) => {
       const metadata = query.state.data?.metadata;
       if (metadata?.isPartial) return 3_000;
@@ -188,15 +188,15 @@ export function useChartHistoryState(symbol: string, timeframe: string, firstLim
     },
   });
   const hasDeep = !!deep.data?.candles.length;
-  const first = useQuery({ ...candleOptions(symbol, timeframe, firstLimit), enabled: !hasDeep });
+  const first = useQuery({ ...candleOptions(symbol, timeframe, firstLimit), enabled: enabled && !hasDeep });
   const hasFirst = !!first.data?.candles.length;
   useEffect(() => {
-    if (!hasFirst || hasDeep || deepenedFor === key || firstLimit === deepLimit) return;
+    if (!enabled || !hasFirst || hasDeep || deepenedFor === key || firstLimit === deepLimit) return;
     // Start the deeper request at the next paint opportunity, only after
     // the first window has arrived. No fixed 400 ms sleep.
     const frame = window.requestAnimationFrame(() => setDeepenedFor(key));
     return () => window.cancelAnimationFrame(frame);
-  }, [hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
+  }, [enabled, hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
   const loading = deep.isFetching || first.isFetching;
   if (deep.data && first.data && deep.data.metadata.historyProvider === first.data.metadata.historyProvider && deep.data.candles.length < first.data.candles.length) {
     const shortfall = deep.data.metadata.historyShortfall;

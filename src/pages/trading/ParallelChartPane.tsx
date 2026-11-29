@@ -30,7 +30,7 @@ export function ParallelChartPane(p:Props){
  const interest=useMemo(()=>[symbol],[symbol]);
  useMarketInterest(interest,"chart");
  const firstLimit=typeof window!=="undefined"&&window.innerWidth<768?500:400;
- const {data:history}=useChartHistoryState(symbol,timeframe,firstLimit,deepLimit(timeframe));
+ const {data:history}=useChartHistoryState(symbol,timeframe,firstLimit,deepLimit(timeframe),multi);
  const info=useTradingStore(s=>s.symbols.find(item=>item.name===symbol));
  const tick=useTradingStore(s=>s.ticks[symbol]);
  const live=useTradingStore(s=>s.liveCandleUpdates[`${symbol}:${timeframe}`]);

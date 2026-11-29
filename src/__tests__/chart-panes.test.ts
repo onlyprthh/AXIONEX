@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {PANE_LAYOUTS,normalizePaneSymbols,replacePaneSymbol,paneLayout,paneSpan,paneViewKey,panPanePrice,normalizePaneSync,effectivePaneValues} from "../lib/chart-panes.ts";
+import {PANE_LAYOUTS,normalizePaneSymbols,replacePaneSymbol,paneLayout,paneSpan,paneViewKey,panPanePrice,normalizePaneSync,effectivePaneValues,shouldRefitPaneHistory} from "../lib/chart-panes.ts";
 describe("independent chart slots",()=>{
  it("keeps duplicates and changes only the requested slot",()=>{
   const slots=normalizePaneSymbols(["FX:EURUSD","FX:EURUSD","FX:USDJPY","FX:XAUUSD"],"FX:EURUSD");
@@ -22,4 +22,12 @@ it("links only visible slots when explicitly enabled",()=>{
  expect(normalizePaneSync(undefined)).toEqual({symbol:false,interval:false});
  expect(effectivePaneValues(["A","B","C","D"],1,"X",false,2)).toEqual(["A","X","C","D"]);
  expect(effectivePaneValues(["A","B","C","D"],1,"X",true,2)).toEqual(["X","X","C","D"]);
+});
+
+it("preserves historical panning and independently fitted price scales during a deep load",()=>{
+ const fit={bars:400,min:1,max:2};
+ expect(shouldRefitPaneHistory(false,false,5000,fit,fit)).toBe(false);
+ expect(shouldRefitPaneHistory(true,false,5000,fit,{min:2,max:3})).toBe(false);
+ expect(shouldRefitPaneHistory(true,true,5000,fit,fit)).toBe(false);
+ expect(shouldRefitPaneHistory(true,false,5000,fit,fit)).toBe(true);
 });
