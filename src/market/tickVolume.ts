@@ -291,7 +291,20 @@ export interface BackfillResult {
  */
 export async function backfillTicks(
   fetchPage: TickPageFetcher,
-  args: { symbol: string; start: number; end: number; signal?: AbortSignal },
+  args: {
+    symbol: string;
+    start: number;
+    end: number;
+    signal?: AbortSignal;
+    /**
+     * Called after each page lands, with the ticks accumulated so far.
+     * Lets the caller paint a partial profile after the first page
+     * instead of waiting for a 25-page walk on a slow feed — the
+     * profile densifies as pages arrive. A throwing callback must never
+     * kill the walk, so it is invoked defensively.
+     */
+    onProgress?: (partial: BackfillResult) => void;
+  },
 ): Promise<BackfillResult> {
   const all: DerivTick[] = [];
   let pageEnd = args.end;
@@ -339,6 +352,21 @@ export async function backfillTicks(
     // Seconds are the finest cursor provided by this feed. Continuing at
     // oldest - 1 cannot recover further ticks at the boundary second.
     uncertainBoundarySeconds.push(oldest);
+    // Stream the partial result: the first page already paints a real
+    // (if thin) profile instead of a "Loading…" box for the whole walk.
+    if (args.onProgress) {
+      try {
+        args.onProgress({
+          ticks: [...all].sort((a, b) => a.time - b.time),
+          requestsUsed,
+          truncated: false,
+          ...(tickProvider !== undefined ? { tickProvider } : {}),
+          ...(uncertainBoundarySeconds.length ? { uncertainBoundarySeconds: [...uncertainBoundarySeconds] } : {}),
+        });
+      } catch {
+        // A progress callback must never kill the walk.
+      }
+    }
     if (oldest <= args.start) break; // start reached: complete, even at exactly 50,000 ticks
     if (all.length >= TICK_MAX_TICKS) {
       truncated = true;

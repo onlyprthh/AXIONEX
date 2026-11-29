@@ -407,12 +407,52 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               (signal) =>
                 backfillTicks(
                   (req, pageSignal) => fetchTicksFn!(selectedSymbol, req, pageSignal),
-                  { symbol: job.derivSymbol, start: job.start, end: job.end, signal },
+                  {
+                    symbol: job.derivSymbol, start: job.start, end: job.end, signal,
+                    // Paint after the first page: on a slow feed the
+                    // profile appears in seconds and densifies per page,
+                    // instead of a "Loading…" box for the whole 25-page
+                    // walk. The renderer draws a loading-status snapshot
+                    // that carries a profile, with an "updating…" line.
+                    onProgress: (partial) => {
+                      const current = jobsRef.current.get(job.id);
+                      if (!current || current.start !== job.start || current.end !== job.end) return;
+                      const { profile, provenance } = tickVolumeProfile({
+                        ticks: partial.ticks,
+                        bars: job.rangeBars,
+                        timeframe,
+                        rows: job.rows,
+                        valueArea: job.valueArea,
+                        rowLayout: job.rowLayout,
+                        rowSize: job.rowSize,
+                        tickSize,
+                        derivSymbol: job.derivSymbol,
+                        provider: partial.tickProvider ?? "deriv",
+                        rangeStart: job.start,
+                        rangeEnd: job.end,
+                        drawnRange: job.drawnRange,
+                        cutoff: replayEnd ?? undefined,
+                        requestsUsed: partial.requestsUsed,
+                        truncated: partial.truncated,
+                        uncertainBoundarySeconds: partial.uncertainBoundarySeconds,
+                        fetchedAt: Date.now(),
+                      });
+                      setSnap(job.id, { status: "loading", profile, provenance });
+                    },
+                  },
                 ),
               controller.signal,
             );
             if (controller.signal.aborted) return;
-            const ltfGrid = await ltfGridPromise;
+            // The LTF grid is a refinement, not a gate: on a degraded
+            // feed the candle fetch can take minutes, and the profile
+            // must not wait for it — the chart grid already paints.
+            const ltfGrid = await Promise.race([
+              ltfGridPromise,
+              new Promise<null>((resolve) => {
+                setTimeout(() => resolve(null), 10_000);
+              }),
+            ]);
             // Cancellation can occur while awaiting the separate LTF grid,
             // even after the tick request itself already completed.
             if (controller.signal.aborted) return;

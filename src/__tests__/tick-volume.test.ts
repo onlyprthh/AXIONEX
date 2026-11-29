@@ -17,6 +17,7 @@ import {
   tickPartialLine,
   tickVolumeProfile,
   tickVolumeTitle,
+  type BackfillResult,
   type DerivTick,
   type TickHistoryRequest,
 } from "../market/tickVolume.ts";
@@ -323,6 +324,32 @@ describe("backfillTicks paging", () => {
     expect(out.requestsUsed).toBe(TICK_MAX_PAGES);
     expect(out.ticks).toHaveLength(TICK_MAX_TICKS);
     expect(out.truncated).toBe(true);
+  });
+
+  it("streams a partial result after each page", async () => {
+    // Deriv-like: latest 2,000 ticks before `end`, one per second.
+    const derivLike = async (req: TickHistoryRequest) => {
+      const latest = Math.min(req.end, T0 + 3000);
+      const first = Math.max(req.start, latest - 1999);
+      const ticks: DerivTick[] = [];
+      for (let t = latest; t >= first; t--) ticks.push({ time: t, price: 1.1 });
+      return { ticks: ticks.reverse(), provider: "deriv" };
+    };
+    const seen: BackfillResult[] = [];
+    const out = await backfillTicks(derivLike, {
+      symbol: "frxGBPUSD",
+      start: T0,
+      end: T0 + 3000,
+      onProgress: (p) => seen.push(p),
+    });
+    expect(out.ticks).toHaveLength(3001);
+    // Page 1 (newest 2,000) streams before the walk finishes; page 2
+    // completes the window.
+    expect(seen).toHaveLength(2);
+    expect(seen[0]!.ticks).toHaveLength(2000);
+    expect(seen[0]!.truncated).toBe(false);
+    expect(seen[0]!.tickProvider).toBe("deriv");
+    expect(seen[1]!.ticks).toHaveLength(3001);
   });
 
   it("carries the tick provider from the first page into the result", async () => {

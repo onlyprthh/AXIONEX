@@ -175,6 +175,36 @@ describe("useProfileTickBackfill (issue #20)", () => {
     expect(snaps.get("p1")?.status).toBe("ready");
   });
 
+  it("paints a partial profile after the first page while the walk continues", async () => {
+    // Deriv-like: latest 2,000 ticks before `end`, one per second; the
+    // second page is slow, so the first page must already be visible.
+    let calls = 0;
+    fetchTicks.mockImplementation(async (req: { start: number; end: number }) => {
+      calls++;
+      const latest = Math.min(req.end, T0 + 3000);
+      const first = Math.max(req.start, latest - 1999);
+      const ticks = [];
+      for (let t = latest; t >= first; t--) ticks.push({ time: t, price: 1.1 });
+      if (calls === 2) await new Promise((r) => setTimeout(r, 1500));
+      return { ticks: ticks.reverse(), pipSize: 0.00001, provider: "deriv" };
+    });
+    const { snaps } = render({ drawings: [frvp("p1", T0, T0 + 3000)] });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    // Page 1 already painted: a real (if partial) histogram, still updating.
+    const partial = snaps.get("p1");
+    expect(partial?.status).toBe("loading");
+    expect(partial?.profile).not.toBeNull();
+    expect(partial?.provenance?.tickCount).toBe(2000);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 2000));
+    });
+    const done = snaps.get("p1");
+    expect(done?.status).toBe("ready");
+    expect(done?.provenance?.tickCount).toBe(3001);
+  });
+
   it("an FRVP past the replay cursor fetches only up to the cursor", async () => {
     const cursorEnd = T0 + 2 * TF + TF - 1; // close of bar 2
     const { snaps } = render({

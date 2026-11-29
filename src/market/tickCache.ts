@@ -203,5 +203,13 @@ export class TickCache {
   }
 }
 
-/** Session cache for profile tick backfills, shared by the chart. */
-export const profileTickCache = new TickCache();
+/**
+ * Session cache for profile tick backfills, shared by the chart.
+ *
+ * The walk timeout is 120 s, not the 30 s default: a full 25-page walk
+ * pages serially through Deriv and legitimately exceeds 30 s on a
+ * degraded feed, and progress streams to the chart meanwhile — the user
+ * sees a partial profile long before the walk finishes, so the timeout
+ * only guards a genuinely stuck flight.
+ */
+export const profileTickCache = new TickCache({ timeoutMs: 120_000 });
