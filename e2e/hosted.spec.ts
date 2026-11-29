@@ -611,7 +611,20 @@ test("rapidly reverses workspace panel transitions without replacing the chart",
   await objects.click();
   await expect(objects).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Object tree" })).toBeVisible();
+  await page.locator(".nexus-chart-surface").evaluate(el => {
+    const state = { sizes: new Set<string>(), observer: null as ResizeObserver | null };
+    state.observer = new ResizeObserver(entries => { for (const e of entries) state.sizes.add(`${Math.floor(e.contentRect.width)}x${Math.floor(e.contentRect.height)}`); });
+    state.observer.observe(el);
+    Object.assign(el, { __axionexResizeProbe: state });
+  });
   await trading.click();
+  await expect(page.locator(".axionex-order-motion")).toHaveCSS("width", "318px");
+  await expect(page.locator(".axionex-order-motion > .axionex-panel-inner")).toHaveCSS("opacity", "1");
+  const sizes = await page.locator(".nexus-chart-surface").evaluate(el => {
+    const probe = (el as HTMLElement & { __axionexResizeProbe: { sizes: Set<string>; observer: ResizeObserver } }).__axionexResizeProbe;
+    probe.observer.disconnect(); return [...probe.sizes];
+  });
+  expect(sizes.length).toBeLessThanOrEqual(2); // before and after, no intermediate widths/heights
   await trading.click();
   await trading.click();
   await expect(trading).toHaveAttribute("aria-pressed", "true");

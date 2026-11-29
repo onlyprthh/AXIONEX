@@ -2785,35 +2785,27 @@ export function ChartPanel({
       }
     });
 
-    // Handle resize
-    // The legend's available width (TradingView: the pane's width less its
-    // top-right controls and the 4px column gap) drives its layout modes.
-    let resizeFitTimer: ReturnType<typeof setTimeout> | undefined;
+    // Resize once per distinct pixel geometry. Panel toggles commit their
+    // dimensions immediately; the panel's compositor animation never drives
+    // the chart size. Do not reset time/price zoom merely because chrome opens.
+    let lastResizeWidth = -1;
+    let lastResizeHeight = -1;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        chart.applyOptions({
-          width: entry.contentRect.width,
-          height: entry.contentRect.height,
-        });
-      }
-      setLegendWidth(Math.max(0, chart.timeScale().width() - 4));
-      // Layout settling after the first paint: the default price fit was
-      // computed while the chart had not reached its final width, so its
-      // bar window (width/6) differs from the final view and a plain
-      // Reset lands on a different, denser axis than the fresh load.
-      // Re-fit once when the width has moved >5% since the fit — but
-      // only while the override is still that default fit (a pan/wheel/
-      // dbl-click replaces it, and then the range is the user's).
-      if (resizeFitTimer) clearTimeout(resizeFitTimer);
-      resizeFitTimer = setTimeout(() => {
-        const fitted = fittedRangeRef.current;
-        const curW = chart.timeScale().width();
-        if (fitted && curW > 0 && Math.abs(curW - fitted.width) / Math.max(1, fitted.width) > 0.05 &&
-          priceOverrideRef.current?.min === fitted.min && priceOverrideRef.current?.max === fitted.max) {
-          const range = initialView(chart, candleSeries.data().length, rightMarginRef.current);
-          applyDefaultRangeRef.current?.(range);
-        }
-      }, 120);
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const width = Math.floor(entry.contentRect.width);
+      const height = Math.floor(entry.contentRect.height);
+      if (width <= 0 || height <= 0 || (width === lastResizeWidth && height === lastResizeHeight)) return;
+      lastResizeWidth = width;
+      lastResizeHeight = height;
+      chart.resize(width, height);
+      const scaleWidth = chart.timeScale().width();
+      setLegendWidth(Math.max(0, scaleWidth - 4));
+      // The existing fit remains valid as a price range; acknowledge the
+      // geometry so a later data tick cannot mistake panel resize for a
+      // fresh history load and reset the visible logical range.
+      const fitted = fittedRangeRef.current;
+      if (fitted && scaleWidth > 0) fittedRangeRef.current = { ...fitted, width: scaleWidth };
     });
     ro.observe(containerRef.current);
 
@@ -3074,7 +3066,6 @@ export function ChartPanel({
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       candleSeries.unsubscribeDataChanged(onData);
       ro.disconnect();
-      if (resizeFitTimer) clearTimeout(resizeFitTimer);
       drawingManager.destroy();
       detachPlugins(candleSeries, [...chartPluginsRef.current, countdownLabel, boldTicks]);
       // A symbol change can run effects that read these handles before the
@@ -3579,16 +3570,12 @@ export function ChartPanel({
       // dbl-click replaces it, and then the range is the user's). A
       // periodic refetch grows the series by at most a bar, so the
       // >50-bar growth below only ever fires for the deep load, never
-      // for a live update. A width change re-runs initialView first so
-      // the time view itself follows the new width (6px bars).
+      // for a live update. Layout-only changes must never reset the time view.
       const fitted = fittedRangeRef.current;
       // Phase 6 issue 4: never re-fit right after a timeframe switch — the
       // axis carries. Cleared here so a later genuine deep load can re-fit.
       const carriedTf = carriedTfRef.current;
       carriedTfRef.current = false;
-      const curWidth = chartRef.current?.timeScale().width() ?? 0;
-      const widthChanged =
-        !!fitted && curWidth > 0 && Math.abs(curWidth - fitted.width) / Math.max(1, fitted.width) > 0.05;
       // No followRight gate: prepending deep history shifts the logical
       // indices, so the visible range no longer shows the latest bar and
       // followRight reads false even though the user never panned away.
@@ -3597,7 +3584,7 @@ export function ChartPanel({
       if (
         fitted &&
         !carriedTf &&
-        (chartData.length - fitted.bars > 50 || widthChanged) &&
+        chartData.length - fitted.bars > 50 &&
         priceOverrideRef.current?.min === fitted.min &&
         priceOverrideRef.current?.max === fitted.max
       ) {

@@ -61,7 +61,7 @@ const OrderTicketPanel = lazy(() => loadOrderTicket().then((m) => ({ default: m.
  * layout and the page-level wiring (dialogs, shortcuts, range buttons).
  */
 
-const PANEL_EXIT_MS = 240;
+const PANEL_EXIT_MS = 180;
 function PanelMotion({ open, axis, size, hosted, children, className = "" }: {
   open: boolean; axis: "x" | "y"; size: number; hosted: boolean; children: ReactNode; className?: string;
 }) {
@@ -75,7 +75,7 @@ function PanelMotion({ open, axis, size, hosted, children, className = "" }: {
     setPrevious(open);
     if (open) setRetained(true);
   }
-  // Keep an exit snapshot without retaining interactive controls indefinitely.
+  // Retain the noninteractive surface just long enough for its compositor fade.
   useEffect(() => {
     if (open) return;
     const timer = window.setTimeout(() => { setRetained(false); }, PANEL_EXIT_MS);

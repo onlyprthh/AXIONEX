@@ -465,28 +465,36 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell .nexus-watch-value { font-variant-numeric: tabular-nums; }
 @media (max-width: 767px) { .nexus-shell .nexus-unified-toolbar .nexus-command-end { gap: 0; } }
 
-/* Axionex panel choreography: one interruptible transition per dimension.
-   Fixed-size inner content avoids form wrapping while the chart resizes. */
-.nexus-shell{--axionex-panel-duration:220ms;--axionex-panel-ease:cubic-bezier(.22,.75,.22,1)}
-.nexus-shell .axionex-panel-motion{position:relative;flex:none;min-width:0;min-height:0;overflow:hidden;transition:width var(--axionex-panel-duration) var(--axionex-panel-ease),height var(--axionex-panel-duration) var(--axionex-panel-ease)}
+/* Axionex panel choreography: commit layout once. Animate only the
+   composited panel surface; never animate canvas width or height. */
+.nexus-shell{--axionex-panel-duration:160ms;--axionex-panel-ease:cubic-bezier(.2,.75,.25,1)}
+.nexus-shell .axionex-panel-motion{position:relative;flex:none;min-width:0;min-height:0;overflow:visible;transition:none}
 .nexus-shell .axionex-panel-x{width:0}
 .nexus-shell .axionex-panel-x[data-open="true"]{width:var(--panel-size)}
 .nexus-shell .axionex-panel-y{height:0}
 .nexus-shell .axionex-panel-y[data-open="true"]{height:var(--panel-size)}
-.nexus-shell .axionex-panel-inner{position:absolute;inset:0;opacity:0;transition:opacity 140ms ease;pointer-events:none}
-.nexus-shell .axionex-panel-motion[data-open="true"]>.axionex-panel-inner{opacity:1;pointer-events:auto}
+.nexus-shell .axionex-panel-inner{position:absolute;inset:0;opacity:0;transition:opacity var(--axionex-panel-duration) var(--axionex-panel-ease),translate var(--axionex-panel-duration) var(--axionex-panel-ease);pointer-events:none}
+.nexus-shell .axionex-panel-motion[data-open="true"]>.axionex-panel-inner{opacity:1;translate:none;pointer-events:auto}
 .nexus-shell .axionex-panel-x>.axionex-panel-inner{left:auto;width:var(--panel-size)}
-.nexus-shell .axionex-panel-y>.axionex-panel-inner{bottom:auto;height:var(--panel-size)}
+.nexus-shell .axionex-panel-y>.axionex-panel-inner{top:auto;height:var(--panel-size)}
+.nexus-shell .axionex-panel-x[data-open="false"]>.axionex-panel-inner{translate:6px 0}
+.nexus-shell .axionex-panel-y[data-open="false"]>.axionex-panel-inner{translate:0 6px}
 .nexus-shell .axionex-panel-y>.axionex-panel-inner>.nexus-bottom-panel{height:100%!important}
-.nexus-shell .axionex-panel-motion[data-open="false"]{pointer-events:none}
+.nexus-shell .axionex-panel-motion[data-open="false"]{pointer-events:none;z-index:2}
+@starting-style{
+  .nexus-shell .axionex-panel-x[data-open="true"]>.axionex-panel-inner{opacity:0;translate:6px 0}
+  .nexus-shell .axionex-panel-y[data-open="true"]>.axionex-panel-inner{opacity:0;translate:0 6px}
+}
 .nexus-shell .axionex-panel-page{animation:axionex-content-in 150ms cubic-bezier(.2,.65,.3,1)}
 @keyframes axionex-content-in{from{opacity:.55}to{opacity:1}}
 .nexus-shell .axionex-panel-loading{display:grid;place-items:center;height:100%;min-height:40px;color:hsl(var(--muted-foreground));font-size:12px}
-.nexus-shell[data-panel-resizing="true"] .axionex-panel-motion,.nexus-shell .axionex-panel-motion:has([role="separator"]:focus-visible){transition:none}
+.nexus-shell[data-panel-resizing="true"] .axionex-panel-inner,.nexus-shell .axionex-panel-motion:has([role="separator"]:focus-visible)>.axionex-panel-inner{transition:none;translate:none}
 .nexus-shell .axionex-panel-motion [role="separator"]{touch-action:none}
 .nexus-shell .nexus-inspector{min-width:0}
 .nexus-shell .nexus-inspector-panel{height:100%;min-width:0}
 .nexus-shell .axionex-inspector-motion>.axionex-panel-inner{display:flex}
+.nexus-shell .axionex-panel-motion[data-open="true"]{z-index:auto}
+.nexus-shell .nexus-inspector{gap:0}
 .nexus-shell .axionex-order-motion{align-self:stretch}
 .nexus-shell .axionex-bottom-motion[data-open="false"]{margin-top:-3px}
 .nexus-shell .axionex-order-motion[data-open="false"],.nexus-shell .nexus-inspector[data-empty="true"]{margin-left:-3px}
@@ -504,7 +512,7 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   .nexus-shell .axionex-order-motion{display:none}
   .nexus-shell[data-focus="true"] .nexus-inspector{display:none}
   .nexus-shell .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion{width:100%;height:100%}
-  .nexus-shell .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion>.axionex-panel-inner{width:100%}
+  .nexus-shell .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion>.axionex-panel-inner{width:100%;translate:none}
   .nexus-shell .nexus-inspector[data-mobile-open="true"] .nexus-inspector-panel{height:100%}
 }
 @media(prefers-reduced-motion:reduce){
