@@ -462,7 +462,7 @@ function PositionStatsSection({drawing,patch}:DrawingEditorProps) {
 function PositionStyleSection({drawing,patch}:DrawingEditorProps) {
   const palette=(label:string,color:string,opacity:number,onColor:(c:string)=>void,onOpacity:(n:number)=>void)=> <FibPopup label={label} preview={<span className="position-color-checker"><span style={{background:color,opacity}}/></span>}>{()=> <ColorPicker color={baseHex(color)} opacity={opacity} onColorChange={onColor} onOpacityChange={onOpacity} onClose={()=>{}}/>}</FibPopup>;
   return <div className="trendline-style-form position-style-form">
-    <div className="fib-form-row"><span>Lines</span><div><PrecisionLinePicker drawing={drawing} patch={patch} showStyle={false}/></div></div>
+    <div className="fib-form-row"><span>Lines</span><div><PrecisionLinePicker drawing={drawing} patch={patch}/></div></div>
     <div className="fib-form-row"><span>Stop color</span><div>{palette("Stop color",drawing.positionStopColor??"#f23645",drawing.positionStopOpacity??drawing.fillOpacity??0.2,positionStopColor=>patch({positionStopColor}),positionStopOpacity=>patch({positionStopOpacity}))}</div></div>
     <div className="fib-form-row"><span>Target color</span><div>{palette("Target color",drawing.positionProfitColor??"#089981",drawing.positionProfitOpacity??drawing.fillOpacity??0.2,positionProfitColor=>patch({positionProfitColor}),positionProfitOpacity=>patch({positionProfitOpacity}))}</div></div>
     <div className="fib-form-row"><span>Text</span><div className="flex items-center gap-2">{palette("Text color",baseHex(drawing.positionTextColor??"#ffffff"),hexAlpha(drawing.positionTextColor??"#ffffff"),color=>patch({positionTextColor:withOpacity(color,hexAlpha(drawing.positionTextColor??"#ffffff"))}),opacity=>patch({positionTextColor:withOpacity(drawing.positionTextColor??"#ffffff",opacity)}))}<select aria-label="Text font size" value={drawing.positionFontSize??12} onChange={e=>patch({positionFontSize:Number(e.target.value)})}>{FONT_SIZES.map(n=><option key={n} value={n}>{n}</option>)}</select></div></div>
@@ -1365,7 +1365,7 @@ function TextTab({
         help-page Text screenshot) — and neither does the Date / Price
         range Text tab (live-TV settings test, 29 Nov 2026). They stay
         for tools whose Text tab offers them. */}
-      {!compactLine && drawing.type !== "arrow" && !RANGE_TYPES.has(drawing.type) && (
+      {(!compactLine || drawing.type === "rectangle") && drawing.type !== "arrow" && !RANGE_TYPES.has(drawing.type) && (
         <>
           <TextToggleRow
             label="Background"
