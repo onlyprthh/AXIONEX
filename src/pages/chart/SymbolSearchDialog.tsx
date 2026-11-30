@@ -11,6 +11,7 @@ import {
 import { BACKUP_MANIFESTS, feedShort } from "../../market/feeds/manifest.ts";
 import { loadRecentSymbols, saveRecentSymbol, type RecentSymbol } from "../../market/feeds/recentSymbols.ts";
 import { pickIdForGroup, providerIdOfSymbolId } from "../../market/feeds/instrumentSearch.ts";
+import { buildEmptyStatePool, emptyStateSample, shuffleSample } from "./searchEmptyState.ts";
 import { useDismiss } from "./shared.ts";
 import { SymbolFlags } from "./ui.tsx";
 
@@ -28,6 +29,15 @@ import { SymbolFlags } from "./ui.tsx";
  * 1 Dec 2026): searching XAUUSD shows OANDA:XAUUSD, VANTAGE:XAUUSD,
  * FXCM:XAUUSD, … each independent with its own provider label, exactly
  * like TradingView — never folded into one row, on either feed.
+ *
+ * An EMPTY query never sits blank (1 Dec 2026, Prtha's order): it shows
+ * RECENT on top, then a random sample of other available symbols
+ * ("Browse"), reshuffled every time the dialog opens, drawn from the real
+ * pool in `./searchEmptyState.ts` (the seeded TradingView catalog plus
+ * the user's own watchlists) — never invented symbols. The sample only
+ * appears where the browse list is empty: Backup mode already fills the
+ * area with its providers' catalogues, while the TV relay is search-only
+ * and contributes no browse rows.
  *
  * A row click opens the instrument at the source serving the current chart
  * when it offers it, else at its first source; a badge click opens it at
@@ -154,9 +164,24 @@ function SearchBody({
 
   // Recent shows only on an empty search, All tab — like TradeX.
   const showRecent = !query.trim() && !cat?.type && recent.length > 0;
+  const isEmptyQuery = !query.trim();
+  // The empty-state sample (see the header comment): the pool is built
+  // once per open and shuffled once, so every open shows a fresh random
+  // set; the tab filter applies to the shuffled pool, so switching tabs
+  // keeps the sample random. It only renders where the browse list is
+  // empty — Backup mode already fills the area with its catalogues.
+  const poolRows = useMemo(() => buildEmptyStatePool(), []);
+  const shuffledPool = useMemo(() => shuffleSample(poolRows, poolRows.length), [poolRows]);
+  const recentKeys = useMemo(() => new Set(recent.map((r) => r.key)), [recent]);
+  const sampleRows = useMemo(
+    () => (isEmptyQuery ? emptyStateSample(shuffledPool, cat?.type, recentKeys) : []),
+    [isEmptyQuery, shuffledPool, cat?.type, recentKeys],
+  );
+  const showSample =
+    isEmptyQuery && !loading && groups.length === 0 && !isDemoMode() && feedMode === "relay" && sampleRows.length > 0;
   const shownGroups = useMemo(() => groups.slice(0, visible), [groups, visible]);
-  // Flattened rows for keyboard nav: recent first, then groups.
-  const rowCount = (showRecent ? recent.length : 0) + shownGroups.length;
+  // Flattened rows for keyboard nav: recent first, then the sample, then groups.
+  const rowCount = (showRecent ? recent.length : 0) + (showSample ? sampleRows.length : 0) + shownGroups.length;
 
   const resetList = () => {
     setCursor(0);
@@ -185,7 +210,13 @@ function SearchBody({
       pick(r.id, r.key);
       return;
     }
-    const g = shownGroups[showRecent ? index - recent.length : index];
+    const afterRecent = showRecent ? index - recent.length : index;
+    if (showSample && afterRecent < sampleRows.length) {
+      const g = sampleRows[afterRecent]!;
+      pick(pickIdForGroup(g, activeSource || currentSource, query), g.key);
+      return;
+    }
+    const g = shownGroups[afterRecent - (showSample ? sampleRows.length : 0)];
     if (!g) return;
     pick(pickIdForGroup(g, activeSource || currentSource, query), g.key);
   };
@@ -199,6 +230,12 @@ function SearchBody({
   };
 
   const countLine = (() => {
+    // The empty state counts what is actually on screen — recents plus
+    // the sample — never "0 symbols" while the lists are populated.
+    if (isEmptyQuery && groups.length === 0 && (showRecent || showSample)) {
+      const shown = (showRecent ? recent.length : 0) + (showSample ? sampleRows.length : 0);
+      return `${shown.toLocaleString()} symbols`;
+    }
     const catName = cat?.type ? `${cat.label.toLowerCase()} ` : "";
     return `${total.toLocaleString()} ${catName}symbols${query.trim() ? ` matching "${query.trim()}"` : ""}`;
   })();
@@ -354,7 +391,33 @@ function SearchBody({
                     onPick={(id) => pick(id, r.key)}
                   />
                 ))}
-                <div className="pb-1 pt-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">All symbols</div>
+                {shownGroups.length > 0 && (
+                  <div className="pb-1 pt-3 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">All symbols</div>
+                )}
+              </>
+            )}
+            {showSample && (
+              <>
+                <div className="pb-1 pt-2 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Browse</div>
+                {sampleRows.map((g, i) => {
+                  const rowIndex = (showRecent ? recent.length : 0) + i;
+                  return (
+                    <Row
+                      key={g.id ?? g.key}
+                      id={pickIdForGroup(g, activeSource || currentSource, query)}
+                      ticker={g.key}
+                      description={g.name}
+                      type={g.category}
+                      query={query}
+                      active={rowIndex === cursor}
+                      index={rowIndex}
+                      badges={g.sources.map((s) => ({ source: s.source, id: s.id, label: s.label }))}
+                      added={g.sources.some(s => addedSymbols.includes(s.id))}
+                      onPick={(id) => pick(id, g.key)}
+                      onHover={() => setCursor(rowIndex)}
+                    />
+                  );
+                })}
               </>
             )}
             {shownGroups.map((g, i) => {
@@ -379,7 +442,7 @@ function SearchBody({
             {loading && groups.length === 0 && (
               <div className="py-16 text-center text-[14px] text-muted-foreground">Searching…</div>
             )}
-            {!loading && groups.length === 0 && !typedId && (
+            {!loading && groups.length === 0 && !typedId && !showRecent && !showSample && (
               <div className="py-16 text-center text-[14px] text-muted-foreground">
                 {query.trim()
                   ? `No symbol matches "${query.trim()}"${cat?.type ? " in this tab" : ""}${source ? " at this source" : ""}. Try All, or All sources.`
@@ -389,6 +452,11 @@ function SearchBody({
                 {errors.length > 0 && (
                   <div className="mt-2 text-[12px]">Some providers did not answer: {errors.join(" · ")}</div>
                 )}
+              </div>
+            )}
+            {!loading && groups.length === 0 && !typedId && (showRecent || showSample) && errors.length > 0 && (
+              <div className="py-2 text-center text-[12px] text-muted-foreground">
+                Some providers did not answer: {errors.join(" · ")}
               </div>
             )}
             {!loading && groups.length > 0 && visible < groups.length && (
