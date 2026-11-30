@@ -1,5 +1,6 @@
--- Install the owner-scoped transactional protocol and its private receipts.
--- Legacy writers can coexist during cutover. Client rollout is configured separately.
+-- Staged database implementation. Apply only to disposable test databases
+-- until the versioned migration and client cutover are explicitly approved.
+-- The existing public tables and RLS policies are not modified.
 CREATE TABLE IF NOT EXISTS axionex_private.sync_receipts (
     user_id uuid NOT NULL,
     operation_id uuid NOT NULL,

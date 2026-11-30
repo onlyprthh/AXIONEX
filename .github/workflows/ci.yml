@@ -76,19 +76,6 @@ jobs:
           npm run build:cloud -- --outDir dist-hosted-fixture
           npm run test:browser -- e2e/hosted.spec.ts
 
-      - name: Browser regression against the server-session fixture build
-        env:
-          VITE_AXIONEX_SERVER_SESSION: "1"
-          VITE_NEXUS_OWNER_ACCESS: "1"
-          VITE_SUPABASE_URL: https://nexus-fixture.example
-          VITE_SUPABASE_ANON_KEY: nexus-fixture-publishable
-          VITE_DATA_PROVIDERS: bybit
-          NEXUS_BROWSER_HOSTED: "1"
-          AXIONEX_BROWSER_SERVER_SESSION: "1"
-        run: |
-          npm run build:cloud -- --outDir dist-hosted-fixture
-          npm run test:browser -- e2e/owner-session.spec.ts
-
       - name: Build library
         run: npm run build:lib
 

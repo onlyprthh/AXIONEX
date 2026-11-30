@@ -1,4 +1,4 @@
-import { GoTrueClient, type User } from "@supabase/auth-js";
+import { GoTrueClient, type Session, type User } from "@supabase/auth-js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NexusBrand, StartupStage } from "./StartupScreen.tsx";
 import { OwnerProfileProvider, type OwnerProfileValue } from "./profile-context.ts";
@@ -8,13 +8,9 @@ import { flushWorkspace } from "../lib/workspace-flush.ts";
 
 import { OWNER_EMAIL, isApprovedOwner } from "./owner-contract.js";
 
-import { createServerOwnerAuth, type OwnerAuthClient } from "./server-session.ts";
-import { serverOwnerSession } from "./session-token.ts";
-
 type AccessState = "checking" | "authorized" | "required" | "denied" | "error";
 
-function createOwnerAuth(): OwnerAuthClient | null {
-  if (serverOwnerSession) return createServerOwnerAuth();
+function createOwnerAuth(): GoTrueClient | null {
   const url = import.meta.env.VITE_SUPABASE_URL?.replace(/\/$/, "");
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
@@ -78,21 +74,11 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       setAccess("authorized");
       setMessage("");
     };
-    const verifySession = (session: Awaited<ReturnType<OwnerAuthClient["getSession"]>>["data"]["session"], refreshQueue = false) => {
+    const verifySession = (session: Session | null, refreshQueue = false) => {
       if (!active) return;
       const seq = ++generation;
       if (scheduled !== undefined) { clearTimeout(scheduled); scheduled = undefined; }
-      if (!session) {
-        const current = new URL(window.location.href);
-        const outcome = serverOwnerSession ? current.searchParams.get("auth") : null;
-        if (outcome) {
-          current.searchParams.delete("auth");
-          window.history.replaceState(window.history.state, "", current);
-        }
-        if (outcome === "denied") clearAccess("denied");
-        else clearAccess("required", outcome === "retry" ? "Google sign-in could not finish. Try again." : "");
-        return;
-      }
+      if (!session) { clearAccess("required"); return; }
       // A locally stored session is an untrusted hint, not an authorization
       // decision. Reject obvious identity mismatches immediately.
       if (!isApprovedOwner(session.user)) { clearAccess("denied"); return; }
@@ -126,20 +112,13 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     };
     const { data: { subscription } } = client.onAuthStateChange((event, session) => {
       if (event === "INITIAL_SESSION" || !restored) return;
-      if (event === "ACCESS_DENIED") {
-        generation++;
-        if (scheduled !== undefined) { clearTimeout(scheduled); scheduled = undefined; }
-        clearAccess("denied");
-        return;
-      }
       verifySession(session, event === "TOKEN_REFRESHED");
     });
     void client.getSession().then(({ data, error }) => {
       if (!active) return;
       restored = true;
       if (error) {
-        if (error.status === 403 && serverOwnerSession) clearAccess("denied");
-        else clearAccess("error", "Your saved session could not be restored. Retry before signing in again.");
+        clearAccess("error", "Your saved session could not be restored. Retry before signing in again.");
         return;
       }
       verifySession(data.session);
@@ -161,7 +140,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
   // G9: a failed default write must be retried on the next authorized
   // load — avatarAttempted is only set on success, never on failure.
   useEffect(() => {
-    if (serverOwnerSession || !auth || access !== "authorized" || !profile || profile.avatarStored || avatarAttempted.current) return;
+    if (!auth || access !== "authorized" || !profile || profile.avatarStored || avatarAttempted.current) return;
     avatarAttempted.current = true;
     void auth.updateUser({ data: { workstation_avatar: "graphite" } }).then(({ error }) => {
       if (error) { avatarAttempted.current = false; return; }
@@ -177,7 +156,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
     setSigningIn(true);
     setMessage("");
     try {
-      if (!serverOwnerSession) try {
+      try {
         const probe = "nexus:session-storage-check";
         window.localStorage.setItem(probe, "1");
         if (window.localStorage.getItem(probe) !== "1") throw new Error("storage unavailable");
@@ -194,7 +173,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       link.hash = "";
       // The hosted owner login must use one exact allowlisted callback.
       // Local development and fixture builds retain their own callback origin.
-      if (!serverOwnerSession && link.hostname === "axionex-terminal.vercel.app") {
+      if (link.hostname === "axionex-terminal.vercel.app") {
         link.pathname = "/chart";
         link.search = "";
       }
@@ -272,7 +251,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
           <p className="nexus-eyebrow">OWNER AUTHENTICATION</p>
           <h2>Welcome back.</h2>
           <p>Sign in to restore your private workspace.</p>
-          {!auth ? <p role="alert" className="nexus-login-error">Owner access is unavailable. Check the workstation authentication configuration.</p> : (
+          {!auth ? <p role="alert" className="nexus-login-error">Owner access configuration is missing or persistent browser storage is unavailable.</p> : (
             <>
               {access === "error" && <button type="button" className="nexus-google" onClick={() => { setAccess("checking"); setMessage(""); setRestoreAttempt(n => n + 1); }}>Retry saved session</button>}
               {access === "denied" && <p role="alert" className="nexus-login-error">This Google account has no workstation access. Use the authorized owner account.</p>}

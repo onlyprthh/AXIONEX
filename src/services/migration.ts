@@ -191,7 +191,7 @@ export function classifyLegacyKey(key: string): { kind: LegacyKeyKind; symbol?: 
   if (key === "tv_custom_intervals" || key === "opencharts_pinned_intervals") return { kind: "intervals" };
   if (key.startsWith("tf_")) return { kind: "timeframe", symbol: key.slice(3) };
   if (DEVICE_KEYS.has(key)) return { kind: "device" };
-  if (/^sb-.+-auth-token(?:-user|-(?:(?:flow-[\w-]+|flows)-)?code-verifier)?$/.test(key)) return { kind: "auth" };
+  if (key.startsWith("sb-") && key.endsWith("-auth-token")) return { kind: "auth" };
   if (key === "access_token" || key === "refresh_token" || key === "accessToken" || key === "is_demo") return { kind: "auth" };
   if (key.startsWith("nexus-sync-v1:")) return { kind: "outbox" };
   if (key.startsWith("nexus:")) return { kind: "cache" };
@@ -257,8 +257,7 @@ export function discoverLegacyData(owner = getSupabaseUserId()): DiscoveryResult
     // The migration's own bookkeeping is not legacy data.
     if (key === MIGRATION_BACKUP_KEY || key === MIGRATION_SUMMARY_KEY || key === MIGRATION_COMPLETED_KEY) continue;
     const { kind, symbol } = classifyLegacyKey(key);
-    // Recognize legacy Auth artifacts by key without opening credentials.
-    const { count, corrupt } = countRecords(kind === "auth" ? null : safeStorage.getItem(key));
+    const { count, corrupt } = countRecords(safeStorage.getItem(key));
     keys.push({ key, kind, symbol, count, corrupt });
   }
   const anonDrawingKeys = keys.filter((k) => k.kind === "drawings-anon");
