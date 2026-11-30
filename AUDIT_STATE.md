@@ -10,7 +10,7 @@ Do not destroy unacknowledged historical data during migration. Transient UI
 memory, authentication transport, test fixtures, and development-only loopback
 are separately classified; they do not constitute a production data backend.
 
-## Phase 1 / loop 1 — candidate, verification 0/2
+## Phase 1 / loop 1 — candidate, verification 1/2 (standard CI)
 - Baseline CI run 46350693828: typecheck/lint passed, database owner isolation
   passed, unit suite 1559 passed / 2 failed / 2 skipped; build/browser skipped.
 - Two failing keyboard nudge assertions used a time-scale double lacking
@@ -18,7 +18,7 @@ are separately classified; they do not constitute a production data backend.
   Model 10px spacing and assert whole-bar movement, preserving the test intent.
 - Interval controls: remove redundant local interval writes; subscribe both
   controls to the canonical preference events and keep an explicit empty pin list.
-- Candidate changes are not verified. CI must execute from the dedicated branch.
+- CI run 46352829093 on 773e10f passed typecheck, lint, unit tests (1562 pass, 2 existing live-provider skips), production/cloud/library builds, payload/package checks, owner RLS fixture, and 31 owner-enabled browser tests. Cloud smoke: 1 pass, 1 skip. Strict no-skip acceptance remains open.
 
 ## Compartment A — database
 - Read-only live check: 15/15 public application tables have RLS enabled, five
@@ -53,6 +53,13 @@ are separately classified; they do not constitute a production data backend.
 - Full source inventory, security/runtime tests and repeated gates remain.
 
 ## Phase status
-Phase 1: started; no verified loop.
+Phase 1: first standard CI pass succeeded; strict verification remains open.
 Phase 2: not started; no compartment production-ready.
 Phase 3: final report withheld until evidence supports readiness.
+
+## Resume audit — 2026-11-30
+- Second standard CI pass requested by a documentation-only checkpoint; application code unchanged.
+- Existing skipped unit tests: deriv-live and binance-live. Do not claim live provider verification from standard CI.
+- Confirmed runtime storage boundaries: OwnerAccess uses GoTrue localStorage and explicitly probes storage; useTraderPreferences reads/writes owner-scoped browser storage; persistence.ts uses a durable browser queue and cache; live adapter shares demo storage; replay speed uses localStorage; workspace layout, inspector selection, and pane configuration remain device-local. Removing storage blindly would break login and risk data loss.
+- Strict target: authenticated cloud read before editing, remote acknowledgement before saved status, memory-only optimistic rendering, explicit online-required mutation behavior, server-owned paper execution, secure session transport. Existing local data remains migration input until verified cloud readback. Development and test fixtures remain isolated from production runtime.
+- Remaining: full no-skip acceptance, versioned atomic database migration, server session boundary, owner-scoped remote storage driver, migration/readback of workspace settings, durable server execution and cloud-only preference/drawing writes.
