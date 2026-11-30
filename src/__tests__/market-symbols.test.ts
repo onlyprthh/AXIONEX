@@ -95,7 +95,7 @@ describe("providers config", () => {
     const symbols = getDefaultWatchlist(providers).flatMap(section => section.symbols);
     expect(providers).toEqual(["tvrelay"]);
     expect(getDefaultSymbol(providers)).toBe("FX:EURUSD");
-    expect(symbols).toEqual(["SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NFLX", "COMEX:GC1!", "NYMEX:CL1!", "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT"]);
+    expect(symbols).toEqual(["SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NFLX", "COMEX:GC1!", "NYMEX:CL1!", "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT"]);
   });
 
   it("defaults to the relay only", () => {

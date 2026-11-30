@@ -74,6 +74,7 @@ const LIVE_WATCHLIST: WatchlistSection[] = [
   { section: "STOCKS", symbols: ["NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NFLX"] },
   { section: "FUTURES", symbols: ["COMEX:GC1!", "NYMEX:CL1!"] },
   { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
+  { section: "METALS", symbols: ["FX:XAUUSD"] },
   { section: "CRYPTO", symbols: ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT"] },
 ];
 
