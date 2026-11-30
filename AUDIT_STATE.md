@@ -105,3 +105,18 @@ Phase 3: final report withheld until evidence supports readiness.
   demo storage and paper simulator. Legacy records still need owner-scoped
   import and acknowledged readback. Browser-independent protective order
   execution and strict authenticated cloud verification are open.
+
+### Candidate checkpoint
+
+- Implementation d8a3f65 is on cloud-core. Standard CI 46357039877 passed
+  the database job. Both proxy-enabled direct live-provider passes each
+  passed 15 tests.
+- Vercel blocked the d8a3f65 preview before the build. GitHub did not map
+  the checkout's default commit email to the connected repository account.
+  This checkpoint uses the same GitHub no-reply identity as e045c3c and
+  leaves d8a3f65 in branch history.
+- Hosted ledger versions 20261126181301, 20261126183327 and 20261129031635
+  differ from the similarly named repository migrations. The phase 4
+  migration 20261127040000 also has no distinct ledger entry, although
+  the live schema has its revision and tombstone columns and Realtime
+  publication coverage for all 15 tables. No ledger writes were performed.
