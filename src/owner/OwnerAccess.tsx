@@ -258,8 +258,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       <div className="nexus-login-grid">
         <section className="nexus-login-hero">
           <p className="nexus-eyebrow">PRIVATE TRADING TERMINAL / EARLY ACCESS</p>
-          <h1>AXIONEX</h1>
-          <p><strong>Built Different.</strong></p>
+          <h1>Beyond<br />TradingView<span>.</span></h1>
           <p>The closest thing to TradingView, minus the subscription nonsense.</p>
           <p>Built to replicate the TradingView experience with real-time market data access, familiar symbols, smooth charting and unlocked premium features.</p>
           <p>No frustrating 30-drawing limit. No artificial restrictions. Full workspace customization and personalized features on request.</p>
