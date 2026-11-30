@@ -12,7 +12,7 @@ import type { Candle, Symbol } from "../services/schemas.ts";
 import { cleanCandles, parseId, windowCandles } from "./symbols.ts";
 import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
-import { abortError, combineSignals, isAbortError, raceWithSignal } from "./abort.ts";
+import { abortError, isAbortError, raceWithSignal } from "./abort.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
 import { DERIV_HISTORY_BAR_LIMIT } from "./feeds/deriv.ts";
 import { startFeedHealth } from "./feeds/health.ts";
@@ -155,6 +155,20 @@ const FIRST_USABLE_TIMEOUT_MS = 15_000;
  * failover forever: race the attempt against a hard rejection. The abort
  * signal above stays for providers that do cooperate.
  */
+// Link cancellation to an owned request controller without treating normal
+// completion as cancellation. The returned cleanup releases the caller
+// listener on every exit, including success, failure and timeout.
+function linkRequestSignal(controller: AbortController, caller?: AbortSignal): () => void {
+  if (!caller) return () => undefined;
+  const abort = () => controller.abort(caller.reason);
+  if (caller.aborted) {
+    abort();
+    return () => undefined;
+  }
+  caller.addEventListener("abort", abort, { once: true });
+  return () => caller.removeEventListener("abort", abort);
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
@@ -476,13 +490,15 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       const attempt = new AbortController();
-      const signal = callerSignal ? combineSignals(callerSignal, attempt.signal) : attempt.signal;
+      const unlink = linkRequestSignal(attempt, callerSignal);
+      const signal = attempt.signal;
       try {
         const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, what === "history" && p.id === "deriv" ? (deepHistory ? 25_000 : 11_000) : 6000) : (deepHistory && p.id === "deriv" ? 25_000 : FIRST_USABLE_TIMEOUT_MS), `${p.id} ${what}`), callerSignal);
         if (what === "history") diagnostics.history(p.id, true);
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
       } catch (err) {
+        attempt.abort(); // Cancel incomplete upstream work, not successful attempts.
         // An aborted load is not a provider failure: never fail over to
         // the next provider — the caller asked for this load to stop.
         if (callerSignal?.aborted) throw abortError(callerSignal);
@@ -490,7 +506,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         if (what === "history") diagnostics.history(p.id, false, (err as Error).message);
         noteFailure(p.id, err);
         errors.push((err as Error).message);
-      } finally { attempt.abort(); }
+      } finally { unlink(); }
     }
     if (empty) return empty;
     if (errors.length > 0) throw new Error(`No provider could load ${what} for ${id}: ${errors.join("; ")}`);
@@ -510,11 +526,19 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     callerSignal?: AbortSignal,
   ): Promise<{ settled: PromiseSettledResult<SymbolSearchResult[]>[]; errors: string[] }> {
     const settled = await Promise.allSettled(
-      providers.map((p) => {
+      providers.map(async (p) => {
         const controller = new AbortController();
+        const unlink = linkRequestSignal(controller, callerSignal);
         const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
-        const signal = callerSignal ? combineSignals(callerSignal, controller.signal) : controller.signal;
-        return raceWithSignal(withTimeout(p.search(query, type, signal), SEARCH_TIMEOUT_MS, `${p.id} search`), callerSignal).finally(() => { clearTimeout(timer); controller.abort(); });
+        try {
+          return await raceWithSignal(withTimeout(p.search(query, type, controller.signal), SEARCH_TIMEOUT_MS, `${p.id} search`), callerSignal);
+        } catch (error) {
+          controller.abort();
+          throw error;
+        } finally {
+          clearTimeout(timer);
+          unlink();
+        }
       }),
     );
     if (callerSignal?.aborted) throw abortError(callerSignal);
@@ -611,7 +635,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     const windowed = req.fromMs != null || req.toMs != null;
     const primary = !windowed && !opts?.background;
     const controller = new AbortController();
-    const signal = combineSignals(req.signal, controller.signal);
+    const unlink = linkRequestSignal(controller, req.signal);
+    const signal = controller.signal;
     const entry = { controller, symbol: req.symbol, timeframe: req.timeframe };
     if (primary && !options.hybrid) {
       abortStaleCandleLoads(req.symbol, req.timeframe, true);
@@ -676,8 +701,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       }
       if (hit.value.candles.length > 0 && (!options.hybrid || !chosen)) setActive(req.symbol, hit.provider);
       return { ...hit.value, provider: hit.provider };
+    } catch (error) {
+      controller.abort();
+      throw error;
     } finally {
-      controller.abort(); // Release composed request listeners after successful or failed delivery.
+      unlink();
       if (primary) {
         if (candleLoad === entry) candleLoad = null;
       } else {
@@ -706,15 +734,17 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       prefetchAfter.set(key, now + 15_000);
       while (prefetchAfter.size > 128) prefetchAfter.delete(prefetchAfter.keys().next().value!);
       const controller = new AbortController();
+      const unlink = linkRequestSignal(controller, req.signal);
       const timer = setTimeout(() => controller.abort(), 8_000);
       try {
-        await history.read(provider.id, { ...req, signal: combineSignals(req.signal, controller.signal) }, (signal) =>
+        await history.read(provider.id, { ...req, signal: controller.signal }, (signal) =>
           candlesFromMeta(provider, { ...req, signal }));
       } catch (error) {
         if (!req.signal?.aborted && !controller.signal.aborted && !isAbortError(error)) noteFailure(provider.id, error);
+        controller.abort();
       } finally {
         clearTimeout(timer);
-        controller.abort();
+        unlink();
         prefetching.delete(key);
       }
     },
