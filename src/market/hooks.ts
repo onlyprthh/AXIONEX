@@ -182,13 +182,20 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
       // Re-derive the change from the reference close, so it moves with the price.
       const prev = base.prevClose ?? base.last - base.change;
       const change = last - prev;
+      // A "last"-only tick (the relay's bar stream stamps bid = ask = close)
+      // carries only a last price: it moves `last` but must not clobber the
+      // real bid/ask from /quotes, which the stats poll refreshes. Ticks
+      // that carry a real spread keep overwriting bid/ask as before; and
+      // when /quotes itself carries no bid/ask, the pills stay empty —
+      // never an invented spread.
+      const lastOnly = tick.priceBasis === "last";
       out[s] = {
         ...base,
         last,
         asOfMs: tick.timestamp < 1e12 ? tick.timestamp * 1000 : tick.timestamp,
         change,
-        bid: tick.bid,
-        ask: tick.ask,
+        bid: lastOnly ? base.bid : tick.bid,
+        ask: lastOnly ? base.ask : tick.ask,
         changePct: prev ? (change / prev) * 100 : base.changePct,
         high: base.high != null ? Math.max(base.high, last) : undefined,
         low: base.low != null ? Math.min(base.low, last) : undefined,
