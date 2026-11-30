@@ -51,7 +51,31 @@ export default defineConfig(({ mode }) => {
             if (id.includes("/src/lib/chart-plugins/") && !id.endsWith("/icon-data.ts")) {
               return "chart-plugins";
             }
-            if (id.includes("/src/market/providers/") || id.includes("/src/market/feeds/")) {
+            // Chunk-size budget: the Workstation chunk (the lazy root of the
+            // chart) was 637 kB minified, over Vite's 500 kB warning limit.
+            // These are coherent, cache-stable subsystems that load in
+            // parallel at startup, so they get their own chunks instead of
+            // riding in the Workstation chunk.
+            if (id.endsWith("/src/pages/chart/icons.tsx")) {
+              return "drawing-icons";
+            }
+            if (id.endsWith("/src/pages/trading/drawing-settings-schema.ts")) {
+              return "drawing-settings-schema";
+            }
+            // The data layer is one chunk: feeds + providers + the services
+            // that serve them. It must stay one chunk — the services import
+            // the same low-level market utilities the feeds do (abort,
+            // config, timeframes, symbols, diagnostics, session-token), so
+            // splitting services into a second chunk made the two chunks
+            // import each other (CIRCULAR_CHUNK). The demo candle JSONs are
+            // excluded on purpose: they load lazily, one per symbol, via
+            // import.meta.glob in services/demo/candles.ts.
+            if (
+              id.includes("/src/market/providers/") ||
+              id.includes("/src/market/feeds/") ||
+              (id.includes("/src/services/") && !id.includes("/src/services/demo/data/")) ||
+              id.endsWith("/src/adapter/registry.ts")
+            ) {
               return "market-feeds";
             }
             if (id.includes("node_modules")) {
