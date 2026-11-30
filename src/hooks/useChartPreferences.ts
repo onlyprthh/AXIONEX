@@ -889,7 +889,6 @@ export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): Chart
   // sync with everything else. Only valid timeframes survive.
   result.customIntervals = toStringArray(prefs.customIntervals, DEFAULT_CHART_PREFS.customIntervals).filter(isTimeframe);
   result.pinnedIntervals = toStringArray(prefs.pinnedIntervals, DEFAULT_CHART_PREFS.pinnedIntervals).filter(isTimeframe);
-  if (result.pinnedIntervals.length === 0) result.pinnedIntervals = [...DEFAULT_CHART_PREFS.pinnedIntervals];
   return result;
 }
 

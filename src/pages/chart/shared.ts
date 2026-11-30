@@ -310,63 +310,38 @@ export function priceDigits(v: number, tickDigits?: number): number {
   return 6;
 }
 
-const CUSTOM_INTERVALS_KEY = "tv_custom_intervals";
-const PINNED_INTERVALS_KEY = "opencharts_pinned_intervals";
-const DEFAULT_PINNED_INTERVALS: Timeframe[] = ["1m", "3m", "5m", "15m", "45m", "1h", "2h", "4h", "1d", "1w"];
-
-function readIntervals(key: string, fallback: Timeframe[]): Timeframe[] {
-  try {
-    const parsed: unknown = JSON.parse(safeStorage.getItem(key) ?? "null");
-    return Array.isArray(parsed) ? [...new Set(parsed.filter(isTimeframe))] : fallback;
-  } catch {
-    return fallback;
-  }
+/** Both toolbar and keyboard interval controls read the same owner-scoped
+ * preference snapshot. No second device-local interval store is written. */
+function useSyncedIntervals(key: "customIntervals" | "pinnedIntervals"): Timeframe[] {
+  const read = () => getChartPreferencesFromStorage()[key].filter(isTimeframe);
+  const [intervals, setIntervals] = useState<Timeframe[]>(read);
+  useEffect(() => {
+    const refresh = () => setIntervals(getChartPreferencesFromStorage()[key].filter(isTimeframe));
+    refresh();
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, [key]);
+  return intervals;
 }
 
-/**
- * Intervals added with "Add custom interval…", kept across sessions.
- * Phase 4: stored in the synced chart preferences (`customIntervals`),
- * so they follow the owner across devices. The legacy
- * `tv_custom_intervals` key is imported once and then ignored.
- */
-/** Broadcast when any useCustomIntervals instance writes, so the toolbar's
- * interval menu and the keyboard Change interval box stay in sync. */
-const CUSTOM_INTERVALS_EVENT = "tvclone:custom-intervals-changed";
-
 export function useCustomIntervals(): [Timeframe[], (next: Timeframe[]) => void] {
-  const [list, setList] = useState(() => {
-    const fromPrefs = getChartPreferencesFromStorage().customIntervals.filter(isTimeframe);
-    if (fromPrefs.length > 0) return fromPrefs;
-    return readIntervals(CUSTOM_INTERVALS_KEY, []);
-  });
-  useEffect(() => {
-    const onChange = (e: Event) => {
-      const next = (e as CustomEvent<Timeframe[]>).detail;
-      if (Array.isArray(next)) setList(next.filter(isTimeframe));
-    };
-    window.addEventListener(CUSTOM_INTERVALS_EVENT, onChange);
-    return () => window.removeEventListener(CUSTOM_INTERVALS_EVENT, onChange);
-  }, []);
+  const list = useSyncedIntervals("customIntervals");
   const update = (next: Timeframe[]) => {
-    setList(next);
-    updateChartPreferences({ customIntervals: next });
-    safeStorage.setItem(CUSTOM_INTERVALS_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent(CUSTOM_INTERVALS_EVENT, { detail: next }));
+    updateChartPreferences({ customIntervals: [...new Set(next.filter(isTimeframe))] });
   };
   return [list, update];
 }
 
 export function usePinnedIntervals() {
-  const [intervals, setIntervals] = useState(() => {
-    const fromPrefs = getChartPreferencesFromStorage().pinnedIntervals.filter(isTimeframe);
-    if (fromPrefs.length > 0) return fromPrefs;
-    return readIntervals(PINNED_INTERVALS_KEY, DEFAULT_PINNED_INTERVALS);
-  });
+  const intervals = useSyncedIntervals("pinnedIntervals");
   const toggle = (tf: Timeframe) => {
-    const next = intervals.includes(tf) ? intervals.filter((item) => item !== tf) : [...intervals, tf];
-    setIntervals(next);
+    const latest = getChartPreferencesFromStorage().pinnedIntervals.filter(isTimeframe);
+    const next = latest.includes(tf) ? latest.filter(item => item !== tf) : [...latest, tf];
     updateChartPreferences({ pinnedIntervals: next });
-    safeStorage.setItem(PINNED_INTERVALS_KEY, JSON.stringify(next));
   };
   return { intervals, toggle };
 }

@@ -34,6 +34,7 @@ function buildManager(tool: DrawingTool = "none") {
   const timeScale = {
     coordinateToTime: (x: number) => toChartTime(T0 + x * 60),
     timeToCoordinate: (t: number) => (fromChartTime(t) - T0) / 60,
+    options: () => ({ barSpacing: 10 }),
     coordinateToLogical: (x: number) => x / 10,
     logicalToCoordinate: (l: number) => l * 10,
     width: () => 800,
@@ -292,8 +293,9 @@ describe("H4 — extended-shape drags use stored anchors", () => {
     key("ArrowRight");
     expect(built.onUpdate).toHaveBeenCalledTimes(1);
     let u = built.onUpdate.mock.calls[0]![0];
-    expect(u.time).toBe(px(100, 100).time + 60);
-    expect(u.time2).toBe(px(200, 150).time + 60);
+    // One logical bar is 10 pixels in this fixture (60 seconds per pixel).
+    expect(u.time).toBe(px(100, 100).time + 600);
+    expect(u.time2).toBe(px(200, 150).time + 600);
     expect(u.price).toBe(px(100, 100).price);
     key("ArrowDown");
     u = built.onUpdate.mock.calls[1]![0];
@@ -347,8 +349,8 @@ describe("H4 — extended-shape drags use stored anchors", () => {
     expect(built.onUpdate).toHaveBeenCalledTimes(1);
     const u = built.onUpdate.mock.calls[0]![0];
     expect(u.points).toEqual([
-      { time: px(100, 100).time + 60, price: px(100, 100).price },
-      { time: px(200, 150).time + 60, price: px(200, 150).price },
+      { time: px(100, 100).time + 600, price: px(100, 100).price },
+      { time: px(200, 150).time + 600, price: px(200, 150).price },
     ]);
   });
 });

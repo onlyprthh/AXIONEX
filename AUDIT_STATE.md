@@ -1,0 +1,58 @@
+# Axionex cloud-core audit state
+
+Baseline: 71016b04635028da51becf6ba486e21d911d41be
+Branch: cloud-core (isolated; no main merge or production changes)
+
+## Rule
+Supabase is the sole authoritative durable application store. No browser-only
+user settings, drawings, layouts, orders, or replay records may count as saved.
+Do not destroy unacknowledged historical data during migration. Transient UI
+memory, authentication transport, test fixtures, and development-only loopback
+are separately classified; they do not constitute a production data backend.
+
+## Phase 1 / loop 1 — candidate, verification 0/2
+- Baseline CI run 46350693828: typecheck/lint passed, database owner isolation
+  passed, unit suite 1559 passed / 2 failed / 2 skipped; build/browser skipped.
+- Two failing keyboard nudge assertions used a time-scale double lacking
+  options().barSpacing and expected the superseded one-pixel behaviour.
+  Model 10px spacing and assert whole-bar movement, preserving the test intent.
+- Interval controls: remove redundant local interval writes; subscribe both
+  controls to the canonical preference events and keep an explicit empty pin list.
+- Candidate changes are not verified. CI must execute from the dedicated branch.
+
+## Compartment A — database
+- Read-only live check: 15/15 public application tables have RLS enabled, five
+  policies each. This is not proof of all policy semantics.
+- Atomic RPCs axionex_commit_mutations and axionex_read_paper_snapshot absent.
+  Existing staged SQL requires versioned migration and acceptance checks before
+  rollout. No schema or flag changes made.
+- Existing global preferences contain ordered drawing/style favorites.
+
+## Compartment B — identity and secrets
+- Owner session is verified by Supabase Auth; browser session transport and
+  recovery queues remain. A strict no-browser-persistence design needs a secure
+  server-side session boundary and explicit offline behavior.
+- Audit secret configuration by names and exposure only; never print credentials.
+
+## Compartment C — API and execution
+- Live adapter reuses demo storage/trading. Browser-local storage driver and
+  simulator must be replaced for hosted production with owner-authorized
+  remote operations. Preserve library/demo testing contracts separately.
+- Vite loopback proxy is development configuration, not evidence of a deployed
+  localhost dependency. Audit production provider URLs and fail closed.
+- Move paper execution authority and replay persistence to cloud services;
+  verify CAS, idempotency, acknowledgement and cross-device order handling.
+
+## Compartment D — frontend and CI
+- Layout mode, dimensions, pane symbols/intervals and sync flags currently
+  browser-local; use cloud workspace records with safe initial hydration and
+  revision-aware changes before removing legacy reads.
+- Chart prefs and drawings still use local durable caches/outbox; migrate and
+  verify readback before removing, not a blanket storage deletion.
+- Resolve atomic preference baseline/ack recovery and merge handling.
+- Full source inventory, security/runtime tests and repeated gates remain.
+
+## Phase status
+Phase 1: started; no verified loop.
+Phase 2: not started; no compartment production-ready.
+Phase 3: final report withheld until evidence supports readiness.

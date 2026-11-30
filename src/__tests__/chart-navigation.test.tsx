@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ChartControlsBar } from "../pages/chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "../pages/chart/LeftToolbar.tsx";
 import { dismissNotAvailable } from "../pages/chart/notAvailable.ts";
-import { DATE_RANGES, useFavorites, usePinnedIntervals } from "../pages/chart/shared.ts";
+import { DATE_RANGES, useFavorites, usePinnedIntervals, useCustomIntervals } from "../pages/chart/shared.ts";
+import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { TopToolbar } from "../pages/chart/TopToolbar.tsx";
 
 vi.mock("../pages/trading/ChartTemplatesMenu.tsx", () => ({ ChartTemplatesMenu: () => null }));
@@ -180,5 +181,26 @@ describe("chart navigation", () => {
     fireEvent.change(menu.getByLabelText("Go to date"), { target: { value: "2026-10-22" } });
     fireEvent.click(menu.getByRole("button", { name: "Go to" }));
     expect(onGoTo).toHaveBeenCalledWith(new Date(2026, 9, 22).getTime() / 1000);
+  });
+});
+
+
+describe("synchronized interval controls", () => {
+  it("hydrates both mounted controls on preference updates and preserves an explicit empty pin list", () => {
+    const original = getChartPreferencesFromStorage();
+    const pinned = renderHook(usePinnedIntervals);
+    const custom = renderHook(useCustomIntervals);
+    try {
+      act(() => updateChartPreferences({ pinnedIntervals: [], customIntervals: ["30m"] }));
+      expect(pinned.result.current.intervals).toEqual([]);
+      expect(custom.result.current[0]).toEqual(["30m"]);
+      act(() => pinned.result.current.toggle("1h"));
+      expect(getChartPreferencesFromStorage().pinnedIntervals).toEqual(["1h"]);
+      act(() => custom.result.current[1]([]));
+      expect(getChartPreferencesFromStorage().customIntervals).toEqual([]);
+    } finally {
+      act(() => updateChartPreferences({ pinnedIntervals: original.pinnedIntervals, customIntervals: original.customIntervals }));
+      pinned.unmount(); custom.unmount();
+    }
   });
 });
