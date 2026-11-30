@@ -260,10 +260,12 @@ export interface SymbolSpecInput {
   price?: number;
   /** Exchange the data source attributes this symbol to. */
   exchange?: string;
+  /** Exchange the listing attributes this symbol to (TradingView's `listed_exchange`). */
+  listedExchange?: string;
 }
 
 /** A `Symbol` record for any instrument, in the shape the terminal and paper engine use. */
-export function makeSymbol({ id, description, type, tickSize, price, exchange }: SymbolSpecInput): Symbol {
+export function makeSymbol({ id, description, type, tickSize, price, exchange, listedExchange }: SymbolSpecInput): Symbol {
   const category = normalizeCategory(type);
   const tick = tickSize && tickSize > 0 ? tickSize : defaultTickSize(price, category);
   return {
@@ -272,6 +274,7 @@ export function makeSymbol({ id, description, type, tickSize, price, exchange }:
     displayName: description || parseId(id).ticker,
     category,
     exchange: exchange ?? null,
+    listedExchange: listedExchange ?? null,
     contractSize: 1,
     tickSize: tick,
     tickValue: tick,

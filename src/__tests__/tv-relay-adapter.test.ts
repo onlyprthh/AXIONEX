@@ -105,6 +105,27 @@ describe("tvRelay provider contract", () => {
     p.dispose?.();
   });
 
+  it("resolves the listing exchange (listed_exchange) alongside the data-source exchange", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      // NASDAQ:AAPL: data source "Cboe One", listed under NASDAQ — the
+      // display exchange is the listing, never the data source.
+      if (url.includes("AAPL")) {
+        return jsonResponse({ description: "Apple Inc", type: "stock", pricescale: 100, minmov: 1, exchange: "Cboe One", listed_exchange: "NASDAQ" });
+      }
+      // FX:EURUSD: data source FXCM, generic bucket "FX" — the bucket is
+      // canonicalized from TV's search, not displayed as-is.
+      return jsonResponse({ description: "Euro / U.S. Dollar", type: "forex", pricescale: 100000, minmov: 1, exchange: "FXCM", listed_exchange: "FX" });
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const aapl = await p.resolve("NASDAQ:AAPL");
+    expect(aapl?.exchange).toBe("Cboe One");
+    expect(aapl?.listedExchange).toBe("NASDAQ");
+    const eur = await p.resolve("FX:EURUSD");
+    expect(eur?.exchange).toBe("FXCM");
+    expect(eur?.listedExchange).toBe("FX");
+    p.dispose?.();
+  });
+
   it("reports a fresh quote as live and a stale quote as delayed", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const fresh = vi.fn(async () =>

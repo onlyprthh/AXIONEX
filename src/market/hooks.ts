@@ -5,7 +5,9 @@ import { api } from "../services/api.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { getConfiguredProviders } from "./config.ts";
-import { relayBaseUrl } from "./feeds/tvRelayAdapter.ts";
+import { isAggregateListingExchange, selectCanonicalListingExchange } from "./exchangeLabel.ts";
+import { TV_RELAY_PROVIDER_ID, relayBaseUrl } from "./feeds/tvRelayAdapter.ts";
+import { parseId } from "./symbols.ts";
 import type { SymbolSessions } from "./session.ts";
 import type { QuoteStats } from "./types.ts";
 import {
@@ -120,6 +122,41 @@ export function useResolvedSymbol(id: string): {
     loading: isLoading,
     error: error ? (error as Error).message : data === null ? `Unknown symbol ${id}` : null,
   };
+}
+
+/**
+ * TradingView's display provider for a generic-bucket symbol — one listed
+ * under an aggregate feed ("FX" / "FX_IDC") rather than a real exchange.
+ * Resolved from TradingView's own search (the relay's /symbols, in
+ * TradingView's ranking order): the first listing for that exact ticker
+ * whose id is not an aggregate feed (see `selectCanonicalListingExchange`
+ * — verified live: OANDA for EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD,
+ * EURJPY, EURGBP, USDCHF; TV's ranking puts Vantage first for XAUUSD).
+ *
+ * Fires only in TradingView (relay) mode for bucket-listed symbols; every
+ * other symbol resolves its label from its record with no network call.
+ * Cached 10 minutes per ticker. Returns "" while loading and when the
+ * search finds no listing — never an invented name.
+ */
+export function useCanonicalListingExchange(
+  symbol: string,
+  listedExchange: string | null | undefined,
+  providerId: string | null,
+): { exchange: string; loading: boolean } {
+  const { ticker } = parseId(symbol);
+  const isRelay = providerId == null || providerId === TV_RELAY_PROVIDER_ID;
+  const needed = isRelay && isAggregateListingExchange(listedExchange) && ticker !== "";
+  const { data, isLoading } = useQuery({
+    queryKey: ["market", "canonical-exchange", ticker],
+    queryFn: async () => {
+      const res = await api.searchSymbols(ticker);
+      return selectCanonicalListingExchange(res.results, ticker);
+    },
+    enabled: needed,
+    staleTime: 10 * 60_000,
+    retry: 1,
+  });
+  return { exchange: needed ? (data ?? "") : "", loading: needed && isLoading };
 }
 
 /**

@@ -158,6 +158,16 @@ export const SymbolSchema = z.object({
   category: z.string(),
   /** The exchange the data source attributes this symbol to (e.g. "FXCM" for FX:EURUSD). Absent for symbols that were never resolved through a provider. */
   exchange: z.string().nullable().optional(),
+  /**
+   * The exchange TradingView lists the symbol under (from the serving
+   * record's `listed_exchange`, e.g. "NASDAQ" for NASDAQ:AAPL, "BINANCE"
+   * for BINANCE:BTCUSDT). Distinct from `exchange`: the data source for a
+   * NASDAQ listing is "Cboe One", and the generic forex bucket lists as
+   * "FX" — neither is what TradingView displays. Absent when the serving
+   * provider's record carries no listing exchange (Deriv records carry
+   * none).
+   */
+  listedExchange: z.string().nullable().optional(),
   contractSize: z.number(),
   tickSize: z.number(),
   tickValue: z.number(),
