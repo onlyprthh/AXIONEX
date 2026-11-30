@@ -469,7 +469,7 @@ describe("per-tool defaults and templates", () => {
       "profileShowVah", "profileVahColor", "profileVahWidth", "profileVahLineStyle", "profileShowVal", "profileValColor", "profileValWidth", "profileValLineStyle",
       "profileShowPoc", "profilePocColor", "profilePocWidth", "profilePocLineStyle",
       "profileShowDevelopingPoc", "profileDevelopingPocColor", "profileDevelopingPocWidth", "profileDevelopingPocLineStyle",
-      "profileShowDevelopingVa", "profileDevelopingVaColor", "profileDevelopingVaWidth", "profileDevelopingVaLineStyle", "profileBoxColor", "profileBoxOpacity",
+      "profileShowDevelopingVa", "profileDevelopingVaColor", "profileDevelopingVaWidth", "profileDevelopingVaLineStyle", "profileBoxColor", "profileBoxOpacity", "profileShowPriceScaleLabels",
     ]);
     expect(s.fields.map((f) => f.key)).not.toContain("text");
     expect(s.fields.map((f) => f.key)).not.toContain("profileShowLabels");
@@ -478,6 +478,7 @@ describe("per-tool defaults and templates", () => {
     expect(schemaDefaultsFor("frvp")).toMatchObject({
       profileRows: 24, profileValueArea: 70, profileVolumeMode: "upDown", profileExtendRight: false,
       profileShowValues: true, profileShowHistogram: true, profileShowVah: true, profileShowVal: true, profileShowPoc: true,
+      profileShowPriceScaleLabels: true,
     });
     // The anchored profile shares the dialog; only the title differs.
     expect(getToolSchema("avp").tabs).toEqual(s.tabs);

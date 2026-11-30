@@ -154,8 +154,8 @@ function buildLevels(
   return out;
 }
 
-/** Diff-sync the rendered price lines against the wanted set (no churn per tick). */
-function syncLines(
+/** Diff-sync the rendered price lines against the wanted set (no churn per tick). Exported for the disposed-series regression test. */
+export function syncLines(
   series: ISeriesApi<"Candlestick">,
   map: Map<string, IPriceLine>,
   levels: LevelSpec[],
@@ -173,20 +173,31 @@ function syncLines(
   for (const level of levels) {
     const existing = map.get(level.key);
     if (existing) {
-      existing.applyOptions({ price: level.price, title: level.title });
-      continue;
+      try {
+        existing.applyOptions({ price: level.price, title: level.title });
+        continue;
+      } catch {
+        // The line belonged to a disposed series — drop it and recreate
+        // below on the live series instead of throwing "Object is disposed".
+        map.delete(level.key);
+      }
     }
-    map.set(
-      level.key,
-      series.createPriceLine({
+    // Creating a line on a disposed series throws — skip it, like the
+    // removal side above; the next sync retries on the live series.
+    let line: IPriceLine | null = null;
+    try {
+      line = series.createPriceLine({
         price: level.price,
         color: level.color,
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
         title: level.title,
-      }),
-    );
+      });
+    } catch {
+      /* series may already be disposed */
+    }
+    if (line) map.set(level.key, line);
   }
 }
 

@@ -4,9 +4,13 @@
  * TradingView's detail card has a "..." menu with a checkbox per section.
  * From the user's screenshot of real TradingView, CHECKED by default are:
  * Bid & Ask, Volume, Price ranges, Valuation history, Market breadth,
- * Performance, Seasonals, Community. UNCHECKED by default are: Latest
- * news, Notes, Key stats, Pricing model, Earnings, Dividends, Financials,
- * Technicals, Analysts, Bonds, Profile.
+ * Performance, Seasonals, Technicals, Community. UNCHECKED by default are:
+ * Latest news, Notes, Key stats, Pricing model, Earnings, Dividends,
+ * Financials, Analysts, Bonds, Profile.
+ *
+ * Technicals was first read as unchecked from that screenshot — Prtha
+ * corrected it 1 Dec 2026: Technicals is ON by default, like real
+ * TradingView (TV's own details card shows the Technicals rating).
  *
  * The list order is TradingView's own menu order, from the user's video
  * of real TradingView (frame ~51s): Bid & Ask, Volume, Price ranges,
@@ -67,7 +71,7 @@ export const DETAIL_SECTIONS: DetailSectionDef[] = [
   { id: "marketBreadth", label: "Market breadth", defaultOn: true, hasData: false },
   { id: "performance", label: "Performance", defaultOn: true, hasData: true },
   { id: "seasonals", label: "Seasonals", defaultOn: true, hasData: true },
-  { id: "technicals", label: "Technicals", defaultOn: false, hasData: true },
+  { id: "technicals", label: "Technicals", defaultOn: true, hasData: true },
   { id: "analysts", label: "Analysts", defaultOn: false, hasData: false },
   { id: "bonds", label: "Bonds", defaultOn: false, hasData: false },
   { id: "community", label: "Community", defaultOn: true, hasData: false },

@@ -743,11 +743,15 @@ export class DrawingsPrimitive extends PluginBase {
     const views: PriceAxisLabelView[] = [];
     for (const d of this._drawings) if (!d.hidden && !isVolumeProfile(d)) appendAxisViews(views, d, this._selectedIds, this);
     // Selected volume profile: POC / VAH / VAL axis labels (P3 step 11),
-    // in the profile's own colours.
+    // in the profile's own colours. Both tools show them whenever the
+    // profile is resolved, unless the user turns them off: FRVP used to
+    // show them only while selected (no "Labels on price scale" setting
+    // existed for it), so an unselected FRVP printed no numeric POC/VAH/
+    // VAL values while AVP did — the two tools now share one gate.
     const one = this._selectedOne();
     for (const drawing of this._drawings) {
       if (drawing.hidden || !isVolumeProfile(drawing)) continue;
-      if (drawing.type === "avp" ? drawing.profileShowPriceScaleLabels === false : !this._selectedIds.has(drawing.id)) continue;
+      if (drawing.profileShowPriceScaleLabels === false) continue;
       const cached = this._profiles.get(drawing.id);
       const profile = cached?.result.kind === "profile" ? cached.result.profile : null;
       if (!profile) continue;

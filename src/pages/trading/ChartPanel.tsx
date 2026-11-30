@@ -73,6 +73,7 @@ import {
   type Timeframe,
 } from "./constants.ts";
 import type { ChartSettingsSection } from "./ChartSettingsDialog.tsx";
+import { createPriceLineSafe, removeChartSafe, removePriceLineSafe } from "./price-lines.ts";
 // Lazy: the right-click menu only mounts on a right-click, so it stays out
 // of the first-load bundle (chunk-size budget).
 const ChartContextMenu = lazy(() => import("./ChartContextMenu.tsx").then((m) => ({ default: m.ChartContextMenu })));
@@ -785,16 +786,6 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   ctx.setLegend((prevLegend) => candleToLegend(bar, isContinuation ? (prevLegend?.v ?? null) : null));
 }
 
-function removePriceLineSafe(ref: Ref<IPriceLine | null>, series: ISeriesApi<"Candlestick">): void {
-  if (!ref.current) return;
-  try {
-    series.removePriceLine(ref.current);
-  } catch {
-    /* ignore */
-  }
-  ref.current = null;
-}
-
 // Move an existing price line in place (applyOptions) or create it — avoids the
 // remove+create churn that flickers the chart at tick rate.
 function upsertPriceLine(
@@ -815,7 +806,7 @@ function upsertPriceLine(
       ref.current = null;
     }
   }
-  ref.current = series.createPriceLine(opts);
+  ref.current = createPriceLineSafe(series, opts);
 }
 
 function applyBidAskLines(
@@ -1046,7 +1037,7 @@ function addSlTpLine(
   colors: ChartColors,
 ): void {
   const isTp = field === "takeProfit";
-  const line = series.createPriceLine({
+  const line = createPriceLineSafe(series, {
     price,
     color: isTp ? colors.tpLine : colors.slLine,
     lineWidth: 2,
@@ -1054,6 +1045,7 @@ function addSlTpLine(
     axisLabelVisible: true,
     title: `${isTp ? "TP" : "SL"}  ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`,
   });
+  if (!line) return;
   out.push(line);
   map.set(`${pos.id}:${isTp ? "tp" : "sl"}`, {
     line,
@@ -1074,16 +1066,15 @@ function addPositionOverlay(
   map: SlTpMap,
 ): void {
   if (pos.symbolName !== opts.symbol || !Number.isFinite(pos.entryPrice)) return;
-  out.push(
-    series.createPriceLine({
-      price: pos.entryPrice,
-      color: pos.side === "LONG" ? opts.colors.up : opts.colors.down,
-      lineWidth: 1,
-      lineStyle: LineStyle.Dotted,
-      axisLabelVisible: true,
-      title: `${pos.side === "LONG" ? "buy" : "sell"} ${pos.quantity.toFixed(2)}`,
-    }),
-  );
+  const entryLine = createPriceLineSafe(series, {
+    price: pos.entryPrice,
+    color: pos.side === "LONG" ? opts.colors.up : opts.colors.down,
+    lineWidth: 1,
+    lineStyle: LineStyle.Dotted,
+    axisLabelVisible: true,
+    title: `${pos.side === "LONG" ? "buy" : "sell"} ${pos.quantity.toFixed(2)}`,
+  });
+  if (entryLine) out.push(entryLine);
   const direction = pos.side === "LONG" ? 1 : -1;
   const pnlAt = (target: number) =>
     parseFloat(
@@ -1120,16 +1111,15 @@ function addOrderOverlay(
   ) {
     return;
   }
-  out.push(
-    series.createPriceLine({
-      price: ord.price as number,
-      color: orderColor,
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: `[P] ${ord.side} ${ord.type} ${ord.quantity}`,
-    }),
-  );
+  const line = createPriceLineSafe(series, {
+    price: ord.price as number,
+    color: orderColor,
+    lineWidth: 1,
+    lineStyle: LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: `[P] ${ord.side} ${ord.type} ${ord.quantity}`,
+  });
+  if (line) out.push(line);
 }
 
 // ── Chart interaction handlers ───────────────────────────────────────────────
@@ -3146,7 +3136,9 @@ export function ChartPanel({
       setSelectedDrawingIds([]);
       setShowDrawingSettings(false);
       onChartApiRef.current?.(null);
-      chart.remove();
+      // lightweight-charts' remove() is not idempotent — a second remove
+      // on the same instance throws "Object is disposed".
+      removeChartSafe(chart);
       // Clear per-chart state so it doesn't bleed into the recreated chart
       // (theme toggle also destroys/recreates the chart instance).
       lastCandleRef.current = null;
@@ -3880,7 +3872,8 @@ export function ChartPanel({
       if (raw == null || raw.trim() === "") return;
       const price = Number(raw);
       if (!Number.isFinite(price) || price <= 0) return;
-      const line = series.createPriceLine({price, color:field === "takeProfit" ? colors.tpLine : colors.slLine, lineWidth:2,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:field === "takeProfit" ? "Draft TP" : "Draft SL"});
+      const line = createPriceLineSafe(series, {price, color:field === "takeProfit" ? colors.tpLine : colors.slLine, lineWidth:2,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:field === "takeProfit" ? "Draft TP" : "Draft SL"});
+      if (!line) return;
       map.set(field,{line,price,positionId:DRAFT_POSITION_ID,field,side:"LONG",entryPrice:price,quantity:0});
     };
     add("takeProfit", draftExits.takeProfit); add("stopLoss", draftExits.stopLoss);

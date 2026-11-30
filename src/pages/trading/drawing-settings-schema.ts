@@ -344,6 +344,7 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#37a6ef", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.06, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "style", default: true, consumes: "drawings-primitive.ts:_rebuildAxisViews" },
     ],
     {
       title: () => "Fixed range volume profile",

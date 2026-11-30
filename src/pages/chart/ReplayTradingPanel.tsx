@@ -6,6 +6,7 @@ import type { ClosedTrade, EquityPoint } from "../../replay/paper.ts";
 import type { ReplayController } from "../../replay/useReplay.ts";
 import { toast } from "../../services/toast.ts";
 import { MenuDivider, MenuItem, MenuTitle, Popover } from "./ui.tsx";
+import { removeChartSafe } from "../trading/price-lines.ts";
 
 type Tab = "positions" | "history" | "performance";
 
@@ -344,7 +345,9 @@ function EquityChart({ points }: { points: EquityPoint[] }) {
     series.current = c.addBaselineSeries({ lineWidth: 2, priceLineVisible: false });
     chart.current = c;
     return () => {
-      c.remove();
+      // lightweight-charts' remove() is not idempotent — a second remove
+      // on the same instance throws "Object is disposed".
+      removeChartSafe(c);
       chart.current = null;
       series.current = null;
     };

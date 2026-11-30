@@ -29,31 +29,42 @@ function bars(closes: number[]): DailyBarLike[] {
 }
 
 describe("technicalSummary", () => {
-  it("rates a steady uptrend a buy", () => {
-    const closes = Array.from({ length: 300 }, (_, i) => 1.0 + i * 0.001);
+  it("rates a steady uptrend a strong buy — all 15 moving averages vote buy", () => {
+    // Gently accelerating (not perfectly linear): a perfectly linear
+    // series pins every oscillator at a constant, so the direction rules
+    // hinge on float noise; acceleration makes the votes determinate.
+    const closes = Array.from({ length: 300 }, (_, i) => 1.0 + i * 0.001 + i * i * 0.000002);
     const s = technicalSummary(bars(closes));
     expect(s).not.toBeNull();
-    expect(s!.rating).toMatch(/buy/i);
-    expect(s!.oscillators.buy + s!.movingAverages.buy).toBeGreaterThan(
-      s!.oscillators.sell + s!.movingAverages.sell,
-    );
+    expect(s!.rating).toBe("Strong buy");
+    expect(s!.movingAverages).toEqual({ buy: 15, sell: 0, neutral: 0 });
+    expect(s!.signals.map((x) => x.name)).toContain("Exponential Moving Average (200)");
+    expect(s!.signals.map((x) => x.name)).toContain("Hull Moving Average (9)");
+    expect(s!.signals.map((x) => x.name)).toContain("Ichimoku Base Line (9, 26, 52, 26)");
+    expect(s!.signals.map((x) => x.name)).toContain("Volume Weighted Moving Average (20)");
   });
 
-  it("rates a steady downtrend a sell", () => {
-    const closes = Array.from({ length: 300 }, (_, i) => 1.3 - i * 0.001);
+  it("rates a steady downtrend a strong sell — all 15 moving averages vote sell", () => {
+    // Gently accelerating down (see the uptrend test for why not linear).
+    const closes = Array.from({ length: 300 }, (_, i) => 1.3 - i * 0.001 - i * i * 0.000002);
     const s = technicalSummary(bars(closes));
     expect(s).not.toBeNull();
-    expect(s!.rating).toMatch(/sell/i);
-    expect(s!.oscillators.sell + s!.movingAverages.sell).toBeGreaterThan(
-      s!.oscillators.buy + s!.movingAverages.buy,
-    );
+    expect(s!.rating).toBe("Strong sell");
+    expect(s!.movingAverages).toEqual({ buy: 0, sell: 15, neutral: 0 });
+    expect(s!.oscillators.sell).toBeGreaterThan(0);
+    expect(s!.signals.map((x) => x.name)).toContain("Average Directional Index (14)");
+    expect(s!.signals.map((x) => x.name)).toContain("Ultimate Oscillator (7, 14, 28)");
+    expect(s!.signals.map((x) => x.name)).toContain("Williams Percent Range (14)");
   });
 
-  it("rates a flat market neutral", () => {
+  it("rates a flat market neutral — every moving average neutral, no oscillator vote", () => {
     const closes = Array.from({ length: 300 }, () => 1.0);
     const s = technicalSummary(bars(closes));
     expect(s).not.toBeNull();
     expect(s!.rating).toBe("Neutral");
+    expect(s!.movingAverages).toEqual({ buy: 0, sell: 0, neutral: 15 });
+    expect(s!.oscillators.buy).toBe(0);
+    expect(s!.oscillators.sell).toBe(0);
   });
 
   it("returns null with too few bars — never a guessed rating", () => {
@@ -133,11 +144,13 @@ describe("DETAIL_SECTIONS order", () => {
       "marketBreadth",
       "performance",
       "seasonals",
+      "technicals",
       "community",
     ]);
-    // Technicals is off by default on TV — it is computed, not relay-fed
-    // as a summary, and only appears when the user turns it on.
-    expect(DETAIL_SECTIONS.find((s) => s.id === "technicals")!.defaultOn).toBe(false);
+    // Technicals is ON by default (Prtha's decision 1 Dec 2026, like real
+    // TradingView) — it is computed from real daily bars, not relay-fed
+    // as a summary, and shows as soon as the history loads.
+    expect(DETAIL_SECTIONS.find((s) => s.id === "technicals")!.defaultOn).toBe(true);
   });
 });
 
@@ -230,16 +243,30 @@ describe("SymbolDetails panel (fix/detail-panel-drag-sort)", () => {
     }
   });
 
+  it("Technicals shows by default on a fresh profile", async () => {
+    const view = render(<WatchlistHarness />);
+    try {
+      // On by default (Prtha's decision 1 Dec 2026, like real TradingView):
+      // visible without any manual enabling. With no daily history in
+      // this harness the section is honestly empty.
+      expect(screen.getByText("Technicals")).toBeTruthy();
+      expect(screen.getByText(/Technicals need daily history/)).toBeTruthy();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("Metrics turns a section on and shows it", async () => {
     const view = render(<WatchlistHarness />);
     try {
-      // Technicals is off by default (TV's default).
-      expect(screen.queryByText("Technicals")).toBeNull();
+      // Technicals is on by default now — use News (Latest news), which
+      // is still off by default, as the section Metrics turns on.
+      expect(screen.queryByText("Latest news")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Metrics" }));
-      fireEvent.click(screen.getByRole("button", { name: "Technicals" }));
-      expect(screen.getByText("Technicals")).toBeTruthy();
-      // With no daily history in this harness the section is honestly empty.
-      expect(screen.getByText(/Technicals need daily history/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "News" }));
+      expect(screen.getByText("Latest news")).toBeTruthy();
+      // With no news feed in this harness the section is honestly empty.
+      expect(screen.getByText(/Latest news is not available yet/)).toBeTruthy();
     } finally {
       view.unmount();
     }
