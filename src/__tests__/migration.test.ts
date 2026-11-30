@@ -194,6 +194,9 @@ describe("backup", () => {
     localStorage.setItem("oc_drawings_EURUSD", JSON.stringify([drawing("a1")]));
     localStorage.setItem("tv_theme", "dark");
     localStorage.setItem(`sb-${REF}-auth-token`, "secret-token");
+    localStorage.setItem(`sb-${REF}-auth-token-code-verifier`, "legacy-verifier");
+    localStorage.setItem(`sb-${REF}-auth-token-flow-abc-code-verifier`, "flow-verifier");
+    localStorage.setItem(`sb-${REF}-auth-token-flows-code-verifier`, "flow-index");
     localStorage.setItem("nexus-sync-v1:https%3A%2F%2Fx:owner", "[]");
     const first = createBackup(OWNER);
     expect(first.created).toBe(true);

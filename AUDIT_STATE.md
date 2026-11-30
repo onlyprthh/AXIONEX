@@ -151,3 +151,27 @@ Phase 3: final report withheld until evidence supports readiness.
   server endpoints using secure HttpOnly cookies, define the session
   contract for PostgREST, Realtime and the native market bridge, and verify
   owner sign-in, reload and sign-out in an isolated owner-enabled preview.
+
+## Phase 2 / loop 3 — compartment B owner-session candidate
+
+- Browser-managed Supabase Auth previously retained refresh tokens in
+  localStorage and performed PKCE exchange and renewal from the browser.
+  PostgREST, Realtime and the native market bridge depended on that storage.
+- The cloud-core Vercel preview now opts into the same-origin owner-session
+  route. The route issues the PKCE verifier and exchanges the code server-side,
+  verifies the owner through Supabase Auth, rotates the session, and revokes it
+  on sign-out. The cookies are host-only, Secure, HttpOnly and SameSite=Lax.
+  The privileged route also requires the exact origin on POST.
+- The existing PostgREST, Realtime and native market transports share a
+  short-lived access token held in memory. Refresh credentials never enter
+  JavaScript. Inter-tab locks serialize normal renewal and logout, and a
+  BroadcastChannel clears active tabs on sign-out. The migration inventory
+  recognizes legacy credential keys without reading their values.
+- Local HTTP fixtures cover PKCE exchange, cookie attributes, restore,
+  rotation, avatar readback, sign-out, rejected claims and temporary failure.
+  The browser fixture exercises sign-in, reload, revalidation and cross-tab
+  sign-out with legacy credential reads instrumented. Real Google acceptance
+  requires the exact preview callback to be allowed on the isolated Auth project
+  and a sign-in by the authorized owner.
+- The production branch and its Auth settings were not changed. Legacy
+  workspace persistence remains a separate migration target.

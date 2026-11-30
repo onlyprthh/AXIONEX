@@ -11,8 +11,8 @@ import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
  *   + the 13 Phase 2 tables (watchlists, favorites, templates, journal,
  *     paper_*, alerts, workspaces, indicator_settings, replay_*)
  *
- * Auth: sync activates when a Supabase Auth session exists in the browser
- * (localStorage key `sb-<project-ref>-auth-token`). Until then every call
+ * Auth: sync activates when the session transport supplies a Supabase
+ * access token. Until then every call
  * is a safe no-op and the local store stays the store of record — nothing
  * is lost, nothing is faked as synced. Set VITE_SUPABASE_URL and
  * VITE_SUPABASE_ANON_KEY (never commit the key) to enable the client.
@@ -40,6 +40,7 @@ import type { DrawingLine } from "../pages/trading/constants.ts";
 import { safeStorage, strictLocalStorage } from "../lib/safe-storage.ts";
 import { recordCollectionReceipt } from "./collection-receipts.ts";
 import { isUuid } from "../lib/uid.ts";
+import { getOwnerAccessToken } from "../owner/session-token.ts";
 import { raceWithSignal } from "../market/abort.ts";
 
 /** Sync states. "conflict" and "stuck" are Phase 4 additions. */
@@ -69,28 +70,8 @@ export function isSupabaseConfigured(): boolean {
   return supabaseUrl() !== "" && supabaseAnonKey() !== "";
 }
 
-function projectRef(): string {
-  try {
-    return new URL(supabaseUrl()).hostname.split(".")[0] ?? "";
-  } catch {
-    return "";
-  }
-}
-
-/** The Supabase Auth access token, if a session exists in this browser. */
-export function getSupabaseAccessToken(): string | null {
-  if (typeof window === "undefined" || typeof localStorage === "undefined") return null;
-  const ref = projectRef();
-  if (!ref) return null;
-  try {
-    const raw = localStorage.getItem(`sb-${ref}-auth-token`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { access_token?: string };
-    return typeof parsed.access_token === "string" ? parsed.access_token : null;
-  } catch {
-    return null;
-  }
-}
+/** The Supabase Auth access token for the active session transport. */
+export const getSupabaseAccessToken = getOwnerAccessToken;
 
 /** True only when the browser can actually sync (configured + signed in). */
 export function canSyncToSupabase(): boolean {
