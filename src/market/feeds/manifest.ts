@@ -47,7 +47,7 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
     default_on: true,
     markets: "stocks, forex, crypto, indices, futures (TradingView data via the standalone relay server)",
     terms: "https://www.tradingview.com/policies/",
-    notice: "Unofficial TradingView data via @mathieuc/tradingview on our own relay server; anonymous access is delayed with limited intraday history.",
+    notice: "Unofficial TradingView data via @mathieuc/tradingview on our own relay server; anonymous access may be delayed for some exchanges, with limited intraday history.",
   },
 ];
 

@@ -340,10 +340,18 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       const quotes = await relayGet<Record<string, RelayQuote>>("/quotes", { symbols: id });
       const q = quotes[id];
       if (!q || q.lp == null || !Number.isFinite(q.lp)) return null;
+      const asOfMs = q.lp_time != null && Number.isFinite(q.lp_time) ? q.lp_time * 1000 : undefined;
+      // A quote is "delayed" only when it is actually stale. The relay's
+      // anonymous TradingView feed is live for FX/metals/crypto (verified
+      // tick-for-tick against tradingview.com), so a fresh quote must never
+      // be labelled delayed. Same 60s freshness bound the health classifier
+      // uses for its recent/aging line; no timestamp means we cannot prove
+      // freshness, so that stays delayed.
+      const delayed = asOfMs == null || Date.now() - asOfMs > 60_000;
       return {
         symbol: id,
         last: q.lp,
-        asOfMs: q.lp_time != null && Number.isFinite(q.lp_time) ? q.lp_time * 1000 : undefined,
+        asOfMs,
         change: q.ch ?? 0,
         changePct: q.chp ?? 0,
         open: q.open_price,
@@ -352,7 +360,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
         prevClose: q.prev_close_price,
         volume: q.volume,
         provider: TV_RELAY_PROVIDER_ID,
-        delayed: true,
+        delayed,
       };
     },
 

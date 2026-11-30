@@ -102,17 +102,26 @@ describe("tvRelay provider contract", () => {
     p.dispose?.();
   });
 
-  it("reports quote stats as delayed with the quote time", async () => {
-    const fetchImpl = vi.fn(async () =>
-      jsonResponse({ "FX:EURUSD": { lp: 1.09147, lp_time: 1796021398, ch: -0.00188, chp: -0.17, open_price: 1.09387, high_price: 1.09399, low_price: 1.09038, prev_close_price: 1.09335, volume: 51486 } }),
+  it("reports a fresh quote as live and a stale quote as delayed", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fresh = vi.fn(async () =>
+      jsonResponse({ "FX:EURUSD": { lp: 1.09147, lp_time: nowSec, ch: -0.00188, chp: -0.17, open_price: 1.09387, high_price: 1.09399, low_price: 1.09038, prev_close_price: 1.09335, volume: 51486 } }),
     );
-    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fresh as unknown as typeof fetch });
     const stats = await p.getStats("FX:EURUSD");
     expect(stats?.last).toBe(1.09147);
-    expect(stats?.asOfMs).toBe(1796021398000);
-    expect(stats?.delayed).toBe(true);
+    expect(stats?.asOfMs).toBe(nowSec * 1000);
+    expect(stats?.delayed).toBe(false);
     expect(stats?.provider).toBe("tvrelay");
     p.dispose?.();
+
+    const stale = vi.fn(async () =>
+      jsonResponse({ "FX:EURUSD": { lp: 1.09147, lp_time: nowSec - 3600, ch: -0.00188, chp: -0.17, open_price: 1.09387, high_price: 1.09399, low_price: 1.09038, prev_close_price: 1.09335, volume: 51486 } }),
+    );
+    const p2 = createTvRelayProvider({ baseUrl: BASE, fetchImpl: stale as unknown as typeof fetch });
+    const staleStats = await p2.getStats("FX:EURUSD");
+    expect(staleStats?.delayed).toBe(true);
+    p2.dispose?.();
   });
 
   it("selftest reports the relay reachable without claiming a live stream", async () => {
