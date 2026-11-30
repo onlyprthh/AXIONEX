@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getCurrentSyncStatus, SUPABASE_SYNC_EVENT, SYNC_DEAD_LETTER_EVENT, pendingSupabaseWrites, listDeadLetters, getRetryState, type SupabaseSyncState } from "../services/supabase.ts";
 import { getConflicts, SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT } from "../services/persistence.ts";
 import { getOutboxHealth } from "../services/syncRecovery.ts";
+import { hasFailedDrawingWrite } from "../services/drawing-sync-staging.ts";
 
 export interface SyncStatus {state:SupabaseSyncState;detail:string;}
 export function deriveSyncStatus(raw:SyncStatus):SyncStatus{
@@ -9,6 +10,7 @@ export function deriveSyncStatus(raw:SyncStatus):SyncStatus{
   const dead=listDeadLetters().length;
   const health=getOutboxHealth();
   const queued=pendingSupabaseWrites();
+  if(hasFailedDrawingWrite())return {state:"offline",detail:"One or more drawing changes could not be saved to browser storage"};
   if(conflicts)return {state:"conflict",detail:conflicts+" unresolved sync conflicts"};
   if(dead||health.status==="corrupt"||getRetryState().stuck)return {state:"stuck",detail:"Sync needs recovery; open diagnostics"};
   if(queued)return {state:raw.state==="offline"?"offline":"saving",detail:queued+" queued writes waiting for database acknowledgement"};

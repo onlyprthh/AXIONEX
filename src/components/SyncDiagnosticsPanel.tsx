@@ -282,7 +282,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
               <li key={label} title={ids.slice(0, 8).join(", ")}>{label} · {ids.length}</li>
             )}
           </ul>
-        </div>
+        </div>}
         {verification&&!stillVerified&&<p>Chart changed since last check. Verify again.</p>}
       </section>}
       {verifyError&&<p role="alert" className="mt-2 text-red-400">{verifyError}</p>}
