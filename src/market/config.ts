@@ -88,10 +88,37 @@ const LIVE_WATCHLIST: WatchlistSection[] = [
   { section: "FUTURES", symbols: ["COMEX:GC1!", "NYMEX:CL1!", "COMEX:SI1!", "TVC:USOIL"] },
 ];
 
+/**
+ * The fresh-user default watchlist, in Prtha's order (30 Nov 2026):
+ * his 4 core pairs first — EURUSD, GBPUSD, USDJPY, XAUUSD — then a
+ * varied handful across forex, crypto, stocks, indices and metals.
+ * Flat (one section) so the order is exactly as listed. Every id is
+ * drawn from the full LIVE_WATCHLIST catalog above; the catalog itself
+ * is untouched — this is only which pairs the default watchlist shows.
+ */
+const DEFAULT_WATCHLIST_ORDER: string[] = [
+  "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD",
+  "FX:AUDUSD", "FX:USDCAD",
+  "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT",
+  "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA",
+  "SP:SPX", "NASDAQ:NDX",
+  "FX:XAGUSD", "TVC:DXY",
+];
+
+/** The full 34-symbol TradingView catalog the default order is drawn from. */
+const LIVE_WATCHLIST_SYMBOLS: ReadonlySet<string> = new Set(
+  LIVE_WATCHLIST.flatMap((s) => s.symbols),
+);
+
 export function getDefaultWatchlist(providers: readonly string[]): WatchlistSection[] {
   if (isDemoMode(providers)) return [{ section: "CRYPTO", symbols: [...DEMO_SYMBOL_NAMES] }];
-  // The relay serves every market, so the full TradingView-style watchlist.
-  if (providers.includes("tvrelay")) return LIVE_WATCHLIST;
+  // The relay serves every market; the fresh-user watchlist shows Prtha's
+  // 16 pairs in his order, all from the full catalog above.
+  if (providers.includes("tvrelay")) {
+    const missing = DEFAULT_WATCHLIST_ORDER.filter((s) => !LIVE_WATCHLIST_SYMBOLS.has(s));
+    if (missing.length > 0) console.warn(`[market] default watchlist symbols missing from catalog: ${missing.join(", ")}`);
+    return [{ section: "SECTION 1", symbols: [...DEFAULT_WATCHLIST_ORDER] }];
+  }
   return [{ section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] }];
 }
 

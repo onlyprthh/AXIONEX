@@ -109,10 +109,14 @@ describe("symbol ids", () => {
 describe("providers config", () => {
   it("opens the relay chart and watchlist (Deriv disconnected 30 Nov 2026: 'deriv' is unknown and falls back to the relay)", () => {
     const providers = providersForMode("deriv", "cloud");
-    const symbols = getDefaultWatchlist(providers).flatMap(section => section.symbols);
+    const sections = getDefaultWatchlist(providers);
+    const symbols = sections.flatMap(section => section.symbols);
     expect(providers).toEqual(["tvrelay"]);
     expect(getDefaultSymbol(providers)).toBe("FX:EURUSD");
-    expect(symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:AUDUSD", "FX:USDCAD", "FX:USDCHF", "FX:NZDUSD", "FX:EURGBP", "FX:EURJPY", "FX:GBPJPY", "FX:XAUUSD", "FX:XAGUSD", "SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "XETR:DAX", "TVC:NI225", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "NASDAQ:TSLA", "NASDAQ:AMZN", "NASDAQ:META", "NASDAQ:NFLX", "NASDAQ:GOOGL", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "COMEX:GC1!", "NYMEX:CL1!", "COMEX:SI1!", "TVC:USOIL"]);
+    // Prtha's default watchlist (30 Nov 2026): his 4 core pairs first,
+    // then a varied handful — flat, in exactly this order.
+    expect(sections).toHaveLength(1);
+    expect(symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD", "FX:AUDUSD", "FX:USDCAD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "SP:SPX", "NASDAQ:NDX", "FX:XAGUSD", "TVC:DXY"]);
   });
 
   it("defaults to the relay only", () => {
