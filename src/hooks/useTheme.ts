@@ -1,5 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { safeStorage } from "../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefWithLegacy,
+  writeSyncedPref,
+} from "../lib/syncedPrefs.ts";
 
 /**
  * Light / dark theme, TradingView-style: switched from the main menu and
@@ -20,7 +25,9 @@ function systemTheme(): Theme {
 }
 
 function readTheme(): Theme {
-  const saved = safeStorage.getItem(KEY);
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const saved = readSyncedPrefWithLegacy("theme", KEY);
   return saved === "dark" || saved === "light" ? saved : systemTheme();
 }
 
@@ -36,6 +43,20 @@ function apply(theme: Theme): void {
 
 apply(current);
 
+// A cloud restore on a fresh browser (or another tab) lands after this
+// module first read the theme — re-apply it when the prefs blob changes.
+if (typeof window !== "undefined") {
+  const refresh = () => {
+    const next = readTheme();
+    if (next === current) return;
+    current = next;
+    apply(next);
+    for (const l of listeners) l();
+  };
+  window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+  window.addEventListener("storage", refresh);
+}
+
 export function getTheme(): Theme {
   return current;
 }
@@ -43,6 +64,7 @@ export function getTheme(): Theme {
 export function setTheme(theme: Theme): void {
   current = theme;
   safeStorage.setItem(KEY, theme);
+  writeSyncedPref("theme", theme);
   apply(theme);
   for (const l of listeners) l();
 }

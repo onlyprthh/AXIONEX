@@ -47,6 +47,11 @@ import type { LiveMarketData } from "../market/composite.ts";
 import type { ClosedTrade } from "../replay/paper.ts";
 import { mergeReplayCandles, useReplay, type HistoricalExtra } from "../replay/useReplay.ts";
 import { readChartUrl, writeLastSymbol } from "../routing.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPref,
+  writeSyncedPref,
+} from "../lib/syncedPrefs.ts";
 import type { ReplayTradeEvent } from "./use-terminal.ts";
 
 const OrderConfirmDialog = lazy(() => import("../components/trading-dialogs/OrderConfirmDialog.tsx").then((m) => ({ default: m.OrderConfirmDialog })));
@@ -207,8 +212,16 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     [selectedSymbol,paneInterval],
   );
 
-  // A bare /chart/ reopens the last symbol, as TradingView does.
+  // A bare /chart/ reopens the last symbol, as TradingView does. The
+  // first run is skipped: it would echo the startup symbol (possibly the
+  // default) into the prefs blob and look like a local edit to the cloud
+  // merge. Later symbol changes are real user choices and sync.
+  const lastSymbolWrittenRef = useRef(false);
   useEffect(() => {
+    if (!lastSymbolWrittenRef.current) {
+      lastSymbolWrittenRef.current = true;
+      return;
+    }
     writeLastSymbol(selectedSymbol);
   }, [selectedSymbol]);
 
@@ -327,9 +340,14 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     if (!scope && import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1") return null;
     return workspaceKey("oneClickTrading", scope);
   });
-  const [oneClick, setOneClick] = useState(
-    () => !!oneClickKey && safeStorage.getItem(oneClickKey) === "true",
-  );
+  const [oneClick, setOneClick] = useState(() => {
+    // The cloud row wins; the owner-scoped per-device key is the fallback
+    // (and the one-time legacy source adopted on sign-in).
+    const synced = readSyncedPref("terminalOneClick");
+    if (synced === "true") return true;
+    if (synced === "false") return false;
+    return !!oneClickKey && safeStorage.getItem(oneClickKey) === "true";
+  });
   const toggleOneClick = useCallback(() => {
     const next = !oneClick;
     if (!oneClickKey || !safeStorage.setItem(oneClickKey, String(next))) {
@@ -338,8 +356,24 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
       toast.error("One-click preference could not be saved", "Browser storage is unavailable.");
       return;
     }
+    writeSyncedPref("terminalOneClick", String(next));
     setOneClick(next);
   }, [oneClick, oneClickKey]);
+  // A cloud restore on a fresh browser lands after this provider first
+  // read the toggle — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const synced = readSyncedPref("terminalOneClick");
+      if (synced !== "true" && synced !== "false") return;
+      setOneClick((prev) => (prev === (synced === "true") ? prev : synced === "true"));
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   const { muted: soundMuted, toggleMute: toggleSoundMute, playTradeSound } = useTradeSound();
 
   // No analytics: a library must not ship telemetry into the host's bundle.

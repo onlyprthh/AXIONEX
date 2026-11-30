@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EMOJI_GROUPS, ICON_GROUPS } from "../../lib/chart-plugins/drawing-tools/icon-data.ts";
 import { ensureIconFont, selectEmoji, selectIcon, twemojiUrl } from "../../lib/chart-plugins/drawing-tools/icontools.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefJson,
+  readSyncedPrefWithLegacy,
+  writeSyncedPref,
+} from "../../lib/syncedPrefs.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import { cn } from "../../lib/utils.ts";
 import { notAvailable } from "./notAvailable.ts";
@@ -18,18 +24,24 @@ const MAX_RECENT = 18;
 const TAB_KEY = "tv_icons_tab";
 const RECENT_KEY = { emojis: "tv_recent_emojis", icons: "tv_recent_icons" } as const;
 
-function readRecent<T>(key: string): T[] {
-  try {
-    const v = JSON.parse(safeStorage.getItem(key) ?? "[]");
-    return Array.isArray(v) ? (v as T[]) : [];
-  } catch {
-    return [];
-  }
+function readRecent<T>(key: string, syncedKey: string): T[] {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const v: unknown = readSyncedPrefJson(syncedKey, key, null);
+  return Array.isArray(v) ? (v as T[]) : [];
 }
 
-function pushRecent<T>(key: string, item: T): void {
-  const next = [item, ...readRecent<T>(key).filter((x) => x !== item)].slice(0, MAX_RECENT);
+function pushRecent<T>(key: string, syncedKey: string, item: T): void {
+  const next = [item, ...readRecent<T>(key, syncedKey).filter((x) => x !== item)].slice(0, MAX_RECENT);
   safeStorage.setItem(key, JSON.stringify(next));
+  writeSyncedPref(syncedKey, JSON.stringify(next));
+}
+
+function readTab(): Tab {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const t = readSyncedPrefWithLegacy("iconsTab", TAB_KEY);
+  return t === "icons" ? "icons" : "emojis";
 }
 
 export function EmojiGlyph({ emoji, size = 24 }: { emoji: string; size?: number }) {
@@ -45,32 +57,46 @@ export function IconGlyph({ icon, size = 22, className }: { icon: number; size?:
 }
 
 export function IconsPicker({ onPick }: { onPick: (kind: "emoji" | "icon") => void }) {
-  const [tab, setTab] = useState<Tab>(() => {
-    const t = safeStorage.getItem(TAB_KEY);
-    return t === "icons" ? "icons" : "emojis";
-  });
+  const [tab, setTab] = useState<Tab>(readTab);
+  // A cloud restore on a fresh browser lands after this picker first read
+  // the recents — re-read them when the prefs blob changes.
+  const [recentVersion, setRecentVersion] = useState(0);
+  useEffect(() => {
+    const refresh = () => {
+      const nextTab = readTab();
+      setTab((prev) => (prev === nextTab ? prev : nextTab));
+      setRecentVersion((v) => v + 1);
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   useEffect(() => {
     ensureIconFont();
   }, []);
   const groups = useMemo(() => {
+    void recentVersion;
     if (tab === "icons") {
-      const recent = readRecent<number>(RECENT_KEY.icons);
+      const recent = readRecent<number>(RECENT_KEY.icons, "recentIcons");
       return [{ title: "recently used", items: recent }, ...ICON_GROUPS.map((g) => ({ title: g.title, items: g.icons }))];
     }
-    const recent = readRecent<string>(RECENT_KEY.emojis);
+    const recent = readRecent<string>(RECENT_KEY.emojis, "recentEmojis");
     return [{ title: "recently used", items: recent }, ...EMOJI_GROUPS.map((g) => ({ title: g.title, items: g.emojis }))];
-  }, [tab]);
+  }, [tab, recentVersion]);
   const listRef = useRef<HTMLDivElement>(null);
   const [activeGroup, setActiveGroup] = useState(groups.find((g) => g.items.length)?.title ?? "");
 
   const pick = (item: string | number) => {
     if (tab === "icons") {
       selectIcon(item as number);
-      pushRecent(RECENT_KEY.icons, item);
+      pushRecent(RECENT_KEY.icons, "recentIcons", item);
       onPick("icon");
     } else {
       selectEmoji(item as string);
-      pushRecent(RECENT_KEY.emojis, item);
+      pushRecent(RECENT_KEY.emojis, "recentEmojis", item);
       onPick("emoji");
     }
   };
@@ -81,6 +107,7 @@ export function IconsPicker({ onPick }: { onPick: (kind: "emoji" | "icon") => vo
     }
     setTab(t);
     safeStorage.setItem(TAB_KEY, t);
+    writeSyncedPref("iconsTab", t);
     listRef.current?.scrollTo({ top: 0 });
   };
   const visible = groups.filter((g) => g.items.length > 0);

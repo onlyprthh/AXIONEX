@@ -33,6 +33,11 @@ import {
 } from "../../hooks/useChartPreferences.ts";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefJson,
+  writeSyncedPref,
+} from "../../lib/syncedPrefs.ts";
 import { cn } from "../../lib/utils.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { CHART_COLORS } from "./constants.ts";
@@ -236,16 +241,15 @@ const GRID_CHECKER = "conic-gradient(#050607 25%, #121419 0 50%, #050607 0 75%, 
 
 const RECENT_COLORS_KEY = "opencharts_recent_colors";
 function readRecentColors(): string[] {
-  try {
-    const raw: unknown = JSON.parse(safeStorage.getItem(RECENT_COLORS_KEY) ?? "null");
-    return Array.isArray(raw) ? (raw as string[]).filter((c) => typeof c === "string").slice(0, 10) : [];
-  } catch {
-    return [];
-  }
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const raw: unknown = readSyncedPrefJson("recentColors", RECENT_COLORS_KEY, null);
+  return Array.isArray(raw) ? (raw as string[]).filter((c) => typeof c === "string").slice(0, 10) : [];
 }
 function addRecentColor(color: string): string[] {
   const next = [color, ...readRecentColors().filter((c) => c.toLowerCase() !== color.toLowerCase())].slice(0, 10);
   safeStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(next));
+  writeSyncedPref("recentColors", JSON.stringify(next));
   return next;
 }
 
@@ -657,6 +661,20 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
   const [customOpen, setCustomOpen] = useState(false);
   const [hsv, setHsv] = useState(() => hexToHsv(baseHex(color || fallback)));
   const [recent, setRecent] = useState<string[]>(readRecentColors);
+  // A cloud restore on a fresh browser lands after this picker first read
+  // the recent colours — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const next = readRecentColors();
+      setRecent((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   const svRef = useRef<HTMLDivElement>(null);
   const hueRef = useRef<HTMLDivElement>(null);
 

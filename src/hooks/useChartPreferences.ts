@@ -5,6 +5,10 @@ import { useAuthStore } from "../services/store.tsx";
 import { dispatchSyncStatus } from "../services/supabase.ts";
 import { toast } from "../services/toast.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
+import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
+import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
+
+export { CHART_PREFS_UPDATED_EVENT };
 import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { parseDetailSections, type DetailSectionVisibility } from "../pages/chart/detailSections.ts";
 import {
@@ -260,11 +264,59 @@ export interface ChartPreferences {
    * TradingView's default for that section. Null = never saved.
    */
   detailSections: DetailSectionVisibility | null;
+  // ── Cloud-synced device settings ──────────────────────────────────────
+  // Settings that used to live under their own localStorage key and so
+  // stayed on one browser. They ride the same chart_preferences row as
+  // everything above (the row is a JSON blob — no schema change), so a
+  // fresh browser restores them after sign-in. See LEGACY_PREF_FALLBACK
+  // below for the one-time adoption of the old per-device keys.
+  /** "light" | "dark"; "" = follow the operating system. */
+  theme: string;
+  /** Backup-servers toggle (Market Monitor / Infrastructure). */
+  backupServers: boolean;
+  /** Trade execution sound muted. */
+  tradeSoundMuted: boolean;
+  /** Last charted symbol (a bare /chart/ reopens it). */
+  lastSymbol: string;
+  /** Right-sidebar page: "watchlist" | "objtree" | "none". */
+  sidePage: string;
+  /** Right-sidebar width in px (string, like the other numeric prefs). */
+  sideWidth: string;
+  /** Bottom-panel height in px. */
+  bottomHeight: string;
+  /** Workspace mode: "analysis" | "focus" | "overview". */
+  workspaceMode: string;
+  /** Chart-pane layout/symbols/intervals/active/sync, JSON-encoded. */
+  chartPanes: string;
+  /** Watchlist display prefs (columns, grouping, logos), JSON-encoded. */
+  watchlistDisplay: string;
+  /** Starred indicators in the Indicators dialog. */
+  indicatorFavorites: string[];
+  /** Recently used colours in Chart Settings. */
+  recentColors: string[];
+  /** Custom colours in the colour picker. */
+  customColors: string[];
+  /** Replay playback speed (bar updates per second). */
+  replaySpeed: string;
+  /** News-overlay (economic calendar) config, JSON-encoded. */
+  newsOverlay: string;
+  /** Recent symbols for Symbol Search, JSON-encoded. */
+  recentSymbols: string;
+  /** One-click trading armed in the terminal. */
+  terminalOneClick: boolean;
+  /** Active paper-trading account id. */
+  activeAccountId: string;
+  /** Economic calendar source: TradingView Live (true) or Sim Data. */
+  econCalendarLive: boolean;
+  /** Icons picker tab: "emojis" | "icons" ("stickers" is not a real tab). */
+  iconsTab: string;
+  /** Recently picked emojis in the Icons picker. */
+  recentEmojis: string[];
+  /** Recently picked icons (FontAwesome code points) in the Icons picker. */
+  recentIcons: number[];
 }
 
 type TraderPrefs = Record<string, string>;
-
-export const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
 
 export const DEFAULT_CHART_PREFS: ChartPreferences = {
   drawingDefaults: "{}",
@@ -437,6 +489,28 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   challengeMaxDrawdownLine: false,
   challengeProfitTargetLine: false,
   detailSections: null,
+  theme: "",
+  backupServers: false,
+  tradeSoundMuted: false,
+  lastSymbol: "",
+  sidePage: "watchlist",
+  sideWidth: "260",
+  bottomHeight: "260",
+  workspaceMode: "analysis",
+  chartPanes: "{}",
+  watchlistDisplay: "",
+  indicatorFavorites: [],
+  recentColors: [],
+  customColors: [],
+  replaySpeed: "1",
+  newsOverlay: "",
+  recentSymbols: "[]",
+  terminalOneClick: false,
+  activeAccountId: "",
+  econCalendarLive: true,
+  iconsTab: "emojis",
+  recentEmojis: [],
+  recentIcons: [],
 };
 
 /** Boolean preference keys read straight through `toBool` with their default. */
@@ -506,6 +580,10 @@ const BOOL_PREF_KEYS = [
   "newsNotification",
   "saveLeftEdgePosition",
   "allowExtendedZoomOut",
+  "backupServers",
+  "tradeSoundMuted",
+  "terminalOneClick",
+  "econCalendarLive",
 ] as const;
 
 /** String preference keys stored raw (empty string allowed). */
@@ -592,6 +670,19 @@ const STRING_PREF_KEYS = [
   "gridLineStyle",
   "crosshairLineWidth",
   "crosshairLineStyle",
+  "theme",
+  "lastSymbol",
+  "sidePage",
+  "sideWidth",
+  "bottomHeight",
+  "workspaceMode",
+  "chartPanes",
+  "watchlistDisplay",
+  "replaySpeed",
+  "newsOverlay",
+  "recentSymbols",
+  "activeAccountId",
+  "iconsTab",
 ] as const;
 
 /**
@@ -855,7 +946,213 @@ export function hasStoredPreferenceDifference(local: ChartPreferences, remote: R
     !jsonContentEqual(local[key as keyof ChartPreferences], remote[key]));
 }
 
-export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): ChartPreferences {
+// ── Legacy per-device keys for the cloud-synced settings ───────────────
+// Each setting in the "Cloud-synced device settings" block above used to
+// live under its own localStorage key. `legacyPrefRaw` reads that key for
+// one-time adoption; for a signed-in owner it returns undefined — the old
+// key could belong to whoever used this browser before, so adoption for a
+// signed-in owner goes through `legacyCloudSettingsPatch` only, after the
+// cloud row has been inspected (mirroring `legacyFavoritePatch`). The one
+// exception is `terminalOneClick`, whose legacy key is already
+// owner-scoped, so it is safe to read whenever it exists.
+
+function legacyLayoutJson(): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(safeStorage.getItem("nexus_workspace_layout_v1") ?? "null");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function jsonString(raw: string | null, validate: (value: unknown) => boolean): string | undefined {
+  if (raw === null) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return validate(parsed) ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === "string");
+
+/** The legacy localStorage key for a cloud-synced setting ("" = none). */
+function legacyPrefRaw(key: string, allowSignedIn: boolean): string | undefined {
+  if (!allowSignedIn && workspaceScope() !== null && key !== "terminalOneClick") return undefined;
+  try {
+    switch (key) {
+      case "theme": {
+        const v = safeStorage.getItem("tv_theme");
+        return v === "light" || v === "dark" ? v : undefined;
+      }
+      case "backupServers": {
+        const v = safeStorage.getItem("tvBackupServers");
+        return v === "1" ? "true" : v === "0" ? "false" : undefined;
+      }
+      case "tradeSoundMuted": {
+        const v = safeStorage.getItem("tradeSoundMuted");
+        return v === "true" || v === "false" ? v : undefined;
+      }
+      case "lastSymbol": {
+        const v = safeStorage.getItem("last_symbol");
+        return v ? v : undefined;
+      }
+      case "sidePage": {
+        const v = safeStorage.getItem("tv_side_page");
+        return v === "watchlist" || v === "objtree" || v === "none" ? v : undefined;
+      }
+      case "sideWidth": {
+        const layout = legacyLayoutJson().sideWidth;
+        if (typeof layout === "number" && Number.isFinite(layout) && layout > 0) return String(Math.round(layout));
+        const v = safeStorage.getItem("tv_side_width");
+        return v !== null && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? String(Math.round(Number(v))) : undefined;
+      }
+      case "bottomHeight": {
+        const layout = legacyLayoutJson().bottomHeight;
+        if (typeof layout === "number" && Number.isFinite(layout) && layout > 0) return String(Math.round(layout));
+        const v = safeStorage.getItem("bottomPanelHeight");
+        return v !== null && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0 ? String(Math.round(Number(v))) : undefined;
+      }
+      case "workspaceMode": {
+        const mode = legacyLayoutJson().mode;
+        if (mode === "analysis" || mode === "focus" || mode === "overview") return mode;
+        return safeStorage.getItem("nexus_fx_overview") === "1" ? "overview" : undefined;
+      }
+      case "chartPanes":
+        return jsonString(safeStorage.getItem("axionex_chart_panes_v1"), (v) => !!v && typeof v === "object" && !Array.isArray(v));
+      case "watchlistDisplay":
+        return jsonString(safeStorage.getItem("tv_watchlist_display_v1"), (v) => !!v && typeof v === "object" && !Array.isArray(v));
+      case "indicatorFavorites":
+        return jsonString(safeStorage.getItem("opencharts_indicator_favorites"), isStringArray);
+      case "recentColors":
+        return jsonString(safeStorage.getItem("opencharts_recent_colors"), isStringArray);
+      case "customColors":
+        return jsonString(safeStorage.getItem("pickerCustomColors"), isStringArray);
+      case "replaySpeed": {
+        const v = safeStorage.getItem("replay_speed");
+        return v !== null && v !== "" && Number.isFinite(Number(v)) ? v : undefined;
+      }
+      case "newsOverlay":
+        return jsonString(safeStorage.getItem("newsOverlayConfig"), (v) => !!v && typeof v === "object" && !Array.isArray(v));
+      case "recentSymbols":
+        return jsonString(safeStorage.getItem("tvRecentSymbols"), (v) =>
+          Array.isArray(v) && v.every((x) => !!x && typeof x === "object" && typeof (x as { key?: unknown }).key === "string" && typeof (x as { id?: unknown }).id === "string"),
+        );
+      case "terminalOneClick": {
+        const v = safeStorage.getItem(workspaceKey("oneClickTrading"));
+        return v === "true" || v === "false" ? v : undefined;
+      }
+      case "activeAccountId": {
+        const v = safeStorage.getItem("active_account");
+        return v ? v : undefined;
+      }
+      case "econCalendarLive": {
+        const v = safeStorage.getItem("tvEconCalendar");
+        return v === "false" ? "false" : v === "true" ? "true" : undefined;
+      }
+      case "iconsTab": {
+        const v = safeStorage.getItem("tv_icons_tab");
+        return v === "icons" || v === "emojis" ? v : undefined;
+      }
+      case "recentEmojis":
+        return jsonString(safeStorage.getItem("tv_recent_emojis"), isStringArray);
+      case "recentIcons":
+        return jsonString(safeStorage.getItem("tv_recent_icons"), (v) =>
+          Array.isArray(v) && v.every((n) => typeof n === "number" && Number.isFinite(n)),
+        );
+      default:
+        return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+const LEGACY_PREF_KEYS = [
+  "theme",
+  "backupServers",
+  "tradeSoundMuted",
+  "lastSymbol",
+  "sidePage",
+  "sideWidth",
+  "bottomHeight",
+  "workspaceMode",
+  "chartPanes",
+  "watchlistDisplay",
+  "indicatorFavorites",
+  "recentColors",
+  "customColors",
+  "replaySpeed",
+  "newsOverlay",
+  "recentSymbols",
+  "terminalOneClick",
+  "activeAccountId",
+  "econCalendarLive",
+  "iconsTab",
+  "recentEmojis",
+  "recentIcons",
+] as const;
+
+/** Convert a legacy raw string into the ChartPreferences-typed patch value. */
+function legacyPatchValue(key: string, raw: string): unknown {
+  if (["backupServers", "tradeSoundMuted", "terminalOneClick", "econCalendarLive"].includes(key)) {
+    return raw === "true";
+  }
+  if (key === "recentIcons") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.every((n) => typeof n === "number" && Number.isFinite(n))
+        ? parsed
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (["indicatorFavorites", "recentColors", "customColors", "recentEmojis"].includes(key)) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? cleanFavorites(parsed) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return raw;
+}
+
+/**
+ * Legacy per-device values for the cloud-synced settings, for adoption on
+ * sign-in. Mirrors `legacyFavoritePatch`: only keys neither the cloud row
+ * nor the local prefs store yet are adopted — an explicitly empty cloud or
+ * local value is authoritative and never resurrects an old device value.
+ */
+export function legacyCloudSettingsPatch(remote: Record<string, unknown>): Partial<ChartPreferences> {
+  const stored = readTraderPrefs();
+  const patch: Partial<ChartPreferences> = {};
+  for (const key of LEGACY_PREF_KEYS) {
+    if (key in remote || key in stored) continue;
+    const raw = legacyPrefRaw(key, true);
+    if (raw === undefined) continue;
+    const value = legacyPatchValue(key, raw);
+    if (value !== undefined) (patch as Record<string, unknown>)[key] = value;
+  }
+  return patch;
+}
+
+export function getChartPreferencesFromStorage(storedInput = readTraderPrefs()): ChartPreferences {
+  const prefs: TraderPrefs = { ...storedInput };
+  // A signed-out browser keeps reading its own legacy keys (the guard in
+  // legacyPrefRaw); a signed-in owner adopts them only via
+  // legacyCloudSettingsPatch, after the cloud row has been inspected.
+  for (const key of LEGACY_PREF_KEYS) {
+    if (prefs[key] === undefined) {
+      const legacy = legacyPrefRaw(key, false);
+      if (legacy !== undefined) prefs[key] = legacy;
+    }
+  }
   const result = { ...DEFAULT_CHART_PREFS };
   for (const key of BOOL_PREF_KEYS) {
     result[key] = toBool(prefs[key], DEFAULT_CHART_PREFS[key]);
@@ -900,6 +1197,36 @@ export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): Chart
   // Symbol-detail toggles: stored as a JSON object in the prefs row;
   // invalid values ignored (null = TradingView defaults).
   result.detailSections = parseDetailSections(prefs.detailSections);
+  // Cloud-synced device settings: arrays parse from their JSON strings;
+  // the rest were read raw above — validate them here.
+  result.indicatorFavorites = cleanFavorites(toStringArray(prefs.indicatorFavorites, []));
+  result.recentColors = cleanFavorites(toStringArray(prefs.recentColors, []));
+  result.customColors = cleanFavorites(toStringArray(prefs.customColors, []));
+  result.recentEmojis = cleanFavorites(toStringArray(prefs.recentEmojis, []));
+  result.recentIcons = toStringArray(prefs.recentIcons, []).map(Number).filter((n) => Number.isFinite(n));
+  result.iconsTab = prefs.iconsTab === "icons" ? "icons" : "emojis";
+  result.theme = prefs.theme === "light" || prefs.theme === "dark" ? prefs.theme : "";
+  result.workspaceMode =
+    prefs.workspaceMode === "focus" || prefs.workspaceMode === "overview" ? prefs.workspaceMode : "analysis";
+  result.sidePage =
+    prefs.sidePage === "objtree" || prefs.sidePage === "none" ? prefs.sidePage : "watchlist";
+  for (const key of ["sideWidth", "bottomHeight"] as const) {
+    const n = Number(result[key]);
+    result[key] = Number.isFinite(n) && n > 0 ? String(Math.round(n)) : DEFAULT_CHART_PREFS[key];
+  }
+  for (const key of ["chartPanes", "newsOverlay", "watchlistDisplay"] as const) {
+    try {
+      const parsed: unknown = JSON.parse(result[key]);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) result[key] = DEFAULT_CHART_PREFS[key];
+    } catch {
+      result[key] = DEFAULT_CHART_PREFS[key];
+    }
+  }
+  try {
+    if (!Array.isArray(JSON.parse(result.recentSymbols))) result.recentSymbols = DEFAULT_CHART_PREFS.recentSymbols;
+  } catch {
+    result.recentSymbols = DEFAULT_CHART_PREFS.recentSymbols;
+  }
   return result;
 }
 

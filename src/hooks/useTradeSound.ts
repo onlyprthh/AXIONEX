@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { safeStorage } from "../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefWithLegacy,
+  writeSyncedPref,
+} from "../lib/syncedPrefs.ts";
 
 const STORAGE_KEY = "tradeSoundMuted";
+
+function readMuted(): boolean {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  return readSyncedPrefWithLegacy("tradeSoundMuted", STORAGE_KEY) === "true";
+}
 
 /**
  * Hook that manages a trade execution sound effect with mute/unmute toggle.
@@ -11,12 +22,29 @@ const STORAGE_KEY = "tradeSoundMuted";
  * a short, satisfying "cha-ching" tone (no external audio file needed).
  */
 export function useTradeSound() {
-  const [muted, setMuted] = useState(() => safeStorage.getItem(STORAGE_KEY) === "true");
+  const [muted, setMuted] = useState(() => readMuted());
   const ctxRef = useRef<AudioContext | null>(null);
   const mutedRef = useRef(muted);
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
+  // A cloud restore on a fresh browser lands after this hook first read
+  // the mute flag — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const next = readMuted();
+      if (next !== mutedRef.current) {
+        mutedRef.current = next;
+        setMuted(next);
+      }
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   useEffect(() => () => {
     const context = ctxRef.current;
     ctxRef.current = null;
@@ -77,6 +105,7 @@ export function useTradeSound() {
       const next = !prev;
       mutedRef.current = next;
       safeStorage.setItem(STORAGE_KEY, String(next));
+      writeSyncedPref("tradeSoundMuted", String(next));
       return next;
     });
   }, []);

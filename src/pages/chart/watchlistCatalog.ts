@@ -1,5 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefJson,
+  writeSyncedPref,
+} from "../../lib/syncedPrefs.ts";
 import { isUuid, uid } from "../../lib/uid.ts";
 import type { WatchlistSection } from "../../market/index.ts";
 import { DEFAULT_WATCHLIST } from "../../market/config.ts";
@@ -540,8 +545,10 @@ export const DEFAULT_DISPLAY_PREFS: WatchlistDisplayPrefs = {
 export const DISPLAY_PREFS_KEY = "tv_watchlist_display_v1";
 
 export function readDisplayPrefs(): WatchlistDisplayPrefs {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const parsed: unknown = readSyncedPrefJson("watchlistDisplay", DISPLAY_PREFS_KEY, null);
   try {
-    const parsed: unknown = JSON.parse(safeStorage.getItem(DISPLAY_PREFS_KEY) ?? "null");
     if (parsed && typeof parsed === "object") {
       const p = parsed as Partial<WatchlistDisplayPrefs>;
       const groupBy = GROUP_BY_OPTIONS.some((o) => o.id === p.groupBy) ? (p.groupBy as GroupBy) : "custom";
@@ -567,6 +574,7 @@ export function readDisplayPrefs(): WatchlistDisplayPrefs {
 
 export function writeDisplayPrefs(prefs: WatchlistDisplayPrefs): void {
   safeStorage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(prefs));
+  writeSyncedPref("watchlistDisplay", JSON.stringify(prefs));
 }
 
 /** The columns-menu display prefs, kept across sessions. */
@@ -576,5 +584,19 @@ export function useWatchlistDisplay(): [WatchlistDisplayPrefs, (next: WatchlistD
     setPrefs(next);
     writeDisplayPrefs(next);
   };
+  // A cloud restore on a fresh browser lands after this hook first read
+  // the prefs — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const next = readDisplayPrefs();
+      setPrefs((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   return [prefs, update];
 }

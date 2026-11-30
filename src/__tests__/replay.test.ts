@@ -6,6 +6,13 @@ import { mergeReplayCandles, replayBarsFingerprint } from "@/replay/useReplay";
 import type { Candle } from "@/services/schemas";
 import { replayProfilesCollection, type ReplayProfileRow } from "@/services/persistence";
 import * as supabase from "@/services/supabase";
+import * as sessionToken from "@/owner/session-token";
+
+/** Unsigned JWT carrying only the `sub` the owner-id readers decode. */
+function fakeJwt(sub: string): string {
+  const payload = btoa(JSON.stringify({ sub })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `header.${payload}.sig`;
+}
 
 const candle = (time: number): Candle => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
 
@@ -332,6 +339,11 @@ describe("authenticated replay profile hydration", () => {
     localStorage.clear();
     activeOwner = owner;
     vi.spyOn(supabase, "getStoredSupabaseUserId").mockImplementation(() => activeOwner);
+    // The workspace scope (used by ProfileStore.isCurrentScope) now reads
+    // the owner id from the session token via workspace-scope.ts, not from
+    // the supabase module — so the token itself is stubbed too, with the
+    // closure reading the current activeOwner (tests switch owners mid-run).
+    vi.spyOn(sessionToken, "getOwnerAccessToken").mockImplementation(() => fakeJwt(activeOwner));
   });
   afterEach(() => vi.restoreAllMocks());
 
