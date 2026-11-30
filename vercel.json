@@ -85,19 +85,6 @@
       "destination": "/index.html"
     }
   ],
-  "redirects": [
-    {
-      "source": "/:path*",
-      "has": [
-        {
-          "type": "host",
-          "value": "nexus-trading-workstation.vercel.app"
-        }
-      ],
-      "destination": "https://axionex-terminal.vercel.app/:path*",
-      "permanent": false
-    }
-  ],
   "functions": {
     "api/market-tv.ts": {
       "maxDuration": 60
