@@ -52,8 +52,8 @@ describe("useQuoteStats tick merge", () => {
   it("a 'last'-only tick moves last but preserves the base bid/ask", () => {
     const { wrapper } = setup();
     const { result, unmount } = renderHook(() => useQuoteStats([SYMBOL]), { wrapper });
-    expect(result.current[SYMBOL]?.bid).toBe(1.08713);
-    expect(result.current[SYMBOL]?.ask).toBe(1.08714);
+    expect(result.current.stats[SYMBOL]?.bid).toBe(1.08713);
+    expect(result.current.stats[SYMBOL]?.ask).toBe(1.08714);
 
     // The relay's bar stream: bid = ask = bar close, priceBasis "last".
     act(() => {
@@ -61,9 +61,9 @@ describe("useQuoteStats tick merge", () => {
         ticks: { [SYMBOL]: tickEntry({ bid: 1.0872, ask: 1.0872, priceBasis: "last" }) },
       });
     });
-    expect(result.current[SYMBOL]?.last).toBe(1.0872);
-    expect(result.current[SYMBOL]?.bid).toBe(1.08713);
-    expect(result.current[SYMBOL]?.ask).toBe(1.08714);
+    expect(result.current.stats[SYMBOL]?.last).toBe(1.0872);
+    expect(result.current.stats[SYMBOL]?.bid).toBe(1.08713);
+    expect(result.current.stats[SYMBOL]?.ask).toBe(1.08714);
     unmount();
   });
 
@@ -84,9 +84,9 @@ describe("useQuoteStats tick merge", () => {
         },
       });
     });
-    expect(result.current[SYMBOL]?.last).toBeCloseTo(1.0872, 10);
-    expect(result.current[SYMBOL]?.bid).toBe(1.08719);
-    expect(result.current[SYMBOL]?.ask).toBe(1.08721);
+    expect(result.current.stats[SYMBOL]?.last).toBeCloseTo(1.0872, 10);
+    expect(result.current.stats[SYMBOL]?.bid).toBe(1.08719);
+    expect(result.current.stats[SYMBOL]?.ask).toBe(1.08721);
     unmount();
   });
 
@@ -105,9 +105,9 @@ describe("useQuoteStats tick merge", () => {
         ticks: { [SYMBOL]: tickEntry({ bid: 1.0872, ask: 1.0872, priceBasis: "last" }) },
       });
     });
-    expect(result.current[SYMBOL]?.last).toBe(1.0872);
-    expect(result.current[SYMBOL]?.bid).toBeUndefined();
-    expect(result.current[SYMBOL]?.ask).toBeUndefined();
+    expect(result.current.stats[SYMBOL]?.last).toBe(1.0872);
+    expect(result.current.stats[SYMBOL]?.bid).toBeUndefined();
+    expect(result.current.stats[SYMBOL]?.ask).toBeUndefined();
     unmount();
   });
 });
