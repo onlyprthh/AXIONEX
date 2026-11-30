@@ -7,18 +7,24 @@ import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
  * that can serve a symbol is used, and the next one takes over when it fails.
  * `demo` alone runs the bundled offline data instead of any live source.
  *
- * Live set (30 Nov 2026): `tvrelay` is the primary feed — TradingView data
- * through the standalone `tv-relay-server` — with `deriv` kept as the FX
- * failover (its tick history also powers volume profiles). Every other
- * provider from the old feed set lives quarantined in
- * `src/market/legacy-providers/` and is not a known id here: a stale
- * `VITE_DATA_PROVIDERS` naming one logs an explicit warning and is ignored.
+ * Live set (30 Nov 2026): `tvrelay` is the ONLY live feed — TradingView
+ * data through the standalone `tv-relay-server`. Deriv was disconnected
+ * at Prtha's order on 30 Nov 2026 (relay-only feed): its adapter code
+ * stays in the tree (`src/market/feeds/deriv.ts`) but is never
+ * constructed, and "deriv" is no longer a known provider id — a stale
+ * `VITE_DATA_PROVIDERS` naming it logs a warning and is ignored.
+ * Volume profiles: relay candles carry real traded volume, so profiles
+ * refine from finer relay bars; the old Deriv tick backfill path has no
+ * tick source any more and fails gracefully (error state, never a
+ * crash) for a volumeless range. Every other provider from the old feed
+ * set lives quarantined in `src/market/legacy-providers/` and is not a
+ * known id here.
  */
 
-export const KNOWN_PROVIDERS = ["tvrelay", "deriv", "demo"] as const;
+export const KNOWN_PROVIDERS = ["tvrelay", "demo"] as const;
 export type ProviderId = (typeof KNOWN_PROVIDERS)[number];
 
-export const DEFAULT_PROVIDERS: ProviderId[] = ["tvrelay", "deriv"];
+export const DEFAULT_PROVIDERS: ProviderId[] = ["tvrelay"];
 
 export function parseProviders(raw: string | undefined | null): ProviderId[] {
   if (!raw || !raw.trim()) return [...DEFAULT_PROVIDERS];
@@ -29,18 +35,12 @@ export function parseProviders(raw: string | undefined | null): ProviderId[] {
     else if (id) console.warn(`[market] unknown provider "${id}" in VITE_DATA_PROVIDERS — ignored`);
   }
   const list = seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
-  // The relay is the primary feed: no env ordering may demote it behind
-  // the Deriv failover. A lone Deriv stays usable (explicit choice).
-  const r = list.indexOf("tvrelay");
-  if (r > 0) {
-    list.splice(r, 1);
-    list.unshift("tvrelay");
-  }
+  // The relay is the only live feed; no env ordering can add a failover.
   return list;
 }
 
-/** The live providers are all browser-native (plain HTTPS/WSS): the relay in any mode, Deriv as the failover. */
-export const BROWSER_PROVIDERS: readonly ProviderId[] = ["tvrelay", "deriv"];
+/** The live providers are all browser-native (plain HTTPS/WSS): the relay in any mode. */
+export const BROWSER_PROVIDERS: readonly ProviderId[] = ["tvrelay"];
 
 export function providersForMode(raw: string | undefined, mode: string): ProviderId[] {
   const configured = parseProviders(raw);
@@ -61,7 +61,6 @@ export function isDemoMode(providers: readonly string[] = getConfiguredProviders
 export function getDefaultSymbol(providers: readonly string[] = getConfiguredProviders()): string {
   if (isDemoMode(providers)) return DEMO_SYMBOL_NAMES[0] ?? "BTCUSD";
   if (providers.includes("tvrelay")) return "FX:EURUSD";
-  if (providers.includes("deriv")) return "FX:EURUSD";
   return "BINANCE:BTCUSDT";
 }
 
@@ -82,12 +81,6 @@ export function getDefaultWatchlist(providers: readonly string[]): WatchlistSect
   if (isDemoMode(providers)) return [{ section: "CRYPTO", symbols: [...DEMO_SYMBOL_NAMES] }];
   // The relay serves every market, so the full TradingView-style watchlist.
   if (providers.includes("tvrelay")) return LIVE_WATCHLIST;
-  if (providers.includes("deriv")) {
-    return [
-      { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
-      { section: "METALS", symbols: ["FX:XAUUSD"] },
-    ];
-  }
   return [{ section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] }];
 }
 

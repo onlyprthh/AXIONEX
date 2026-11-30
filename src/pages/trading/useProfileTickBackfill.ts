@@ -23,7 +23,16 @@ import type { Candle } from "../../services/schemas.ts";
 import type { DrawingLine } from "./constants";
 
 /**
- * On-demand Deriv tick backfill for volume profiles (GitHub issue #20).
+ * On-demand tick backfill for volume profiles (GitHub issue #20).
+ *
+ * NOTE (30 Nov 2026): Deriv was disconnected at Prtha's order, so there
+ * is no tick source any more. Relay candles carry real traded volume,
+ * so ranges with volume refine from finer relay bars (LTF path) and
+ * never reach the tick path. For a volumeless range the tick fetch now
+ * throws "no tick history" from the composite, which the job runner
+ * below catches into an honest error state — never a crash, never
+ * invented volume. The Deriv mapping (`toDerivSymbol`) is still used
+ * only to decide whether a tick fetch could ever apply.
  *
  * Fires ONLY when a fixed-range / anchored profile drawing is created,
  * dragged, has its range/settings changed, or a persisted profile is

@@ -1,6 +1,5 @@
 import { createCompositeMarketData, type LiveMarketData } from "../market/composite.ts";
 import { getConfiguredProviders } from "../market/config.ts";
-import { createDerivProvider } from "../market/feeds/deriv.ts";
 import { createTvRelayProvider } from "../market/feeds/tvRelayAdapter.ts";
 import type { MarketProvider } from "../market/types.ts";
 import * as engine from "../services/demo/engine.ts";
@@ -11,21 +10,21 @@ import type { OpenChartsAdapter } from "./types.ts";
 /**
  * Live market data for any instrument.
  *
- * Providers come from `VITE_DATA_PROVIDERS` (default `tvrelay,deriv`) and
- * are tried in that order per symbol. `tvrelay` is the primary feed:
+ * Providers come from `VITE_DATA_PROVIDERS` (default `tvrelay`) and
+ * are tried in that order per symbol. `tvrelay` is the ONLY live feed:
  * TradingView data through the standalone `tv-relay-server`
  * (`@mathieuc/tradingview` on the server side, plain HTTP + WebSocket to
- * the browser). Deriv stays as the FX failover — its tick history also
- * powers volume profiles. Every other provider from the old feed set is
- * quarantined in `src/market/legacy-providers/` and is not constructed
- * here. Every tick marks the paper engine, and every symbol the trader
- * opens is registered with it, so paper orders work on whatever is on the
- * chart. The bundled demo tick feed is not started.
+ * the browser). Deriv was disconnected at Prtha's order on 30 Nov 2026
+ * (relay-only): its adapter (`src/market/feeds/deriv.ts`) stays in the
+ * tree but is never constructed here. Every other provider from the old
+ * feed set is quarantined in `src/market/legacy-providers/` and is not
+ * constructed here. Every tick marks the paper engine, and every symbol
+ * the trader opens is registered with it, so paper orders work on
+ * whatever is on the chart. The bundled demo tick feed is not started.
  */
 
 const FACTORIES: Record<string, () => MarketProvider> = {
   tvrelay: () => createTvRelayProvider(),
-  deriv: () => createDerivProvider(),
 };
 
 export function createLiveMarketData(providerIds: readonly string[] = getConfiguredProviders()): LiveMarketData {

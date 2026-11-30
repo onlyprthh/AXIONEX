@@ -43,8 +43,8 @@ beforeEach(() => {
 
 describe("feed manifests", () => {
   it("lists the live sources, relay first, with unique 3-letter codes", () => {
-    expect(FEED_MANIFESTS.map((m) => m.id)).toEqual(["tvrelay", "deriv"]);
-    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["TVR", "DER"]);
+    expect(FEED_MANIFESTS.map((m) => m.id)).toEqual(["tvrelay"]);
+    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["TVR"]);
     for (const m of FEED_MANIFESTS) {
       expect(m.needs).toBe("none");
       expect(m.name.length).toBeGreaterThan(0);

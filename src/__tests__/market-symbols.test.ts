@@ -90,23 +90,24 @@ describe("symbol ids", () => {
 });
 
 describe("providers config", () => {
-  it("opens a supported default chart and watchlist when Deriv is the only enabled provider", () => {
+  it("opens the relay chart and watchlist (Deriv disconnected 30 Nov 2026: 'deriv' is unknown and falls back to the relay)", () => {
     const providers = providersForMode("deriv", "cloud");
     const symbols = getDefaultWatchlist(providers).flatMap(section => section.symbols);
+    expect(providers).toEqual(["tvrelay"]);
     expect(getDefaultSymbol(providers)).toBe("FX:EURUSD");
-    expect(symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"]);
+    expect(symbols).toEqual(["SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NFLX", "COMEX:GC1!", "NYMEX:CL1!", "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT"]);
   });
 
-  it("defaults to the relay first, then Deriv", () => {
-    expect(parseProviders(undefined)).toEqual(["tvrelay", "deriv"]);
-    expect(parseProviders("  ")).toEqual(["tvrelay", "deriv"]);
+  it("defaults to the relay only", () => {
+    expect(parseProviders(undefined)).toEqual(["tvrelay"]);
+    expect(parseProviders("  ")).toEqual(["tvrelay"]);
   });
 
   it("keeps order, drops unknown and duplicate entries", () => {
-    expect(parseProviders("tvrelay, nope, deriv,tvrelay")).toEqual(["tvrelay", "deriv"]);
+    expect(parseProviders("tvrelay, nope, deriv,tvrelay")).toEqual(["tvrelay"]);
     expect(parseProviders("demo")).toEqual(["demo"]);
     // Quarantined ids are unknown now: all-unknown input falls back to the default list.
-    expect(parseProviders("Binance, nope, yahoo,binance")).toEqual(["tvrelay", "deriv"]);
+    expect(parseProviders("Binance, nope, yahoo,binance")).toEqual(["tvrelay"]);
   });
 });
 
@@ -153,20 +154,20 @@ describe("bars", () => {
 describe("static cloud provider selection", () => {
   it("uses only browser-native providers by default", () => {
     expect(providersForMode(undefined, "cloud")).toEqual(BROWSER_PROVIDERS);
-    expect(BROWSER_PROVIDERS).toEqual(["tvrelay", "deriv"]);
-    expect(providersForMode("deriv", "cloud")).toEqual(["deriv"]);
+    expect(BROWSER_PROVIDERS).toEqual(["tvrelay"]);
+    expect(providersForMode("deriv", "cloud")).toEqual(["tvrelay"]);
   });
   it("drops quarantined ids in any mode, falling back to the default list when nothing is left", () => {
-    expect(providersForMode("deriv,yahoo,tradingview", "cloud")).toEqual(["deriv"]);
+    expect(providersForMode("deriv,yahoo,tradingview", "cloud")).toEqual(["tvrelay"]);
     expect(providersForMode("yahoo,tradingview", "cloud")).toEqual(BROWSER_PROVIDERS);
     expect(providersForMode("yahoo,tradingview", "development")).toEqual(BROWSER_PROVIDERS);
   });
 });
 
-describe("provider order (relay primary)", () => {
-  it("VITE_DATA_PROVIDERS cannot put Deriv before the relay", () => {
-    expect(parseProviders("deriv,tvrelay")).toEqual(["tvrelay", "deriv"]);
+describe("provider order (relay only)", () => {
+  it("a stale 'deriv' entry is dropped, never ordered before the relay", () => {
+    expect(parseProviders("deriv,tvrelay")).toEqual(["tvrelay"]);
     expect(parseProviders("tvrelay")).toEqual(["tvrelay"]);
-    expect(providersForMode("deriv,tvrelay", "cloud")).toEqual(["tvrelay", "deriv"]);
+    expect(providersForMode("deriv,tvrelay", "cloud")).toEqual(["tvrelay"]);
   });
 });

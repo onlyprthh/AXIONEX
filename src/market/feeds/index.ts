@@ -1,11 +1,12 @@
 /**
  * The live feed set as browser-side TypeScript providers.
  *
- * The primary feed is the TV relay (`tvRelayAdapter.ts` — TradingView data
- * through the standalone `tv-relay-server`); Deriv (`deriv.ts`) stays as
- * the FX failover, and its tick history powers volume profiles. The old
- * TradeX feed set (Biquote, Bybit, Binance, Coinbase, Kraken, OKX) and the
- * Yahoo / TradingView bridge providers are quarantined in
+ * The only live feed is the TV relay (`tvRelayAdapter.ts` — TradingView
+ * data through the standalone `tv-relay-server`). Deriv (`deriv.ts`) was
+ * disconnected at Prtha's order on 30 Nov 2026 (relay-only): its code
+ * stays in the tree but is never assembled here. The old TradeX feed set
+ * (Biquote, Bybit, Binance, Coinbase, Kraken, OKX) and the Yahoo /
+ * TradingView bridge providers are quarantined in
  * `../legacy-providers/` and are not assembled here. The feed providers
  * are assembled into the app by the `FACTORIES` map in
  * `../../adapter/live.ts`, which is the single construction point.

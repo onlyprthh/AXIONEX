@@ -126,12 +126,12 @@ describe("toBiquoteSymbol", () => {
 describe("registration", () => {
   it("is not a live provider: absent from the browser provider order", () => {
     expect(BROWSER_PROVIDERS).not.toContain("biquote");
-    expect(BROWSER_PROVIDERS).toEqual(["tvrelay", "deriv"]);
+    expect(BROWSER_PROVIDERS).toEqual(["tvrelay"]);
   });
 
   it("has no manifest entry in the live feed list", () => {
     expect(FEED_MANIFESTS.find((x) => x.id === "biquote")).toBeUndefined();
-    expect(FEED_MANIFESTS.map((x) => x.id)).toEqual(["tvrelay", "deriv"]);
+    expect(FEED_MANIFESTS.map((x) => x.id)).toEqual(["tvrelay"]);
   });
 });
 
