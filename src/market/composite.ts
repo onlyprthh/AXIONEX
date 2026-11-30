@@ -21,6 +21,7 @@ import { diagnostics } from "./diagnostics.ts";
 import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 import { KNOWN_PROVIDERS } from "./config.ts";
 import { getFeedMode, subscribeBackupEnabled, type FeedMode } from "./backupFailover.ts";
+import { resetBackupActivation, runBackupActivation } from "./backupActivation.ts";
 import {
   filterByCategory,
   filterBySource,
@@ -456,6 +457,21 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     quoteSources.clear();
     statsCache.clear();
     shortfalls.clear();
+    // The outgoing feed goes clean immediately: its last-tick clock stays
+    // "recent" for 30 s otherwise, so the monitor would show BOTH feeds
+    // "Receiving prices" after the flip. Only the diagnostics recency is
+    // cleared here — the hub state is deliberately left alone: reporting
+    // the outgoing feed "disconnected" from inside the switch re-enters
+    // the mode check while the flip is in flight, and `isRelayDown()`
+    // reads a "disconnected" relay with a fresh last tick as up, which
+    // flips the mode straight back. The providers report their own hub
+    // state when their interest is withdrawn (the relay adapter reports
+    // "disconnected" on setInterest([]), Deriv on dispose).
+    for (const p of providers) {
+      const isOutgoing = prev === "backup" ? backupIds.has(p.id) : !backupIds.has(p.id);
+      if (!isOutgoing) continue;
+      diagnostics.clearProvider(p.id);
+    }
     if (prev === "backup") {
       // The relay is back: every backup provider goes offline at once.
       for (const p of providers) {
@@ -470,9 +486,14 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       if (modeAllows(p)) continue;
       feedStatus.report(p.id, "disconnected", `not the active feed — serving: ${next === "backup" ? "Backup servers" : "TV Relay"}`);
     }
-    // (A switch to backup needs no extra work here: applyInterest below
-    // subscribes the backup providers. The flip is announced to the UI
-    // by the feed-mode listeners and the strip's Backup servers chip.)
+    // A switch to backup starts the staged switch-on: the monitor shows
+    // "Turning on the backup servers…" and brings the providers up one by
+    // one, checking each connection (see src/market/backupActivation.ts).
+    // A switch back to the relay resets it. The flip itself is announced
+    // to the UI by the feed-mode listeners and the strip's Backup servers
+    // chip.
+    if (next === "backup") runBackupActivation(providers.filter((p) => backupIds.has(p.id)));
+    else resetBackupActivation();
     notify(providerListeners);
     for (const fn of [...modeListeners]) {
       try { fn(next); } catch (err) { console.error("[market] feed-mode listener threw", err); }

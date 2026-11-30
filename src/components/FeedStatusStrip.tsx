@@ -10,6 +10,7 @@ import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { getConfiguredProviders } from "../market/config.ts";
 import { cn } from "../lib/utils.ts";
 import { FALLBACK_MANIFESTS, FEED_MANIFESTS, BACKUP_MANIFESTS } from "../market/feeds/manifest.ts";
+import { getBackupActivation, subscribeBackupActivation } from "../market/backupActivation.ts";
 import { feedStatus, feedDisplayLabel, type FeedState, type FeedStatus } from "../market/feeds/status.ts";
 
 /**
@@ -64,6 +65,7 @@ export function FeedStatusStrip({
   onSourceClick?: (source: string) => void;
 }) {
   const statuses = useFeedStatus();
+  const activation = useSyncExternalStore(subscribeBackupActivation, getBackupActivation, getBackupActivation);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [monitor, setMonitor] = useState(false);
   useEffect(()=>warmPanels([()=>import("./MarketMonitor.tsx")]),[]);
@@ -120,7 +122,7 @@ export function FeedStatusStrip({
           </button>
         }>
           <MenuTitle>Market data sources</MenuTitle>
-          {feedMode === "backup" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">Active feed: Backup servers (selected in Market connections)</div>}
+          {feedMode === "backup" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">{activation.phase === "activating" ? "Turning on the backup servers…" : "Active feed: Backup servers — TV Relay disconnected"}</div>}
           {sources.map(sourceButton)}
           <MenuDivider />
           <MenuItem icon={<Activity size={15} />} onClick={() => { setSourcesOpen(false); setMonitor(true); }}>
@@ -139,7 +141,7 @@ export function FeedStatusStrip({
       aria-label="Market data source status"
     >
       <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
-      {feedMode === "backup" && <span title="Backup servers are serving prices — selected in Market connections" className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">Backup servers</span>}
+      {feedMode === "backup" && <span title={activation.phase === "activating" ? "Turning on the backup servers — providers are coming online one by one" : "Backup servers are serving prices — the TV Relay is disconnected"} className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">{activation.phase === "activating" ? "Turning on backup…" : "Backup servers"}</span>}
       {monitor && <PanelBoundary fallback={null}><MarketMonitor currentSource={currentSource} onClose={() => setMonitor(false)} /></PanelBoundary>}
       {sources.map(sourceButton)}
     </div>

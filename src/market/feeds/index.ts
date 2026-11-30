@@ -4,9 +4,10 @@
  * The only live feed is the TV relay (`tvRelayAdapter.ts` — TradingView
  * data through the standalone `tv-relay-server`). Deriv (`deriv.ts`) was
  * disconnected at Prtha's order on 30 Nov 2026 (relay-only): its code
- * stays in the tree but is never assembled here. The old TradeX feed set
- * (Biquote, Bybit, Binance, Coinbase, Kraken, OKX) and the Yahoo /
- * TradingView bridge providers are quarantined in
+ * stays in the tree but is only assembled as a backup feed, together
+ * with Biquote and the crypto venues (Binance, Bybit, Coinbase, Kraken,
+ * OKX), restored from quarantine on 1 Dec 2026 at his order. The Yahoo /
+ * TradingView bridge providers stay quarantined in
  * `../legacy-providers/` and are not assembled here. The feed providers
  * are assembled into the app by the `FACTORIES` map in
  * `../../adapter/live.ts`, which is the single construction point.

@@ -9,8 +9,9 @@ import { diagnostics } from "../market/diagnostics.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { FEED_MANIFESTS, FALLBACK_MANIFESTS, BACKUP_MANIFESTS } from "../market/feeds/manifest.ts";
 import { isBackupEnabled, setBackupEnabled } from "../market/backupFailover.ts";
+import { getBackupActivation } from "../market/backupActivation.ts";
 import { getConfiguredProviders } from "../market/config.ts";
-import { describeProvider, summarizeSync, HEALTH_DOT, HEALTH_TEXT } from "../lib/diagnostics-presentation.ts";
+import { countFeedProviders, describeProvider, summarizeSync, HEALTH_DOT, HEALTH_TEXT } from "../lib/diagnostics-presentation.ts";
 
 export function MarketMonitor({ onClose, currentSource }: { onClose: () => void; currentSource?:string|null }) {
   const [snapshot, setSnapshot] = useState(() => diagnostics.snapshot());
@@ -40,14 +41,25 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
   // TradingView or backup, never both — and persists (localStorage);
   // there is no automatic failover. This dialog only flips the switch
   // and reports the mode.
+  // Restored 1 Dec 2026: Deriv, Biquote and the crypto venues (Binance,
+  // Bybit, Coinbase, Kraken, OKX). Flipping on starts a staged switch-on
+  // ("Turning on the backup servers…", one provider checked at a time);
+  // the activation state below is read fresh on every 200 ms refresh.
   const backupOn = isBackupEnabled();
   const feedMode = hasAdapter() ? getAdapter().marketData.getFeedMode?.() ?? "relay" : "relay";
   const backupProviders = BACKUP_MANIFESTS.map(m=>({...m,metrics:snapshot.providers[m.id],view:describeProvider(backupOn,statuses[m.id],snapshot.providers[m.id],now)}));
+  const activation = getBackupActivation();
+  const activationById = new Map(activation.providers.map((c) => [c.id, c]));
+  const failedChecks = activation.providers.filter((c) => c.state === "failed");
+  const checkedCount = activation.providers.filter((c) => c.state === "ok" || c.state === "failed").length;
   const active = providers.find(p=>p.id===currentSource);
   const enabledProviders=providers.filter(p=>enabled.includes(p.id));
-  const recent=enabledProviders.filter(p=>p.view.recent).length;
-  const reachable=enabledProviders.filter(p=>p.view.reachable).length;
-  const issues=enabledProviders.filter(p=>p.view.tone==="bad"||p.view.tone==="warn");
+  // The summary counts the ACTIVE feed only: in relay mode that is the
+  // live list; in backup mode it is the backup providers. Counting only
+  // the live list made backup mode read "0 / 1" while Deriv was ticking.
+  const activeFeedProviders = feedMode === "backup" ? backupProviders : enabledProviders;
+  const { total: activeTotal, receiving: recent, reachable } = countFeedProviders(activeFeedProviders);
+  const issues=activeFeedProviders.filter(p=>p.view.tone==="bad"||p.view.tone==="warn");
   const entries=Object.values(snapshot.providers);
   const probes=entries.filter(m=>m.lastProbeOk&&m.lastProbeMs!=null).map(m=>m.lastProbeMs!);
   const mean=probes.length?Math.round(probes.reduce((a,b)=>a+b,0)/probes.length)+" ms":"—";
@@ -62,7 +74,7 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
         <div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${HEALTH_DOT[issues.length?"warn":recent?"good":"neutral"]}`}/><h3 className="text-sm font-semibold">{issues.length?"Some connections need attention":recent?"Receiving market prices":"No recent price updates"}</h3></div>
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{issues.length?"Review the affected providers below.":recent?"At least one enabled provider delivered a valid price in the last 30 seconds.":"Services may be reachable without streaming. Closed markets and unused feeds can be idle; select a traded instrument to check price delivery."}</p>
         <div className="mt-4 grid grid-cols-3 gap-2">
-          {[["Available services",reachable+" / "+enabled.length],["Receiving prices",recent+" / "+enabled.length],["Need attention",issues.length]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-3"><div className="text-xl font-semibold tabular-nums">{value}</div><div className="mt-1 text-[11px] text-muted-foreground">{label}</div></div>)}
+          {[["Available services",reachable+" / "+activeTotal],["Receiving prices",recent+" / "+activeTotal],["Need attention",issues.length]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-3"><div className="text-xl font-semibold tabular-nums">{value}</div><div className="mt-1 text-[11px] text-muted-foreground">{label}</div></div>)}
         </div>
       </section>
       {active&&<section className="mt-3 rounded-lg border border-border p-3"><p className="text-xs text-muted-foreground">Current chart source</p><div className="mt-1 flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{active.name}</span><span className={`text-xs font-medium ${HEALTH_TEXT[active.view.tone]}`}>{active.view.label}</span></div><p className="mt-1 text-xs text-muted-foreground">{active.view.detail} Provider status is not a guarantee of this instrument's freshness.</p></section>}
@@ -78,11 +90,18 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
         </div>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
           {feedMode === "backup"
-            ? "Prices come from the backup servers (Deriv). The TV relay is disconnected — only one feed is live at a time. Switch back to TradingView to return to it."
+            ? activation.phase === "activating"
+              ? "Turning on the backup servers… providers are coming online one by one, each connection checked before the next starts. Prices start flowing as each provider connects."
+              : activation.phase === "partial"
+                ? `Backup servers are live, but ${failedChecks.length} provider${failedChecks.length === 1 ? "" : "s"} failed to connect: ${failedChecks.map((c) => c.id).join(", ")}. Their symbols stay blank in backup mode; the rest are serving.`
+                : "Prices are coming from the backup servers (Deriv, Biquote and the crypto venues). The TV relay is disconnected — only one feed is live at a time. Switch back to TradingView to return to it."
             : "Prices come from the TV Relay (TradingView). The backup servers are disconnected — only one feed is live at a time. Switch to Backup servers to use them instead."}
         </p>
-        <p className="mt-2 text-xs">Active feed: <strong>{feedMode === "backup" ? "Backup servers" : "TV Relay"}</strong></p>
-        <div className="mt-2 divide-y divide-border rounded-lg border border-border">{backupProviders.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{feedMode==="backup"&&p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div><div className="mt-1 text-[10px] text-muted-foreground">{p.markets}</div></div></div>)}</div>
+        <p className="mt-2 text-xs">Active feed: <strong>{feedMode === "backup" ? (activation.phase === "activating" ? "Turning on the backup servers…" : "Backup servers") : "TV Relay"}</strong>{feedMode === "backup" ? " — TV Relay disconnected" : ""}</p>
+        {feedMode === "backup" && activation.phase === "activating" && <p className="mt-1 text-xs text-amber-400">Turning on the backup servers… {checkedCount} of {activation.providers.length} providers checked</p>}
+        {feedMode === "backup" && activation.phase === "partial" && <p className="mt-1 text-xs text-amber-400">Backup live — {activation.providers.length - failedChecks.length} of {activation.providers.length} providers connected</p>}
+        {feedMode === "backup" && activation.phase === "active" && <p className="mt-1 text-xs text-emerald-400">Backup servers live — all {activation.providers.length} providers connected</p>}
+        <div className="mt-2 divide-y divide-border rounded-lg border border-border">{backupProviders.map(p=>{const check=activationById.get(p.id);const showCheck=feedMode==="backup"&&(activation.phase==="activating"||activation.phase==="partial")&&check;return <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{feedMode==="backup"&&p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div><div className="mt-1 text-[10px] text-muted-foreground">{p.markets}</div>{showCheck&&<div className={`mt-1 text-[10px] ${check.state==="failed"?"text-red-400":check.state==="ok"?"text-emerald-400":check.state==="checking"?"text-amber-400":"text-muted-foreground"}`}>Check: {check.state==="checking"?"Checking…":check.state==="ok"?"Connected":check.state==="failed"?`Failed — ${check.msg??"check failed"}`:"Waiting…"}</div>}</div></div>;})}</div>
       </section>
       <section className="mt-4 rounded-lg border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Cloud sync</h3><span className={`text-xs ${HEALTH_TEXT[cloudSummary.tone]}`}>{cloudSummary.title}</span></div><p className="mt-1 text-xs text-muted-foreground">{cloud.pendingTotal} waiting · {cloud.conflicts.length} conflicts · {cloud.deadLetters.length} failed saves</p><p className="mt-1 text-xs text-muted-foreground">{cloudSummary.detail}</p></section>
       <details className="mt-3 rounded-lg border border-border p-3"><summary className="cursor-pointer text-sm font-medium">Advanced metrics & diagnostics</summary>

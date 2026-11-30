@@ -9,16 +9,20 @@ import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
  *
  * Live set (30 Nov 2026): `tvrelay` is the ONLY live feed — TradingView
  * data through the standalone `tv-relay-server`. Deriv was disconnected
- * at Prtha's order on 30 Nov 2026 (relay-only feed): its adapter code
- * stays in the tree (`src/market/feeds/deriv.ts`) but is never
- * constructed, and "deriv" is no longer a known provider id — a stale
- * `VITE_DATA_PROVIDERS` naming it logs a warning and is ignored.
+ * at Prtha's order on 30 Nov 2026 (relay-only feed) and came back the
+ * same day as the backup feed; on 1 Dec 2026 the other no-key providers
+ * (Biquote, Binance, Bybit, Coinbase, Kraken, OKX) were restored from
+ * quarantine as backup-only feeds too, at his order. Backup providers
+ * are constructed in `src/adapter/live.ts` (gated: they never serve
+ * while the relay is up) but are deliberately NOT known ids here — a
+ * stale `VITE_DATA_PROVIDERS` naming one logs a warning and is ignored,
+ * so the relay stays the only live feed by configuration.
  * Volume profiles: relay candles carry real traded volume, so profiles
  * refine from finer relay bars; the old Deriv tick backfill path has no
  * tick source any more and fails gracefully (error state, never a
- * crash) for a volumeless range. Every other provider from the old feed
- * set lives quarantined in `src/market/legacy-providers/` and is not a
- * known id here.
+ * crash) for a volumeless range. The two providers that cannot serve in
+ * the cloud (Yahoo, TradingView bridge) stay quarantined in
+ * `src/market/legacy-providers/` and are not known ids here.
  */
 
 export const KNOWN_PROVIDERS = ["tvrelay", "demo"] as const;

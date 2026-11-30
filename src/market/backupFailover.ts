@@ -33,7 +33,15 @@ export type FeedMode = "relay" | "backup";
 export const BACKUP_STORAGE_KEY = "tvBackupServers";
 
 /** Provider ids that only ever serve while Backup servers are active. */
-export const BACKUP_PROVIDER_IDS: readonly string[] = ["deriv"];
+export const BACKUP_PROVIDER_IDS: readonly string[] = [
+  "deriv",
+  "biquote",
+  "binance",
+  "bybit",
+  "coinbase",
+  "kraken",
+  "okx",
+];
 
 const listeners = new Set<() => void>();
 

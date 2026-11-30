@@ -51,6 +51,17 @@ export const diagnostics = {
     if (!ok) m.lastError = error;
     else { m.probeSamples.push(elapsed); if (m.probeSamples.length > 60) m.probeSamples.shift(); }
   },
+  /** Drop a provider's tick recency (its last-tick clock and every
+   * instrument freshness it recorded). Used on a feed flip: the outgoing
+   * feed's ticks stay "recent" for 30 s otherwise, and the monitor would
+   * show both feeds "Receiving prices" after the switch. Probe results
+   * are deliberately kept — a provider that was reachable 10 s ago is
+   * still reachable; only its tick recency is stale. */
+  clearProvider(id: string) {
+    const m = providers.get(id);
+    if (m) delete m.lastTickAt;
+    for (const [symbol, im] of instruments) if (im.provider === id) instruments.delete(symbol);
+  },
   snapshot() {
     return { providers: Object.fromEntries([...providers].map(([id,m]) => [id,{ ...m, probeSamples: [...m.probeSamples] }])), instruments: Object.fromEntries(instruments) };
   },
