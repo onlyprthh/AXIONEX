@@ -4,10 +4,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils.ts";
 import {
-  getConfiguredProviders,
+  isDemoMode,
+  useFeedMode,
   useInstrumentSearch,
 } from "../../market/index.ts";
-import { feedShort } from "../../market/feeds/manifest.ts";
+import { BACKUP_MANIFESTS, feedShort } from "../../market/feeds/manifest.ts";
 import { loadRecentSymbols, saveRecentSymbol, type RecentSymbol } from "../../market/feeds/recentSymbols.ts";
 import { pickIdForGroup, providerIdOfSymbolId } from "../../market/feeds/instrumentSearch.ts";
 import { useDismiss } from "./shared.ts";
@@ -18,10 +19,15 @@ import { SymbolFlags } from "./ui.tsx";
  * (`hub/symbol_search.js`, AGPL-3.0-only; see `src/market/feeds/NOTICE.md`):
  * category tabs, a count line, an "All sources" filter, RECENT on top of an
  * empty search, ALL SYMBOLS with one row per instrument and a badge per
- * source that offers it (DER / BYB / BIN / CB / KRK / OKX), 60 rows a page
- * with paging on scroll, 70 ms debounce with sequence numbers dropping stale
- * answers, keyboard nav, and the footer hints. In OUR dark theme — the
- * Settings plate — not TradeX's yellow one.
+ * source that offers it (DER / BYB / BIN / CB / KRK / OKX) on the empty
+ * browse list, 60 rows a page with paging on scroll, 70 ms debounce with
+ * sequence numbers dropping stale answers, keyboard nav, and the footer
+ * hints. In OUR dark theme — the Settings plate — not TradeX's yellow one.
+ *
+ * A typed query instead lists ONE ROW PER PROVIDER VARIANT (Prtha's rule,
+ * 1 Dec 2026): searching XAUUSD shows OANDA:XAUUSD, VANTAGE:XAUUSD,
+ * FXCM:XAUUSD, … each independent with its own provider label, exactly
+ * like TradingView — never folded into one row, on either feed.
  *
  * A row click opens the instrument at the source serving the current chart
  * when it offers it, else at its first source; a badge click opens it at
@@ -46,6 +52,12 @@ const PAGE = 60;
 const SOURCE_NAMES: Record<string, string> = {
   tvrelay: "TV Relay",
   deriv: "Deriv",
+  biquote: "Biquote",
+  binance: "Binance",
+  bybit: "Bybit",
+  coinbase: "Coinbase",
+  kraken: "Kraken",
+  okx: "OKX",
   demo: "Demo",
 };
 
@@ -111,7 +123,26 @@ function SearchBody({
   const [visible, setVisible] = useState(PAGE);
   const [recent, setRecent] = useState<RecentSymbol[]>(() => loadRecentSymbols());
   const cat = CATEGORIES[category];
-  const { groups, total, loading, errors } = useInstrumentSearch(query, cat?.type, source);
+
+  // The Price source filter offers the providers of the ACTIVE feed only:
+  // "TV Relay" on TradingView, the seven backup servers on Backup. The
+  // old list came from getConfiguredProviders(), which is ["tvrelay"] in
+  // cloud mode — so on Backup the filter offered only TV Relay, a source
+  // that can never match there, and picking it blanked the results.
+  const feedMode = useFeedMode();
+  const sources = useMemo(() => {
+    if (isDemoMode()) return ["demo"];
+    if (feedMode === "backup") return BACKUP_MANIFESTS.map((m) => m.id);
+    return ["tvrelay"];
+  }, [feedMode]);
+
+  // The filter is feed-specific: a source picked on one feed must not
+  // linger after a flip to the other feed and blank the results. Derived,
+  // not reset in an effect — the raw pick is kept, so flipping back
+  // restores it.
+  const activeSource = source && sources.includes(source) ? source : "";
+
+  const { groups, total, loading, errors } = useInstrumentSearch(query, cat?.type, activeSource);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const ref = useDismiss<HTMLDivElement>(!multiAdd, onClose);
@@ -156,7 +187,7 @@ function SearchBody({
     }
     const g = shownGroups[showRecent ? index - recent.length : index];
     if (!g) return;
-    pick(pickIdForGroup(g, source || currentSource, query), g.key);
+    pick(pickIdForGroup(g, activeSource || currentSource, query), g.key);
   };
 
   const onScroll = () => {
@@ -171,11 +202,6 @@ function SearchBody({
     const catName = cat?.type ? `${cat.label.toLowerCase()} ` : "";
     return `${total.toLocaleString()} ${catName}symbols${query.trim() ? ` matching "${query.trim()}"` : ""}`;
   })();
-
-  const sources = useMemo(() => {
-    const configured = getConfiguredProviders();
-    return configured.filter((id) => SOURCE_NAMES[id]);
-  }, []);
 
   // Portalled to document.body (same `.opencharts` pattern as the Settings
   // dialog): `fixed inset-0` must be viewport-relative, not relative to a
@@ -279,7 +305,7 @@ function SearchBody({
             </span>
             <select
               aria-label="Price source"
-              value={source}
+              value={activeSource}
               onChange={(e) => {
                 setSource(e.target.value);
                 resetList();
@@ -335,15 +361,15 @@ function SearchBody({
               const rowIndex = showRecent ? recent.length + i : i;
               return (
                 <Row
-                  key={g.key}
-                  id={pickIdForGroup(g, source || currentSource, query)}
+                  key={g.id ?? g.key}
+                  id={pickIdForGroup(g, activeSource || currentSource, query)}
                   ticker={g.key}
                   description={g.name}
                   type={g.category}
                   query={query}
                   active={rowIndex === cursor}
                   index={rowIndex}
-                  badges={g.sources.map((s) => ({ source: s.source, id: s.id }))}
+                  badges={g.sources.map((s) => ({ source: s.source, id: s.id, label: s.label }))}
                   added={g.sources.some(s => addedSymbols.includes(s.id))}
                   onPick={(id) => pick(id, g.key)}
                   onHover={() => setCursor(rowIndex)}
@@ -410,7 +436,7 @@ function Row({
   query: string;
   active: boolean;
   index: number;
-  badges: Array<{ source: string; id: string }>;
+  badges: Array<{ source: string; id: string; label?: string }>;
   onPick: (id: string) => void;
   onHover?: () => void;
   added?: boolean;
@@ -450,16 +476,16 @@ function Row({
       <span className="flex shrink-0 items-center gap-1">
         {badges.map((b) => (
           <button
-            key={b.source}
+            key={b.source + ":" + b.id}
             type="button"
-            title={`Open at ${SOURCE_NAMES[b.source] ?? b.source}`}
+            title={`Open at ${b.label ?? SOURCE_NAMES[b.source] ?? b.source}`}
             onClick={(e) => {
               e.stopPropagation();
               onPick(b.id);
             }}
             className="flex h-[22px] min-w-[34px] items-center justify-center rounded-[4px] bg-pill px-1.5 text-[11px] font-semibold hover:bg-secondary"
           >
-            {feedShort(b.source)}
+            {b.label ?? feedShort(b.source)}
           </button>
         ))}
       </span>

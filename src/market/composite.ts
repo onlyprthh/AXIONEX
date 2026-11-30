@@ -26,6 +26,7 @@ import {
   filterByCategory,
   filterBySource,
   groupSearchResults,
+  groupSearchVariants,
   rankGroups,
   type InstrumentGroup,
 } from "./feeds/instrumentSearch.ts";
@@ -954,8 +955,13 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
           }
         });
       }
+      // A query lists one row per provider variant (Prtha's rule, 1 Dec
+      // 2026): XAUUSD shows OANDA:XAUUSD, VANTAGE:XAUUSD, FXCM:XAUUSD, …
+      // each independent with its own label, exactly like TradingView.
+      // The empty-query browse list keeps the grouped row (one row per
+      // instrument, badges per source).
       const groups = rankGroups(
-        filterBySource(filterByCategory(groupSearchResults(raw), type ?? ""), source ?? ""),
+        filterBySource(filterByCategory(q ? groupSearchVariants(raw) : groupSearchResults(raw), type ?? ""), source ?? ""),
         q,
       );
       return { groups, total: groups.length, errors };

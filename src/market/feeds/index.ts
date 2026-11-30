@@ -19,6 +19,7 @@ export type { FeedState, FeedStatus } from "./status.ts";
 export { resampleBars, TF_SEC } from "./bars.ts";
 export {
   groupSearchResults,
+  groupSearchVariants,
   filterBySource,
   filterByCategory,
   rankGroups,

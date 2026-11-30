@@ -15,6 +15,7 @@ import {
   filterByCategory,
   filterBySource,
   groupSearchResults,
+  groupSearchVariants,
   instrumentKeyOf,
   pickIdForGroup,
   providerIdOfSymbolId,
@@ -391,6 +392,90 @@ describe("groupSearchResults", () => {
     expect(providerIdOfSymbolId("KRAKEN:XBTUSD")).toBe("tvrelay");
     expect(providerIdOfSymbolId("OKX:BTC-USDT")).toBe("tvrelay");
     expect(providerIdOfSymbolId("BINANCE:BTCUSDT")).toBe("tvrelay");
+  });
+});
+
+// ── One row per provider variant (search rule, 1 Dec 2026) ───────────
+// Searching XAUUSD must list EVERY provider variant independently
+// (OANDA:XAUUSD, VANTAGE:XAUUSD, FXCM:XAUUSD, …), each with its own
+// provider label, exactly like TradingView — never fold variants into
+// one row, on either feed. The grouped row above stays the BROWSE list.
+
+describe("groupSearchVariants", () => {
+  // Real relay rows for XAUUSD, as the live relay returns them
+  // (1 Dec 2026): same instrument, one row per exchange.
+  const relayXau = [
+    { id: "TVC:GOLD", symbol: "GOLD", exchange: "TVC", description: "Gold", type: "commodity", provider: "tvrelay" },
+    { id: "FX_IDC:XAUUSD", symbol: "XAUUSD", exchange: "ICE", description: "GOLD / U.S. DOLLAR", type: "commodity", provider: "tvrelay" },
+    { id: "VANTAGE:XAUUSD", symbol: "XAUUSD", exchange: "Vantage", description: "Gold US Dollar", type: "commodity", provider: "tvrelay" },
+    { id: "OANDA:XAUUSD", symbol: "XAUUSD", exchange: "OANDA", description: "Gold", type: "commodity", provider: "tvrelay" },
+    { id: "FX:XAUUSD", symbol: "XAUUSD", exchange: "FXCM", description: "XAU/USD Spot - Gold", type: "commodity", provider: "tvrelay" },
+  ];
+
+  it("lists every relay variant as its own row with its own exchange label", () => {
+    const groups = groupSearchVariants(relayXau);
+    expect(groups).toHaveLength(5);
+    // Four XAUUSD rows share the instrument key but are separate rows.
+    const xau = groups.filter((g) => g.key === "XAUUSD");
+    expect(xau).toHaveLength(4);
+    expect(xau.map((g) => g.sources[0]!.id)).toEqual(["FX_IDC:XAUUSD", "VANTAGE:XAUUSD", "OANDA:XAUUSD", "FX:XAUUSD"]);
+    expect(xau.map((g) => g.sources[0]!.label)).toEqual(["ICE", "Vantage", "OANDA", "FXCM"]);
+    expect(xau.map((g) => g.id)).toEqual([
+      "tvrelay::FX_IDC:XAUUSD",
+      "tvrelay::VANTAGE:XAUUSD",
+      "tvrelay::OANDA:XAUUSD",
+      "tvrelay::FX:XAUUSD",
+    ]);
+    for (const g of groups) expect(g.sources).toHaveLength(1);
+    // TVC:GOLD is its own instrument row.
+    expect(groups.find((g) => g.key === "GOLD")!.sources[0]!.label).toBe("TVC");
+    expect(groups.every((g) => g.category === "COMMODITY")).toBe(true);
+  });
+
+  it("keeps the same TV id from two feeds as two rows", () => {
+    const groups = groupSearchVariants([
+      { id: "FX:XAUUSD", symbol: "XAUUSD", exchange: "FX", description: "Gold vs US Dollar (Deriv)", type: "commodity", provider: "deriv" },
+      { id: "FX:XAUUSD", symbol: "XAUUSD", exchange: "FXCM", description: "XAU/USD Spot - Gold", type: "commodity", provider: "tvrelay" },
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((g) => g.id)).toEqual(["deriv::FX:XAUUSD", "tvrelay::FX:XAUUSD"]);
+  });
+
+  it("keeps Deriv's and Biquote's XAUUSD as separate backup rows", () => {
+    const groups = groupSearchVariants([
+      { id: "FX:XAUUSD", symbol: "XAUUSD", exchange: "FX", description: "Gold vs US Dollar (Deriv)", type: "commodity", provider: "deriv" },
+      { id: "BIQUOTE:XAUUSD", symbol: "XAUUSD", exchange: "BIQUOTE", description: "Gold vs US Dollar (Biquote)", type: "commodity", provider: "biquote" },
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((g) => g.sources[0]!.label ?? g.sources[0]!.short)).toEqual(["DER", "BIQ"]);
+    expect(groups.map((g) => pickIdForGroup(g))).toEqual(["FX:XAUUSD", "BIQUOTE:XAUUSD"]);
+  });
+
+  it("dedupes the same provider returning the same variant twice", () => {
+    const groups = groupSearchVariants([relayXau[2]!, relayXau[2]!]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.sources[0]!.id).toBe("VANTAGE:XAUUSD");
+  });
+
+  it("ranks the XAUUSD variants ahead of the GOLD row, keeping relay order", () => {
+    const ranked = rankGroups(groupSearchVariants(relayXau), "XAUUSD");
+    expect(ranked.map((g) => g.sources[0]!.id)).toEqual([
+      "FX_IDC:XAUUSD",
+      "VANTAGE:XAUUSD",
+      "OANDA:XAUUSD",
+      "FX:XAUUSD",
+      "TVC:GOLD",
+    ]);
+    // A typed EXCHANGE:TICKER ranks that exact variant first.
+    expect(rankGroups(groupSearchVariants(relayXau), "OANDA:XAUUSD")[0]!.sources[0]!.id).toBe("OANDA:XAUUSD");
+  });
+
+  it("filters variant rows by source and category", () => {
+    const groups = groupSearchVariants(relayXau);
+    expect(filterBySource(groups, "tvrelay")).toHaveLength(5);
+    expect(filterBySource(groups, "deriv")).toHaveLength(0);
+    expect(filterByCategory(groups, "commodity")).toHaveLength(5);
+    expect(filterByCategory(groups, "forex")).toHaveLength(0);
   });
 });
 
@@ -1182,9 +1267,13 @@ describe("composite searchInstruments", () => {
   it("searches every provider and filters by source and category", async () => {
     const md = createCompositeMarketData([createCoinbaseProvider(), createKrakenProvider()]);
     const eth = await md.searchInstruments("ETH");
-    expect(eth.total).toBe(1);
-    expect(eth.groups[0]!.key).toBe("ETHUSD");
-    expect(eth.groups[0]!.sources).toHaveLength(2);
+    // A query lists one row per provider variant (1 Dec 2026 rule), not
+    // one folded row: ETHUSD from Coinbase and from Kraken are two rows.
+    expect(eth.total).toBe(2);
+    expect(eth.groups.map((g) => g.key)).toEqual(["ETHUSD", "ETHUSD"]);
+    expect(eth.groups.map((g) => g.sources[0]!.source).sort()).toEqual(["coinbase", "kraken"]);
+    for (const g of eth.groups) expect(g.sources).toHaveLength(1);
+    // The empty-query browse list still folds one instrument into one row.
     const bybitOnly = await md.searchInstruments("", undefined, "bybit");
     expect(bybitOnly.total).toBe(0);
     const forex = await md.searchInstruments("", "forex");

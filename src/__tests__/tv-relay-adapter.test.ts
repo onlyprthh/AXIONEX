@@ -105,6 +105,25 @@ describe("tvRelay provider contract", () => {
     p.dispose?.();
   });
 
+  it("maps commodity/fund to the search types TradingView's API accepts", async () => {
+    // TV's search API rejects `commodity` and `fund` as type filters
+    // (HTTP 400, verified live 1 Dec 2026); commodities are CFDs in its
+    // data model and funds surface under `stock`. Other types pass
+    // through untouched.
+    const seen: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => {
+      seen.push(new URL(url).searchParams.get("type") ?? "");
+      return jsonResponse([]);
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    await p.search("XAUUSD", "commodity");
+    await p.search("VOO", "fund");
+    await p.search("EURUSD", "forex");
+    await p.search("AAPL", "stock");
+    expect(seen).toEqual(["cfd", "stock", "forex", "stock"]);
+    p.dispose?.();
+  });
+
   it("resolves the listing exchange (listed_exchange) alongside the data-source exchange", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
       // NASDAQ:AAPL: data source "Cboe One", listed under NASDAQ — the

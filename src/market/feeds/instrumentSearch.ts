@@ -1,7 +1,13 @@
 /**
  * The instrument index behind Symbol Search: one row per instrument, offered
  * by one or more sources — TradeX's model (`key` + `brokers`), in our id
- * spelling.
+ * spelling. That grouped row is the BROWSE list (empty query).
+ *
+ * A typed query instead lists one row per provider VARIANT
+ * (`groupSearchVariants`): searching XAUUSD shows OANDA:XAUUSD,
+ * VANTAGE:XAUUSD, FXCM:XAUUSD, … each with its own provider label, exactly
+ * like TradingView (Prtha's rule, 1 Dec 2026) — never fold variants into
+ * one row, on either feed.
  *
  * TradeX ranks by its server; we rank client-side: an exact key match first,
  * then a prefix match, then a name match, then alphabetical. A source filter
@@ -10,6 +16,7 @@
 import type { SymbolSearchResult } from "../types.ts";
 import { parseId } from "../symbols.ts";
 import { feedManifest, FEED_ORDER } from "./manifest.ts";
+import { TV_RELAY_PROVIDER_ID } from "./tvRelayAdapter.ts";
 
 /** One source offering an instrument. */
 export interface InstrumentSource {
@@ -20,10 +27,23 @@ export interface InstrumentSource {
   /** App id to open at this source, e.g. `FX:EURUSD` (or `DERIV:R_100` for a Deriv-only instrument). */
   id: string;
   ticker: string;
+  /**
+   * Badge text for this variant, when it is not the provider's 3-letter
+   * code — a relay row's exchange (`OANDA`, `VANTAGE`, `FXCM`), i.e. the
+   * provider of that variant. Absent: the badge shows `short`.
+   */
+  label?: string;
 }
 
 /** One row in Symbol Search. */
 export interface InstrumentGroup {
+  /**
+   * Row identity, unique across rows: the first source's id in grouped
+   * (browse) mode, the `provider::id` variant key in variant mode.
+   * Absent only for hand-built groups in tests; the dialog falls back to
+   * `key` then.
+   */
+  id?: string;
   /** Instrument key, e.g. `EURUSD` / `BTCUSD`. */
   key: string;
   name: string;
@@ -133,6 +153,7 @@ export function groupSearchResults(results: SymbolSearchResult[]): InstrumentGro
       if (!g.name && r.description) g.name = groupName(r, key);
     } else {
       groups.set(key, {
+        id: source.id,
         key,
         name: groupName(r, key),
         category: (r.type || "other").toUpperCase(),
@@ -141,6 +162,50 @@ export function groupSearchResults(results: SymbolSearchResult[]): InstrumentGro
     }
   }
   for (const g of groups.values()) g.sources.sort((a, b) => sourceRank(a.source) - sourceRank(b.source));
+  return [...groups.values()];
+}
+
+/**
+ * One row per provider variant — the search rule (1 Dec 2026, Prtha's
+ * correction): searching XAUUSD lists EVERY provider variant
+ * independently (OANDA:XAUUSD, VANTAGE:XAUUSD, FXCM:XAUUSD, …), each with
+ * its own provider label, exactly like TradingView — never fold variants
+ * into one row. The same rule holds on the backup servers (Deriv's
+ * XAUUSD, Biquote's XAUUSD, … each its own row).
+ *
+ * Identity is (provider, id): the same TradingView id served by two feeds
+ * (Deriv's `FX:XAUUSD` vs the relay's `FX:XAUUSD`) stays two rows, because
+ * the feeds are independent. A provider returning the same variant twice
+ * is deduped. Rows keep the providers' own order (the relay's ranking
+ * leads); `rankGroups` only re-orders by query relevance.
+ *
+ * The badge label is the variant's exchange for relay rows — TradingView's
+ * own spelling (`OANDA`, `Vantage`, `FXCM`) — and the provider's 3-letter
+ * code for backup rows (`DER`, `BIQ`, …), where the provider itself is
+ * the label.
+ */
+export function groupSearchVariants(results: SymbolSearchResult[]): InstrumentGroup[] {
+  const groups = new Map<string, InstrumentGroup>();
+  for (const r of results) {
+    const key = instrumentKeyOf(r.symbol);
+    const variantId = `${r.provider}::${r.id}`;
+    if (groups.has(variantId)) continue;
+    const manifest = feedManifest(r.provider);
+    const source: InstrumentSource = {
+      source: r.provider,
+      short: manifest?.short ?? r.provider.slice(0, 3).toUpperCase(),
+      id: r.id,
+      ticker: r.symbol,
+      label: r.provider === TV_RELAY_PROVIDER_ID && r.exchange ? r.exchange : undefined,
+    };
+    groups.set(variantId, {
+      id: variantId,
+      key,
+      name: groupName(r, key),
+      category: (r.type || "other").toUpperCase(),
+      sources: [source],
+    });
+  }
   return [...groups.values()];
 }
 

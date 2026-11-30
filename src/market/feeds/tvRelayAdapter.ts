@@ -363,7 +363,15 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     async search(query, type, signal) {
       const q = query.trim();
       if (!q) return [];
-      const rows = await relayGet<RelaySearchRow[]>("/symbols", { q, type }, signal);
+      // TradingView's search API rejects `commodity` and `fund` as type
+      // filters (HTTP 400 — verified live against the relay 1 Dec 2026:
+      // `/symbols?q=XAUUSD&type=commodity` and `?type=fund` both 400, while
+      // `cfd` returns the commodity rows and `stock` the fund rows).
+      // Commodities are CFDs in TV's data model and funds surface under
+      // `stock`; the rows still carry their own type ("commodity"/"fund"),
+      // so the client's category filter is unaffected.
+      const relayType = type === "commodity" ? "cfd" : type === "fund" ? "stock" : type;
+      const rows = await relayGet<RelaySearchRow[]>("/symbols", { q, type: relayType }, signal);
       return rows.map(
         (r): SymbolSearchResult => ({
           id: r.id || `${r.exchange}:${r.symbol}`,
