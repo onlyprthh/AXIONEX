@@ -6,6 +6,13 @@ import { baseHex, hexAlpha } from "../pages/chart/colors.ts";
 import { ChartSettingsDialog } from "../pages/trading/ChartSettingsDialog.tsx";
 import { CHART_COLORS, mergeChartColors } from "../pages/trading/constants.ts";
 
+// These tests render the full chart-settings dialog (80-swatch colour
+// picker, template menus, indicator library) in jsdom, so the slowest
+// ones sit close to Vitest's default 5s timeout and flake under full-suite
+// worker contention on this VM. 15s is headroom for the render, not a
+// slower test — nothing here waits on a real timer.
+vi.setConfig({ testTimeout: 15000 });
+
 afterEach(() => {
   localStorage.removeItem("trader_prefs");
   localStorage.removeItem("opencharts_indicator_favorites");

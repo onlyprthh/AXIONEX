@@ -9,6 +9,13 @@ import { TopToolbar } from "../pages/chart/TopToolbar.tsx";
 
 vi.mock("../pages/trading/ChartTemplatesMenu.tsx", () => ({ ChartTemplatesMenu: () => null }));
 
+// These tests render the full top toolbar in jsdom: the slowest one takes
+// ~4.4s even standalone on this VM, so Vitest's default 5s timeout leaves
+// no headroom and the test flakes under full-suite worker contention
+// (failed 2 → 1 → 0 across three identical runs). 15s is headroom for the
+// render, not a slower test — nothing here waits on a real timer.
+vi.setConfig({ testTimeout: 15000 });
+
 describe("chart navigation", () => {
   it("shows starred intervals in the top toolbar (no Range button, as on TradingView)", async () => {
     const onRange = vi.fn();

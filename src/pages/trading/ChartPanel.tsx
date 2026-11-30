@@ -72,8 +72,10 @@ import {
   timeframeMs,
   type Timeframe,
 } from "./constants.ts";
-import { ChartContextMenu } from "./ChartContextMenu.tsx";
 import type { ChartSettingsSection } from "./ChartSettingsDialog.tsx";
+// Lazy: the right-click menu only mounts on a right-click, so it stays out
+// of the first-load bundle (chunk-size budget).
+const ChartContextMenu = lazy(() => import("./ChartContextMenu.tsx").then((m) => ({ default: m.ChartContextMenu })));
 import { createRafCoalescedSetter } from "../../lib/raf-coalesce.ts";
 import { useSupabasePrefsSync } from "../../hooks/useSupabasePrefsSync.ts";
 import { useDataMigration } from "../../hooks/useDataMigration.ts";
@@ -91,7 +93,9 @@ import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, s
 import { chartClockFor, createChartClock, registerChartClock, setChartTimeShift, setChartTimezone, type ChartClock } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
-import { InlineTextEditor } from "./InlineTextEditor.tsx";
+// Lazy: the inline text editor only mounts while a drawing label is being
+// edited, so it stays out of the first-load bundle (chunk-size budget).
+const InlineTextEditor = lazy(() => import("./InlineTextEditor.tsx").then((m) => ({ default: m.InlineTextEditor })));
 import { MarketStatusPill, StatusIcon } from "./MarketStatusPill.tsx";
 import { TONE } from "./market-status-style.ts";
 import { useSymbolSessions } from "../../market/index.ts";
@@ -4140,7 +4144,7 @@ export function ChartPanel({
 
       {/* Chart-wide right-click menu (TradingView-style) */}
       {chartMenu && (
-        <ChartContextMenu
+        <PanelBoundary fallback={null}><ChartContextMenu
           x={chartMenu.x}
           y={chartMenu.y}
           price={chartMenu.price}
@@ -4158,7 +4162,7 @@ export function ChartPanel({
           onRemoveAllDrawings={onClearDrawings}
           onClearIndicators={onClearIndicators}
           onOpenSettings={() => setShowChartSettings(true)}
-        />
+        /></PanelBoundary>
       )}
 
       {showChartSettings && <PanelBoundary fallback={null}><ChartSettingsDialog
@@ -4221,7 +4225,7 @@ export function ChartPanel({
       />
 
       {textEdit && drawings.find((d) => d.id === textEdit.id) && (
-        <InlineTextEditor
+        <PanelBoundary fallback={null}><InlineTextEditor
           key={`${textEdit.id}:${textEdit.cell?.join(",") ?? ""}`}
           drawing={drawings.find((d) => d.id === textEdit.id)!}
           cell={textEdit.cell}
@@ -4245,7 +4249,7 @@ export function ChartPanel({
             if (d?.type === "comment" && !(d.text ?? "").trim()) onRemoveDrawing?.(d.id);
             setTextEdit(null);
           }}
-        />
+        /></PanelBoundary>
       )}
 
       {replayPicking && pickX != null && <ReplayPickOverlay x={pickX} />}
