@@ -63,3 +63,45 @@ Phase 3: final report withheld until evidence supports readiness.
 - Confirmed runtime storage boundaries: OwnerAccess uses GoTrue localStorage and explicitly probes storage; useTraderPreferences reads/writes owner-scoped browser storage; persistence.ts uses a durable browser queue and cache; live adapter shares demo storage; replay speed uses localStorage; workspace layout, inspector selection, and pane configuration remain device-local. Removing storage blindly would break login and risk data loss.
 - Strict target: authenticated cloud read before editing, remote acknowledgement before saved status, memory-only optimistic rendering, explicit online-required mutation behavior, server-owned paper execution, secure session transport. Existing local data remains migration input until verified cloud readback. Development and test fixtures remain isolated from production runtime.
 - Remaining: full no-skip acceptance, versioned atomic database migration, server session boundary, owner-scoped remote storage driver, migration/readback of workspace settings, durable server execution and cloud-only preference/drawing writes.
+
+## Resume audit — second standard pass and atomic migration
+
+- CI 46355528013 on e045c3c passed both standard jobs. Together with
+  46352829093 on 773e10f this closes the two standard verification passes
+  for the same application code. Strict compartment acceptance is open.
+- Deriv live CI 46356920256 on e045c3c passed. Combined local live
+  Deriv/Binance acceptance passed 15 tests with Node's proxy and system CA
+  enabled. The first direct attempt failed six tests on the provider network
+  paths. No provider code or assertions were changed.
+- Fresh Chromium instrumentation of the deployed /chart/ observed 16
+  localStorage accessor calls before the signed-out owner gate was ready.
+  The production storage gate therefore fails. Authenticated synthetic and
+  multi-device checks do not replace an end-to-end live owner run.
+- Live catalog readback found RLS, five policies, the revision trigger and
+  Realtime publication on all 15 workspace tables. Both atomic RPCs were
+  absent. Local and hosted migration ledgers use different versions for some
+  historical migrations, so inspect their equivalence before applying a cloud
+  migration or changing ledger state.
+
+## Phase 2 / loop 2 — compartment A
+
+- Base e045c3c. The transactional RPCs were fixture-installed from a staged
+  SQL file, so the normal migration chain omitted them.
+- Supabase CLI migration 20261130050029 moves the staged owner-scoped
+  protocol into the migration chain. The disposable PostgreSQL runner tests
+  the versioned file directly. Two isolated runs passed owner isolation,
+  all 15 revisioned tables, stale bases, receipt replay, concurrent writers,
+  paper rollback and consistent snapshot reads.
+- Files: versioned atomic migration, database acceptance runner and SQL test
+  evidence label. The migration was not applied to the hosted project and
+  no rollout flags were enabled.
+- Next: reconcile live and repository migration histories by comparing schema
+  effects, then exercise the migration and client rollout in an isolated
+  hosted project. In parallel, a server-managed session is required to remove
+  the browser token dependency shared by PostgREST, Realtime and the native
+  market bridge.
+- Remaining storage: browser Auth sessions, recovery outbox and caches,
+  drawing styles/defaults, workspace controls, replay, and the live adapter's
+  demo storage and paper simulator. Legacy records still need owner-scoped
+  import and acknowledged readback. Browser-independent protective order
+  execution and strict authenticated cloud verification are open.
