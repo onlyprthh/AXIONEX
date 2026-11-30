@@ -1,0 +1,26 @@
+# Keep the Render free-tier relay awake.
+#
+# Render's free web services sleep after ~15 minutes of inactivity, so this
+# workflow pings the relay's /health endpoint every 14 minutes. The relay
+# URL lives in the repo variable TV_RELAY_URL (set with:
+#   gh variable set TV_RELAY_URL --body "https://<service>.onrender.com"
+# — no trailing slash). The variable is set once Render is provisioned;
+# until then this workflow fails loudly instead of pinging a placeholder.
+name: keep-relay-awake
+
+on:
+  schedule:
+    - cron: "*/14 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping relay /health
+        run: |
+          if [ -z "${{ vars.TV_RELAY_URL }}" ]; then
+            echo "::error::TV_RELAY_URL repo variable is not set — provision the Render service first, then run: gh variable set TV_RELAY_URL --body \"https://<service>.onrender.com\""
+            exit 1
+          fi
+          curl -fsSL --max-time 30 "${{ vars.TV_RELAY_URL }}/health"
