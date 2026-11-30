@@ -257,17 +257,18 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       <header className="nexus-login-header"><NexusBrand /><span className="nexus-eyebrow">PRIVATE ACCESS</span></header>
       <div className="nexus-login-grid">
         <section className="nexus-login-hero">
-          <p className="nexus-eyebrow">THE NEXT EVOLUTION / 01</p>
-          <h1>A new era<br />of trading<span>.</span></h1>
-          <p>Newly acquired market data access, a familiar professional interface and TradingView-style premium features without subscription fees. Our goal is real-time pricing comparable to TradingView.</p>
-          <p>Currently private and under active development. With sufficient community interest, a public launch may follow soon. Voluntary donations will help accelerate development and maintain free access to premium capabilities.</p>
+          <p className="nexus-eyebrow">AXIONEX / EARLY ACCESS</p>
+          <h1>A New Era<br />of Trading<span>.</span></h1>
+          <p>Designed for real-time pricing through newly acquired TradingView market data access, with a familiar professional interface and TradingView-style premium features without subscription fees.</p>
+          <p>Axionex is currently a private trading terminal, with some features still under development due to limited resources.</p>
+          <p>With sufficient community interest, a public launch may follow soon. Voluntary donations will help accelerate development and maintain free access to premium capabilities.</p>
           <svg className="nexus-market-art" viewBox="0 0 620 190" fill="none" role="img" aria-label="Decorative illustration, not market data">
             <defs><linearGradient id="nexus-line" x1="0" x2="620" gradientUnits="userSpaceOnUse"><stop stopColor="#53575c" /><stop offset="1" stopColor="#e2e5e9" /></linearGradient></defs>
             {[30, 70, 110, 150].map(y => <path key={y} d={`M0 ${y}H620`} stroke="#34373b" strokeDasharray="2 8" />)}
             <path d="M0 160 55 148 85 160 128 115 164 133 211 99 244 115 283 60 319 78 363 42 401 83 438 69 468 37 505 56 546 17 580 37 620 11" stroke="url(#nexus-line)" strokeWidth="2" strokeLinejoin="round" />
             <circle cx="620" cy="11" r="3" fill="#e2e5e9" />
           </svg>
-          <div className="nexus-login-caption">PREMIUM EXPERIENCE • FREE ACCESS • COMMUNITY-DRIVEN</div>
+          <div className="nexus-login-caption">PREMIUM EXPERIENCE • FREE ACCESS • COMMUNITY-DRIVEN DEVELOPMENT</div>
         </section>
         <section className="nexus-login-card">
           <p className="nexus-eyebrow">OWNER AUTHENTICATION</p>
@@ -292,7 +293,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
           <div className="nexus-login-security"><span />Authorized owner access only</div>
         </section>
       </div>
-      <footer className="nexus-footer"><span>PRIVATE FINANCIAL TERMINAL</span><span>ENCRYPTED CONNECTION</span></footer>
+      <footer className="nexus-footer"><span>AXIONEX — BEYOND THE PAYWALL</span><span>ENCRYPTED CONNECTION</span></footer>
     </main>
   );
 }
