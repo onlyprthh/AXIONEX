@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CHART_PREFS } from "../hooks/useChartPreferences.ts";
+import { DEFAULT_WATCHLIST } from "../market/config.ts";
 import {
   DEFAULT_DISPLAY_PREFS,
+  CATALOG_KEY,
   HOTLIST_NAMES,
   defaultCatalog,
   displayNameFor,
@@ -9,18 +11,19 @@ import {
   mergeCatalogRows,
   normaliseUploadedSymbol,
   parseUpload,
+  readCatalog,
   readDisplayPrefs,
   renameCatalogList,
   renameCatalogSection,
 } from "../pages/chart/watchlistCatalog.ts";
 
 describe("watchlist catalogues", () => {
-  it("starts on the forex list with 1 symbol in SECTION 1", () => {
+  it("starts on the TradingView list with the full default watchlist", () => {
     const catalog = defaultCatalog();
-    expect(catalog.activeId).toBe("forex");
-    const forex = catalog.lists.find((l) => l.id === "forex");
-    expect(forex?.name).toBe("forex");
-    expect(forex?.sections).toEqual([{ section: "SECTION 1", symbols: ["FX:EURUSD"] }]);
+    expect(catalog.activeId).toBe("tradingview");
+    const list = catalog.lists.find((l) => l.id === "tradingview");
+    expect(list?.name).toBe("TradingView");
+    expect(list?.sections).toEqual(DEFAULT_WATCHLIST);
   });
 
   it("has the flagged Red list with 2 symbols", () => {
@@ -124,31 +127,63 @@ describe("Alerts settings defaults", () => {
 });
 
 
-describe("watchlist rename", () => {
-  it("retains the local editor and selected list identity when the server supplies its UUID", () => {
+describe("watchlist rename", () => {  it("retains the local editor and selected list identity when the server supplies its UUID", () => {
     const local = defaultCatalog();
     const at = "2026-11-28T00:00:00Z";
-    const rows = [{ id: "cloud-forex", user_id: "owner", name: "forex", symbols: ["FX:EURUSD"], groups: [{ name: "SECTION 1", symbols: ["FX:EURUSD"] }], is_default: true, created_at: at, updated_at: at, revision: 1, deleted_at: null }];
+    const rows = [{ id: "cloud-tv", user_id: "owner", name: "TradingView", symbols: ["FX:EURUSD"], groups: [{ name: "FOREX", symbols: ["FX:EURUSD"] }], is_default: true, created_at: at, updated_at: at, revision: 1, deleted_at: null }];
     const merged = mergeCatalogRows(local, rows, new Set());
-    expect(merged.activeId).toBe("forex");
-    expect(renameCatalogList(merged, "forex", "Majors")?.lists.find(l => l.id === "forex")?.name).toBe("Majors");
-    expect(renameCatalogSection(merged, "forex", "SECTION 1", "Core")?.lists.find(l => l.id === "forex")?.sections[0]?.section).toBe("Core");
+    expect(merged.activeId).toBe("tradingview");
+    expect(renameCatalogList(merged, "tradingview", "Majors")?.lists.find(l => l.id === "tradingview")?.name).toBe("Majors");
+    expect(renameCatalogSection(merged, "tradingview", "FOREX", "Core")?.lists.find(l => l.id === "tradingview")?.sections[0]?.section).toBe("Core");
   });
   it("renames a created list without losing its sections or active selection", () => {
     const catalog = defaultCatalog();
-    const next = renameCatalogList(catalog, "forex", " FX Majors ")!;
-    expect(next.activeId).toBe("forex");
-    expect(next.lists.find(l => l.id === "forex")).toMatchObject({ name: "FX Majors", sections: [{ section: "SECTION 1", symbols: ["FX:EURUSD"] }] });
-    expect(catalog.lists.find(l => l.id === "forex")?.name).toBe("forex");
-    expect(renameCatalogList(catalog, "forex", "red list")).toBeNull();
-    expect(renameCatalogList(catalog, "forex", " ")).toBeNull();
+    const next = renameCatalogList(catalog, "tradingview", " FX Majors ")!;
+    expect(next.activeId).toBe("tradingview");
+    expect(next.lists.find(l => l.id === "tradingview")).toMatchObject({ name: "FX Majors", sections: DEFAULT_WATCHLIST });
+    expect(catalog.lists.find(l => l.id === "tradingview")?.name).toBe("TradingView");
+    expect(renameCatalogList(catalog, "tradingview", "red list")).toBeNull();
+    expect(renameCatalogList(catalog, "tradingview", " ")).toBeNull();
     expect(renameCatalogList(catalog, "red", "Other")).toBeNull();
   });
   it("renames a section in place and preserves its symbols", () => {
     const catalog = defaultCatalog();
-    const next = renameCatalogSection(catalog, "forex", "SECTION 1", "Majors")!;
-    expect(next.lists.find(l => l.id === "forex")?.sections).toEqual([{ section: "Majors", symbols: ["FX:EURUSD"] }]);
-    expect(renameCatalogSection(catalog, "forex", "missing", "Majors")).toBeNull();
-    expect(renameCatalogSection(catalog, "forex", "SECTION 1", "")).toBeNull();
+    const next = renameCatalogSection(catalog, "tradingview", "FOREX", "Majors")!;
+    expect(next.lists.find(l => l.id === "tradingview")?.sections[0]).toEqual({ section: "Majors", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:AUDUSD", "FX:USDCAD", "FX:USDCHF", "FX:NZDUSD", "FX:EURGBP", "FX:EURJPY", "FX:GBPJPY"] });
+    expect(renameCatalogSection(catalog, "tradingview", "missing", "Majors")).toBeNull();
+    expect(renameCatalogSection(catalog, "tradingview", "FOREX", "")).toBeNull();
+  });
+});
+
+describe("saved lists migrate old provider ids to TradingView ids", () => {
+  it("rewrites DERIV:frx rows to FX: rows on load and keeps Deriv-only symbols", () => {
+    const saved = defaultCatalog();
+    saved.lists = saved.lists.map((l) =>
+      l.id === "tradingview"
+        ? { ...l, sections: [{ section: "SECTION 1", symbols: ["DERIV:frxEURUSD", "DERIV:frxGBPUSD", "DERIV:frxUSDJPY", "DERIV:R_100"] }] }
+        : l,
+    );
+    localStorage.setItem(CATALOG_KEY, JSON.stringify(saved));
+    try {
+      const catalog = readCatalog();
+      const list = catalog.lists.find((l) => l.id === "tradingview");
+      expect(list?.sections).toEqual([
+        { section: "SECTION 1", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "DERIV:R_100"] },
+      ]);
+      // The migration persists: the stored catalog is rewritten too.
+      expect(JSON.parse(localStorage.getItem(CATALOG_KEY)!).lists.find((l: { id: string }) => l.id === "tradingview").sections).toEqual([
+        { section: "SECTION 1", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "DERIV:R_100"] },
+      ]);
+    } finally {
+      localStorage.removeItem(CATALOG_KEY);
+    }
+  });
+
+  it("rewrites DERIV:frx rows in cloud rows on merge", () => {
+    const at = "2026-11-28T00:00:00Z";
+    const rows = [{ id: "cloud-1", user_id: "owner", name: "forex", symbols: ["DERIV:frxEURUSD", "DERIV:frxUSDJPY"], groups: [{ name: "SECTION 1", symbols: ["DERIV:frxEURUSD", "DERIV:frxUSDJPY"] }], is_default: true, created_at: at, updated_at: at, revision: 1, deleted_at: null }];
+    const merged = mergeCatalogRows(defaultCatalog(), rows, new Set());
+    const list = merged.lists.find((l) => l.name === "forex");
+    expect(list?.sections).toEqual([{ section: "SECTION 1", symbols: ["FX:EURUSD", "FX:USDJPY"] }]);
   });
 });

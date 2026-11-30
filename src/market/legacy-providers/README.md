@@ -23,10 +23,17 @@ them**. The live path is `src/market/feeds/tvRelayAdapter.ts` (primary,
   `tvrelay` and `deriv`. `src/market/config.ts` no longer lists these ids
   in `KNOWN_PROVIDERS`, so a stale `VITE_DATA_PROVIDERS` value naming one
   of them logs an explicit warning and is ignored.
-- **Do not re-enable one by importing it from live code.** If a provider
-  here ever needs to come back, move it out of this folder deliberately,
-  re-register it in `src/adapter/live.ts` and `src/market/config.ts`, and
-  restore its manifest entry in `src/market/feeds/manifest.ts`.
+- **Backup servers.** These providers are the failover pool for the
+  "Backup servers" switch in the Market Monitor (`src/market/
+  backupFailover.ts`): when the TV relay is down and the switch is on,
+  the composite falls back to Deriv first (`src/market/feeds/deriv.ts`,
+  same TradingView ids as the relay). The providers in THIS folder are
+  NOT wired into that switch yet — they are the reserve for a later
+  agent: to add one as a backup, move it out of this folder
+  deliberately, re-register it in `src/adapter/live.ts` and
+  `src/market/config.ts`, and restore its manifest entry in
+  `src/market/feeds/manifest.ts` (as a `BACKUP_MANIFESTS` entry, never
+  in the live list).
 - **Tests still cover them.** The unit tests in `src/__tests__/` import
   these files from this folder, so the archive stays compiling and its
   behaviour stays verified.

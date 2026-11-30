@@ -4,7 +4,7 @@ import { describe,expect,it,vi } from "vitest";
 import { SymbolSearchDialog } from "../pages/chart/SymbolSearchDialog.tsx";
 vi.mock("../market/index.ts",async(importOriginal)=>{
  const actual=await importOriginal<typeof import("../market/index.ts")>();
- const groups=["USDJPY","EURUSD"].map(key=>({key,name:key+" market",category:"FOREX",sources:[{source:"deriv",short:"DER",id:"DERIV:frx"+key,ticker:"frx"+key}]}));
+ const groups=["USDJPY","EURUSD"].map(key=>({key,name:key+" market",category:"FOREX",sources:[{source:"deriv",short:"DER",id:"FX:"+key,ticker:key}]}));
  return {...actual,getConfiguredProviders:()=>["deriv"],useInstrumentSearch:(query:string)=>({groups:groups.filter(g=>g.key.includes(query.toUpperCase())),total:groups.length,loading:false,errors:[]})};
 });
 describe("watchlist multi-add dialog",()=>{
@@ -16,7 +16,7 @@ describe("watchlist multi-add dialog",()=>{
   try{
    const input=screen.getByPlaceholderText("Symbol, name, or keyword") as HTMLInputElement;
    await user.click(screen.getByText("USDJPY market"));
-   expect(onPick).toHaveBeenCalledWith("DERIV:frxUSDJPY");
+   expect(onPick).toHaveBeenCalledWith("FX:USDJPY");
    expect(onClose).not.toHaveBeenCalled();
    expect(screen.getByRole("dialog",{name:"Add symbols"})).toBeVisible();
    expect(input).toHaveFocus();
@@ -25,7 +25,7 @@ describe("watchlist multi-add dialog",()=>{
    await user.type(input,"EURUSD",{skipClick:true});
    expect(input).toHaveValue("EURUSD");
    await user.click(screen.getByText("EURUSD market"));
-   expect(onPick).toHaveBeenCalledWith("DERIV:frxEURUSD");
+   expect(onPick).toHaveBeenCalledWith("FX:EURUSD");
    fireEvent.mouseDown(document.body);
    expect(onClose).not.toHaveBeenCalled();
    await user.keyboard("{Escape}");

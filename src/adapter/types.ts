@@ -214,6 +214,14 @@ export interface MarketDataSource {
    * that stops the checks. Omitted by sources without live feeds (demo).
    */
   startFeedHealth?(intervalMs?:number): () => void;
+  /**
+   * The feed serving prices right now — "relay" normally, "backup" while
+   * Backup servers are on and the TV relay is down. Omitted by sources
+   * without a failover (demo).
+   */
+  getFeedMode?(): import("../market/backupFailover.ts").FeedMode;
+  /** Fires when the active feed mode flips (relay ↔ backup). */
+  onFeedModeChange?(handler: (mode: import("../market/backupFailover.ts").FeedMode) => void): Unsubscribe;
 }
 
 export interface SymbolSearchResult {

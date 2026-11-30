@@ -27,7 +27,7 @@ export interface FeedManifest {
 
 /** One instrument a feed offers, in TradeX's `symbols()` shape. */
 export interface FeedSymbol {
-  /** App id, e.g. `BINANCE:BTCUSDT` / `DERIV:frxEURUSD`. Unique per source. */
+  /** App id, e.g. `BINANCE:BTCUSDT` / `FX:EURUSD`. Unique per source. */
   ticker: string;
   name: string;
   group: string;
@@ -53,6 +53,31 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
 
 /** Provider ids in strip order (relay first: it is the primary feed). */
 export const FEED_ORDER: readonly string[] = FEED_MANIFESTS.map((m) => m.id);
+
+/**
+ * Backup servers (30 Nov 2026): the old feeds, kept as the failover for
+ * when the TV relay is down — Deriv (`src/market/feeds/deriv.ts`) first
+ * for forex/metals/crypto, the rest quarantined in
+ * `src/market/legacy-providers/` (see its README). They are OFF by
+ * default: nothing here is constructed unless the user enables Backup
+ * servers in the Market Monitor, and the moment the relay answers again
+ * they disconnect all at once and the relay takes over. These manifests
+ * are shown only in the monitor's Backup servers section, never in the
+ * live feed list, so the strip never shows two live feeds at once.
+ */
+export const BACKUP_MANIFESTS: readonly FeedManifest[] = [
+  {
+    id: "deriv",
+    name: "Deriv (backup)",
+    short: "DER",
+    needs: "none",
+    official: false,
+    default_on: false,
+    markets: "forex, metals, crypto and volatility indices (Deriv — backup only, active only while the TV relay is down)",
+    terms: "https://deriv.com/terms-and-conditions/",
+    notice: "Backup feed. Serves the same TradingView ids as the relay (FX:EURUSD, …), so a failover never renames the instrument; Deriv-only volatility indices keep their DERIV:R_* ids.",
+  },
+];
 
 /**
  * Poll-based fallback sources. None remain: the old Yahoo / TradingView

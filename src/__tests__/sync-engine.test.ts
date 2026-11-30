@@ -539,7 +539,7 @@ describe("diagnostics honesty", () => {
 });
 
 describe("non-UUID ids are never sent", () => {
-  it("omits the local list ids (red/forex) from the watchlists upsert", async () => {
+  it("omits the local list ids (red/tradingview) from the watchlists upsert", async () => {
     signIn();
     const bodies: Array<Record<string, unknown>[]> = [];
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
@@ -552,8 +552,8 @@ describe("non-UUID ids are never sent", () => {
     expect(await syncCatalogToCloud(defaultCatalog())).toBe(true);
     expect(bodies).toHaveLength(1);
     const rows = bodies[0]!;
-    expect(rows).toHaveLength(2); // Red list + forex; hotlists never upload
-    expect(rows.map((r) => r.name).sort()).toEqual(["Red list", "forex"]);
+    expect(rows).toHaveLength(2); // Red list + TradingView; hotlists never upload
+    expect(rows.map((r) => r.name).sort()).toEqual(["Red list", "TradingView"]);
     for (const row of rows) expect(row.id).toBeUndefined();
   });
 
@@ -586,7 +586,7 @@ describe("non-UUID ids are never sent", () => {
     const forexId = "22222222-2222-4222-8222-222222222222";
     const cloudRows = [
       { id: redId, user_id: "user-123", name: "Red list", symbols: ["NASDAQ:MSFT"], groups: [], is_default: false, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" },
-      { id: forexId, user_id: "user-123", name: "forex", symbols: ["FX:GBPUSD"], groups: [], is_default: true, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" },
+      { id: forexId, user_id: "user-123", name: "TradingView", symbols: ["FX:GBPUSD"], groups: [], is_default: true, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" },
     ];
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if ((init?.method ?? "GET") === "GET" && url.includes("/watchlists?")) {
@@ -600,7 +600,7 @@ describe("non-UUID ids are never sent", () => {
     expect(red.id).toBe("red");
     expect(red.kind).toBe("flagged");
     expect(red.sections[0]!.symbols).toEqual(["NASDAQ:MSFT"]);
-    expect(merged.activeId).toBe("forex");
+    expect(merged.activeId).toBe("tradingview");
     expect(merged.lists.filter((l) => l.kind === "hotlist")).toHaveLength(9);
   });
 

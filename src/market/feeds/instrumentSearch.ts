@@ -17,7 +17,7 @@ export interface InstrumentSource {
   source: string;
   /** 3-letter badge, e.g. `DER`. */
   short: string;
-  /** App id to open at this source, e.g. `DERIV:frxEURUSD`. */
+  /** App id to open at this source, e.g. `FX:EURUSD` (or `DERIV:R_100` for a Deriv-only instrument). */
   id: string;
   ticker: string;
 }
@@ -198,7 +198,7 @@ export function pickIdForGroup(g: InstrumentGroup, currentSource?: string | null
   return candidates.find(s => s.source === currentSource)?.id ?? candidates[0]?.id ?? "";
 }
 
-/** `DERIV:frxEURUSD` → provider id `deriv`; every other exchange is served by the TV relay (for badges and the row click). */
+/** `DERIV:…` (a Deriv-only instrument, or a legacy Deriv id) → provider id `deriv`; every other exchange is served by the TV relay (for badges and the row click). */
 export function providerIdOfSymbolId(id: string): string {
   const { exchange } = parseId(id);
   if (exchange === "DERIV") return "deriv";

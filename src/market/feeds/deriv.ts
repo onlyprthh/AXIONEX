@@ -6,6 +6,7 @@ import {
   makeSymbol,
   parseId,
   timeframeSeconds,
+  toTradingViewSymbolId,
   windowCandles,
 } from "../symbols.ts";
 import {
@@ -711,7 +712,11 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
     async listSymbols(): Promise<FeedSymbol[]> {
       const rows = await loadSymbols();
       return rows.map((s) => ({
-        ticker: `DERIV:${s.symbol}`,
+        // The catalogue is served under TradingView ids (30 Nov 2026):
+        // the same pair the relay serves, so a backup failover never
+        // renames the instrument. The Deriv underlying (`frxEURUSD`)
+        // stays internal — `toDerivSymbol` maps the TV id back to it.
+        ticker: toTradingViewSymbolId(`DERIV:${s.symbol}`),
         name: `${s.display} (Deriv)`,
         group: s.category,
         key: instrumentKeyOfSymbol(s.symbol),
@@ -752,14 +757,20 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         if (score >= 0) scored.push({ s, score });
       }
       scored.sort((a, b) => a.score - b.score || a.s.symbol.localeCompare(b.s.symbol));
-      return scored.slice(0, 30).map(({ s }): SymbolSearchResult => ({
-        id: `DERIV:${s.symbol}`,
-        symbol: s.symbol,
-        exchange: "DERIV",
-        description: `${s.display} (Deriv)`,
-        type: s.category,
-        provider: "deriv",
-      }));
+      return scored.slice(0, 30).map(({ s }): SymbolSearchResult => {
+        // TradingView id for the instrument (see listSymbols above);
+        // volatility indices have no TV equivalent and keep `DERIV:R_*`.
+        const tvId = toTradingViewSymbolId(`DERIV:${s.symbol}`);
+        const { exchange, ticker } = parseId(tvId);
+        return {
+          id: tvId,
+          symbol: ticker,
+          exchange,
+          description: `${s.display} (Deriv)`,
+          type: s.category,
+          provider: "deriv",
+        };
+      });
     },
 
     async resolve(id): Promise<Symbol | null> {
@@ -769,7 +780,10 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const found = rows.find((s) => s.symbol === sym) ?? (symbolsCache?.authoritative ? undefined : STATIC_BY_SYMBOL.get(sym));
       if (!found) return null;
       return makeSymbol({
-        id: `DERIV:${sym}`,
+        // Resolved under the TradingView id (see listSymbols above), so
+        // the chart, the paper engine and the watchlist all see the same
+        // instrument id whichever feed served it.
+        id: toTradingViewSymbolId(`DERIV:${sym}`),
         description: `${found.display} (Deriv)`,
         type: found.category,
         tickSize: found.tickSize,

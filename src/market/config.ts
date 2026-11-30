@@ -69,13 +69,23 @@ export interface WatchlistSection {
   symbols: string[];
 }
 
+/**
+ * The default watchlist, rebuilt fresh from TradingView's own symbols
+ * (30 Nov 2026 — the old provider-prefixed lists are deleted, not patched).
+ * Every id below is a real TradingView symbol: forex and metals as `FX:`,
+ * indices as `SP:`/`NASDAQ:`/`DJ:`/`TVC:`/`XETR:`, stocks as `NASDAQ:`,
+ * crypto as `BINANCE:`, futures as `COMEX:`/`NYMEX:` and oil as `TVC:USOIL`.
+ * The relay serves all of them, so Symbol Search can open any of them too —
+ * this list is only the starting preset. Volatility indices and other
+ * Deriv-only instruments are NOT here: TradingView does not list them.
+ */
 const LIVE_WATCHLIST: WatchlistSection[] = [
-  { section: "INDICES", symbols: ["SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY"] },
-  { section: "STOCKS", symbols: ["NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NFLX"] },
-  { section: "FUTURES", symbols: ["COMEX:GC1!", "NYMEX:CL1!"] },
-  { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
-  { section: "METALS", symbols: ["FX:XAUUSD"] },
-  { section: "CRYPTO", symbols: ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT"] },
+  { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:AUDUSD", "FX:USDCAD", "FX:USDCHF", "FX:NZDUSD", "FX:EURGBP", "FX:EURJPY", "FX:GBPJPY"] },
+  { section: "METALS", symbols: ["FX:XAUUSD", "FX:XAGUSD"] },
+  { section: "INDICES", symbols: ["SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "XETR:DAX", "TVC:NI225"] },
+  { section: "STOCKS", symbols: ["NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "NASDAQ:TSLA", "NASDAQ:AMZN", "NASDAQ:META", "NASDAQ:NFLX", "NASDAQ:GOOGL"] },
+  { section: "CRYPTO", symbols: ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT"] },
+  { section: "FUTURES", symbols: ["COMEX:GC1!", "NYMEX:CL1!", "COMEX:SI1!", "TVC:USOIL"] },
 ];
 
 export function getDefaultWatchlist(providers: readonly string[]): WatchlistSection[] {

@@ -6,8 +6,10 @@ import {
   cleanCandles,
   fromYahooTicker,
   normalizeCategory,
+  normalizeSymbolIds,
   parseId,
   tickFromPricescale,
+  toTradingViewSymbolId,
   toYahooTicker,
   windowCandles,
 } from "../market/symbols.ts";
@@ -87,6 +89,21 @@ describe("symbol ids", () => {
     expect(tickFromPricescale(100000, 5)).toBeCloseTo(0.00005);
     expect(tickFromPricescale(0, 1)).toBeNull();
   });
+
+  it("maps old Deriv ids to the TradingView id for the same instrument", () => {
+    expect(toTradingViewSymbolId("DERIV:frxEURUSD")).toBe("FX:EURUSD");
+    expect(toTradingViewSymbolId("DERIV:frxGBPUSD")).toBe("FX:GBPUSD");
+    expect(toTradingViewSymbolId("DERIV:frxUSDJPY")).toBe("FX:USDJPY");
+    expect(toTradingViewSymbolId("DERIV:frxXAUUSD")).toBe("FX:XAUUSD");
+    expect(toTradingViewSymbolId("DERIV:cryBTCUSD")).toBe("BINANCE:BTCUSDT");
+    expect(toTradingViewSymbolId("DERIV:cryETHUSD")).toBe("BINANCE:ETHUSDT");
+    // Deriv volatility indices have no TradingView equivalent: untouched.
+    expect(toTradingViewSymbolId("DERIV:R_100")).toBe("DERIV:R_100");
+    // TradingView ids and anything else pass through untouched.
+    expect(toTradingViewSymbolId("FX:EURUSD")).toBe("FX:EURUSD");
+    expect(toTradingViewSymbolId("NASDAQ:AAPL")).toBe("NASDAQ:AAPL");
+    expect(normalizeSymbolIds(["DERIV:frxEURUSD", "FX:EURUSD", "DERIV:R_100"])).toEqual(["FX:EURUSD", "DERIV:R_100"]);
+  });
 });
 
 describe("providers config", () => {
@@ -95,7 +112,7 @@ describe("providers config", () => {
     const symbols = getDefaultWatchlist(providers).flatMap(section => section.symbols);
     expect(providers).toEqual(["tvrelay"]);
     expect(getDefaultSymbol(providers)).toBe("FX:EURUSD");
-    expect(symbols).toEqual(["SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NFLX", "COMEX:GC1!", "NYMEX:CL1!", "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT"]);
+    expect(symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:AUDUSD", "FX:USDCAD", "FX:USDCHF", "FX:NZDUSD", "FX:EURGBP", "FX:EURJPY", "FX:GBPJPY", "FX:XAUUSD", "FX:XAGUSD", "SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "XETR:DAX", "TVC:NI225", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "NASDAQ:TSLA", "NASDAQ:AMZN", "NASDAQ:META", "NASDAQ:NFLX", "NASDAQ:GOOGL", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "COMEX:GC1!", "NYMEX:CL1!", "COMEX:SI1!", "TVC:USOIL"]);
   });
 
   it("defaults to the relay only", () => {

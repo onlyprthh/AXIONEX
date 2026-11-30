@@ -34,6 +34,44 @@ export function displayTicker(id: string): string {
   return ticker.replace(/^(FRX|CRY)(?=[A-Z]{6,}$)/, "");
 }
 
+/**
+ * An old-provider symbol id as the TradingView id for the same instrument
+ * (30 Nov 2026: the defaults and every saved list are TradingView ids now;
+ * the old Deriv spellings survive only inside the backup Deriv adapter,
+ * which translates them back at its own boundary).
+ *
+ * `DERIV:frxEURUSD` → `FX:EURUSD` (any 6-letter forex pair, and the
+ * `frxXAUUSD`/`frxXAGUSD` metals, which are `FX:` on TradingView);
+ * `DERIV:cryBTCUSD` → `BINANCE:BTCUSDT`, `DERIV:cryETHUSD` →
+ * `BINANCE:ETHUSDT` (the crypto ids the app's own defaults use).
+ * Everything else passes through untouched — in particular Deriv's
+ * volatility indices (`DERIV:R_100`) have no TradingView equivalent and
+ * stay Deriv-only, servable only while Backup servers are active.
+ */
+export function toTradingViewSymbolId(id: string): string {
+  const trimmed = id.trim();
+  const { exchange, ticker } = parseId(trimmed);
+  if (exchange !== "DERIV") return trimmed;
+  const forex = /^(?:FRX)([A-Z]{6})$/.exec(ticker);
+  if (forex) return `FX:${forex[1]!}`;
+  if (ticker === "CRYBTCUSD") return "BINANCE:BTCUSDT";
+  if (ticker === "CRYETHUSD") return "BINANCE:ETHUSDT";
+  return trimmed;
+}
+
+/** Map a list of symbol ids to TradingView ids, dropping exact duplicates. */
+export function normalizeSymbolIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of ids) {
+    const next = toTradingViewSymbolId(id);
+    if (seen.has(next)) continue;
+    seen.add(next);
+    out.push(next);
+  }
+  return out;
+}
+
 // ── Yahoo ↔ TradingView ids ─────────────────────────────────
 
 /** Exchanges whose tickers Yahoo spells exactly the same, with no suffix. */

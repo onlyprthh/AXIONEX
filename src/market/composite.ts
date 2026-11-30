@@ -20,6 +20,7 @@ import { HistoryCache, type HistoryPage } from "./historyCache.ts";
 import { diagnostics } from "./diagnostics.ts";
 import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 import { KNOWN_PROVIDERS } from "./config.ts";
+import { getFeedMode, subscribeBackupEnabled, type FeedMode } from "./backupFailover.ts";
 import {
   filterByCategory,
   filterBySource,
@@ -238,9 +239,18 @@ export interface LiveMarketData extends MarketDataSource {
    * mount; the demo adapter does not implement it.
    */
   startFeedHealth(intervalMs?:number): () => void;
+  /**
+   * The feed serving prices right now — "relay" normally, "backup" while
+   * Backup servers are on and the TV relay is down (see
+   * src/market/backupFailover.ts). Never both at once: the router only
+   * ever sends a symbol to the active mode's providers.
+   */
+  getFeedMode(): FeedMode;
+  /** Notified when the active feed mode flips (relay ↔ backup). */
+  onFeedModeChange(handler: (mode: FeedMode) => void): Unsubscribe;
 }
 
-export function createCompositeMarketData(providers: MarketProvider[], options: { hybrid?: boolean } = {}): LiveMarketData {
+export function createCompositeMarketData(providers: MarketProvider[], options: { hybrid?: boolean; backupProviders?: readonly string[] } = {}): LiveMarketData {
   const history = options.hybrid ? new HistoryCache({ latestTtlMs: 15_000 }) : null;
   const handlers = new Set<(event: MarketEvent) => void>();
   const symbolListeners = new Set<() => void>();
@@ -380,6 +390,9 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     const prev = prevFeedState.get(id);
     prevFeedState.set(id, status.state);
     refreshConnState();
+    // A feed reporting offline / reconnecting (or back online) can flip
+    // the active feed mode — recheck on every state change.
+    recheckMode();
     if (status.state !== "online" || (prev !== "reconnecting" && prev !== "offline")) return;
     const provider = providers.find((p) => p.id === id);
     if (!provider) return;
@@ -414,11 +427,61 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     }
   };
   let unsubscribeFeed: (() => void) | undefined;
+  /** Backup toggle subscription + 2 s mode backstop (hybrid + backup only). */
+  let unsubscribeBackupToggle: (() => void) | undefined;
+  let modeTimer: ReturnType<typeof setInterval> | undefined;
+
+  // ── Backup servers (failover) ──────────────────────────────────────
+  // One feed serves at a time. "relay" is the TV relay; "backup" is the
+  // old providers (Deriv first), active only while Backup servers are
+  // enabled AND the relay is down. The mode is recomputed whenever the
+  // toggle flips, a feed reports a state change, or the 2 s backstop
+  // timer fires. A flip clears every per-symbol pin and quote (never show
+  // one mode's prices as the other's) and, on the way back to the relay,
+  // disconnects every backup provider all at once.
+  // No backup providers were passed → no gating at all (demo / tests).
+  const backupIds = new Set(options.backupProviders ?? []);
+  const hasBackup = backupIds.size > 0;
+  const modeListeners = new Set<(mode: FeedMode) => void>();
+  let feedMode: FeedMode = hasBackup ? getFeedMode() : "relay";
+  const modeAllows = (p: MarketProvider): boolean =>
+    !hasBackup || (feedMode === "backup" ? backupIds.has(p.id) : !backupIds.has(p.id));
+  const applyModeSwitch = (next: FeedMode) => {
+    if (!hasBackup || next === feedMode) return;
+    const prev = feedMode;
+    feedMode = next;
+    active.clear();
+    lastQuote.clear();
+    quoteSources.clear();
+    statsCache.clear();
+    shortfalls.clear();
+    if (prev === "backup") {
+      // The relay is back: every backup provider goes offline at once.
+      for (const p of providers) {
+        if (!backupIds.has(p.id)) continue;
+        try { p.setInterest([], () => undefined); } catch { /* already down */ }
+        try { p.dispose?.(); } catch { /* already disposed */ }
+      }
+    }
+    // (A switch to backup needs no extra work here: applyInterest below
+    // subscribes the backup providers. The flip is announced to the UI
+    // by the feed-mode listeners and the strip's Backup servers chip.)
+    notify(providerListeners);
+    for (const fn of [...modeListeners]) {
+      try { fn(next); } catch (err) { console.error("[market] feed-mode listener threw", err); }
+    }
+    refreshConnState();
+    if (streamEnabled) applyInterest();
+  };
+  const recheckMode = () => {
+    if (!hasBackup || !options.hybrid) return;
+    applyModeSwitch(getFeedMode());
+  };
 
   /** Providers for an id, preferred order first, cooling-down ones last. */
   const route = (id: string): MarketProvider[] => {
     const now = Date.now();
-    const able = providers.filter((p) => p.canHandle(id));
+    const able = providers.filter((p) => p.canHandle(id) && modeAllows(p));
     // An explicit provider prefix is a broker pick, not a suggestion: the
     // user chose that venue (a badge click), so no other venue may silently
     // substitute its price — that would show one venue's data under
@@ -525,9 +588,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     query: string,
     type?: string,
     callerSignal?: AbortSignal,
-  ): Promise<{ settled: PromiseSettledResult<SymbolSearchResult[]>[]; errors: string[] }> {
+  ): Promise<{ settled: PromiseSettledResult<SymbolSearchResult[]>[]; errors: string[]; searched: MarketProvider[] }> {
+    // Search only the active mode's providers: relay results and backup
+    // results must never be mixed in one answer.
+    const searchable = providers.filter(modeAllows);
     const settled = await Promise.allSettled(
-      providers.map(async (p) => {
+      searchable.map(async (p) => {
         const controller = new AbortController();
         const unlink = linkRequestSignal(controller, callerSignal);
         const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
@@ -546,12 +612,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     const errors: string[] = [];
     settled.forEach((s, i) => {
       if (s.status === "rejected") {
-        noteFailure(providers[i]!.id, s.reason);
+        noteFailure(searchable[i]!.id, s.reason);
         const message = (s.reason as Error)?.message ?? String(s.reason);
-        errors.push(message.startsWith(providers[i]!.id) ? message : `${providers[i]!.id}: ${message}`);
+        errors.push(message.startsWith(searchable[i]!.id) ? message : `${searchable[i]!.id}: ${message}`);
       }
     });
-    return { settled, errors };
+    return { settled, errors, searched: searchable };
   }
 
   const providerFor = (id: string): MarketProvider | undefined => {
@@ -806,12 +872,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     },
 
     async searchSymbols(query: string, type?: string): Promise<SymbolSearchResponse> {
-      const { settled, errors } = await searchAllProviders(query, type);
+      const { settled, errors, searched } = await searchAllProviders(query, type);
       const seen = new Set<string>();
       const results: SymbolSearchResult[] = [];
       // The relay's search is TradingView's own search and ranks by its
       // relevance (MSFT first for "MSF"); its order leads, then Deriv's.
-      const order = providers.map((_, i) => i).sort((x, y) => Number(providers[y]!.id === "tvrelay") - Number(providers[x]!.id === "tvrelay"));
+      const order = searched.map((_, i) => i).sort((x, y) => Number(searched[y]!.id === "tvrelay") - Number(searched[x]!.id === "tvrelay"));
       order.forEach((i) => {
         const s = settled[i]!;
         if (s.status === "rejected") return;
@@ -837,23 +903,24 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
           if (s.status === "fulfilled") raw.push(...s.value);
         }
       } else {
-        // No query: browse the feed index — every provider's known
-        // instruments. Providers without a list (Yahoo, TradingView) are
-        // search-only and simply contribute nothing here.
-        const settled = await raceWithSignal(Promise.allSettled(providers.map((p) => withTimeout(p.listSymbols?.() ?? Promise.resolve([]), SEARCH_TIMEOUT_MS, p.id + " catalogue"))), signal);
+        // No query: browse the feed index — the active mode's providers'
+        // known instruments. Providers without a list (Yahoo, TradingView)
+        // are search-only and simply contribute nothing here.
+        const browsable = providers.filter(modeAllows);
+        const settled = await raceWithSignal(Promise.allSettled(browsable.map((p) => withTimeout(p.listSymbols?.() ?? Promise.resolve([]), SEARCH_TIMEOUT_MS, p.id + " catalogue"))), signal);
         settled.forEach((s, i) => {
           if (s.status === "rejected") {
-            errors.push(`${providers[i]!.id}: ${(s.reason as Error)?.message ?? String(s.reason)}`);
+            errors.push(`${browsable[i]!.id}: ${(s.reason as Error)?.message ?? String(s.reason)}`);
             return;
           }
           for (const sym of s.value) {
             raw.push({
               id: sym.ticker,
               symbol: sym.ticker.includes(":") ? sym.ticker.slice(sym.ticker.indexOf(":") + 1) : sym.ticker,
-              exchange: providers[i]!.id.toUpperCase(),
+              exchange: browsable[i]!.id.toUpperCase(),
               description: sym.name,
               type: (sym.category ?? sym.group).toLowerCase(),
-              provider: providers[i]!.id,
+              provider: browsable[i]!.id,
             });
           }
         });
@@ -896,6 +963,15 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     hasFreshQuote,
 
     getConnectionState: () => computeConnState(),
+
+    getFeedMode: () => feedMode,
+
+    onFeedModeChange(handler: (mode: FeedMode) => void) {
+      modeListeners.add(handler);
+      return () => {
+        modeListeners.delete(handler);
+      };
+    },
 
     onConnectionChange(handler: (state: ConnectionState) => void) {
       if (streamEnabled) unsubscribeFeed ??= feedStatus.subscribe(onFeedState);
@@ -942,11 +1018,14 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       refreshConnState();
     },
 
-    connect: () => { streamEnabled = true; unsubscribeFeed ??= feedStatus.subscribe(onFeedState); applyInterest(); if (options.hybrid && !freshnessTimer) freshnessTimer = setInterval(refreshConnState, 1000); refreshConnState(); },
+    connect: () => { streamEnabled = true; unsubscribeFeed ??= feedStatus.subscribe(onFeedState); applyInterest(); if (options.hybrid && !freshnessTimer) freshnessTimer = setInterval(refreshConnState, 1000); if (hasBackup && !unsubscribeBackupToggle) unsubscribeBackupToggle = subscribeBackupEnabled(recheckMode); if (hasBackup && !modeTimer) modeTimer = setInterval(recheckMode, 2000); recheckMode(); refreshConnState(); },
 
     disconnect() {
       streamEnabled = false;
       unsubscribeFeed?.(); unsubscribeFeed = undefined;
+      unsubscribeBackupToggle?.(); unsubscribeBackupToggle = undefined;
+      if (modeTimer) clearInterval(modeTimer);
+      modeTimer = undefined;
       if (freshnessTimer) clearInterval(freshnessTimer);
       freshnessTimer = undefined;
       lastQuote.clear();

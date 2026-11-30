@@ -2,7 +2,8 @@ import { useState } from "react";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import { isUuid, uid } from "../../lib/uid.ts";
 import type { WatchlistSection } from "../../market/index.ts";
-import { displayTicker, parseId, toYahooTicker } from "../../market/symbols.ts";
+import { DEFAULT_WATCHLIST } from "../../market/config.ts";
+import { displayTicker, normalizeSymbolIds, parseId, toYahooTicker } from "../../market/symbols.ts";
 import { DEMO_SYMBOL_NAMES } from "../../services/demo/instruments.ts";
 import { ownerId, watchlistsCollection, type WatchlistRow } from "../../services/persistence.ts";
 
@@ -44,9 +45,10 @@ export const HOTLIST_NAMES = [
 ] as const;
 
 /**
- * Static hotlist seeds — well-known US large caps, all Yahoo-mappable, so
- * the app can quote them. They are preset membership only: the app has no
- * live screener, so nothing here claims a symbol is gaining or losing today.
+ * Static hotlist seeds — well-known US large caps, all real TradingView
+ * ids, so the relay can quote them. They are preset membership only: the
+ * app has no live screener, so nothing here claims a symbol is gaining or
+ * losing today.
  */
 const HOTLIST_SEEDS: Record<(typeof HOTLIST_NAMES)[number], string[]> = {
   "Volume Gainers": ["NASDAQ:AAPL", "NASDAQ:TSLA", "NASDAQ:NVDA", "NASDAQ:AMD", "NASDAQ:MSFT"],
@@ -67,16 +69,45 @@ function hotlist(id: string, name: (typeof HOTLIST_NAMES)[number]): WatchlistLis
   return { id, name, kind: "hotlist", sections: [{ section: "SECTION 1", symbols: [...HOTLIST_SEEDS[name]] }] };
 }
 
-/** The fresh catalogue: TradingView's "forex" list (1 symbol, SECTION 1), the flagged Red list, and the 9 hotlists. */
+/**
+ * The fresh catalogue, rebuilt from TradingView symbols (30 Nov 2026 —
+ * the old single-symbol "forex" default is deleted, not patched): one
+ * "TradingView" list holding the full default watchlist — forex, metals,
+ * indices, stocks, crypto, futures — plus the flagged Red list and the 9
+ * hotlists.
+ */
 export function defaultCatalog(): WatchlistCatalog {
   return {
     lists: [
+      { id: "tradingview", name: "TradingView", kind: "created", sections: DEFAULT_WATCHLIST.map((s) => ({ ...s, symbols: [...s.symbols] })) },
       { id: "red", name: "Red list", kind: "flagged", sections: [{ section: "SECTION 1", symbols: ["NASDAQ:AAPL", "NASDAQ:TSLA"] }] },
-      { id: "forex", name: "forex", kind: "created", sections: [{ section: "SECTION 1", symbols: ["FX:EURUSD"] }] },
       ...HOTLIST_NAMES.map((name, i) => hotlist(`hotlist-${i + 1}`, name)),
     ],
-    activeId: "forex",
+    activeId: "tradingview",
   };
+}
+
+/**
+ * One-time migration of saved lists to TradingView ids: an old
+ * provider-prefixed row (`DERIV:frxGBPUSD`) becomes the TradingView id
+ * for the same instrument (`FX:GBPUSD`). Same pair, same chart — only
+ * the id changes, so the relay can serve it. Rows with no TradingView
+ * equivalent (Deriv volatility indices) are left exactly as they are.
+ * Runs on the existing load paths below (local catalog and cloud rows);
+ * never deletes a list, a section, or a symbol.
+ */
+function normalizeList(list: WatchlistList): WatchlistList {
+  return { ...list, sections: list.sections.map((s) => ({ ...s, symbols: normalizeSymbolIds(s.symbols) })) };
+}
+
+function normalizeCatalog(catalog: WatchlistCatalog): { catalog: WatchlistCatalog; changed: boolean } {
+  let changed = false;
+  const lists = catalog.lists.map((l) => {
+    const next = normalizeList(l);
+    if (JSON.stringify(next.sections) !== JSON.stringify(l.sections)) changed = true;
+    return next;
+  });
+  return { catalog: { ...catalog, lists }, changed };
 }
 
 function validCatalog(parsed: unknown): parsed is WatchlistCatalog {
@@ -101,19 +132,24 @@ export function readCatalog(): WatchlistCatalog {
   try {
     const raw = safeStorage.getItem(CATALOG_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (validCatalog(parsed)) return parsed;
+    if (validCatalog(parsed)) {
+      const { catalog, changed } = normalizeCatalog(parsed);
+      if (changed) writeCatalog(catalog);
+      return catalog;
+    }
   } catch {
     // Fall through to the legacy list, then the default.
   }
-  // Migrate the pre-catalogue single list (tv_watchlist_v1) into "forex",
-  // preserving the user's symbols and sections.
+  // Migrate the pre-catalogue single list (tv_watchlist_v1) into
+  // "TradingView", preserving the user's symbols and sections (old
+  // provider ids are mapped to TradingView ids on the way in).
   try {
     const raw = safeStorage.getItem(LEGACY_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (Array.isArray(parsed) && parsed.every((s) => typeof s?.section === "string" && Array.isArray(s.symbols))) {
       const base = defaultCatalog();
       base.lists = base.lists.map((l) =>
-        l.id === "forex" ? { ...l, sections: (parsed as WatchlistSection[]).map((s) => ({ ...s, symbols: [...s.symbols] })) } : l,
+        l.id === "tradingview" ? { ...l, sections: (parsed as WatchlistSection[]).map((s) => ({ ...s, symbols: normalizeSymbolIds(s.symbols) })) } : l,
       );
       return base;
     }
@@ -166,8 +202,8 @@ function rowToList(row: WatchlistRow): WatchlistList {
     kind: row.name === "Red list" ? "flagged" : "created",
     sections:
       row.groups.length > 0
-        ? row.groups.map((g) => ({ section: g.name, symbols: [...g.symbols] }))
-        : [{ section: "SECTION 1", symbols: [...row.symbols] }],
+        ? row.groups.map((g) => ({ section: g.name, symbols: normalizeSymbolIds(g.symbols) }))
+        : [{ section: "SECTION 1", symbols: normalizeSymbolIds(row.symbols) }],
   };
 }
 

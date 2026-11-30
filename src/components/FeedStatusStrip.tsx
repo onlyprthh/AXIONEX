@@ -9,7 +9,7 @@ import { useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { getConfiguredProviders } from "../market/config.ts";
 import { cn } from "../lib/utils.ts";
-import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts";
+import { FALLBACK_MANIFESTS, FEED_MANIFESTS, BACKUP_MANIFESTS } from "../market/feeds/manifest.ts";
 import { feedStatus, feedDisplayLabel, type FeedState, type FeedStatus } from "../market/feeds/status.ts";
 
 /**
@@ -76,9 +76,13 @@ export function FeedStatusStrip({
     return getAdapter().marketData.startFeedHealth?.();
   }, []);
   // The live feeds (TV relay first, then Deriv). A feed only appears here
-  // when it is configured, so quarantined providers never show.
+  // when it is configured, so quarantined providers never show. While
+  // Backup servers are the active feed, the backup provider appears too —
+  // and only then — so the strip never shows two live feeds at once.
   const configured = new Set(getConfiguredProviders());
+  const feedMode = hasAdapter() ? getAdapter().marketData.getFeedMode?.() ?? "relay" : "relay";
   const sources = [...FEED_MANIFESTS, ...FALLBACK_MANIFESTS].filter(m => configured.has(m.id));
+  if (feedMode === "backup") sources.push(...BACKUP_MANIFESTS);
   function sourceButton(m: (typeof sources)[number]) {
     const s = statuses[m.id] ?? { state: "idle" as FeedState, msg: "not contacted yet", updatedAt: 0 };
     const label = feedDisplayLabel(s);
@@ -116,6 +120,7 @@ export function FeedStatusStrip({
           </button>
         }>
           <MenuTitle>Market data sources</MenuTitle>
+          {feedMode === "backup" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">Active feed: Backup servers — TV Relay is down</div>}
           {sources.map(sourceButton)}
           <MenuDivider />
           <MenuItem icon={<Activity size={15} />} onClick={() => { setSourcesOpen(false); setMonitor(true); }}>
@@ -134,6 +139,7 @@ export function FeedStatusStrip({
       aria-label="Market data source status"
     >
       <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
+      {feedMode === "backup" && <span title="Backup servers are serving prices — the TV Relay is down" className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">Backup servers</span>}
       {monitor && <PanelBoundary fallback={null}><MarketMonitor currentSource={currentSource} onClose={() => setMonitor(false)} /></PanelBoundary>}
       {sources.map(sourceButton)}
     </div>

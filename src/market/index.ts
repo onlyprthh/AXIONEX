@@ -13,6 +13,7 @@ export {
 } from "./config.ts";
 export {
   useActiveProvider,
+  useBackupFailoverSync,
   useInstrumentSearch,
   useMarketInterest,
   useQuoteStats,

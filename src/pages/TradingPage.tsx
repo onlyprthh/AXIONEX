@@ -14,7 +14,7 @@ import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout, WORKSPACE_
 import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
 import { createWorkspaceFile } from "../lib/workspace-transfer.ts";
 import type { WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
-import { useMarketInterest, useQuoteStats, useActiveProvider } from "../market/index.ts";
+import { useMarketInterest, useQuoteStats, useActiveProvider, useBackupFailoverSync } from "../market/index.ts";
 import { chartTitle } from "../routing.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
@@ -208,6 +208,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const toggleTrade = () => { if (replayOn) return; warmTradePanels(); setFocusMode(false); setPaperCollapsed(false); setTradeOpen(v => focusMode || (v && paperCollapsed) || !v); };
 
   // ── Live prices for the charted symbol; TradingView-style tab title
+  // A relay↔backup flip reloads the chart's candles from the feed that
+  // is serving now (see useBackupFailoverSync).
+  useBackupFailoverSync();
   useMarketInterest([t.selectedSymbol]);
   const stats = useQuoteStats([t.selectedSymbol])[t.selectedSymbol];
   const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;

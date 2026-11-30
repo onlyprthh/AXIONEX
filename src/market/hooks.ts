@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { api } from "../services/api.ts";
@@ -216,8 +216,7 @@ export function useMarketInterest(symbols: string[], priority: "chart" | "alerts
 }
 
 /** Which provider is serving `symbol` right now (null until its history loads). */
-export function useActiveProvider(symbol: string): string | null {
-  const subscribe = useCallback((onChange: () => void) => {
+export function useActiveProvider(symbol: string): string | null {  const subscribe = useCallback((onChange: () => void) => {
     if (!hasAdapter()) return () => undefined;
     return getAdapter().marketData.onActiveProviderChange?.(onChange) ?? (() => undefined);
   }, []);
@@ -227,6 +226,29 @@ export function useActiveProvider(symbol: string): string | null {
     return md.getActiveProvider ? md.getActiveProvider(symbol) : (getAdapter().name ?? null);
   }, [symbol]);
   return useSyncExternalStore(subscribe, read, read);
+}
+
+/**
+ * Backup-servers failover, React side: when the active feed mode flips
+ * (TV relay ↔ backup servers), the chart's candles came from the other
+ * feed, so invalidate every candle query and let them reload from the
+ * feed that is serving now. The data-layer switch itself happens in the
+ * composite; this only makes the chart pick it up at once instead of
+ * waiting for the staleness watchdog. No-op on adapters without modes
+ * (demo).
+ */
+export function useBackupFailoverSync(): void {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!hasAdapter()) return;
+    const md = getAdapter().marketData;
+    if (!md.onFeedModeChange) return;
+    // Every notification is a real flip (the composite only notifies on
+    // a change), so every one refetches the candles from the new feed.
+    return md.onFeedModeChange(() => {
+      void qc.invalidateQueries({ queryKey: ["candles"] });
+    });
+  }, [qc]);
 }
 
 interface TvSubsession {

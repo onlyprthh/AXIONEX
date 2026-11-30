@@ -308,7 +308,7 @@ describe("groupSearchResults", () => {
     { id: "COINBASE:BTC-USD", symbol: "BTC-USD", exchange: "COINBASE", description: "Bitcoin / US Dollar", type: "crypto", provider: "coinbase" },
     { id: "KRAKEN:XBTUSD", symbol: "XBTUSD", exchange: "KRAKEN", description: "Bitcoin / US Dollar", type: "crypto", provider: "kraken" },
     { id: "OKX:BTC-USDT", symbol: "BTC-USDT", exchange: "OKX", description: "Bitcoin / Tether", type: "crypto", provider: "okx" },
-    { id: "DERIV:frxEURUSD", symbol: "frxEURUSD", exchange: "DERIV", description: "EUR/USD (Deriv)", type: "forex", provider: "deriv" },
+    { id: "FX:EURUSD", symbol: "EURUSD", exchange: "FX", description: "EUR/USD (Deriv)", type: "forex", provider: "deriv" },
   ];
 
   it("folds one instrument offered by five sources into one row, Deriv first", () => {
@@ -324,21 +324,21 @@ describe("groupSearchResults", () => {
 
   it("keeps cross pairs on separate rows (EURUSD vs EURGBP)", () => {
     const groups = groupSearchResults([
-      { id: "DERIV:frxEURUSD", symbol: "frxEURUSD", exchange: "DERIV", description: "EUR/USD (Deriv)", type: "forex", provider: "deriv" },
-      { id: "DERIV:frxEURGBP", symbol: "frxEURGBP", exchange: "DERIV", description: "EUR/GBP (Deriv)", type: "forex", provider: "deriv" },
+      { id: "FX:EURUSD", symbol: "EURUSD", exchange: "FX", description: "EUR/USD (Deriv)", type: "forex", provider: "deriv" },
+      { id: "FX:EURGBP", symbol: "EURGBP", exchange: "FX", description: "EUR/GBP (Deriv)", type: "forex", provider: "deriv" },
     ]);
     expect(groups).toHaveLength(2);
     // TradeX-style (Phase 4 issue 2): the venue suffix is stripped and a
     // forex pair gets its human-readable currency names.
     expect(groups.find((g) => g.key === "EURUSD")!.name).toBe("Euro / U.S. Dollar");
-    expect(groups.find((g) => g.key === "EURUSD")!.sources[0]!.id).toBe("DERIV:frxEURUSD");
+    expect(groups.find((g) => g.key === "EURUSD")!.sources[0]!.id).toBe("FX:EURUSD");
     expect(groups.find((g) => g.key === "EURGBP")!.name).toBe("Euro / British Pound");
-    expect(groups.find((g) => g.key === "EURGBP")!.sources[0]!.id).toBe("DERIV:frxEURGBP");
+    expect(groups.find((g) => g.key === "EURGBP")!.sources[0]!.id).toBe("FX:EURGBP");
   });
 
   it("strips the venue suffix from a non-forex description and keeps the name", () => {
     const groups = groupSearchResults([
-      { id: "DERIV:cryBTCUSD", symbol: "cryBTCUSD", exchange: "DERIV", description: "Bitcoin / U.S. Dollar (Deriv)", type: "crypto", provider: "deriv" },
+      { id: "BINANCE:BTCUSDT", symbol: "BTCUSDT", exchange: "BINANCE", description: "Bitcoin / U.S. Dollar (Deriv)", type: "crypto", provider: "deriv" },
     ]);
     expect(groups).toHaveLength(1);
     expect(groups[0]!.name).toBe("Bitcoin / U.S. Dollar");
@@ -1015,7 +1015,7 @@ describe("deriv provider over a fake socket", () => {
         ],
       });
       const results = await promise;
-      expect(results.map((r) => r.id)).toEqual(["DERIV:frxEURUSD"]);
+      expect(results.map((r) => r.id)).toEqual(["FX:EURUSD"]);
       expect(results[0]!.provider).toBe("deriv");
     } finally {
       p.dispose?.();
@@ -1045,7 +1045,7 @@ describe("deriv provider over a fake socket", () => {
         ],
       });
       const rows = await promise;
-      expect(rows.map((r) => r.ticker)).toEqual(["DERIV:frxEURUSD", "DERIV:cryBTCUSD"]);
+      expect(rows.map((r) => r.ticker)).toEqual(["FX:EURUSD", "BINANCE:BTCUSDT"]);
     } finally {
       p.dispose?.();
     }
@@ -1061,12 +1061,12 @@ describe("deriv provider over a fake socket", () => {
       const ws = FakeWS.instances[FakeWS.instances.length - 1]!;
       ws.close();
       const results = await first;
-      expect(results.map((r) => r.id)).toContain("DERIV:frxEURUSD");
+      expect(results.map((r) => r.id)).toContain("FX:EURUSD");
       // A second search must answer from the cached static universe —
       // re-paying the connect-failure latency on every search can time
       // the search out even though the fallback is ready.
       const second = await p.search("EUR");
-      expect(second.map((r) => r.id)).toContain("DERIV:frxEURUSD");
+      expect(second.map((r) => r.id)).toContain("FX:EURUSD");
       expect(FakeWS.instances).toHaveLength(1);
     } finally {
       p.dispose?.();
@@ -1285,7 +1285,7 @@ describe("deriv connect failure", () => {
     }, 10);
     try {
       const results = await p.search("EUR");
-      expect(results.map((r) => r.id)).toContain("DERIV:frxEURUSD");
+      expect(results.map((r) => r.id)).toContain("FX:EURUSD");
     } finally {
       clearInterval(killer);
       p.dispose?.();
