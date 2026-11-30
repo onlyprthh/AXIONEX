@@ -225,6 +225,16 @@ export class DrawingToolsManager {
    * until pointer-up commits it (endDrag). */
   private moveRaf = 0;
   private pendingMove: { pos: Pt; shiftKey: boolean } | null = null;
+  /** Object-snapping anchors resolved once per gesture (see snapToNearbyAnchor):
+   * the other drawings never move mid-gesture, so re-resolving all of them
+   * on every move frame was pure waste — a 120-move placement stroke
+   * resolved every drawing ~4,300 times. Rebuilt when the selection
+   * changes (the anchor list skips selected drawings). */
+  private snapAnchors: Array<{ x: number; y: number; time: number; price: number }> | null = null;
+  private snapAnchorsSelected = "";
+  /** Pane rect measured once per gesture: getBoundingClientRect() on every
+   * move can force a synchronous layout while the page is ticking. */
+  private gestureRect: DOMRect | null = null;
   private selectedIds: string[] = [];
 
   /**
@@ -293,6 +303,11 @@ export class DrawingToolsManager {
     window.addEventListener("touchend", this.handleTouchEnd);
     window.addEventListener("touchcancel", this.handleTouchEnd);
     window.addEventListener("keydown", this.handleKeyDown);
+    // TradingView's chart takes the touch over completely: without
+    // touch-action: none the browser's own gesture pipeline (scroll / pinch)
+    // competes with a fast finger stroke and delays touchmove delivery.
+    // Neither the app nor lightweight-charts sets it, so the manager does.
+    this.container.style.touchAction = "none";
   }
 
   destroy(): void {
@@ -311,6 +326,8 @@ export class DrawingToolsManager {
     this.container.removeEventListener("dblclick", this.handleDblClick);
     this.container.removeEventListener("contextmenu", this.handleContextMenu);
     this.container.removeEventListener("touchstart", this.handleTouchStart, true);
+    this.container.style.touchAction = "";
+    this.endGestureCaches();
     window.removeEventListener("mousemove", this.handleMouseMove);
     window.removeEventListener("mouseup", this.handleMouseUp);
     window.removeEventListener("touchmove", this.handleTouchMove);
@@ -427,9 +444,13 @@ export class DrawingToolsManager {
     return this.primitive.resolveContext();
   }
 
-  /** Pointer position relative to the chart pane, or null when outside it. */
+  /** Pointer position relative to the chart pane, or null when outside it.
+   * During a gesture the rect is the one measured at gesture start (see
+   * placementStart / selectionStart): re-reading it on every move can force
+   * a synchronous layout while the page is ticking. Outside a gesture the
+   * rect is read fresh, since layout may have changed between gestures. */
   private posFromClient(clientX: number, clientY: number): Pt | null {
-    const rect = this.container.getBoundingClientRect();
+    const rect = this.gestureRect ?? this.container.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const timeScale = this.chart.timeScale();
@@ -959,7 +980,10 @@ export class DrawingToolsManager {
       if (pos) this.scheduleMove(pos, false);
       return;
     }
-    if (this.placing && pos) this.scheduleMove(pos, false);
+    if (this.placing && pos) {
+      e.preventDefault(); // keep the page/chart from scrolling mid-placement
+      this.scheduleMove(pos, false);
+    }
   };
 
   private handleTouchEnd = (e: TouchEvent): void => {
@@ -1151,6 +1175,7 @@ export class DrawingToolsManager {
       const pending = this.pendingSetDrawings;
       this.pendingSetDrawings = null;
       if (pending) this.setDrawings(pending);
+      this.endGestureCaches();
       return;
     }
     if (this.multi && pointToolSpec(this.multi.tool)?.points === 0 && this.multi.pts.length >= 2) {
@@ -1174,15 +1199,17 @@ export class DrawingToolsManager {
     // handlers branch them away first, and this refuses them too, so no
     // unknown `type` can ever be constructed or committed (H2).
     if (this.tool === "eraser" || this.tool === "measure" || this.tool === "none") return;
+    // Measure the pane rect once for the gesture (see posFromClient).
+    this.gestureRect = this.container.getBoundingClientRect();
     const pt = this.pointFor(pos, e.shiftKey, this.placementAnchorPx());
-    if (!pt) return;
+    if (!pt) { this.gestureRect = null; return; }
     // Take the event over so the chart doesn't pan while drawing.
     e.preventDefault();
     e.stopPropagation();
     // Brush: press, drag the stroke, release (TradingView's freehand tool).
     if (this.tool === "brush" || this.tool === "highlighter") {
       const raw = this.toPoint(pos);
-      if (!raw) return;
+      if (!raw) { this.gestureRect = null; return; }
       this.brush = { kind: this.tool, pts: [raw], last: pos };
       this.placing = { p1: raw, startX: pos.x, startY: pos.y };
       return;
@@ -1314,7 +1341,14 @@ export class DrawingToolsManager {
     this.primitive.setPreview(this.makeNew(this.tool, this.placing.p1, pt));
   }
 
+  /** Pointer-up ends the placement gesture: commit/cancel, then drop the
+   * per-gesture caches (snap anchors + pane rect). */
   private maybeCommitPlacement(pos: Pt | null, shiftKey: boolean): void {
+    this.maybeCommitPlacementInner(pos, shiftKey);
+    this.endGestureCaches();
+  }
+
+  private maybeCommitPlacementInner(pos: Pt | null, shiftKey: boolean): void {
     if (this.multi) {
       // A 2-point point-tool drag only previews — the drawing never commits
       // on mouse-up, and the next unrelated click commits it with a wrong
@@ -1382,10 +1416,11 @@ export class DrawingToolsManager {
     // The new drawing is selected even when the tool stays armed (M7) —
     // stay-in-mode used to return before selecting it.
     this.select([d.id]);
-    if (this.stayInMode && this.tool !== "none") return; // keep tool armed
+    if (this.stayInMode && this.tool !== "none") { this.endGestureCaches(); return; } // keep tool armed
     this.tool = "none";
     this.applyCursor(null);
     this.cb.onToolFinished();
+    this.endGestureCaches();
   }
 
   /** Ghost feed: generate its bars, the average high−low being the chart's mean bar range (in ticks). */
@@ -1588,21 +1623,26 @@ export class DrawingToolsManager {
     this.multi = null;
     this.clearPendingMove();
     this.primitive.setPreview(null);
+    this.endGestureCaches();
   }
 
   // ── Selection & dragging ───────────────────────────────────────────
 
   private selectionStart(pos: Pt, e: TakeoverEvt, isTouch: boolean): Hit | null {
+    // Measure the pane rect once for the gesture (see posFromClient).
+    this.gestureRect = this.container.getBoundingClientRect();
     const entries = this.resolveAll();
     const hit = hitTest(entries, pos, isTouch ? TOUCH_HIT_SCALE : 1);
     if (!hit) {
       if (!e.shiftKey) this.select([]);
+      this.gestureRect = null;
       return null;
     }
     e.preventDefault();
     e.stopPropagation();
     if (e.shiftKey) {
       this.toggleSelection(hit.id);
+      this.gestureRect = null;
       return hit;
     }
     if (!this.selectedIds.includes(hit.id)) this.select([hit.id]);
@@ -1615,6 +1655,9 @@ export class DrawingToolsManager {
       this.primitive.setSelected(this.selectedIds);
     }
     this.beginDrag(hit, pos, entries, isTouch);
+    // A locked drawing never starts a drag: the rect must not survive for
+    // the hover path (a panel resize in between would make it stale).
+    if (!this.drag) this.gestureRect = null;
     return hit;
   }
 
@@ -2005,6 +2048,7 @@ export class DrawingToolsManager {
     // (Flush first: flushPendingMove reads this.drag.)
     this.flushPendingMove();
     this.drag = null;
+    this.endGestureCaches();
     if (!drag.isTouch && this.hoverPosition) {
       const entries = this.resolveAll();
       const hit = hitTest(entries, this.hoverPosition);
@@ -2057,15 +2101,34 @@ export class DrawingToolsManager {
     return this.magnetSnap(pt, pos.y);
   }
 
+  /** Drop the per-gesture caches when the gesture ends. */
+  private endGestureCaches(): void {
+    this.snapAnchors = null;
+    this.snapAnchorsSelected = "";
+    this.gestureRect = null;
+  }
+
   // Snap an anchor to a nearby *other* drawing's anchor (object snapping). The
   // currently-selected drawings are skipped so dragging never snaps to itself.
+  // The anchor list is resolved ONCE per gesture and cached: the other
+  // drawings never move mid-gesture, and re-resolving all of them on every
+  // move frame was the stroke's biggest cost (a 120-move placement resolved
+  // every drawing ~4,300 times). External setDrawings mid-gesture are
+  // deferred to endDrag, so the cache cannot go stale during the gesture.
   private snapToNearbyAnchor(pos: Pt): DataPoint | null {
-    for (const e of this.resolveAll()) {
-      if (this.selectedIds.includes(e.d.id)) continue;
-      for (const c of this.anchorPoints(e)) {
-        if (dist(pos, { x: c.x, y: c.y }) <= SNAP_ANCHOR_PX)
-          return { time: c.time, price: c.price };
+    const selectedKey = this.selectedIds.join(",");
+    if (!this.snapAnchors || this.snapAnchorsSelected !== selectedKey) {
+      const anchors: Array<{ x: number; y: number; time: number; price: number }> = [];
+      for (const e of this.resolveAll()) {
+        if (this.selectedIds.includes(e.d.id)) continue;
+        for (const c of this.anchorPoints(e)) anchors.push({ x: c.x, y: c.y, time: c.time, price: c.price });
       }
+      this.snapAnchors = anchors;
+      this.snapAnchorsSelected = selectedKey;
+    }
+    for (const c of this.snapAnchors) {
+      if (dist(pos, { x: c.x, y: c.y }) <= SNAP_ANCHOR_PX)
+        return { time: c.time, price: c.price };
     }
     return null;
   }
