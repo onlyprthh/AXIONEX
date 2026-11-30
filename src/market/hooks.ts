@@ -209,20 +209,46 @@ export function useCanonicalListingExchange(
  * from the live relay. Cached 10 minutes; daily bars only move once a
  * day, so no polling. An empty array means the history could not be
  * loaded (the panel shows honest empty states, never invented bars).
+ *
+ * Resilience — a 1200-bar history fetched right after the first stats
+ * batch lands inside the first-load burst, and the relay's TradingView
+ * connection rate-limits there (HTTP 502 "WebSocket error: Unexpected
+ * server response: 429"). With `retry: 1` and no refetch, the query
+ * then sat in error state for the whole 10-minute stale window while
+ * the chart's own history — which refetches on an interval — recovered
+ * in seconds, so the details card showed "needs daily history" even
+ * though the chart had daily candles. So: retry 3 with exponential
+ * backoff, and keep refetching every 5s while there are still no bars
+ * (the same pattern the chart's candle queries use). The moment the
+ * relay recovers, the panel fills in. Once bars arrive the interval
+ * stops; daily bars don't move intraday.
  */
-export function useSymbolDaily(symbol: string): { bars: Candle[]; loading: boolean } {
+export function useSymbolDaily(symbol: string): {
+  bars: Candle[];
+  loading: boolean;
+  /** The last load error, or null — the panel shows a retry affordance for it. */
+  error: string | null;
+  refetch: () => void;
+} {
   const provider = useActiveProvider(symbol);
   const primed = useStatsPrimed();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["market", "daily", symbol, provider],
     queryFn: () => api.getCandles(symbol, "1d", 1200),
     // Deferred like the resolves: a 1200-bar history is a TradingView
     // session, and the first stats batch goes ahead of it.
     enabled: !!symbol && primed,
     staleTime: 10 * 60_000,
-    retry: 1,
+    retry: 3,
+    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 8000),
+    refetchInterval: (query) => (query.state.data?.length ? false : 5000),
   });
-  return { bars: data ?? [], loading: isLoading };
+  return {
+    bars: data ?? [],
+    loading: isLoading,
+    error: error ? (error as Error).message : null,
+    refetch: () => void refetch(),
+  };
 }
 
 /**

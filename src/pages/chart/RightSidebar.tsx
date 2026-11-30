@@ -1013,14 +1013,69 @@ function TechnicalsGauge({ rating }: { rating: "Strong buy" | "Buy" | "Neutral" 
   );
 }
 
+/**
+ * Daily-history empty state, shared by the four sections that need daily
+ * bars (52-week range, Performance, Seasonals, Technicals). While the
+ * load is in flight it says Loading; once it has failed it says so
+ * honestly — the query auto-retries every 5s until bars arrive, and the
+ * Retry button forces one now. The "not enough yet" line is only for
+ * the case where the load succeeded but returned too few bars.
+ */
+function DailyHistoryEmpty({
+  loading,
+  error,
+  onRetry,
+  loadingText,
+  emptyText,
+}: {
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  loadingText: string;
+  emptyText: string;
+}) {
+  if (loading) return <p className="text-[13px] text-muted-foreground">{loadingText}</p>;
+  if (error) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-[13px] text-muted-foreground">Daily history couldn&apos;t load — retrying…</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="flex h-[26px] items-center rounded-full bg-secondary px-3 text-[12px] text-muted-foreground hover:text-foreground"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+  return <p className="text-[13px] text-muted-foreground">{emptyText}</p>;
+}
+
 /** Seasonals: one close-per-day line per calendar year (last 3 years with enough history). */
-function SeasonalsChart({ bars, large = false }: { bars: Parameters<typeof seasonalLines>[0]; large?: boolean }) {
+function SeasonalsChart({
+  bars,
+  large = false,
+  loading = false,
+  error = null,
+  onRetry,
+}: {
+  bars: Parameters<typeof seasonalLines>[0];
+  large?: boolean;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+}) {
   const years = useMemo(() => seasonalLines(bars), [bars]);
   if (!years) {
     return (
-      <p className="text-[13px] text-muted-foreground">
-        Seasonals need at least two years of daily history — the live feed has not returned enough yet.
-      </p>
+      <DailyHistoryEmpty
+        loading={loading}
+        error={error}
+        onRetry={onRetry ?? (() => undefined)}
+        loadingText="Loading seasonals…"
+        emptyText="Seasonals need at least two years of daily history — the live feed has not returned enough yet."
+      />
     );
   }
   const all = years.flatMap((y) => y.points.map((p) => p.y));
@@ -1129,7 +1184,7 @@ export function SymbolDetails({
   // watchlist's staleness when its stat is shown, this component's own
   // poll when it falls back to that.
   const lastKnown = statProp ? (lastKnownProp ?? false) : fetchedLastKnown;
-  const { bars, loading: dailyLoading } = useSymbolDaily(symbol);
+  const { bars, loading: dailyLoading, error: dailyError, refetch: refetchDaily } = useSymbolDaily(symbol);
   const [menuOpen, setMenuOpen] = useState(false);
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -1311,11 +1366,13 @@ export function SymbolDetails({
               {range52 ? (
                 <RangeBar label="52wk range" low={range52.low} high={range52.high} value={stat?.last ?? range52.high} digits={digits} />
               ) : (
-                <p className="text-[13px] text-muted-foreground">
-                  {dailyLoading
-                    ? "Loading 52-week range…"
-                    : "52-week range needs a year of daily history — the live feed has not returned enough yet."}
-                </p>
+                <DailyHistoryEmpty
+                  loading={dailyLoading}
+                  error={dailyError}
+                  onRetry={refetchDaily}
+                  loadingText="Loading 52-week range…"
+                  emptyText="52-week range needs a year of daily history — the live feed has not returned enough yet."
+                />
               )}
             </div>
           </SectionShell>
@@ -1342,18 +1399,20 @@ export function SymbolDetails({
                 })}
               </div>
             ) : (
-              <p className="text-[13px] text-muted-foreground">
-                {dailyLoading
-                  ? "Loading performance…"
-                  : "Performance needs daily history — the live feed has not returned any yet."}
-              </p>
+              <DailyHistoryEmpty
+                loading={dailyLoading}
+                error={dailyError}
+                onRetry={refetchDaily}
+                loadingText="Loading performance…"
+                emptyText="Performance needs daily history — the live feed has not returned any yet."
+              />
             )}
           </SectionShell>
         );
       case "seasonals":
         return (
           <SectionShell title="Seasonals">
-            <SeasonalsChart bars={bars} large={seasonalsExpanded} />
+            <SeasonalsChart bars={bars} large={seasonalsExpanded} loading={dailyLoading} error={dailyError} onRetry={refetchDaily} />
             <button
               type="button"
               onClick={() => setSeasonalsExpanded((v) => !v)}
@@ -1406,11 +1465,13 @@ export function SymbolDetails({
                 </button>
               </div>
             ) : (
-              <p className="text-[13px] text-muted-foreground">
-                {dailyLoading
-                  ? "Loading technicals…"
-                  : "Technicals need daily history — the live feed has not returned enough yet."}
-              </p>
+              <DailyHistoryEmpty
+                loading={dailyLoading}
+                error={dailyError}
+                onRetry={refetchDaily}
+                loadingText="Loading technicals…"
+                emptyText="Technicals need daily history — the live feed has not returned enough yet."
+              />
             )}
           </SectionShell>
         );
