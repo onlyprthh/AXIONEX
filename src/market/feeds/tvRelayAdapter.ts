@@ -93,6 +93,13 @@ interface RelaySymbolInfo {
   minmov?: number;
   /** The exchange the relay's TradingView record attributes this symbol to (e.g. "FXCM" for FX:EURUSD). */
   exchange?: string;
+  /**
+   * The exchange TradingView lists the symbol under (e.g. "NASDAQ" for
+   * NASDAQ:AAPL, "BINANCE" for BINANCE:BTCUSDT, "TVC" for TVC:DXY). This
+   * is the DISPLAY exchange — distinct from `exchange`, which is the data
+   * source ("Cboe One" for AAPL). The generic forex bucket lists as "FX".
+   */
+  listed_exchange?: string;
 }
 
 interface RelayQuote {
@@ -379,6 +386,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
         type: info.type,
         tickSize: tickFromPricescale(info.pricescale, info.minmov),
         exchange: info.exchange,
+        listedExchange: info.listed_exchange,
       });
     },
 

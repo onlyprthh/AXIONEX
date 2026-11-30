@@ -91,6 +91,11 @@ export function feedManifest(id: string): FeedManifest | undefined {
   return FEED_MANIFESTS.find((m) => m.id === id) ?? FALLBACK_MANIFESTS.find((m) => m.id === id);
 }
 
+/** Manifest for a backup feed id (Deriv, …), or undefined when unknown. */
+export function backupFeedManifest(id: string): FeedManifest | undefined {
+  return BACKUP_MANIFESTS.find((m) => m.id === id);
+}
+
 export function feedShort(id: string): string {
   return feedManifest(id)?.short ?? id.slice(0, 3).toUpperCase();
 }

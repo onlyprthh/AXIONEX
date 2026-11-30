@@ -1,10 +1,11 @@
 import { displayTicker, parseId } from "../../market/symbols.ts";
 import { detailExchangeLabel } from "../../market/exchangeLabel.ts";
+import { backupFeedManifest, feedManifest } from "../../market/feeds/manifest.ts";
 import { AlarmClock, ChevronDown, CircleHelp, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { digitsFromTickSize, priceDigits, type useWatchlist } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
-import { type QuoteStats, marketStatusAt, useActiveProvider, useMarketInterest, useQuoteStats, useResolvedSymbol, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
+import { type QuoteStats, marketStatusAt, useActiveProvider, useCanonicalListingExchange, useMarketInterest, useQuoteStats, useResolvedSymbol, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
 import type { Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
 import { notAvailable } from "./notAvailable.ts";
@@ -828,8 +829,11 @@ function compact(v: number): string {
  * 30-day average volume is the mean of the last 30 daily volumes. A
  * section whose data is genuinely unavailable shows an honest empty
  * state — never an invented, estimated or hardcoded number. The exchange
- * follows the ACTIVE source (Prtha, 30 Nov 2026): OANDA in TradingView
- * (relay) mode, FXCM when Backup servers are serving — see
+ * is the exchange of the CONNECTION currently serving the symbol,
+ * resolved per symbol from that connection's own data (Prtha, 30 Nov
+ * 2026 — corrected: NOT about OANDA; TradingView connection vs backup
+ * connection): TradingView's listing exchange in relay mode, the backup
+ * provider's own record or venue name in backup mode — see
  * `detailExchangeLabel` in `src/market/exchangeLabel.ts`.
  */
 
@@ -1018,10 +1022,23 @@ export function SymbolDetails({
   const category = symbolInfo?.category
     ? symbolInfo.category.charAt(0).toUpperCase() + symbolInfo.category.slice(1).toLowerCase()
     : symbolTypeOf(symbol);
-  // The exchange follows the ACTIVE source: OANDA in TradingView (relay)
-  // mode, FXCM when Backup servers are serving (see detailExchangeLabel).
+  // The exchange is the exchange of the CONNECTION currently serving the
+  // symbol, resolved per symbol from that connection's own data (see
+  // detailExchangeLabel): TradingView's listing exchange in relay mode
+  // (NASDAQ for AAPL; the FX bucket canonicalized from TV's search),
+  // the backup provider's own record or venue name in backup mode.
   const provider = useActiveProvider(symbol);
-  const exchange = detailExchangeLabel(symbol, provider, symbolInfo?.exchange ?? parsed.exchange ?? null);
+  const canonical = useCanonicalListingExchange(symbol, symbolInfo?.listedExchange ?? null, provider);
+  const providerDisplayName =
+    provider != null
+      ? (feedManifest(provider)?.name ?? backupFeedManifest(provider)?.name ?? null)
+      : null;
+  const exchange = detailExchangeLabel(provider, {
+    listedExchange: symbolInfo?.listedExchange ?? null,
+    recordExchange: symbolInfo?.exchange ?? null,
+    canonicalExchange: canonical.exchange,
+    providerDisplayName,
+  });
 
   const digits = stat ? priceDigits(stat.last, digitsFromTickSize(symbolInfo?.tickSize)) : 5;
   const change = stat?.change ?? 0;
