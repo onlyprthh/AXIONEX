@@ -8,9 +8,17 @@
  * news, Notes, Key stats, Pricing model, Earnings, Dividends, Financials,
  * Technicals, Analysts, Bonds, Profile.
  *
+ * The list order is TradingView's own menu order, from the user's video
+ * of real TradingView (frame ~51s): Bid & Ask, Volume, Price ranges,
+ * Latest news, Notes, Key stats, Valuation history, Pricing model,
+ * Earnings, Dividends, Financials, Market breadth, Performance,
+ * Seasonals, Technicals, Analysts, Bonds, Community, Profile. The panel
+ * renders its sections in this same order.
+ *
  * Only the sections the relay can actually feed carry data here (bid/ask,
- * volume, price ranges, performance, seasonals). The rest have no relay
- * source — the panel says so honestly instead of inventing numbers.
+ * volume, price ranges, performance, seasonals, technicals — the last
+ * computed from real daily bars). The rest have no relay source — the
+ * panel says so honestly instead of inventing numbers.
  */
 
 export type DetailSectionId =
@@ -48,21 +56,21 @@ export const DETAIL_SECTIONS: DetailSectionDef[] = [
   { id: "bidAsk", label: "Bid & Ask", defaultOn: true, hasData: true },
   { id: "volume", label: "Volume", defaultOn: true, hasData: true },
   { id: "priceRanges", label: "Price ranges", defaultOn: true, hasData: true },
-  { id: "valuationHistory", label: "Valuation history", defaultOn: true, hasData: false },
-  { id: "marketBreadth", label: "Market breadth", defaultOn: true, hasData: false },
-  { id: "performance", label: "Performance", defaultOn: true, hasData: true },
-  { id: "seasonals", label: "Seasonals", defaultOn: true, hasData: true },
-  { id: "community", label: "Community", defaultOn: true, hasData: false },
   { id: "latestNews", label: "Latest news", defaultOn: false, hasData: false },
   { id: "notes", label: "Notes", defaultOn: false, hasData: false },
   { id: "keyStats", label: "Key stats", defaultOn: false, hasData: false },
+  { id: "valuationHistory", label: "Valuation history", defaultOn: true, hasData: false },
   { id: "pricingModel", label: "Pricing model", defaultOn: false, hasData: false },
   { id: "earnings", label: "Earnings", defaultOn: false, hasData: false },
   { id: "dividends", label: "Dividends", defaultOn: false, hasData: false },
   { id: "financials", label: "Financials", defaultOn: false, hasData: false },
-  { id: "technicals", label: "Technicals", defaultOn: false, hasData: false },
+  { id: "marketBreadth", label: "Market breadth", defaultOn: true, hasData: false },
+  { id: "performance", label: "Performance", defaultOn: true, hasData: true },
+  { id: "seasonals", label: "Seasonals", defaultOn: true, hasData: true },
+  { id: "technicals", label: "Technicals", defaultOn: false, hasData: true },
   { id: "analysts", label: "Analysts", defaultOn: false, hasData: false },
   { id: "bonds", label: "Bonds", defaultOn: false, hasData: false },
+  { id: "community", label: "Community", defaultOn: true, hasData: false },
   { id: "profile", label: "Profile", defaultOn: false, hasData: false },
 ];
 

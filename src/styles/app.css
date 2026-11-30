@@ -501,6 +501,28 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   .nexus-shell .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion>.axionex-panel-inner{width:100%}
   .nexus-shell .nexus-inspector[data-mobile-open="true"] .nexus-inspector-panel{height:100%}
 }
+/* The mobile inspector sheet works in dev too: the same rules as the
+   hosted shell's, without the .nexus-shell gate (dev has no shell, and
+   below md the inspector is otherwise display:none and unreachable). */
+@media (max-width: 767px) {
+  .nexus-inspector[data-mobile-open="true"] {
+    display: flex; position: fixed; inset: auto 4px 4px; height: min(68dvh, 540px); z-index: 35;
+  }
+  .nexus-inspector[data-mobile-open="true"] .nexus-inspector-panel {
+    width: 100% !important; border: 1px solid var(--nexus-edge); box-shadow: 0 -12px 40px #0005;
+  }
+  .nexus-inspector .nexus-resize-x { display: none; }
+  .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion{width:100%;height:100%}
+  .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion>.axionex-panel-inner{width:100%}
+  .nexus-inspector[data-mobile-open="true"] .nexus-inspector-panel{height:100%}
+}
+/* The mobile commands button (command palette entry point, the mobile
+   route to the watchlist/inspector) is hidden on wide screens and shown
+   on narrow ones, in dev and hosted alike. */
+.nexus-mobile-commands { display: none; }
+@media (max-width: 767px) {
+  .nexus-mobile-commands { display: flex; align-items: center; justify-content: center; width: 30px; height: 32px; flex-shrink: 0; }
+}
 @media(prefers-reduced-motion:reduce){
   .nexus-shell .axionex-panel-motion{transition:none!important}
   .nexus-shell .axionex-panel-inner,.nexus-shell .axionex-panel-page,.opencharts.nexus-settings-portal .nexus-shared-dialog{animation:none!important}

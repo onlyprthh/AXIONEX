@@ -264,6 +264,18 @@ export interface ChartPreferences {
    * TradingView's default for that section. Null = never saved.
    */
   detailSections: DetailSectionVisibility | null;
+  /**
+   * Details-panel height share of the right sidebar, as a string
+   * fraction 0.12–0.85 (like sideWidth). Dragging the watchlist/details
+   * divider writes it; the panel reads it back. Default "0.48".
+   */
+  detailSplit: string;
+  /**
+   * Per-symbol notes (JSON-encoded map symbol → note text), written by
+   * the details card's "Add note" control and shown in the Notes
+   * section. Synced like every other chart preference.
+   */
+  symbolNotes: string;
   // ── Cloud-synced device settings ──────────────────────────────────────
   // Settings that used to live under their own localStorage key and so
   // stayed on one browser. They ride the same chart_preferences row as
@@ -489,6 +501,8 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   challengeMaxDrawdownLine: false,
   challengeProfitTargetLine: false,
   detailSections: null,
+  detailSplit: "0.48",
+  symbolNotes: "{}",
   theme: "",
   backupServers: false,
   tradeSoundMuted: false,
@@ -679,6 +693,8 @@ const STRING_PREF_KEYS = [
   "chartPanes",
   "watchlistDisplay",
   "replaySpeed",
+  "detailSplit",
+  "symbolNotes",
   "newsOverlay",
   "recentSymbols",
   "activeAccountId",
@@ -1142,6 +1158,35 @@ export function legacyCloudSettingsPatch(remote: Record<string, unknown>): Parti
   return patch;
 }
 
+/** Clamp a stored details-split fraction into [0.12, 0.85]; anything else reads as the default. */
+export function parseDetailSplit(value: unknown): string {
+  const n = typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(n) && n >= 0.12 && n <= 0.85 ? String(n) : DEFAULT_CHART_PREFS.detailSplit;
+}
+
+const MAX_NOTE_CHARS = 1000;
+const MAX_NOTES = 50;
+
+/** Parse the stored per-symbol notes map (JSON object of symbol → text). Invalid input reads as no notes; over-long notes are truncated, non-string values dropped. */
+export function parseSymbolNotes(value: unknown): Record<string, string> {
+  let parsed: unknown = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return {};
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof val !== "string" || !key.trim() || !val.trim()) continue;
+    out[key] = val.slice(0, MAX_NOTE_CHARS);
+    if (Object.keys(out).length >= MAX_NOTES) break;
+  }
+  return out;
+}
+
 export function getChartPreferencesFromStorage(storedInput = readTraderPrefs()): ChartPreferences {
   const prefs: TraderPrefs = { ...storedInput };
   // A signed-out browser keeps reading its own legacy keys (the guard in
@@ -1227,6 +1272,8 @@ export function getChartPreferencesFromStorage(storedInput = readTraderPrefs()):
   } catch {
     result.recentSymbols = DEFAULT_CHART_PREFS.recentSymbols;
   }
+  result.detailSplit = parseDetailSplit(result.detailSplit);
+  result.symbolNotes = JSON.stringify(parseSymbolNotes(result.symbolNotes));
   return result;
 }
 

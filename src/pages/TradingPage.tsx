@@ -170,10 +170,42 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const [sidePage, setSidePageState] = useState<SidePage | null>(readSidePage);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const setSidePage = (p: SidePage | null) => {
-    setMobileInspectorOpen(hosted && p !== null && window.matchMedia("(max-width: 767px)").matches);
+    // The mobile bottom sheet opens on narrow screens in dev and hosted
+    // alike — the inspector is otherwise unreachable below md.
+    setMobileInspectorOpen(p !== null && window.matchMedia("(max-width: 767px)").matches);
+    if (p === null) setMobileSheetHeight(null);
     setSidePageState(p);
     safeStorage.setItem(SIDE_PAGE_KEY, p ?? "none");
     updateChartPreferences({ sidePage: p ?? "none" });
+  };
+  // Mobile bottom-sheet height (px) while it is open; null = the CSS
+  // default (min(68dvh, 540px)). Dragging the sheet's top handle resizes
+  // it, like TradingView's mobile sheet.
+  const [mobileSheetHeight, setMobileSheetHeight] = useState<number | null>(null);
+  const beginMobileSheetResize = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const pointerId = e.pointerId;
+    // Delta-based, like the desktop divider: the sheet moves with the
+    // pointer from where it was grabbed, never jumps on press (an
+    // absolute set here would shift the handle out from under the
+    // pointer whenever the grab point is a few px from the sheet edge).
+    const startY = e.clientY;
+    const startHeight = mobileSheetHeight ?? Math.min(window.innerHeight * 0.68, 540);
+    const clampHeight = (clientY: number) =>
+      Math.min(window.innerHeight * 0.92, Math.max(140, startHeight + (startY - clientY)));
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) setMobileSheetHeight(clampHeight(ev.clientY));
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
   const [tradeOpen, setTradeOpen] = useState(false);
   const [draft, setDraft] = useState<{symbol:string;exits:DraftExits} | null>(null);
@@ -789,7 +821,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       <ActivePriceAlarm />
       <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
         {mainMenu}
-        {hosted && <button type="button" className="nexus-mobile-commands" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={18}/></button>}
+        {/* The mobile commands button is the mobile route to the
+            watchlist/inspector (command palette → "Open watchlist"); it
+            renders in dev too, not only hosted. */}
+        <button type="button" className="nexus-mobile-commands" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={18}/></button>
         <TopToolbar
           hosted={hosted}
           showProfile={!hosted}
@@ -977,7 +1012,16 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           </div>
         </PanelMotion>
 
-        <div className="nexus-inspector relative hidden shrink-0 md:flex" data-mobile-open={mobileInspectorOpen && !!sidePage && !focusMode} data-empty={!sidePage || (hosted && focusMode)}>
+        <div
+          className="nexus-inspector relative hidden shrink-0 md:flex"
+          data-mobile-open={mobileInspectorOpen && !!sidePage && !focusMode}
+          data-empty={!sidePage || (hosted && focusMode)}
+          style={
+            mobileInspectorOpen && !!sidePage && !focusMode && mobileSheetHeight != null
+              ? { height: mobileSheetHeight }
+              : undefined
+          }
+        >
           <PanelMotion hosted={hosted} open={!!sidePage && (!hosted || !focusMode)} axis="x" size={sideWidth} className="axionex-inspector-motion">
             <>
               {/* TradingView's widgetbar handle: a 5px ew-resize strip over the gutter. */}
@@ -989,10 +1033,26 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setSideWidth(w => clampSideWidth(w + (e.key === "ArrowLeft" ? 16 : -16), window.innerWidth)); } }}
               />
               <div className="nexus-inspector-panel flex flex-col overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
-                {hosted && <div className="axionex-inspector-bar">
-                  <span>{visibleSidePage === "watchlist" ? "Markets" : "Objects"}</span>
-                  <button type="button" aria-label="Close inspector" onClick={() => setMobileInspectorOpen(false)}><X size={17} /></button>
-                </div>}
+                {mobileInspectorOpen && (
+                  <>
+                    {/* Mobile sheet drag handle: drag the top edge to resize
+                        the sheet, like TradingView's mobile panel. */}
+                    <div
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label="Resize inspector sheet"
+                      title="Drag to resize"
+                      onPointerDown={beginMobileSheetResize}
+                      className="flex h-[12px] shrink-0 cursor-ns-resize touch-none items-center justify-center"
+                    >
+                      <span className="h-[4px] w-[40px] rounded-full bg-border" />
+                    </div>
+                    <div className="axionex-inspector-bar">
+                      <span>{visibleSidePage === "watchlist" ? "Markets" : "Objects"}</span>
+                      <button type="button" aria-label="Close inspector" onClick={() => setMobileInspectorOpen(false)}><X size={17} /></button>
+                    </div>
+                  </>
+                )}
                 <div className="axionex-panel-page min-h-0 flex-1 overflow-hidden" key={visibleSidePage}>{sidePageBody}</div>
               </div>
             </>

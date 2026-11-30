@@ -133,8 +133,7 @@ export interface SeasonalYear {
  * years present in the history. A year needs at least 20 daily closes
  * to draw a line; fewer than 2 drawable years means no chart (the
  * panel shows an empty state instead of a fake line).
- */
-export function seasonalLines(bars: readonly DailyBarLike[]): SeasonalYear[] | null {
+ */export function seasonalLines(bars: readonly DailyBarLike[]): SeasonalYear[] | null {
   const byYear = new Map<number, { x: number; y: number }[]>();
   for (const bar of bars.map(toMsBar)) {
     if (bar.close == null || !Number.isFinite(bar.close)) continue;
@@ -153,4 +152,122 @@ export function seasonalLines(bars: readonly DailyBarLike[]): SeasonalYear[] | n
     .slice(-3)
     .map(([year, points]) => ({ year, points: points.sort((a, b) => a.x - b.x) }));
   return years.length >= 2 ? years : null;
+}
+
+export type TechnicalVote = "buy" | "sell" | "neutral";
+
+export interface TechnicalSignal {
+  name: string;
+  /** Display value, 4 significant digits — never a fabricated precision. */
+  display: string;
+  signal: TechnicalVote;
+}
+
+export type TechnicalRating = "Strong buy" | "Buy" | "Neutral" | "Sell" | "Strong sell";
+
+export interface TechnicalSummary {
+  rating: TechnicalRating;
+  oscillators: { buy: number; sell: number; neutral: number };
+  movingAverages: { buy: number; sell: number; neutral: number };
+  signals: TechnicalSignal[];
+}
+
+function ema(values: number[], period: number): number[] {
+  const k = 2 / (period + 1);
+  const out: number[] = [];
+  let prev: number | null = null;
+  for (const v of values) {
+    prev = prev == null ? v : v * k + prev * (1 - k);
+    out.push(prev);
+  }
+  return out;
+}
+
+function sma(values: number[], period: number): number | null {
+  if (values.length < period) return null;
+  const slice = values.slice(-period);
+  return slice.reduce((a, b) => a + b, 0) / period;
+}
+
+function rsi(closes: number[], period = 14): number | null {
+  if (closes.length < period + 1) return null;
+  let gain = 0;
+  let loss = 0;
+  for (let i = closes.length - period; i < closes.length; i++) {
+    const d = closes[i]! - closes[i - 1]!;
+    if (d > 0) gain += d;
+    else loss -= d;
+  }
+  const rs = loss === 0 ? Infinity : gain / loss;
+  return 100 - 100 / (1 + rs);
+}
+
+const sig = (n: number): string => Number(n.toPrecision(4)).toString();
+
+/**
+ * Technicals summary from real daily bars — the same oscillators and
+ * moving averages TradingView's Technicals gauge counts (RSI, MACD,
+ * Stochastic, SMA 10/20/50/100/200), voted buy/sell/neutral and rolled
+ * into TradingView's five-step rating. Null when the history is too
+ * short to vote (under 35 closes) — the panel shows an honest empty
+ * state instead of a guessed rating.
+ */
+export function technicalSummary(bars: readonly DailyBarLike[]): TechnicalSummary | null {
+  const sorted = sortedBars(bars);
+  const closes = sorted.map((b) => b.close).filter((c): c is number => c != null && Number.isFinite(c));
+  if (closes.length < 35) return null;
+  const last = closes[closes.length - 1]!;
+  const signals: TechnicalSignal[] = [];
+  const osc = { buy: 0, sell: 0, neutral: 0 };
+  const ma = { buy: 0, sell: 0, neutral: 0 };
+  const vote = (bucket: typeof osc, s: TechnicalVote) => {
+    bucket[s]++;
+  };
+
+  const rsiValue = rsi(closes);
+  if (rsiValue != null) {
+    const s: TechnicalVote = rsiValue < 30 ? "buy" : rsiValue > 70 ? "sell" : "neutral";
+    signals.push({ name: "RSI (14)", display: rsiValue.toFixed(1), signal: s });
+    vote(osc, s);
+  }
+  const ema12 = ema(closes, 12);
+  const ema26 = ema(closes, 26);
+  const macdLine = ema12.map((v, i) => v - ema26[i]!);
+  const signalLine = ema(macdLine.slice(26), 9);
+  const macd = macdLine[macdLine.length - 1]!;
+  const macdSignal = signalLine[signalLine.length - 1]!;
+  const macdVote: TechnicalVote = macd > macdSignal ? "buy" : macd < macdSignal ? "sell" : "neutral";
+  signals.push({ name: "MACD (12, 26, 9)", display: sig(macd), signal: macdVote });
+  vote(osc, macdVote);
+
+  const highs = sorted.map((b) => b.high).filter((v): v is number => v != null && Number.isFinite(v));
+  const lows = sorted.map((b) => b.low).filter((v): v is number => v != null && Number.isFinite(v));
+  if (highs.length >= 16 && lows.length >= 16 && highs.length === closes.length && lows.length === closes.length) {
+    const windowHigh = Math.max(...highs.slice(-14));
+    const windowLow = Math.min(...lows.slice(-14));
+    const span = windowHigh - windowLow;
+    if (span > 0) {
+      const stoch = ((last - windowLow) / span) * 100;
+      const s: TechnicalVote = stoch < 20 ? "buy" : stoch > 80 ? "sell" : "neutral";
+      signals.push({ name: "Stochastic %K (14)", display: stoch.toFixed(1), signal: s });
+      vote(osc, s);
+    }
+  }
+
+  for (const period of [10, 20, 50, 100, 200]) {
+    const avg = sma(closes, period);
+    if (avg == null) continue;
+    const s: TechnicalVote = last > avg ? "buy" : last < avg ? "sell" : "neutral";
+    signals.push({ name: `SMA (${period})`, display: sig(avg), signal: s });
+    vote(ma, s);
+  }
+
+  const total = osc.buy + osc.sell + osc.neutral + ma.buy + ma.sell + ma.neutral;
+  if (total === 0 || signals.length === 0) return null;
+  const buys = osc.buy + ma.buy;
+  const sells = osc.sell + ma.sell;
+  const score = (buys - sells) / total;
+  const rating: TechnicalRating =
+    score >= 0.6 ? "Strong buy" : score >= 0.2 ? "Buy" : score <= -0.6 ? "Strong sell" : score <= -0.2 ? "Sell" : "Neutral";
+  return { rating, oscillators: osc, movingAverages: ma, signals };
 }

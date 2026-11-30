@@ -9,9 +9,9 @@ import { type QuoteStats, marketStatusAt, useActiveProvider, useCanonicalListing
 import type { Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
 import { notAvailable } from "./notAvailable.ts";
-import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
+import { parseSymbolNotes, updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import { compactVolume, fmtPrice, fmtSigned, fmtSignedPct } from "./detailFormat.ts";
-import { averageVolume30d, fiftyTwoWeekRange, performancePct, seasonalLines, PERF_WINDOWS } from "./detailData.ts";
+import { averageVolume30d, fiftyTwoWeekRange, performancePct, seasonalLines, technicalSummary, PERF_WINDOWS } from "./detailData.ts";
 import { DETAIL_SECTIONS, isDetailSectionOn, type DetailSectionId } from "./detailSections.ts";
 import { MenuDivider, MenuItem, MenuTitle, Modal, Popover, Switch, SymbolFlags } from "./ui.tsx";
 import {
@@ -102,6 +102,7 @@ const COLUMN_DEFS = [
   { key: "change", label: "Chg", width: 58 },
   { key: "changePct", label: "Chg%", width: 60 },
   { key: "volume", label: "Vol", width: 62 },
+  { key: "extendedHours", label: "Extended Hours", width: 76 },
 ] as const;
 type ColumnKey = (typeof COLUMN_DEFS)[number]["key"];
 
@@ -131,6 +132,58 @@ export function WatchlistPage({
     setWatchlistsOpen(true);
   };
   const [columnsOpen, setColumnsOpen] = useState(false);
+  // Details-panel height share of this sidebar column (TradingView's
+  // watchlist/details divider is draggable). Live while dragging,
+  // persisted to chart preferences on release so it follows the owner.
+  const prefs = useChartPreferences();
+  const [detailsSplit, setDetailsSplit] = useState(() => {
+    const n = Number(prefs.detailSplit);
+    return Number.isFinite(n) && n >= 0.12 && n <= 0.85 ? n : 0.48;
+  });
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const beginSplitDrag = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const col = sidebarRef.current;
+    if (!col) return;
+    const pointerId = e.pointerId;
+    const rect = col.getBoundingClientRect();
+    // Delta-based: the split moves with the pointer from where it was
+    // grabbed, never jumps to the pointer on press. An absolute set here
+    // would shift the divider out from under the pointer whenever the
+    // grab point is a few px from the current split — and then the
+    // pointerup/click/dblclick of that same press land on the details
+    // panel instead, which silently broke double-click reset.
+    const startY = e.clientY;
+    const startSplit = detailsSplit;
+    let current = startSplit;
+    const splitAt = (clientY: number) =>
+      Math.min(0.85, Math.max(0.12, startSplit + (startY - clientY) / rect.height));
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      current = splitAt(ev.clientY);
+      setDetailsSplit(current);
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      updateChartPreferences({ detailSplit: String(Math.round(current * 100) / 100) });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  const resetSplit = () => {
+    setDetailsSplit(0.48);
+    updateChartPreferences({ detailSplit: "0.48" });
+  };
+  const nudgeSplit = (delta: number) => {
+    const next = Math.min(0.85, Math.max(0.12, detailsSplit + delta));
+    setDetailsSplit(next);
+    updateChartPreferences({ detailSplit: String(Math.round(next * 100) / 100) });
+  };
   const [sectionEdit, setSectionEdit] = useState<{ listId: string; previous: string; value: string } | null>(null);
   const [listEdit, setListEdit] = useState<{ id: string; value: string } | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -181,7 +234,7 @@ export function WatchlistPage({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={sidebarRef} className="flex h-full min-h-0 flex-col">
       <div className="nexus-watchlist-heading flex h-[50px] shrink-0 items-center justify-between pl-3 pr-1.5">
         <button
           type="button"
@@ -296,8 +349,40 @@ export function WatchlistPage({
         </div>
       </div>
 
-      <div className="nexus-watchlist-separator h-[4px] shrink-0 bg-background" />
-      <SymbolDetails symbol={selected} stat={stats[selected]} lastKnown={statsLastKnown} symbolInfo={symbolInfo} className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto" />
+      {/* TradingView's watchlist/details divider: a 5px ns-resize handle.
+          Drag it to give the details panel more or less of the sidebar;
+          dragging it to the bottom collapses the panel to its header,
+          dragging it back up restores it. Double-click resets. */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize details panel"
+        aria-valuenow={Math.round(detailsSplit * 100)}
+        aria-valuemin={12}
+        aria-valuemax={85}
+        tabIndex={0}
+        title="Drag to resize the details panel (double-click to reset)"
+        onPointerDown={beginSplitDrag}
+        onDoubleClick={resetSplit}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            nudgeSplit(e.key === "ArrowUp" ? 0.04 : -0.04);
+          }
+        }}
+        className="group relative h-[5px] shrink-0 cursor-ns-resize touch-none bg-background"
+      >
+        <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
+      </div>
+      <SymbolDetails
+        symbol={selected}
+        stat={stats[selected]}
+        lastKnown={statsLastKnown}
+        symbolInfo={symbolInfo}
+        collapsed={detailsSplit <= 0.14}
+        className="nexus-symbol-details shrink-0 overflow-y-auto"
+        style={{ height: `${detailsSplit * 100}%` }}
+      />
       <WatchlistsDialog key={wlSession} open={watchlistsOpen} onClose={() => setWatchlistsOpen(false)} watchlist={watchlist} />
     </div>
   );
@@ -354,6 +439,7 @@ function WatchlistColumnsMenu({
       {columnRow("change", "Change")}
       {columnRow("changePct", "Change %")}
       {columnRow("volume", "Volume")}
+      {columnRow("extendedHours", "Extended Hours")}
       <MenuDivider />
       <MenuTitle>Symbol display</MenuTitle>
       <label className="flex h-8 cursor-pointer items-center gap-3 px-3 text-[14px] hover:bg-secondary">
@@ -760,6 +846,9 @@ function WatchRow({
       case "volume":
         // Deriv/Yahoo return no volume for FX; the app never invents one.
         return stat?.volume != null ? compact(stat.volume) : "—";
+      case "extendedHours":
+        // The relay serves no extended-hours quote — honest "—", never a guess.
+        return "—";
     }
   };
   return (
@@ -895,8 +984,37 @@ function RangeBar({
 
 const SEASONAL_COLORS = ["#2962ff", "#ff9800", "#4caf50"];
 
+/** TradingView's Technicals gauge: a semicircular dial whose needle points
+    at the summary rating (Strong sell → Strong buy). */
+function TechnicalsGauge({ rating }: { rating: "Strong buy" | "Buy" | "Neutral" | "Sell" | "Strong sell" }) {
+  const order = ["Strong sell", "Sell", "Neutral", "Buy", "Strong buy"] as const;
+  const idx = order.indexOf(rating);
+  // Needle angle: -90° (Strong sell) → +90° (Strong buy).
+  const angle = -90 + idx * 45;
+  const rad = (angle * Math.PI) / 180;
+  const cx = 100;
+  const cy = 80;
+  const r = 55;
+  const nx = cx + r * Math.sin(rad);
+  const ny = cy - r * Math.cos(rad);
+  const color = idx <= 1 ? "#f23645" : idx === 2 ? "#787b86" : "#089981";
+  return (
+    <div className="flex flex-col items-center">
+      <svg viewBox="0 0 200 92" className="w-[200px]" role="img" aria-label={`Technicals summary: ${rating}`}>
+        <path d="M 30 80 A 70 70 0 0 1 100 10" fill="none" stroke="#f23645" strokeWidth="10" strokeLinecap="round" opacity="0.85" />
+        <path d="M 100 10 A 70 70 0 0 1 170 80" fill="none" stroke="#089981" strokeWidth="10" strokeLinecap="round" opacity="0.85" />
+        <line x1={cx} y1={cy} x2={nx} y2={ny} stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+        <circle cx={cx} cy={cy} r="5" fill="currentColor" />
+      </svg>
+      <div className="text-[17px] font-semibold" style={{ color }}>
+        {rating}
+      </div>
+    </div>
+  );
+}
+
 /** Seasonals: one close-per-day line per calendar year (last 3 years with enough history). */
-function SeasonalsChart({ bars }: { bars: Parameters<typeof seasonalLines>[0] }) {
+function SeasonalsChart({ bars, large = false }: { bars: Parameters<typeof seasonalLines>[0]; large?: boolean }) {
   const years = useMemo(() => seasonalLines(bars), [bars]);
   if (!years) {
     return (
@@ -910,7 +1028,7 @@ function SeasonalsChart({ bars }: { bars: Parameters<typeof seasonalLines>[0] })
   const max = Math.max(...all);
   const span = max - min || 1;
   const W = 320;
-  const H = 120;
+  const H = large ? 220 : 120;
   const padX = 6;
   const padTop = 8;
   const padBottom = 18;
@@ -988,6 +1106,8 @@ export function SymbolDetails({
   lastKnown: lastKnownProp,
   symbolInfo,
   className,
+  style,
+  collapsed = false,
 }: {
   symbol: string;
   stat?: QuoteStats;
@@ -995,6 +1115,9 @@ export function SymbolDetails({
   lastKnown?: boolean;
   symbolInfo?: Symbol;
   className?: string;
+  style?: React.CSSProperties;
+  /** Dragged to the bottom: header only, like TradingView's collapsed panel. */
+  collapsed?: boolean;
 }) {
   const prefs = useChartPreferences();
   // The caller may pass the watchlist's already-fetched stats; otherwise
@@ -1008,17 +1131,12 @@ export function SymbolDetails({
   const lastKnown = statProp ? (lastKnownProp ?? false) : fetchedLastKnown;
   const { bars, loading: dailyLoading } = useSymbolDaily(symbol);
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Close the "..." menu on an outside click.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [menuOpen]);
+  const [metricsOpen, setMetricsOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [seasonalsExpanded, setSeasonalsExpanded] = useState(false);
+  const [technicalsExpanded, setTechnicalsExpanded] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const parsed = parseId(symbol);
   const ticker = parsed.ticker;
@@ -1078,53 +1196,432 @@ export function SymbolDetails({
 
   const on = (id: DetailSectionId) => isDetailSectionOn(prefs.detailSections, id);
   const hasDaily = bars.length > 0;
+  const technicals = useMemo(() => technicalSummary(bars), [bars]);
 
-  return (
-    <div className={className}>
-      {/* Header: logo + symbol, description, exchange, category — and the "..." menu. */}
-      <div className="flex items-start justify-between gap-2 px-3 pt-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <SymbolFlags symbol={symbol} size={32} />
-          <div className="min-w-0">
-            <div className="truncate text-[16px] font-semibold leading-tight">{ticker}</div>
-            <div className="text-[13px] leading-snug text-muted-foreground">
-              {description}
-              {exchange ? ` · ${exchange}` : ""}
+  // Per-symbol notes, stored in chart preferences (synced like every
+  // other setting) and shown in the Notes section.
+  const notes = useMemo(() => parseSymbolNotes(prefs.symbolNotes), [prefs.symbolNotes]);
+  const savedNote = notes[symbol] ?? "";
+  const saveNote = () => {
+    const text = noteDraft.trim();
+    const next = { ...notes };
+    if (text) next[symbol] = text.slice(0, 1000);
+    else delete next[symbol];
+    updateChartPreferences({ symbolNotes: JSON.stringify(next) });
+    if (text && !on("notes")) toggleSection("notes");
+    setNoteOpen(false);
+  };
+  const deleteNote = () => {
+    const next = { ...notes };
+    delete next[symbol];
+    updateChartPreferences({ symbolNotes: JSON.stringify(next) });
+  };
+
+  // TradingView's community page for this symbol, from the canonical
+  // listing exchange — the "Browse community posts" button links there.
+  // FX/FX_IDC are buckets, not exchanges, so they never build a link.
+  const communityUrl =
+    canonical.exchange && /^[A-Z]{2,}$/.test(canonical.exchange) && canonical.exchange !== "FX" && canonical.exchange !== "FX_IDC"
+      ? `https://www.tradingview.com/symbols/${canonical.exchange}-${ticker}/community/`
+      : null;
+
+  // The Metrics (ANALYSIS) dock jumps to a section: turn it on if it is
+  // off, then scroll it into view inside this panel.
+  const scrollToSection = (id: DetailSectionId) => {
+    setMetricsOpen(false);
+    if (!on(id)) toggleSection(id);
+    requestAnimationFrame(() => {
+      try {
+        panelRef.current
+          ?.querySelector(`[data-detail-section="${id}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch {
+        // Scrolling is best-effort; the section is already turned on.
+      }
+    });
+  };
+  const metricsItems: { id: DetailSectionId; label: string }[] = [
+    { id: "technicals", label: "Technicals" },
+    { id: "seasonals", label: "Seasonals" },
+    { id: "latestNews", label: "News" },
+    { id: "community", label: "Community" },
+  ];
+
+  // One section's body, by id. Data sections render their real numbers;
+  // the rest say so honestly — never an invented number.
+  const renderDetailSection = (id: DetailSectionId): React.ReactNode => {
+    switch (id) {
+      case "bidAsk":
+        return (
+          <SectionShell title="Bid & Ask">
+            {stat?.bid != null && stat?.ask != null ? (
+              <div className="flex gap-2">
+                <span className="flex-1 rounded-[4px] bg-secondary px-2 py-1.5 text-[13px]">
+                  <span className="mr-1.5 text-muted-foreground">Bid</span>
+                  <span className="font-medium tabular-nums">
+                    <PipPrice value={stat.bid} digits={digits} />
+                  </span>
+                </span>
+                <span className="flex-1 rounded-[4px] bg-secondary px-2 py-1.5 text-[13px]">
+                  <span className="mr-1.5 text-muted-foreground">Ask</span>
+                  <span className="font-medium tabular-nums">
+                    <PipPrice value={stat.ask} digits={digits} />
+                  </span>
+                </span>
+              </div>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">Bid/Ask is not available for this symbol.</p>
+            )}
+          </SectionShell>
+        );
+      case "volume":
+        return (
+          <SectionShell title="Volume">
+            <div className="flex items-baseline justify-between text-[13px]">
+              <span className="text-muted-foreground">Volume</span>
+              <span className="font-medium tabular-nums">
+                {stat?.volume != null ? compactVolume(stat.volume) : "N/A"}
+              </span>
             </div>
-            <div className="text-[13px] text-muted-foreground">{category}</div>
-          </div>
-        </div>
-        <div ref={menuRef} className="relative shrink-0">
-          <button
-            type="button"
-            title="Detail sections"
-            aria-label="Detail sections"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((v) => !v)}
-            className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
-          >
-            <Ellipsis size={18} />
-          </button>
-          {menuOpen && (
-            <div className="absolute right-0 top-full z-10 max-h-[320px] w-[220px] overflow-y-auto rounded-[4px] border border-border bg-card p-1 shadow-[0_2px_16px_rgba(0,0,0,0.4)]">
-              {DETAIL_SECTIONS.map((s) => (
-                <label
-                  key={s.id}
-                  className="flex h-[32px] cursor-pointer items-center gap-2 rounded-[4px] px-2 text-[13px] hover:bg-secondary"
+            <div className="mt-1 flex items-baseline justify-between text-[13px]">
+              <span className="text-muted-foreground">Avg. volume (30D)</span>
+              <span className="font-medium tabular-nums">
+                {avgVol30 != null ? compactVolume(avgVol30) : "N/A"}
+              </span>
+            </div>
+            {stat?.volume != null && avgVol30 != null && avgVol30 > 0 && (
+              <div className="mt-2 h-[6px] overflow-hidden rounded-full bg-secondary">
+                <div
+                  className="h-full rounded-full bg-primary/60"
+                  style={{ width: `${Math.min(100, (stat.volume / avgVol30) * 100)}%` }}
+                />
+              </div>
+            )}
+          </SectionShell>
+        );
+      case "priceRanges":
+        return (
+          <SectionShell title="Price ranges">
+            <div className="flex flex-col gap-3">
+              {stat?.low != null && stat?.high != null ? (
+                <RangeBar label="Day's range" low={stat.low} high={stat.high} value={stat.last} digits={digits} />
+              ) : (
+                <p className="text-[13px] text-muted-foreground">Day&apos;s range is not available for this symbol.</p>
+              )}
+              {range52 ? (
+                <RangeBar label="52wk range" low={range52.low} high={range52.high} value={stat?.last ?? range52.high} digits={digits} />
+              ) : (
+                <p className="text-[13px] text-muted-foreground">
+                  {dailyLoading
+                    ? "Loading 52-week range…"
+                    : "52-week range needs a year of daily history — the live feed has not returned enough yet."}
+                </p>
+              )}
+            </div>
+          </SectionShell>
+        );
+      case "performance":
+        return (
+          <SectionShell title="Performance">
+            {hasDaily ? (
+              <div className="grid grid-cols-3 gap-1.5">
+                {PERF_WINDOWS.map(({ key, label }) => {
+                  const value: number | null = perf[key];
+                  return (
+                    <div key={key} className="rounded-[4px] bg-secondary px-2 py-1.5 text-center">
+                      <div className="text-[11px] text-muted-foreground">{label}</div>
+                      <div
+                        className={`text-[13px] font-medium tabular-nums ${
+                          value == null ? "text-muted-foreground" : value < 0 ? "text-[#f23645]" : "text-[#089981]"
+                        }`}
+                      >
+                        {value == null ? "—" : fmtSignedPct(value)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                {dailyLoading
+                  ? "Loading performance…"
+                  : "Performance needs daily history — the live feed has not returned any yet."}
+              </p>
+            )}
+          </SectionShell>
+        );
+      case "seasonals":
+        return (
+          <SectionShell title="Seasonals">
+            <SeasonalsChart bars={bars} large={seasonalsExpanded} />
+            <button
+              type="button"
+              onClick={() => setSeasonalsExpanded((v) => !v)}
+              className="mx-auto mt-2 flex h-[26px] items-center rounded-full bg-secondary px-3 text-[12px] text-muted-foreground hover:text-foreground"
+            >
+              {seasonalsExpanded ? "Less seasonals" : "More seasonals"}
+            </button>
+          </SectionShell>
+        );
+      case "technicals":
+        return (
+          <SectionShell title="Technicals">
+            {technicals ? (
+              <div>
+                <TechnicalsGauge rating={technicals.rating} />
+                <div className="mt-2 text-center text-[13px] text-muted-foreground">
+                  Oscillators {technicals.oscillators.buy} buy · {technicals.oscillators.sell} sell ·{" "}
+                  {technicals.oscillators.neutral} neutral — Moving averages {technicals.movingAverages.buy} buy ·{" "}
+                  {technicals.movingAverages.sell} sell · {technicals.movingAverages.neutral} neutral
+                </div>
+                {technicalsExpanded && (
+                  <div className="mt-3 flex flex-col gap-1">
+                    {technicals.signals.map((sig) => (
+                      <div key={sig.name} className="flex items-baseline justify-between text-[13px]">
+                        <span className="text-muted-foreground">{sig.name}</span>
+                        <span className="tabular-nums">
+                          <span className="mr-2 font-medium">{sig.display}</span>
+                          <span
+                            className={
+                              sig.signal === "buy"
+                                ? "text-[#089981]"
+                                : sig.signal === "sell"
+                                  ? "text-[#f23645]"
+                                  : "text-muted-foreground"
+                            }
+                          >
+                            {sig.signal === "buy" ? "Buy" : sig.signal === "sell" ? "Sell" : "Neutral"}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setTechnicalsExpanded((v) => !v)}
+                  className="mx-auto mt-2 flex h-[26px] items-center rounded-full bg-secondary px-3 text-[12px] text-muted-foreground hover:text-foreground"
                 >
-                  <input
-                    type="checkbox"
-                    checked={on(s.id)}
-                    onChange={() => toggleSection(s.id)}
-                    className="h-[14px] w-[14px] shrink-0 accent-[#2962ff]"
-                  />
-                  <span className="truncate">{s.label}</span>
-                </label>
-              ))}
-            </div>
-          )}
+                  {technicalsExpanded ? "Less technicals" : "More technicals"}
+                </button>
+              </div>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                {dailyLoading
+                  ? "Loading technicals…"
+                  : "Technicals need daily history — the live feed has not returned enough yet."}
+              </p>
+            )}
+          </SectionShell>
+        );
+      case "notes":
+        return (
+          <SectionShell title="Notes">
+            {savedNote ? (
+              <div>
+                <p className="whitespace-pre-wrap text-[13px]">{savedNote}</p>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoteDraft(savedNote);
+                      setNoteOpen(true);
+                    }}
+                    className="rounded px-2 py-1 text-[12px] text-muted-foreground hover:bg-secondary"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={deleteNote}
+                    className="rounded px-2 py-1 text-[12px] text-muted-foreground hover:bg-secondary"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                No notes yet — use Add note to write one for this symbol.
+              </p>
+            )}
+          </SectionShell>
+        );
+      case "community":
+        return (
+          <SectionShell title="Community">
+            {communityUrl ? (
+              <a
+                href={communityUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-[34px] items-center justify-center gap-1.5 rounded-[4px] bg-secondary text-[13px] font-medium hover:bg-secondary/70"
+              >
+                Browse community posts ›
+              </a>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">Community posts are not available for this symbol.</p>
+            )}
+          </SectionShell>
+        );
+      default: {
+        const def = DETAIL_SECTIONS.find((s) => s.id === id);
+        return (
+          <SectionShell title={def?.label ?? id}>
+            <p className="text-[13px] text-muted-foreground">
+              {UNAVAILABLE_SECTION_NOTE[id] ?? "Not available from the live feed."}
+            </p>
+          </SectionShell>
+        );
+      }
+    }
+  };
+
+  // Collapsed (divider dragged to the bottom): header only, like
+  // TradingView's collapsed panel. The header controls stay usable so
+  // the panel can be opened again from here.
+  const header = (
+    <div className="flex items-start justify-between gap-2 px-3 pt-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <SymbolFlags symbol={symbol} size={32} />
+        <div className="min-w-0">
+          <div className="truncate text-[16px] font-semibold leading-tight">{ticker}</div>
+          <div className="text-[13px] leading-snug text-muted-foreground">
+            {description}
+            {exchange ? ` · ${exchange}` : ""}
+          </div>
+          <div className="text-[13px] text-muted-foreground">{category}</div>
         </div>
       </div>
+      <div className="flex shrink-0 items-center">
+        <Popover
+          open={metricsOpen}
+          onClose={() => setMetricsOpen(false)}
+          align="right"
+          className="w-[200px]"
+          trigger={
+            <button
+              type="button"
+              title="Metrics"
+              aria-label="Metrics"
+              aria-expanded={metricsOpen}
+              onClick={() => setMetricsOpen((v) => !v)}
+              className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+            >
+              <LayoutGrid size={18} />
+            </button>
+          }
+        >
+          <div className="p-1">
+            <div className="px-2 pb-1 pt-1 text-[11px] font-semibold tracking-wide text-muted-foreground">ANALYSIS</div>
+            {metricsItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => scrollToSection(item.id)}
+                className="flex h-[32px] w-full items-center rounded-[4px] px-2 text-left text-[13px] hover:bg-secondary"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </Popover>
+        <button
+          type="button"
+          title="Add note"
+          aria-label="Add note"
+          onClick={() => {
+            setNoteDraft(savedNote);
+            setNoteOpen((v) => !v);
+          }}
+          className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+        >
+          <Pencil size={16} />
+        </button>
+        <Popover
+          open={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          align="right"
+          className="w-[220px]"
+          trigger={
+            <button
+              type="button"
+              title="Detail sections"
+              aria-label="Detail sections"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+              className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+            >
+              <Ellipsis size={18} />
+            </button>
+          }
+        >
+          <div className="max-h-[320px] overflow-y-auto p-1">
+            {DETAIL_SECTIONS.map((s) => (
+              <label
+                key={s.id}
+                className="flex h-[32px] cursor-pointer items-center gap-2 rounded-[4px] px-2 text-[13px] hover:bg-secondary"
+              >
+                <input
+                  type="checkbox"
+                  checked={on(s.id)}
+                  onChange={() => toggleSection(s.id)}
+                  className="h-[14px] w-[14px] shrink-0 accent-[#2962ff]"
+                />
+                <span className="truncate">{s.label}</span>
+              </label>
+            ))}
+          </div>
+        </Popover>
+      </div>
+    </div>
+  );
+
+  if (collapsed) {
+    return (
+      <div ref={panelRef} className={className} style={style}>
+        {header}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={panelRef} className={className} style={style}>
+      {/* Header: logo + symbol, description, exchange, category — and the Metrics / Add note / Settings controls, like TradingView. */}
+      {header}
+
+      {/* Add-note composer, like TradingView's notes panel. */}
+      {noteOpen && (
+        <div className="mx-3 mb-2 rounded-[4px] border border-border bg-secondary/40 p-2">
+          <div className="text-[13px] font-semibold">{savedNote ? "Edit note" : "Write your first note"}</div>
+          <textarea
+            autoFocus
+            aria-label={`Note for ${ticker}`}
+            value={noteDraft}
+            onChange={(e) => setNoteDraft(e.target.value)}
+            placeholder="Type something"
+            rows={3}
+            maxLength={1000}
+            className="mt-1 w-full resize-y rounded border border-border bg-background p-2 text-[13px] outline-none focus:border-primary"
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setNoteOpen(false)}
+              className="rounded px-2 py-1 text-[13px] text-muted-foreground hover:bg-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={saveNote}
+              className="rounded bg-white px-3 py-1 text-[13px] font-medium text-black"
+            >
+              {savedNote ? "Save" : "Add"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Big price + change, market status. */}
       <div className="px-3 pb-3 pt-2">
@@ -1160,118 +1657,17 @@ export function SymbolDetails({
         <MarketStatus symbol={symbol} stat={stat} />
       </div>
 
-      {on("bidAsk") && (
-        <SectionShell title="Bid & Ask">
-          {stat?.bid != null && stat?.ask != null ? (
-            <div className="flex gap-2">
-              <span className="flex-1 rounded-[4px] bg-secondary px-2 py-1.5 text-[13px]">
-                <span className="mr-1.5 text-muted-foreground">Bid</span>
-                <span className="font-medium tabular-nums">
-                  <PipPrice value={stat.bid} digits={digits} />
-                </span>
-              </span>
-              <span className="flex-1 rounded-[4px] bg-secondary px-2 py-1.5 text-[13px]">
-                <span className="mr-1.5 text-muted-foreground">Ask</span>
-                <span className="font-medium tabular-nums">
-                  <PipPrice value={stat.ask} digits={digits} />
-                </span>
-              </span>
-            </div>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">Bid/Ask is not available for this symbol.</p>
-          )}
-        </SectionShell>
-      )}
-
-      {on("volume") && (
-        <SectionShell title="Volume">
-          <div className="flex items-baseline justify-between text-[13px]">
-            <span className="text-muted-foreground">Volume</span>
-            <span className="font-medium tabular-nums">
-              {stat?.volume != null ? compactVolume(stat.volume) : "N/A"}
-            </span>
+      {/* Sections in TradingView's own order (DETAIL_SECTIONS), each
+          anchored so the Metrics dock can scroll to it. Data sections
+          render their real numbers; the rest say so honestly. */}
+      {DETAIL_SECTIONS.map((s) => {
+        if (!on(s.id)) return null;
+        return (
+          <div key={s.id} data-detail-section={s.id}>
+            {renderDetailSection(s.id)}
           </div>
-          <div className="mt-1 flex items-baseline justify-between text-[13px]">
-            <span className="text-muted-foreground">Avg. volume (30D)</span>
-            <span className="font-medium tabular-nums">
-              {avgVol30 != null ? compactVolume(avgVol30) : "N/A"}
-            </span>
-          </div>
-          {stat?.volume != null && avgVol30 != null && avgVol30 > 0 && (
-            <div className="mt-2 h-[6px] overflow-hidden rounded-full bg-secondary">
-              <div
-                className="h-full rounded-full bg-primary/60"
-                style={{ width: `${Math.min(100, (stat.volume / avgVol30) * 100)}%` }}
-              />
-            </div>
-          )}
-        </SectionShell>
-      )}
-
-      {on("priceRanges") && (
-        <SectionShell title="Price ranges">
-          <div className="flex flex-col gap-3">
-            {stat?.low != null && stat?.high != null ? (
-              <RangeBar label="Day's range" low={stat.low} high={stat.high} value={stat.last} digits={digits} />
-            ) : (
-              <p className="text-[13px] text-muted-foreground">Day&apos;s range is not available for this symbol.</p>
-            )}
-            {range52 ? (
-              <RangeBar label="52wk range" low={range52.low} high={range52.high} value={stat?.last ?? range52.high} digits={digits} />
-            ) : (
-              <p className="text-[13px] text-muted-foreground">
-                {dailyLoading
-                  ? "Loading 52-week range…"
-                  : "52-week range needs a year of daily history — the live feed has not returned enough yet."}
-              </p>
-            )}
-          </div>
-        </SectionShell>
-      )}
-
-      {on("performance") && (
-        <SectionShell title="Performance">
-          {hasDaily ? (
-            <div className="grid grid-cols-3 gap-1.5">
-              {PERF_WINDOWS.map(({ key, label }) => {
-                const value: number | null = perf[key];
-                return (
-                  <div key={key} className="rounded-[4px] bg-secondary px-2 py-1.5 text-center">
-                    <div className="text-[11px] text-muted-foreground">{label}</div>
-                    <div
-                      className={`text-[13px] font-medium tabular-nums ${
-                        value == null ? "text-muted-foreground" : value < 0 ? "text-[#f23645]" : "text-[#089981]"
-                      }`}
-                    >
-                      {value == null ? "—" : fmtSignedPct(value)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">
-              {dailyLoading
-                ? "Loading performance…"
-                : "Performance needs daily history — the live feed has not returned any yet."}
-            </p>
-          )}
-        </SectionShell>
-      )}
-
-      {on("seasonals") && (
-        <SectionShell title="Seasonals">
-          <SeasonalsChart bars={bars} />
-        </SectionShell>
-      )}
-
-      {DETAIL_SECTIONS.filter((s) => !s.hasData && on(s.id)).map((s) => (
-        <SectionShell key={s.id} title={s.label}>
-          <p className="text-[13px] text-muted-foreground">
-            {UNAVAILABLE_SECTION_NOTE[s.id] ?? "Not available from the live feed."}
-          </p>
-        </SectionShell>
-      ))}
+        );
+      })}
     </div>
   );
 }
