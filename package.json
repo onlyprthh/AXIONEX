@@ -57,6 +57,8 @@
   "scripts": {
     "start": "vite --open /chart/",
     "dev": "vite",
+    "dev:relay": "npm --prefix tv-relay-server run dev",
+    "dev:all": "node scripts/dev-all.mjs",
     "dev:ci": "vite --host 0.0.0.0 --port 5173",
     "build": "vite build",
     "build:cloud": "vite build --mode cloud",

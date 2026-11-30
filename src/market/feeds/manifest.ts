@@ -1,14 +1,13 @@
 /**
- * TradeX feed plugin manifests, ported to TypeScript.
+ * Feed manifests for the status strip and the Market Monitor.
  *
- * Source: TradeX `hub/feeds/__init__.py` (the plugin contract) plus the
- * built-in feeds in `hub/server.py` (Deriv, Bybit, Binance). TradeX is
- * AGPL-3.0-only; these manifests are data (ids, names, terms links), not
- * copied code, and the licence notice lives in `src/market/feeds/NOTICE.md`.
- *
- * `short` is the 3-letter code the connection-status strip shows, exactly as
- * TradeX shows it (DER / BYB / BIN / CB / KRK / OKX). Biquote's BIQ is ours,
- * not TradeX's — Biquote is the Deriv failover, not a TradeX plugin.
+ * Live set (30 Nov 2026): the TV relay (primary, every market) and Deriv
+ * (FX failover). The old TradeX feed set (Bybit, Binance, Coinbase,
+ * Kraken, OKX, Biquote) and the poll fallbacks (Yahoo, TradingView bridge)
+ * are quarantined in `src/market/legacy-providers/` — their manifests were
+ * removed with them, so the strip only ever shows feeds the app can
+ * actually use. `short` is the 3-letter code the connection-status strip
+ * shows.
  */
 
 export interface FeedManifest {
@@ -38,6 +37,17 @@ export interface FeedSymbol {
 
 export const FEED_MANIFESTS: readonly FeedManifest[] = [
   {
+    id: "tvrelay",
+    name: "TV Relay",
+    short: "TVR",
+    needs: "none",
+    official: false,
+    default_on: true,
+    markets: "stocks, forex, crypto, indices, futures (TradingView data via the standalone relay server)",
+    terms: "https://www.tradingview.com/policies/",
+    notice: "Unofficial TradingView data via @mathieuc/tradingview on our own relay server; anonymous access is delayed with limited intraday history.",
+  },
+  {
     id: "deriv",
     name: "Deriv",
     short: "DER",
@@ -48,112 +58,18 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
     terms: "https://deriv.com/terms-and-conditions/",
     notice: "",
   },
-  {
-    id: "biquote",
-    name: "Biquote",
-    short: "BIQ",
-    needs: "none",
-    official: false,
-    default_on: true,
-    markets: "forex, metals, crypto (free, no key — Deriv failover)",
-    terms: "https://biquote.io/terms.html",
-    notice: "MT5 broker CFD feed ('MetaTrader 5 (Broker 1)') for the FX/metals/crypto served here — indicative prices, not exchange data; OHLC history partly bootstrapped from Yahoo Finance. Biquote aggregates other third-party sources for other instruments.",
-  },
-  {
-    id: "bybit",
-    name: "Bybit",
-    short: "BYB",
-    needs: "none",
-    official: true,
-    default_on: true,
-    markets: "crypto perpetuals, spot, inverse + metals (free, no login)",
-    terms: "https://www.bybit.com/en/terms-of-service/",
-    notice: "Bybit blocks some countries and many cloud / data-centre IPs.",
-  },
-  {
-    id: "binance",
-    name: "Binance",
-    short: "BIN",
-    needs: "none",
-    official: true,
-    default_on: true,
-    markets: "crypto spot (free public market data)",
-    terms: "https://www.binance.com/en/terms",
-    notice: "Binance blocks some jurisdictions and data-centre IPs.",
-  },
-  {
-    id: "coinbase",
-    name: "Coinbase",
-    short: "CB",
-    needs: "none",
-    official: true,
-    default_on: true,
-    markets: "crypto spot (USD pairs)",
-    terms: "https://docs.cdp.coinbase.com/exchange/",
-    notice: "",
-  },
-  {
-    id: "kraken",
-    name: "Kraken",
-    short: "KRK",
-    needs: "none",
-    official: true,
-    default_on: true,
-    markets: "crypto spot (USD pairs), newest 720 candles per timeframe",
-    terms: "https://docs.kraken.com/api/",
-    notice: "",
-  },
-  {
-    id: "okx",
-    name: "OKX",
-    short: "OKX",
-    needs: "none",
-    official: true,
-    default_on: true,
-    markets: "crypto spot (USDT pairs)",
-    terms: "https://www.okx.com/docs-v5/en/",
-    notice: "",
-  },
 ];
 
-/** Provider ids in strip order (Deriv first: it is the primary feed). */
+/** Provider ids in strip order (relay first: it is the primary feed). */
 export const FEED_ORDER: readonly string[] = FEED_MANIFESTS.map((m) => m.id);
 
 /**
- * Poll-based fallback sources (not TradeX feed plugins): they serve history
- * and polled quotes, never a live stream. They are NOT in FEED_MANIFESTS —
- * that list is the six TradeX feeds plus Biquote (the Deriv failover, also
- * not a TradeX plugin) — but they are real data sources
- * the chart can be fed by, so the strip shows them after the feeds
- * instead of lying by omission (Phase 4 issue 1: every feed read
- * "Disconnected" while the chart had data, because the fallback that was
- * actually serving was invisible). Their strip state is "Cached" while
- * serving, never "Online".
+ * Poll-based fallback sources. None remain: the old Yahoo / TradingView
+ * bridge fallbacks were quarantined with their providers, and the relay
+ * itself streams live — there is no poll fallback left to show. Kept as
+ * an (empty) export so the strip and monitor need no special-casing.
  */
-export const FALLBACK_MANIFESTS: readonly FeedManifest[] = [
-  {
-    id: "yahoo",
-    name: "Yahoo",
-    short: "YAH",
-    needs: "none",
-    official: false,
-    default_on: true,
-    markets: "stocks, forex, crypto, indices (poll-based fallback)",
-    terms: "https://finance.yahoo.com/",
-    notice: "Poll-based fallback — serves history and polled quotes, not a live stream.",
-  },
-  {
-    id: "tradingview",
-    name: "TradingView",
-    short: "TRA",
-    needs: "none",
-    official: false,
-    default_on: true,
-    markets: "stocks, forex, crypto, indices (authorized bridge required)",
-    terms: "https://www.tradingview.com/policies/",
-    notice: "Unofficial bridge adapter. History and SSE quotes require an authorized backend; delay and depth depend on data entitlements.",
-  },
-];
+export const FALLBACK_MANIFESTS: readonly FeedManifest[] = [];
 
 export function feedManifest(id: string): FeedManifest | undefined {
   return FEED_MANIFESTS.find((m) => m.id === id) ?? FALLBACK_MANIFESTS.find((m) => m.id === id);

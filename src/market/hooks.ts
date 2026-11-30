@@ -4,8 +4,8 @@ import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { api } from "../services/api.ts";
 import type { Symbol } from "../services/schemas.ts";
 import { useTradingStore } from "../services/store.tsx";
-import { bridgeGet } from "./providers/http.ts";
 import { getConfiguredProviders } from "./config.ts";
+import { relayBaseUrl } from "./feeds/tvRelayAdapter.ts";
 import type { SymbolSessions } from "./session.ts";
 import type { QuoteStats } from "./types.ts";
 import {
@@ -244,17 +244,19 @@ interface TvSymbolInfo {
 }
 
 /**
- * A symbol's trading sessions from TradingView's symbol info (the regular
- * session, the pre-market / post-market / night sub-sessions, the holidays),
- * for the legend's market status. Null until known, or when TradingView does
- * not know the symbol.
+ * A symbol's trading sessions from the relay's TradingView symbol info
+ * (the regular session, the pre-market / post-market / night sub-sessions,
+ * the holidays), for the legend's market status. Null until known, or when
+ * TradingView does not know the symbol.
  */
 export function useSymbolSessions(symbol: string): SymbolSessions | null {
   const { data } = useQuery({
     queryKey: ["market", "tv-sessions", symbol],
-    enabled: getConfiguredProviders().includes("tradingview"),
+    enabled: getConfiguredProviders().includes("tvrelay"),
     queryFn: async (): Promise<SymbolSessions | null> => {
-      const info = await bridgeGet<TvSymbolInfo>("tradingview", "tv/symbol", { symbol }, fetch);
+      const res = await fetch(`${relayBaseUrl()}/symbol?symbol=${encodeURIComponent(symbol)}`, { redirect: "error" });
+      if (!res.ok) return null;
+      const info = (await res.json()) as TvSymbolInfo;
       if (!info.timezone || !(info.session_display ?? info.session)) return null;
       const sub = (id: string) => {
         const s = info.subsessions?.find((x) => x.id === id);

@@ -75,10 +75,8 @@ export function FeedStatusStrip({
     if (!hasAdapter()) return;
     return getAdapter().marketData.startFeedHealth?.();
   }, []);
-  // The six TradeX feeds, then the poll-based fallbacks (Yahoo /
-  // TradingView). The fallbacks are shown, not hidden: when the chart is
-  // fed by one of them, its light reads Cached instead of every feed
-  // reading Disconnected while the chart has data (Phase 4 issue 1).
+  // The live feeds (TV relay first, then Deriv). A feed only appears here
+  // when it is configured, so quarantined providers never show.
   const configured = new Set(getConfiguredProviders());
   const sources = [...FEED_MANIFESTS, ...FALLBACK_MANIFESTS].filter(m => configured.has(m.id));
   function sourceButton(m: (typeof sources)[number]) {
@@ -93,7 +91,7 @@ export function FeedStatusStrip({
         data-testid={`feed-status-${m.id}`}
         data-feed={m.id}
         data-state={s.state}
-        title={`${m.name} — ${label}${s.msg ? ` · ${s.msg}` : ""}${age}${m.id === "biquote" ? " · Market data by biquote" : ""}`}
+        title={`${m.name} — ${label}${s.msg ? ` · ${s.msg}` : ""}${age}`}
         onClick={() => { if (compact) setSourcesOpen(false); onSourceClick?.(m.id); }}
         className={cn(
           "flex shrink-0 items-center leading-none transition-colors hover:bg-secondary",

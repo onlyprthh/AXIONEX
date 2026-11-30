@@ -3,8 +3,8 @@ import { diagnostics } from "../market/diagnostics.ts";
 import { abortError } from "../market/abort.ts";
 import { candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { resampleBars } from "../market/feeds/bars.ts";
-import { createBybitProvider, parseBybitTicker } from "../market/feeds/bybit.ts";
-import { createCoinbaseProvider, toCoinbaseProduct } from "../market/feeds/coinbase.ts";
+import { createBybitProvider, parseBybitTicker } from "../market/legacy-providers/bybit.ts";
+import { createCoinbaseProvider, toCoinbaseProduct } from "../market/legacy-providers/coinbase.ts";
 import {
   createDerivProvider,
   instrumentKeyOfSymbol,
@@ -20,15 +20,15 @@ import {
   providerIdOfSymbolId,
   rankGroups,
 } from "../market/feeds/instrumentSearch.ts";
-import { createKrakenProvider, toKrakenPair } from "../market/feeds/kraken.ts";
+import { createKrakenProvider, toKrakenPair } from "../market/legacy-providers/kraken.ts";
 import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts";
-import { createOkxProvider, toOkxInstId } from "../market/feeds/okx.ts";
+import { createOkxProvider, toOkxInstId } from "../market/legacy-providers/okx.ts";
 import { runFeedHealthCheck } from "../market/feeds/health.ts";
 import { loadRecentSymbols, saveRecentSymbol } from "../market/feeds/recentSymbols.ts";
 import { feedStatus, FEED_STATE_LABEL, feedDisplayLabel } from "../market/feeds/status.ts";
-import { createBinanceProvider } from "../market/providers/binance.ts";
-import { createTradingViewProvider } from "../market/providers/tradingview.ts";
-import { createYahooProvider } from "../market/providers/yahoo.ts";
+import { createBinanceProvider } from "../market/legacy-providers/binance.ts";
+import { createTradingViewProvider } from "../market/legacy-providers/tradingview.ts";
+import { createYahooProvider } from "../market/legacy-providers/yahoo.ts";
 import { makeSymbol } from "../market/symbols.ts";
 import type { Candle } from "../services/schemas.ts";
 import type { MarketEvent } from "../adapter/types.ts";
@@ -42,36 +42,20 @@ beforeEach(() => {
 // ── Manifests ─────────────────────────────────────────────────
 
 describe("feed manifests", () => {
-  it("lists all seven sources, Deriv first, with unique 3-letter codes", () => {
-    expect(FEED_MANIFESTS.map((m) => m.id)).toEqual([
-      "deriv",
-      "biquote",
-      "bybit",
-      "binance",
-      "coinbase",
-      "kraken",
-      "okx",
-    ]);
-    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["DER", "BIQ", "BYB", "BIN", "CB", "KRK", "OKX"]);
+  it("lists the live sources, relay first, with unique 3-letter codes", () => {
+    expect(FEED_MANIFESTS.map((m) => m.id)).toEqual(["tvrelay", "deriv"]);
+    expect(FEED_MANIFESTS.map((m) => m.short)).toEqual(["TVR", "DER"]);
     for (const m of FEED_MANIFESTS) {
       expect(m.needs).toBe("none");
-      // Every TradeX feed is official; Biquote is the Deriv failover, not
-      // a TradeX plugin, and its provenance notice says so.
-      expect(m.official).toBe(m.id !== "biquote");
       expect(m.name.length).toBeGreaterThan(0);
       expect(m.markets.length).toBeGreaterThan(0);
     }
   });
 
-  it("lists non-official bridge fallbacks separately from native feeds", () => {
-    // Yahoo polls; TradingView uses an optional streaming bridge. Neither
-    // is an official native TradeX feed.
-    expect(FALLBACK_MANIFESTS.map((m) => m.id)).toEqual(["yahoo", "tradingview"]);
-    expect(FALLBACK_MANIFESTS.map((m) => m.short)).toEqual(["YAH", "TRA"]);
-    for (const m of FALLBACK_MANIFESTS) {
-      expect(m.official).toBe(false);
-      expect(m.notice).toMatch(m.id === "yahoo" ? /poll/i : /bridge/i);
-    }
+  it("has no poll-based fallback manifests left — the relay streams live", () => {
+    // The old Yahoo / TradingView bridge fallbacks were quarantined with
+    // their providers; nothing poll-based remains to list.
+    expect(FALLBACK_MANIFESTS).toEqual([]);
   });
 });
 
@@ -331,7 +315,9 @@ describe("groupSearchResults", () => {
     const groups = groupSearchResults(results);
     expect(groups).toHaveLength(2);
     const btc = groups.find((g) => g.key === "BTCUSD")!;
-    expect(btc.sources.map((s) => s.short)).toEqual(["BYB", "BIN", "CB", "KRK", "OKX"]);
+    // Quarantined providers have no manifest, so badges fall back to the
+    // first three letters of the provider id, in result order.
+    expect(btc.sources.map((s) => s.short)).toEqual(["BIN", "BYB", "COI", "KRA", "OKX"]);
     expect(btc.category).toBe("CRYPTO");
     expect(groups.find((g) => g.key === "EURUSD")!.sources.map((s) => s.short)).toEqual(["DER"]);
   });
@@ -370,9 +356,9 @@ describe("groupSearchResults", () => {
     const groups = groupSearchResults(results);
     const btc = groups.find((g) => g.key === "BTCUSD")!;
     expect(pickIdForGroup(btc, "kraken")).toBe("KRAKEN:XBTUSD");
-    // A source that does not offer it falls back to the first badge (Bybit).
-    expect(pickIdForGroup(btc, "deriv")).toBe("BYBIT:BTCUSDT");
-    expect(pickIdForGroup(btc)).toBe("BYBIT:BTCUSDT");
+    // A source that does not offer it falls back to the first badge (Binance, first in result order).
+    expect(pickIdForGroup(btc, "deriv")).toBe("BINANCE:BTCUSDT");
+    expect(pickIdForGroup(btc)).toBe("BINANCE:BTCUSDT");
   });
 
   it("filters by source and category, and ranks exact matches first", () => {
@@ -391,7 +377,7 @@ describe("groupSearchResults", () => {
       { id: "BYBIT:BTCUSDT.MARK", symbol: "BTCUSDT.MARK", exchange: "BYBIT", type: "crypto", provider: "bybit", description: "BTC mark" },
     ]);
     const exact = rankGroups(groups, "BTCUSDT")[0]!;
-    expect(pickIdForGroup(exact, "kraken", "BTCUSDT")).toBe("BYBIT:BTCUSDT");
+    expect(pickIdForGroup(exact, "kraken", "BTCUSDT")).toBe("BINANCE:BTCUSDT");
     expect(pickIdForGroup(exact, "bybit", "KRAKEN:XBTUSD")).toBe("KRAKEN:XBTUSD");
     const mark = rankGroups(groups, "BYBIT:BTCUSDT.MARK")[0]!;
     expect(pickIdForGroup(mark, "kraken", "BYBIT:BTCUSDT.MARK")).toBe("BYBIT:BTCUSDT.MARK");
@@ -399,9 +385,11 @@ describe("groupSearchResults", () => {
 
   it("maps a symbol id back to its provider", () => {
     expect(providerIdOfSymbolId("DERIV:frxEURUSD")).toBe("deriv");
-    expect(providerIdOfSymbolId("BYBIT:S_BTCUSDT")).toBe("bybit");
-    expect(providerIdOfSymbolId("KRAKEN:XBTUSD")).toBe("kraken");
-    expect(providerIdOfSymbolId("OKX:BTC-USDT")).toBe("okx");
+    // Every other exchange is served by the TV relay now.
+    expect(providerIdOfSymbolId("BYBIT:S_BTCUSDT")).toBe("tvrelay");
+    expect(providerIdOfSymbolId("KRAKEN:XBTUSD")).toBe("tvrelay");
+    expect(providerIdOfSymbolId("OKX:BTC-USDT")).toBe("tvrelay");
+    expect(providerIdOfSymbolId("BINANCE:BTCUSDT")).toBe("tvrelay");
   });
 });
 

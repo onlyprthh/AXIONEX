@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bridgeGet, bridgeUrl, nativeTvHeaders } from "../market/providers/http.ts";
-import { createTradingViewProvider } from "../market/providers/tradingview.ts";
+import { createTradingViewProvider } from "../market/legacy-providers/tradingview.ts";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); localStorage.clear(); });
 

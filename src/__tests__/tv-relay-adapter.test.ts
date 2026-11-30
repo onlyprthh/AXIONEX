@@ -1,0 +1,205 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createTvRelayProvider,
+  httpToWsUrl,
+  mapRelayBar,
+  relayBaseUrl,
+  TV_RELAY_DEFAULT_URL,
+} from "../market/feeds/tvRelayAdapter.ts";
+
+const BASE = "http://localhost:8787";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+describe("relay URL handling", () => {
+  it("defaults to localhost:8787", () => {
+    expect(relayBaseUrl(undefined)).toBe(TV_RELAY_DEFAULT_URL);
+  });
+
+  it("strips a trailing slash and path", () => {
+    expect(relayBaseUrl("https://tv-relay.example.onrender.com/")).toBe("https://tv-relay.example.onrender.com");
+  });
+
+  it("rejects non-http(s) and credentialed URLs", () => {
+    expect(() => relayBaseUrl("ws://localhost:8787")).toThrow(/http\(s\)/);
+    expect(() => relayBaseUrl("https://user:secret@relay.example/")).toThrow(/bare origin/);
+    expect(() => relayBaseUrl("not a url")).toThrow(/not a valid URL/);
+  });
+
+  it("converts http->ws and https->wss for the stream", () => {
+    expect(httpToWsUrl("http://localhost:8787")).toBe("ws://localhost:8787/stream");
+    expect(httpToWsUrl("https://tv-relay.example.onrender.com")).toBe("wss://tv-relay.example.onrender.com/stream");
+  });
+});
+
+describe("relay bar mapping", () => {
+  it("keeps time in Unix seconds and never invents volume", () => {
+    expect(mapRelayBar({ time: 1796021100, open: 1, high: 2, low: 0.5, close: 1.5 })).toEqual({
+      time: 1796021100, open: 1, high: 2, low: 0.5, close: 1.5,
+    });
+    expect(mapRelayBar({ time: 1, open: 1, high: 1, low: 1, close: 1, volume: 0 })).not.toHaveProperty("volume");
+    expect(mapRelayBar({ time: 1, open: 1, high: 1, low: 1, close: 1, volume: 12.5 }).volume).toBe(12.5);
+  });
+});
+
+describe("tvRelay provider contract", () => {
+  it("identifies itself and handles any exchange except DERIV/Yahoo", () => {
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    expect(p.id).toBe("tvrelay");
+    expect(p.canHandle("BINANCE:BTCUSDT")).toBe(true);
+    expect(p.canHandle("NSE:NIFTY")).toBe(true);
+    expect(p.canHandle("FX:EURUSD")).toBe(true);
+    expect(p.canHandle("NASDAQ:AAPL")).toBe(true);
+    expect(p.canHandle("DERIV:frxEURUSD")).toBe(false);
+    expect(p.canHandle("YAHOO:AAPL")).toBe(false);
+    expect(p.canHandle("BTCUSD")).toBe(false);
+    // 2m/10m are built from 1m/5m by the composite, like the old bridge provider.
+    expect(p.timeframes).toContain("1m");
+    expect(p.timeframes).toContain("15m");
+    expect(p.timeframes).not.toContain("2m");
+    expect(p.timeframes).not.toContain("10m");
+    p.dispose?.();
+  });
+
+  it("loads history from /history, oldest first, honouring the window", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      expect(url).toContain("/history?symbol=BINANCE%3ABTCUSDT&timeframe=15m&range=300");
+      return jsonResponse({
+        symbol: "BINANCE:BTCUSDT",
+        timeframe: "15m",
+        bars: [
+          { time: 300, open: 3, high: 3, low: 3, close: 3, volume: 2 },
+          { time: 100, open: 1, high: 1, low: 1, close: 1 },
+          { time: 200, open: 2, high: 2, low: 2, close: 2, volume: 0 },
+        ],
+      });
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const bars = await p.getCandles({ symbol: "BINANCE:BTCUSDT", timeframe: "15m", limit: 300 });
+    expect(bars.map((b) => b.time)).toEqual([100, 200, 300]);
+    // cleanCandles normalises a missing/zero volume to undefined (never 0).
+    expect(bars[0]!.volume).toBeUndefined();
+    expect(bars[1]!.volume).toBeUndefined();
+    expect(bars[2]!.volume).toBe(2);
+    p.dispose?.();
+  });
+
+  it("searches through /symbols and resolves through /symbol", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("/symbols")) {
+        return jsonResponse([{ id: "NSE:NIFTY", exchange: "NSE", symbol: "NIFTY", description: "Nifty 50", type: "index", currency: "INR", country: "IN" }]);
+      }
+      return jsonResponse({ description: "Nifty 50", type: "index", pricescale: 100, minmov: 1 });
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const results = await p.search("NIFTY");
+    expect(results).toEqual([{ id: "NSE:NIFTY", symbol: "NIFTY", exchange: "NSE", description: "Nifty 50", type: "index", currency: "INR", country: "IN", provider: "tvrelay" }]);
+    const symbol = await p.resolve("NSE:NIFTY");
+    expect(symbol?.id).toBe("NSE:NIFTY");
+    expect(symbol?.tickSize).toBe(0.01);
+    p.dispose?.();
+  });
+
+  it("reports quote stats as delayed with the quote time", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ "FX:EURUSD": { lp: 1.09147, lp_time: 1796021398, ch: -0.00188, chp: -0.17, open_price: 1.09387, high_price: 1.09399, low_price: 1.09038, prev_close_price: 1.09335, volume: 51486 } }),
+    );
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const stats = await p.getStats("FX:EURUSD");
+    expect(stats?.last).toBe(1.09147);
+    expect(stats?.asOfMs).toBe(1796021398000);
+    expect(stats?.delayed).toBe(true);
+    expect(stats?.provider).toBe("tvrelay");
+    p.dispose?.();
+  });
+
+  it("selftest reports the relay reachable without claiming a live stream", async () => {
+    const ok = vi.fn(async (url: string) =>
+      url.includes("/health") ? jsonResponse({ status: "ok" }) : jsonResponse({ "FX:EURUSD": { lp: 1.09 } }),
+    );
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: ok as unknown as typeof fetch });
+    await expect(p.selftest?.()).resolves.toEqual({ ok: true, msg: expect.stringContaining("not proof of live ticks") });
+    p.dispose?.();
+
+    const down = vi.fn(async () => { throw new Error("ECONNREFUSED"); });
+    const p2 = createTvRelayProvider({ baseUrl: BASE, fetchImpl: down as unknown as typeof fetch });
+    await expect(p2.selftest?.()).resolves.toEqual({ ok: false, msg: expect.stringContaining("ECONNREFUSED") });
+    p2.dispose?.();
+  });
+});
+
+describe("tvRelay live stream", () => {
+  const realWebSocket = globalThis.WebSocket;
+  afterEach(() => {
+    globalThis.WebSocket = realWebSocket;
+  });
+
+  it("subscribes on the socket and turns bars into fresh ticks", async () => {
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; }
+    }
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    const ticks: Array<{ symbol: string; bid: number; ask: number; timestamp: number }> = [];
+    p.setInterest(["BINANCE:BTCUSDT"], (t) => ticks.push(t));
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.url).toBe("ws://localhost:8787/stream");
+    sockets[0]!.onopen?.();
+    expect(sockets[0]!.sent).toContain(JSON.stringify({ type: "subscribe", symbol: "BINANCE:BTCUSDT", timeframe: "15m" }));
+    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "bar", symbol: "BINANCE:BTCUSDT", timeframe: "15m", bar: { time: 1796021100, open: 1, high: 2, low: 1, close: 60082.03, volume: 3 } }) });
+    expect(ticks).toHaveLength(1);
+    expect(ticks[0]!.symbol).toBe("BINANCE:BTCUSDT");
+    expect(ticks[0]!.bid).toBe(60082.03);
+    expect(ticks[0]!.ask).toBe(60082.03);
+    // Arrival-stamped, not bar-open time, so the composite never rejects it as stale.
+    expect(Date.now() - ticks[0]!.timestamp).toBeLessThan(5000);
+    p.dispose?.();
+  });
+
+  it("revives after dispose: the composite disposes on every disconnect (StrictMode remount included)", async () => {
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; readyState: number; close: () => void }> = [];
+    class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; this.onclose?.(); }
+    }
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    const ticks: Array<{ symbol: string }> = [];
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    expect(sockets).toHaveLength(1);
+    // StrictMode mount/unmount/remount: disconnect disposes the provider…
+    p.setInterest([], () => undefined);
+    p.dispose?.();
+    // …and the remount subscribes again on the SAME instance.
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.url).toBe("ws://localhost:8787/stream");
+    sockets[1]!.onopen?.();
+    expect(sockets[1]!.sent).toContain(JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "15m" }));
+    p.dispose?.();
+  });
+});

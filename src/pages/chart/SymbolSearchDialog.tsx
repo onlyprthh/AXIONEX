@@ -44,14 +44,8 @@ const CATEGORIES: { label: string; type?: string }[] = [
 const PAGE = 60;
 
 const SOURCE_NAMES: Record<string, string> = {
+  tvrelay: "TV Relay",
   deriv: "Deriv",
-  bybit: "Bybit",
-  binance: "Binance",
-  coinbase: "Coinbase",
-  kraken: "Kraken",
-  okx: "OKX",
-  yahoo: "Yahoo",
-  tradingview: "TradingView",
   demo: "Demo",
 };
 

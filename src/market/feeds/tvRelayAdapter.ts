@@ -1,0 +1,385 @@
+/**
+ * tvRelay adapter — the primary live + historical feed.
+ *
+ * Talks to the standalone `tv-relay-server` (Render, or
+ * http://localhost:8787 in dev), which runs `@mathieuc/tradingview` on
+ * the server side. The browser never touches TradingView directly.
+ *
+ *   history  GET {base}/history?symbol=&timeframe=&range=  -> series.setData
+ *   live     WS  {wsBase}/stream subscribe                 -> series.update
+ *            (via ticks: the chart aggregates ticks into the live bar,
+ *            exactly like the Deriv path)
+ *   search   GET {base}/symbols?q=
+ *   resolve  GET {base}/symbol?symbol=
+ *   stats    GET {base}/quotes?symbols=
+ *
+ * Base URL comes from `VITE_TV_RELAY_URL` (default http://localhost:8787
+ * in local dev). `https://` becomes `wss://` and `http://` becomes `ws://`
+ * for the stream. No price data is ever sent to Supabase.
+ */
+
+import type { CandleRequest } from "../../adapter/types.ts";
+import type { Candle, Symbol } from "../../services/schemas.ts";
+import { barsWanted, cleanCandles, makeSymbol, parseId, tickFromPricescale, windowCandles } from "../symbols.ts";
+import { STANDARD_TIMEFRAMES } from "../timeframes.ts";
+import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "../types.ts";
+import { feedStatus } from "./status.ts";
+
+export const TV_RELAY_PROVIDER_ID = "tvrelay";
+export const TV_RELAY_DEFAULT_URL = "http://localhost:8787";
+
+/** The resolutions the relay serves natively (2m/10m are built from 1m/5m). */
+export const TV_RELAY_TIMEFRAMES = STANDARD_TIMEFRAMES.filter((tf) => tf !== "2m" && tf !== "10m");
+
+/** Last timeframe the chart asked for, per symbol — the stream has no other way to know it. */
+const DEFAULT_STREAM_TIMEFRAME = "15m";
+/** The relay caps one history load at 5,000 bars (its own server-side cap). */
+const HISTORY_MAX_BARS = 5000;
+
+export function relayBaseUrl(raw?: string): string {
+  const value = (raw ?? import.meta.env.VITE_TV_RELAY_URL ?? TV_RELAY_DEFAULT_URL).trim();
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ProviderError(TV_RELAY_PROVIDER_ID, `VITE_TV_RELAY_URL is not a valid URL: "${value}"`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ProviderError(TV_RELAY_PROVIDER_ID, `VITE_TV_RELAY_URL must be http(s): "${value}"`);
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new ProviderError(TV_RELAY_PROVIDER_ID, "VITE_TV_RELAY_URL must be a bare origin (no credentials, query or hash)");
+  }
+  return url.origin;
+}
+
+/** `http://host:8787` -> `ws://host:8787/stream` (and https -> wss). */
+export function httpToWsUrl(base: string): string {
+  const url = new URL(relayBaseUrl(base));
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return `${url.origin}/stream`;
+}
+
+export interface RelayBar {
+  time: number; // Unix seconds
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number;
+}
+
+/** A relay bar is already in the app's candle shape (time in seconds); never invent volume. */
+export function mapRelayBar(bar: RelayBar): Candle {
+  const candle: Candle = { time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close };
+  if (typeof bar.volume === "number" && Number.isFinite(bar.volume) && bar.volume > 0) candle.volume = bar.volume;
+  return candle;
+}
+
+interface RelaySearchRow {
+  id: string;
+  exchange: string;
+  symbol: string;
+  description: string;
+  type: string;
+  currency?: string;
+  country?: string;
+}
+
+interface RelaySymbolInfo {
+  description?: string;
+  type?: string;
+  pricescale?: number;
+  minmov?: number;
+}
+
+interface RelayQuote {
+  lp?: number;
+  lp_time?: number;
+  ch?: number;
+  chp?: number;
+  bid?: number;
+  ask?: number;
+  volume?: number;
+  open_price?: number;
+  high_price?: number;
+  low_price?: number;
+  prev_close_price?: number;
+}
+
+export interface TvRelayOptions {
+  fetchImpl?: typeof fetch;
+  /** Override the base URL (tests); defaults to VITE_TV_RELAY_URL. */
+  baseUrl?: string;
+}
+
+export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvider {
+  const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const base = relayBaseUrl(options.baseUrl);
+
+  let ws: WebSocket | null = null;
+  let interest: string[] = [];
+  let emitTick: ((tick: LiveTick) => void) | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let reconnectDelayMs = 1000;
+  let lastPongAt = 0;
+  /** Timeframe per symbol, from the most recent getCandles call. */
+  const timeframes = new Map<string, string>();
+
+  const relayGet = async <T>(path: string, params: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<T> => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
+    let res: Response;
+    try {
+      res = await doFetch(`${base}${path}?${q.toString()}`, { signal, redirect: "error" });
+    } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
+      throw new ProviderError(TV_RELAY_PROVIDER_ID, `relay unreachable (${(err as Error).message})`);
+    }
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) message = body.error;
+      } catch {
+        // Keep the status line.
+      }
+      throw new ProviderError(TV_RELAY_PROVIDER_ID, message, res.status);
+    }
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new ProviderError(TV_RELAY_PROVIDER_ID, "relay returned invalid JSON", 502);
+    }
+  };
+
+  const sendSubscriptions = () => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    for (const symbol of interest) {
+      ws.send(JSON.stringify({ type: "subscribe", symbol, timeframe: timeframes.get(symbol) ?? DEFAULT_STREAM_TIMEFRAME }));
+    }
+  };
+
+  const stopTimers = () => {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  };
+
+  const scheduleReconnect = () => {
+    if (reconnectTimer || interest.length === 0) return;
+    feedStatus.report(TV_RELAY_PROVIDER_ID, "reconnecting", `relay stream dropped — retrying in ${Math.round(reconnectDelayMs / 1000)}s`);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, reconnectDelayMs);
+    reconnectDelayMs = Math.min(30_000, reconnectDelayMs * 2);
+  };
+
+  const connect = () => {
+    if (interest.length === 0 || typeof WebSocket === "undefined") return;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    feedStatus.report(TV_RELAY_PROVIDER_ID, "connecting", "connecting to relay stream");
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(httpToWsUrl(base));
+    } catch (err) {
+      feedStatus.report(TV_RELAY_PROVIDER_ID, "offline", `relay stream failed (${(err as Error).message})`);
+      scheduleReconnect();
+      return;
+    }
+    ws = socket;
+    lastPongAt = Date.now();
+    socket.onopen = () => {
+      if (ws !== socket) return;
+      reconnectDelayMs = 1000;
+      sendSubscriptions();
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      heartbeatTimer = setInterval(() => {
+        if (ws !== socket) return;
+        if (Date.now() - lastPongAt > 60_000) {
+          // Server heartbeat lost: drop the socket so reconnect rebuilds it.
+          try { socket.close(); } catch { /* already gone */ }
+          return;
+        }
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" }));
+      }, 25_000);
+    };
+    socket.onmessage = (event: MessageEvent) => {
+      if (ws !== socket) return;
+      let msg: { type?: string; symbol?: string; timeframe?: string; bar?: RelayBar };
+      try {
+        msg = JSON.parse(String(event.data)) as typeof msg;
+      } catch {
+        return; // Ignore malformed upstream messages.
+      }
+      if (msg.type === "pong") {
+        lastPongAt = Date.now();
+        return;
+      }
+      if (msg.type !== "bar" || !msg.bar || !msg.symbol) return;
+      const close = msg.bar.close;
+      if (!Number.isFinite(close) || close <= 0) return;
+      // The bar's close is the last price; timestamped on arrival so the
+      // composite's 60 s freshness check sees a live tick, not a bar-open
+      // time that can be up to a whole timeframe old.
+      feedStatus.tick(TV_RELAY_PROVIDER_ID, `streaming ${msg.symbol}`);
+      emitTick?.({ symbol: msg.symbol, bid: close, ask: close, timestamp: Date.now(), priceBasis: "last" });
+    };
+    socket.onclose = () => {
+      if (ws !== socket) return;
+      ws = null;
+      stopTimers();
+      if (interest.length > 0) scheduleReconnect();
+    };
+    socket.onerror = () => {
+      // onclose follows and drives the reconnect.
+    };
+  };
+
+  const disconnect = () => {
+    stopTimers();
+    if (ws) {
+      const socket = ws;
+      ws = null;
+      try { socket.close(); } catch { /* already gone */ }
+    }
+  };
+
+  return {
+    id: TV_RELAY_PROVIDER_ID,
+    timeframes: TV_RELAY_TIMEFRAMES,
+
+    canHandle: (id) => {
+      const { exchange, ticker } = parseId(id);
+      if (!exchange || !ticker) return false;
+      // DERIV: ids belong to the Deriv feed; YAHOO: is not a real exchange.
+      return exchange !== "YAHOO" && exchange !== "DERIV";
+    },
+
+    async selftest() {
+      try {
+        await relayGet<{ status: string }>("/health", {}, AbortSignal.timeout(8000));
+        const quotes = await relayGet<Record<string, RelayQuote>>("/quotes", { symbols: "FX:EURUSD" }, AbortSignal.timeout(8000));
+        const q = quotes["FX:EURUSD"];
+        if (!q || typeof q.lp !== "number" || !Number.isFinite(q.lp) || q.lp <= 0) {
+          return { ok: false, msg: "relay responded without a usable quote" };
+        }
+        // REST probe only: reachable, not proof of a live stream.
+        return { ok: true, msg: "relay reachable; last price available (not proof of live ticks)" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error).message || "TV relay unreachable" };
+      }
+    },
+
+    async latencyProbe() {
+      try {
+        await relayGet<{ status: string }>("/health", {}, AbortSignal.timeout(5000));
+        return { ok: true, msg: "relay reachable" };
+      } catch (err) {
+        return { ok: false, msg: (err as Error).message || "TV relay unreachable" };
+      }
+    },
+
+    async search(query, type, signal) {
+      const q = query.trim();
+      if (!q) return [];
+      const rows = await relayGet<RelaySearchRow[]>("/symbols", { q, type }, signal);
+      return rows.map(
+        (r): SymbolSearchResult => ({
+          id: r.id || `${r.exchange}:${r.symbol}`,
+          symbol: r.symbol,
+          exchange: r.exchange,
+          description: r.description,
+          type: r.type,
+          currency: r.currency,
+          country: r.country,
+          provider: TV_RELAY_PROVIDER_ID,
+        }),
+      );
+    },
+
+    async resolve(id): Promise<Symbol | null> {
+      const info = await relayGet<RelaySymbolInfo>("/symbol", { symbol: id });
+      return makeSymbol({
+        id,
+        description: info.description,
+        type: info.type,
+        tickSize: tickFromPricescale(info.pricescale, info.minmov),
+      });
+    },
+
+    async getCandles(req: CandleRequest): Promise<Candle[]> {
+      timeframes.set(req.symbol, req.timeframe);
+      // A timeframe switch must re-subscribe the live stream at the new
+      // resolution even when the symbol interest itself did not change.
+      if (ws?.readyState === WebSocket.OPEN && interest.includes(req.symbol)) {
+        ws.send(JSON.stringify({ type: "subscribe", symbol: req.symbol, timeframe: req.timeframe }));
+      }
+      const params: Record<string, string | number | undefined> = {
+        symbol: req.symbol,
+        timeframe: req.timeframe,
+        range: Math.min(barsWanted(req), HISTORY_MAX_BARS),
+      };
+      if (req.fromMs != null) params.from = Math.floor(req.fromMs / 1000);
+      if (req.toMs != null) params.to = Math.floor(req.toMs / 1000) - 1;
+      let body: { bars: RelayBar[] };
+      try {
+        body = await relayGet<{ bars: RelayBar[] }>("/history", params, req.signal);
+      } catch (err) {
+        // No bars in a scroll-back window is an empty answer, not a failure.
+        if (err instanceof ProviderError && err.status === 404 && req.toMs != null) return [];
+        throw err;
+      }
+      return windowCandles(cleanCandles((body.bars ?? []).map(mapRelayBar)), req);
+    },
+
+    async getStats(id): Promise<QuoteStats | null> {
+      const quotes = await relayGet<Record<string, RelayQuote>>("/quotes", { symbols: id });
+      const q = quotes[id];
+      if (!q || q.lp == null || !Number.isFinite(q.lp)) return null;
+      return {
+        symbol: id,
+        last: q.lp,
+        asOfMs: q.lp_time != null && Number.isFinite(q.lp_time) ? q.lp_time * 1000 : undefined,
+        change: q.ch ?? 0,
+        changePct: q.chp ?? 0,
+        open: q.open_price,
+        high: q.high_price,
+        low: q.low_price,
+        prevClose: q.prev_close_price,
+        volume: q.volume,
+        provider: TV_RELAY_PROVIDER_ID,
+        delayed: true,
+      };
+    },
+
+    setInterest(ids, emit) {
+      emitTick = emit;
+      const next = [...new Set(ids.filter(Boolean))];
+      const changed = next.length !== interest.length || next.some((id, i) => id !== interest[i]);
+      interest = next;
+      if (interest.length === 0) {
+        disconnect();
+        feedStatus.report(TV_RELAY_PROVIDER_ID, "disconnected", "no symbols in view");
+        return;
+      }
+      if (!ws || ws.readyState === WebSocket.CLOSED) connect();
+      else if (changed) sendSubscriptions();
+    },
+
+    dispose() {
+      // The composite calls dispose() on every disconnect — including
+      // React StrictMode's mount/unmount/remount in dev — and then calls
+      // setInterest() again on the same instance. So dispose() only stops
+      // the stream; it must not permanently brick the provider the way a
+      // `disposed` flag would. A later setInterest() revives it.
+      interest = [];
+      emitTick = null;
+      disconnect();
+      feedStatus.report(TV_RELAY_PROVIDER_ID, "disconnected", "relay adapter disposed");
+    },
+  };
+}

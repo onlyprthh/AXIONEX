@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startFeedHealth, runFeedHealthCheck, MONITOR_HEALTH_INTERVAL_MS } from "../market/feeds/health.ts";
 import { diagnostics } from "../market/diagnostics.ts";
 import type { MarketProvider } from "../market/types.ts";
-import { createBybitProvider } from "../market/feeds/bybit.ts";
+import { createBybitProvider } from "../market/legacy-providers/bybit.ts";
 
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks();});
 const provider=(id:string,fn:()=>Promise<{ok:boolean;msg:string}>)=>({id,selftest:fn} as unknown as MarketProvider);

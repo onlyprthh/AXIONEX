@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createBiquoteProvider, toBiquoteSymbol, type BiquoteHub, type BiquoteTick } from "../market/feeds/biquote.ts";
+import { createBiquoteProvider, toBiquoteSymbol, type BiquoteHub, type BiquoteTick } from "../market/legacy-providers/biquote.ts";
 import { BROWSER_PROVIDERS } from "../market/config.ts";
 import { FEED_MANIFESTS } from "../market/feeds/manifest.ts";
 import { feedStatus } from "../market/feeds/status.ts";
@@ -117,29 +117,21 @@ describe("toBiquoteSymbol", () => {
   });
 });
 
-// ── Registration ──────────────────────────────────────────────
+// ── Registration (quarantine) ──────────────────────────────────
+// Biquote is archived in src/market/legacy-providers/: it is no longer a
+// live provider, so it must not appear in the browser provider order or
+// the feed manifests — while its behaviour tests above still pass
+// against the archived module.
 
 describe("registration", () => {
-  it("sits right after Deriv in the browser provider order (failover, never primary)", () => {
-    expect(BROWSER_PROVIDERS.slice(0, 2)).toEqual(["deriv", "biquote"]);
-    expect(BROWSER_PROVIDERS).toContain("biquote");
+  it("is not a live provider: absent from the browser provider order", () => {
+    expect(BROWSER_PROVIDERS).not.toContain("biquote");
+    expect(BROWSER_PROVIDERS).toEqual(["tvrelay", "deriv"]);
   });
 
-  it("has a BIQ manifest entry that states its provenance honestly", () => {
-    const m = FEED_MANIFESTS.find((x) => x.id === "biquote");
-    expect(m).toBeDefined();
-    expect(m!.short).toBe("BIQ");
-    expect(m!.needs).toBe("none");
-    expect(m!.official).toBe(false);
-    expect(m!.terms).toBe("https://biquote.io/terms.html");
-    expect(m!.notice).toMatch(/MT5 broker CFD/i);
-    expect(m!.notice).toMatch(/not exchange data/i);
-    expect(m!.notice).toMatch(/Yahoo Finance/i);
-    expect(m!.notice).toMatch(/indicative/i);
-    expect(m!.notice).not.toContain("single unnamed");
-    expect(FEED_MANIFESTS.map((x) => x.id).indexOf("biquote")).toBe(
-      FEED_MANIFESTS.map((x) => x.id).indexOf("deriv") + 1,
-    );
+  it("has no manifest entry in the live feed list", () => {
+    expect(FEED_MANIFESTS.find((x) => x.id === "biquote")).toBeUndefined();
+    expect(FEED_MANIFESTS.map((x) => x.id)).toEqual(["tvrelay", "deriv"]);
   });
 });
 

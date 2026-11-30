@@ -18,7 +18,7 @@ import {
   type QuoteStats,
   type SymbolSearchResult,
 } from "../types.ts";
-import { bridgeGet } from "./http.ts";
+import { bridgeGet } from "../providers/http.ts";
 
 /**
  * Yahoo Finance, through the market bridge (Yahoo blocks browser CORS and

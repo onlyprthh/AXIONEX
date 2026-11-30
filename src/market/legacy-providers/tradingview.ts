@@ -11,7 +11,7 @@ import {
 import { STANDARD_TIMEFRAMES } from "../timeframes.ts";
 
 const TV_TIMEFRAMES = STANDARD_TIMEFRAMES.filter((tf) => tf !== "2m" && tf !== "10m");
-import { bridgeGet, bridgeUrl, nativeTvBridge, nativeTvHeaders } from "./http.ts";
+import { bridgeGet, bridgeUrl, nativeTvBridge, nativeTvHeaders } from "../providers/http.ts";
 
 /**
  * TradingView's own feed via the unofficial Mathieu2301/TradingView-API

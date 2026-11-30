@@ -9,7 +9,6 @@ import { diagnostics } from "../market/diagnostics.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { FEED_MANIFESTS, FALLBACK_MANIFESTS } from "../market/feeds/manifest.ts";
 import { getConfiguredProviders } from "../market/config.ts";
-import { hostedTvBridge } from "../market/bridge-config.ts";
 import { describeProvider, summarizeSync, HEALTH_DOT, HEALTH_TEXT } from "../lib/diagnostics-presentation.ts";
 
 export function MarketMonitor({ onClose, currentSource }: { onClose: () => void; currentSource?:string|null }) {
@@ -31,10 +30,10 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
     return () => { clearInterval(timer); window.removeEventListener("keydown", key); };
   }, [onClose]);
   const enabled = getConfiguredProviders();
-  const tvBridgeMissing = import.meta.env.MODE === "cloud" && import.meta.env.VITE_TV_NATIVE_BRIDGE !== "1" && !hostedTvBridge(import.meta.env.VITE_TV_BRIDGE_URL as string | undefined);
+  const relayMissing = import.meta.env.MODE === "cloud" && !import.meta.env.VITE_TV_RELAY_URL;
   const statuses = feedStatus.snapshot();
   const manifests = [...FEED_MANIFESTS,...FALLBACK_MANIFESTS];
-  const providers = manifests.map(m=>({...m,metrics:snapshot.providers[m.id],view:describeProvider(enabled.includes(m.id),statuses[m.id],snapshot.providers[m.id],now,m.id==="tradingview"&&tvBridgeMissing)}));
+  const providers = manifests.map(m=>({...m,metrics:snapshot.providers[m.id],view:describeProvider(enabled.includes(m.id),statuses[m.id],snapshot.providers[m.id],now,m.id==="tvrelay"&&relayMissing)}));
   const active = providers.find(p=>p.id===currentSource);
   const enabledProviders=providers.filter(p=>enabled.includes(p.id));
   const recent=enabledProviders.filter(p=>p.view.recent).length;

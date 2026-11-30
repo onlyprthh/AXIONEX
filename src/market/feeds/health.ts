@@ -110,7 +110,7 @@ export function startFeedHealth(providers:readonly MarketProvider[],intervalMs=H
     const fast=requested<HEALTH_INTERVAL_MS && (typeof document==="undefined"||document.visibilityState!=="hidden");
     for(const p of providers){
       if(!p.selftest||running.has(p.id)||activeProbes.has(p))continue;
-      const interval=fast?Math.max(requested,p.id==="tradingview"?15000:["deriv","biquote","kraken"].includes(p.id)?10000:5000):HEALTH_INTERVAL_MS;
+      const interval=fast?Math.max(requested,p.id==="tvrelay"?15000:p.id==="deriv"?10000:5000):HEALTH_INTERVAL_MS;
       const last=completed.get(p.id);
       if(last&&now-last.at<Math.max(interval,last.failed?30000:0))continue;
       running.add(p.id);

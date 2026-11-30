@@ -451,13 +451,14 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     }
     notify(providerListeners);
     // The strip must show the ACTUAL data source (Phase 4 issue 1). The
-    // TradeX feeds report their own streaming state, but the poll-based
-    // fallbacks (Yahoo / TradingView) never do — so when one of them is the
-    // provider actually serving this symbol, report it here as "cached":
-    // it is serving data, but via poll, not a live stream. Without this
-    // the strip read "Disconnected" on every feed while the chart had
-    // candles from the invisible fallback. Never "online": that word is
-    // reserved for a live streaming connection.
+    // live providers report their own streaming state, but a poll-based
+    // provider never does — so when one of them is the provider actually
+    // serving this symbol, report it here as "cached": it is serving data,
+    // but via poll, not a live stream. Without this the strip read
+    // "Disconnected" on every feed while the chart had candles from the
+    // invisible fallback. Never "online": that word is reserved for a live
+    // streaming connection. (Covers the archived Yahoo / TradingView
+    // providers too; the relay and Deriv never hit this branch.)
     if (provider === "yahoo" || provider === "tradingview") {
       feedStatus.report(provider, "cached", `serving ${id} via poll`);
     }
@@ -808,9 +809,9 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const { settled, errors } = await searchAllProviders(query, type);
       const seen = new Set<string>();
       const results: SymbolSearchResult[] = [];
-      // TradingView's own search ranks by its relevance (MSFT first for
-      // "MSF"); when that provider is on, its order leads, then the others'.
-      const order = providers.map((_, i) => i).sort((x, y) => Number(providers[y]!.id === "tradingview") - Number(providers[x]!.id === "tradingview"));
+      // The relay's search is TradingView's own search and ranks by its
+      // relevance (MSFT first for "MSF"); its order leads, then Deriv's.
+      const order = providers.map((_, i) => i).sort((x, y) => Number(providers[y]!.id === "tvrelay") - Number(providers[x]!.id === "tvrelay"));
       order.forEach((i) => {
         const s = settled[i]!;
         if (s.status === "rejected") return;

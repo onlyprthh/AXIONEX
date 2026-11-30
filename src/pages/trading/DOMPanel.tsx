@@ -9,7 +9,9 @@ export function DOMPanel({ symbol, tick }: {
   tick?: { bid: number; ask: number };
 }) {
   const provider = useActiveProvider(symbol);
-  const enabled = provider === "binance" && /^BINANCE:[A-Z0-9]{2,30}$/.test(symbol);
+  // Depth comes from Binance's own public REST snapshot, not from the
+  // chart feed — it is shown for BINANCE: symbols served by the relay.
+  const enabled = provider === "tvrelay" && /^BINANCE:[A-Z0-9]{2,30}$/.test(symbol);
   const depth = useQuery({
     queryKey: ["market", "depth", symbol],
     queryFn: ({ signal }) => getBinanceDepth(symbol, signal),

@@ -15,10 +15,10 @@ import {
   type SymbolSearchResult,
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
-import { createRecentTradesPoll } from "./recentTradesPoll.ts";
-import { createTradeStream } from "./tradeStream.ts";
-import type { FeedSymbol } from "./manifest.ts";
-import { instrumentKeyOf } from "./instrumentSearch.ts";
+import { createRecentTradesPoll } from "../feeds/recentTradesPoll.ts";
+import { createTradeStream } from "../feeds/tradeStream.ts";
+import type { FeedSymbol } from "../feeds/manifest.ts";
+import { instrumentKeyOf } from "../feeds/instrumentSearch.ts";
 
 /**
  * Kraken public OHLC, straight from the browser.

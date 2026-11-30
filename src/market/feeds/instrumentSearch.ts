@@ -198,17 +198,9 @@ export function pickIdForGroup(g: InstrumentGroup, currentSource?: string | null
   return candidates.find(s => s.source === currentSource)?.id ?? candidates[0]?.id ?? "";
 }
 
-/** `DERIV:frxEURUSD` → provider id `deriv` (for badges and the row click). */
+/** `DERIV:frxEURUSD` → provider id `deriv`; every other exchange is served by the TV relay (for badges and the row click). */
 export function providerIdOfSymbolId(id: string): string {
   const { exchange } = parseId(id);
-  const map: Record<string, string> = {
-    DERIV: "deriv",
-    BYBIT: "bybit",
-    BINANCE: "binance",
-    COINBASE: "coinbase",
-    KRAKEN: "kraken",
-    OKX: "okx",
-    YAHOO: "yahoo",
-  };
-  return map[exchange] ?? exchange.toLowerCase();
+  if (exchange === "DERIV") return "deriv";
+  return "tvrelay";
 }

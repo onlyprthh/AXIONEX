@@ -1,0 +1,29 @@
+# Render Blueprint — deploys `tv-relay-server/` as a free web service.
+# Apply it at https://dashboard.render.com/select-repo?type=blueprint
+# (log in with GitHub, pick onlyprthh/TradingView, click Apply).
+# The Free plan is selected by `plan: free` below — ₹0.
+services:
+  - type: web
+    name: tv-relay-server
+    runtime: node
+    rootDir: tv-relay-server
+    plan: free
+    region: singapore
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # The Vercel frontend origin(s). "*" keeps the first deploy simple;
+      # tighten it to your Vercel domain afterwards, e.g.
+      # https://axionex-terminal.vercel.app,https://*.vercel.app
+      - key: ALLOWED_ORIGINS
+        value: "*"
+      # Optional TradingView account cookies for entitled data. Leave unset
+      # for anonymous public mode. Set them in the Render dashboard —
+      # never commit them.
+      - key: TV_SESSION
+        sync: false
+      - key: TV_SIGNATURE
+        sync: false

@@ -1,5 +1,4 @@
 import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
-import { hostedTvBridge } from "./bridge-config.ts";
 
 /**
  * Which market-data providers are enabled, from `VITE_DATA_PROVIDERS`.
@@ -7,12 +6,19 @@ import { hostedTvBridge } from "./bridge-config.ts";
  * A comma-separated list, tried in order for every symbol: the first provider
  * that can serve a symbol is used, and the next one takes over when it fails.
  * `demo` alone runs the bundled offline data instead of any live source.
+ *
+ * Live set (30 Nov 2026): `tvrelay` is the primary feed — TradingView data
+ * through the standalone `tv-relay-server` — with `deriv` kept as the FX
+ * failover (its tick history also powers volume profiles). Every other
+ * provider from the old feed set lives quarantined in
+ * `src/market/legacy-providers/` and is not a known id here: a stale
+ * `VITE_DATA_PROVIDERS` naming one logs an explicit warning and is ignored.
  */
 
-export const KNOWN_PROVIDERS = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx", "yahoo", "tradingview", "demo"] as const;
+export const KNOWN_PROVIDERS = ["tvrelay", "deriv", "demo"] as const;
 export type ProviderId = (typeof KNOWN_PROVIDERS)[number];
 
-export const DEFAULT_PROVIDERS: ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
+export const DEFAULT_PROVIDERS: ProviderId[] = ["tvrelay", "deriv"];
 
 export function parseProviders(raw: string | undefined | null): ProviderId[] {
   if (!raw || !raw.trim()) return [...DEFAULT_PROVIDERS];
@@ -23,30 +29,28 @@ export function parseProviders(raw: string | undefined | null): ProviderId[] {
     else if (id) console.warn(`[market] unknown provider "${id}" in VITE_DATA_PROVIDERS — ignored`);
   }
   const list = seen.size > 0 ? [...seen] : [...DEFAULT_PROVIDERS];
-  // Deriv is the primary feed and Biquote its failover: no env ordering
-  // may invert them. A lone Biquote stays usable (explicit choice).
-  const d = list.indexOf("deriv");
-  const b = list.indexOf("biquote");
-  if (d > -1 && b > -1 && b < d) {
-    list.splice(b, 1);
-    list.splice(list.indexOf("deriv") + 1, 0, "biquote");
+  // The relay is the primary feed: no env ordering may demote it behind
+  // the Deriv failover. A lone Deriv stays usable (explicit choice).
+  const r = list.indexOf("tvrelay");
+  if (r > 0) {
+    list.splice(r, 1);
+    list.unshift("tvrelay");
   }
   return list;
 }
 
-/** Static cloud mode has no Vite middleware. Never call the local-only bridges. Biquote is browser-native (REST + SignalR), so it stays in cloud mode as the Deriv failover. */
-export const BROWSER_PROVIDERS: readonly ProviderId[] = ["deriv", "biquote", "bybit", "binance", "coinbase", "kraken", "okx"];
+/** The live providers are all browser-native (plain HTTPS/WSS): the relay in any mode, Deriv as the failover. */
+export const BROWSER_PROVIDERS: readonly ProviderId[] = ["tvrelay", "deriv"];
 
-export function providersForMode(raw: string | undefined, mode: string, tvBridge?: string, nativeBridge = false): ProviderId[] {
+export function providersForMode(raw: string | undefined, mode: string): ProviderId[] {
   const configured = parseProviders(raw);
-  if (mode === "cloud" && nativeBridge && !configured.includes("demo") && !configured.includes("tradingview")) configured.push("tradingview");
   if (mode !== "cloud") return configured;
-  const direct = configured.filter((id) => BROWSER_PROVIDERS.includes(id) || (id === "tradingview" && (nativeBridge || !!hostedTvBridge(tvBridge))));
+  const direct = configured.filter((id) => BROWSER_PROVIDERS.includes(id));
   return direct.length > 0 ? direct : [...BROWSER_PROVIDERS];
 }
 
 export function getConfiguredProviders(): string[] {
-  return providersForMode(import.meta.env.VITE_DATA_PROVIDERS as string | undefined, import.meta.env.MODE, import.meta.env.VITE_TV_BRIDGE_URL as string | undefined, import.meta.env.VITE_TV_NATIVE_BRIDGE === "1");
+  return providersForMode(import.meta.env.VITE_DATA_PROVIDERS as string | undefined, import.meta.env.MODE);
 }
 
 /** Demo mode: the bundled offline instruments, no live provider. */
@@ -56,14 +60,8 @@ export function isDemoMode(providers: readonly string[] = getConfiguredProviders
 
 export function getDefaultSymbol(providers: readonly string[] = getConfiguredProviders()): string {
   if (isDemoMode(providers)) return DEMO_SYMBOL_NAMES[0] ?? "BTCUSD";
+  if (providers.includes("tvrelay")) return "FX:EURUSD";
   if (providers.includes("deriv")) return "FX:EURUSD";
-  if (providers.includes("yahoo") || providers.includes("tradingview")) return "NASDAQ:AAPL";
-  if (providers.includes("binance")) return "BINANCE:BTCUSDT";
-  if (providers.includes("bybit")) return "BYBIT:BTCUSDT";
-  if (providers.includes("coinbase")) return "COINBASE:BTC-USD";
-  if (providers.includes("kraken")) return "KRAKEN:BTCUSD";
-  if (providers.includes("okx")) return "OKX:BTC-USDT";
-  if (providers.includes("biquote")) return "FX:EURUSD";
   return "BINANCE:BTCUSDT";
 }
 
@@ -80,28 +78,17 @@ const LIVE_WATCHLIST: WatchlistSection[] = [
   { section: "CRYPTO", symbols: ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT"] },
 ];
 
-const BINANCE_ONLY_WATCHLIST: WatchlistSection[] = [
-  {
-    section: "CRYPTO",
-    symbols: ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "BINANCE:BNBUSDT", "BINANCE:XRPUSDT"],
-  },
-];
-
 export function getDefaultWatchlist(providers: readonly string[]): WatchlistSection[] {
   if (isDemoMode(providers)) return [{ section: "CRYPTO", symbols: [...DEMO_SYMBOL_NAMES] }];
-  if (!providers.includes("yahoo") && !providers.includes("tradingview")) {
-    const sections: WatchlistSection[] = [];
-    if (providers.includes("deriv") || providers.includes("biquote")) sections.push(
+  // The relay serves every market, so the full TradingView-style watchlist.
+  if (providers.includes("tvrelay")) return LIVE_WATCHLIST;
+  if (providers.includes("deriv")) {
+    return [
       { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
       { section: "METALS", symbols: ["FX:XAUUSD"] },
-    );
-    if (providers.includes("binance")) sections.push(...BINANCE_ONLY_WATCHLIST);
-    else if (providers.includes("bybit") || providers.includes("coinbase") || providers.includes("kraken") || providers.includes("okx")) {
-      sections.push({ section: "CRYPTO", symbols: [getDefaultSymbol(providers.filter((id) => id !== "deriv"))] });
-    }
-    return sections;
+    ];
   }
-  return LIVE_WATCHLIST;
+  return [{ section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] }];
 }
 
 /** The watchlist a new user starts with, TradingView-style sections. */

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { parseProviders, providersForMode, BROWSER_PROVIDERS, getDefaultSymbol, getDefaultWatchlist } from "../market/config.ts";
-import { toBiquoteSymbol } from "../market/feeds/biquote.ts";
 import {
   aggregateCandles,
   barsWanted,
@@ -91,37 +90,23 @@ describe("symbol ids", () => {
 });
 
 describe("providers config", () => {
-  it("opens a supported default chart and watchlist when Biquote is the only enabled provider", () => {
-    const providers = providersForMode("biquote", "cloud");
+  it("opens a supported default chart and watchlist when Deriv is the only enabled provider", () => {
+    const providers = providersForMode("deriv", "cloud");
     const symbols = getDefaultWatchlist(providers).flatMap(section => section.symbols);
     expect(getDefaultSymbol(providers)).toBe("FX:EURUSD");
-    expect(symbols.map(toBiquoteSymbol)).toEqual(["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]);
+    expect(symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"]);
   });
 
-  it("defaults to direct providers and leaves legacy bridges opt-in", () => {
-    expect(parseProviders(undefined)).toEqual([
-      "deriv",
-      "biquote",
-      "bybit",
-      "binance",
-      "coinbase",
-      "kraken",
-      "okx",
-    ]);
-    expect(parseProviders("  ")).toEqual([
-      "deriv",
-      "biquote",
-      "bybit",
-      "binance",
-      "coinbase",
-      "kraken",
-      "okx",
-    ]);
+  it("defaults to the relay first, then Deriv", () => {
+    expect(parseProviders(undefined)).toEqual(["tvrelay", "deriv"]);
+    expect(parseProviders("  ")).toEqual(["tvrelay", "deriv"]);
   });
 
   it("keeps order, drops unknown and duplicate entries", () => {
-    expect(parseProviders("Binance, nope, yahoo,binance")).toEqual(["binance", "yahoo"]);
+    expect(parseProviders("tvrelay, nope, deriv,tvrelay")).toEqual(["tvrelay", "deriv"]);
     expect(parseProviders("demo")).toEqual(["demo"]);
+    // Quarantined ids are unknown now: all-unknown input falls back to the default list.
+    expect(parseProviders("Binance, nope, yahoo,binance")).toEqual(["tvrelay", "deriv"]);
   });
 });
 
@@ -166,30 +151,22 @@ describe("bars", () => {
 
 
 describe("static cloud provider selection", () => {
-  it("enables the bundled Vercel bridge without dropping existing feeds", () => {
-    expect(providersForMode("deriv,biquote", "cloud", undefined, true)).toEqual(["deriv", "biquote", "tradingview"]);
-  });
-  it("enables explicitly selected TradingView only with an HTTPS hosted bridge", () => {
-    const url = "https://bridge.example/api/market";
-    expect(providersForMode("deriv,tradingview", "cloud", url)).toEqual(["deriv", "tradingview"]);
-    expect(providersForMode("deriv", "cloud", url)).toEqual(["deriv"]);
-    for (const invalid of ["http://bridge.example/api/market", "https://user:secret@bridge.example/api/market", "https://bridge.example/api/market?token=secret", "not a url"]) {
-      expect(providersForMode("deriv,tradingview", "cloud", invalid)).toEqual(["deriv"]);
-    }
-  });
-  it("uses only browser-native providers by default and preserves local bridges", () => {
+  it("uses only browser-native providers by default", () => {
     expect(providersForMode(undefined, "cloud")).toEqual(BROWSER_PROVIDERS);
+    expect(BROWSER_PROVIDERS).toEqual(["tvrelay", "deriv"]);
+    expect(providersForMode("deriv", "cloud")).toEqual(["deriv"]);
+  });
+  it("drops quarantined ids in any mode, falling back to the default list when nothing is left", () => {
     expect(providersForMode("deriv,yahoo,tradingview", "cloud")).toEqual(["deriv"]);
-    expect(providersForMode("yahoo,tradingview", "development")).toEqual(["yahoo", "tradingview"]);
     expect(providersForMode("yahoo,tradingview", "cloud")).toEqual(BROWSER_PROVIDERS);
+    expect(providersForMode("yahoo,tradingview", "development")).toEqual(BROWSER_PROVIDERS);
   });
 });
 
-describe("provider order (issue #17)", () => {
-  it("VITE_DATA_PROVIDERS cannot put Biquote before Deriv", () => {
-    expect(parseProviders("biquote,deriv")).toEqual(["deriv", "biquote"]);
-    expect(parseProviders("bybit,biquote,deriv")).toEqual(["bybit", "deriv", "biquote"]);
-    expect(parseProviders("biquote")).toEqual(["biquote"]);
-    expect(providersForMode("biquote,deriv", "cloud")).toEqual(["deriv", "biquote"]);
+describe("provider order (relay primary)", () => {
+  it("VITE_DATA_PROVIDERS cannot put Deriv before the relay", () => {
+    expect(parseProviders("deriv,tvrelay")).toEqual(["tvrelay", "deriv"]);
+    expect(parseProviders("tvrelay")).toEqual(["tvrelay"]);
+    expect(providersForMode("deriv,tvrelay", "cloud")).toEqual(["tvrelay", "deriv"]);
   });
 });

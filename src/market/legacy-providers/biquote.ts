@@ -17,10 +17,10 @@ import {
   type SymbolSearchResult,
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
-import { feedStatus } from "./status.ts";
-import type { FeedSymbol } from "./manifest.ts";
-import { resampleBars } from "./bars.ts";
-import { DERIV_STATIC, instrumentKeyOfSymbol } from "./deriv.ts";
+import { feedStatus } from "../feeds/status.ts";
+import type { FeedSymbol } from "../feeds/manifest.ts";
+import { resampleBars } from "../feeds/bars.ts";
+import { DERIV_STATIC, instrumentKeyOfSymbol } from "../feeds/deriv.ts";
 
 /**
  * Biquote, straight from the browser — the Deriv FAILOVER for FX, metals

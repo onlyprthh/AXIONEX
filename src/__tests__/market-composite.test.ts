@@ -3,8 +3,8 @@ import type { CandleRequest } from "../adapter/types.ts";
 import { abortError, combineSignals, raceWithSignal } from "../market/abort.ts";
 import { candlesFrom, candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { feedStatus } from "../market/feeds/status.ts";
-import { createBinanceProvider } from "../market/providers/binance.ts";
-import { createYahooProvider } from "../market/providers/yahoo.ts";
+import { createBinanceProvider } from "../market/legacy-providers/binance.ts";
+import { createYahooProvider } from "../market/legacy-providers/yahoo.ts";
 import { makeSymbol } from "../market/symbols.ts";
 import { type LiveTick, type MarketProvider, ProviderError } from "../market/types.ts";
 import type { Candle } from "../services/schemas.ts";
@@ -609,9 +609,14 @@ describe("hybrid market routing", () => {
   });
 
   it("does not silently substitute a disabled explicitly selected venue", async () => {
+    // An explicit provider prefix is a venue pick: "tvrelay" is a known
+    // provider id, but no relay provider is registered in this composite,
+    // so a TVRELAY: symbol must come back empty — Deriv must not silently
+    // substitute its own price for it. ("demo" is deliberately exempt
+    // from this rule: demo mode is a separate adapter, not a live venue.)
     const getCandles = vi.fn(async () => [candle(60)]);
     const md = createCompositeMarketData([fakeProvider("deriv", { getCandles })], { hybrid: true });
-    expect(await md.getCandles(req({ symbol: "KRAKEN:XBTUSD" }))).toEqual([]);
+    expect(await md.getCandles(req({ symbol: "TVRELAY:BTCUSDT" }))).toEqual([]);
     expect(getCandles).not.toHaveBeenCalled();
   });
 
