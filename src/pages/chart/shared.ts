@@ -363,13 +363,33 @@ export function useWatchlist() {
 
 /** Decimals that suit a price, when the instrument's tick size is unknown. */
 export function priceDigits(v: number, tickDigits?: number): number {
-  if (tickDigits != null) return tickDigits;
+  // Only a real integer digit count is honoured. A tick SIZE (0.00001)
+  // is not a digit count — passing one used to be returned verbatim, and
+  // toLocaleString floored it to 0 decimals, so EURUSD rendered as "1".
+  // Use digitsFromTickSize to convert a step to decimals first.
+  if (tickDigits != null && Number.isInteger(tickDigits) && tickDigits >= 0 && tickDigits <= 20) {
+    return tickDigits;
+  }
   const a = Math.abs(v);
   if (a >= 1000) return 2;
   if (a >= 10) return 2;
   if (a >= 1) return 3;
   if (a >= 0.01) return 4;
   return 6;
+}
+
+/**
+ * Decimals for a price step: a 0.00001 tick is 5 decimals, 0.01 is 2,
+ * 1 is 0, 0.25 is 2. Returns undefined when the step is unknown, so the
+ * caller falls back to the magnitude heuristic in priceDigits.
+ */
+export function digitsFromTickSize(tickSize?: number | null): number | undefined {
+  if (tickSize == null || !Number.isFinite(tickSize) || tickSize <= 0) return undefined;
+  for (let d = 0; d <= 10; d++) {
+    const scaled = tickSize * 10 ** d;
+    if (Math.abs(scaled - Math.round(scaled)) < 1e-9) return d;
+  }
+  return 10;
 }
 
 /** Both toolbar and keyboard interval controls read the same owner-scoped

@@ -5,8 +5,15 @@
  * the relay returned or null, and the panel shows an honest empty state
  * for null.
  *
- * Bars are `{ time, close, high, low, volume }` with `time` in ms, in any
- * order; the helpers sort ascending first.
+ * Bars are `{ time, close, high, low, volume }` in any order; the helpers
+ * sort ascending first. TIME UNITS: the app's Candle.time is Unix
+ * SECONDS (tvRelayAdapter: "A relay bar is already in the app's candle
+ * shape (time in seconds)"), while these helpers work in milliseconds —
+ * every entry point normalises seconds → ms at the boundary (bars
+ * already in ms pass through untouched). Without that, every bar looks
+ * like it is from 1970: performance collapses to 0.00% for every window
+ * (the reference close is the latest close), the 52-week window is empty
+ * and seasonals see a single year.
  */
 
 export interface DailyBarLike {
@@ -31,8 +38,13 @@ export const PERF_WINDOWS: { key: PerfKey; label: string }[] = [
 
 const DAY_MS = 86_400_000;
 
+/** Normalise one bar's time to ms: seconds (< 1e12) are ×1000, ms pass through. */
+function toMsBar(bar: DailyBarLike): DailyBarLike {
+  return bar.time < 1e12 ? { ...bar, time: bar.time * 1000 } : bar;
+}
+
 function sortedBars(bars: readonly DailyBarLike[]): DailyBarLike[] {
-  return [...bars].sort((a, b) => a.time - b.time);
+  return [...bars].map(toMsBar).sort((a, b) => a.time - b.time);
 }
 
 /** The last close at or before `atMs`, or null when no bar qualifies. */
@@ -87,7 +99,7 @@ export function fiftyTwoWeekRange(
   const from = nowMs - 365 * DAY_MS;
   let low = Infinity;
   let high = -Infinity;
-  for (const bar of bars) {
+  for (const bar of bars.map(toMsBar)) {
     if (bar.time < from) continue;
     if (bar.low != null && Number.isFinite(bar.low)) low = Math.min(low, bar.low);
     if (bar.high != null && Number.isFinite(bar.high)) high = Math.max(high, bar.high);
@@ -124,7 +136,7 @@ export interface SeasonalYear {
  */
 export function seasonalLines(bars: readonly DailyBarLike[]): SeasonalYear[] | null {
   const byYear = new Map<number, { x: number; y: number }[]>();
-  for (const bar of bars) {
+  for (const bar of bars.map(toMsBar)) {
     if (bar.close == null || !Number.isFinite(bar.close)) continue;
     const date = new Date(bar.time);
     const year = date.getFullYear();

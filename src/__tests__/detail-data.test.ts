@@ -81,3 +81,42 @@ describe("detail data (from real daily history)", () => {
     expect(seasonalLines([])).toBeNull();
   });
 });
+
+describe("detail data from relay-shaped bars (time in Unix seconds)", () => {
+  // Regression: the live relay returns bar times in SECONDS (TradingView
+  // UDF), while the helpers work in ms. Before the fix, seconds bars
+  // made performance 0.00% for every window (the reference close was the
+  // latest close), the 52-week range null and seasonals a single 1970
+  // line. The same series in seconds must give the same answers as in ms.
+  const secondsBars = barsFor([2024, 2025, 2026]).map((b) => ({ ...b, time: Math.floor(b.time / 1000) }));
+  const now = Date.UTC(2026, 0, 1) + 259 * DAY + DAY;
+
+  it("computes real performance % from seconds bars, not 0.00%", () => {
+    const perf = performancePct(secondsBars, now);
+    expect(perf["1W"]).toBeCloseTo(((1.259 - 1.253) / 1.253) * 100, 6);
+    expect(perf["1M"]).toBeCloseTo(((1.259 - 1.23) / 1.23) * 100, 6);
+    expect(perf["1Y"]).toBeCloseTo(0, 6);
+    expect(perf.YTD).toBeCloseTo(0, 6);
+  });
+
+  it("takes the 52-week range from seconds bars", () => {
+    const range = fiftyTwoWeekRange(secondsBars, now);
+    expect(range?.low).toBeCloseTo(0.99, 6);
+    expect(range?.high).toBeCloseTo(1.269, 6);
+  });
+
+  it("draws seasonal lines from seconds bars", () => {
+    const lines = seasonalLines(secondsBars);
+    expect(lines?.map((l) => l.year)).toEqual([2024, 2025, 2026]);
+    expect(lines?.[0]?.points).toHaveLength(260);
+  });
+
+  it("matches the ms-bars answers exactly", () => {
+    const ms = barsFor([2024, 2025, 2026]);
+    expect(performancePct(secondsBars, now)).toEqual(performancePct(ms, now));
+    expect(fiftyTwoWeekRange(secondsBars, now)).toEqual(fiftyTwoWeekRange(ms, now));
+    expect(seasonalLines(secondsBars)?.map((l) => l.year)).toEqual(
+      seasonalLines(ms)?.map((l) => l.year),
+    );
+  });
+});

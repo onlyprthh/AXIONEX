@@ -531,8 +531,10 @@
   cursor: default;
 }
 
-/* Header and rows share intrinsic tracks, including user-enabled columns. */
-.axionex-watch-table { display: grid; min-width: 100%; width: max-content; }
+/* Header and rows share intrinsic tracks, including user-enabled columns. The table is
+   exactly as wide as its container: with width max-content it grew past a narrow
+   sidebar and the rightmost (Chg%) column was cut off at the edge. */
+.axionex-watch-table { display: grid; min-width: 100%; width: 100%; }
 .axionex-watch-group,
 .axionex-watch-table [data-testid="watchlist-header"],
 .axionex-watch-table [data-nexus-watch-row] {

@@ -2,9 +2,9 @@ import { displayTicker, parseId } from "../../market/symbols.ts";
 import { detailExchangeLabel } from "../../market/exchangeLabel.ts";
 import { AlarmClock, ChevronDown, CircleHelp, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { priceDigits, type useWatchlist } from "./shared.ts";
+import { digitsFromTickSize, priceDigits, type useWatchlist } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
-import { type QuoteStats, marketStatusAt, useActiveProvider, useMarketInterest, useQuoteStats, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
+import { type QuoteStats, marketStatusAt, useActiveProvider, useMarketInterest, useQuoteStats, useResolvedSymbol, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
 import type { Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
 import { notAvailable } from "./notAvailable.ts";
@@ -155,7 +155,9 @@ export function WatchlistPage({
   const groups = useMemo(() => groupSymbols(watchlist.sections, display.groupBy), [watchlist.sections, display.groupBy]);
   const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
   // One intrinsic grid sizes every numeric column to its widest visible quote.
-  const tracks = ["minmax(92px, 1fr)", ...enabledColumns.map(() => "max-content"), "24px"].join(" ");
+  // The symbol column has a 0 minimum so a narrow sidebar truncates the
+  // symbol name instead of clipping the numeric columns off the right edge.
+  const tracks = ["minmax(0, 1fr)", ...enabledColumns.map(() => "max-content"), "24px"].join(" ");
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
 
   // Defensive: the catalogue always holds at least one list (delete
@@ -730,7 +732,12 @@ function WatchRow({
     if (!active) onPrefetch?.(symbol);
   };
   const tone = (value: number | undefined) => value == null || value === 0 ? "" : value > 0 ? "text-success" : "text-destructive";
-  const d = stat ? priceDigits(stat.last) : 2;
+  // Full ticking precision per row: the symbol's tick size (resolved once
+  // per symbol, cached) gives the decimals — the magnitude heuristic
+  // alone shows EURUSD as "1.087" instead of "1.08723". While the resolve
+  // is pending the heuristic is the fallback, never a wrong digit count.
+  const { symbol: rowInfo } = useResolvedSymbol(symbol);
+  const d = stat ? priceDigits(stat.last, digitsFromTickSize(rowInfo?.tickSize)) : 2;
   const label = display.symbolMode === "name" ? displayNameFor(symbol) : ticker;
   const cell = (key: ColumnKey) => {
     switch (key) {
@@ -1016,7 +1023,7 @@ export function SymbolDetails({
   const provider = useActiveProvider(symbol);
   const exchange = detailExchangeLabel(symbol, provider, symbolInfo?.exchange ?? parsed.exchange ?? null);
 
-  const digits = stat ? priceDigits(stat.last, symbolInfo?.tickSize) : 5;
+  const digits = stat ? priceDigits(stat.last, digitsFromTickSize(symbolInfo?.tickSize)) : 5;
   const change = stat?.change ?? 0;
   const changePct = stat?.changePct ?? 0;
   const isNegative = change < 0;
@@ -1047,7 +1054,7 @@ export function SymbolDetails({
           <SymbolFlags symbol={symbol} size={32} />
           <div className="min-w-0">
             <div className="truncate text-[16px] font-semibold leading-tight">{ticker}</div>
-            <div className="truncate text-[13px] text-muted-foreground">
+            <div className="text-[13px] leading-snug text-muted-foreground">
               {description}
               {exchange ? ` · ${exchange}` : ""}
             </div>
