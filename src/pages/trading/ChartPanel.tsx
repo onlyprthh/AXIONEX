@@ -76,7 +76,6 @@ import { ChartContextMenu } from "./ChartContextMenu.tsx";
 import type { ChartSettingsSection } from "./ChartSettingsDialog.tsx";
 import { createRafCoalescedSetter } from "../../lib/raf-coalesce.ts";
 import { useSupabasePrefsSync } from "../../hooks/useSupabasePrefsSync.ts";
-import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { useDataMigration } from "../../hooks/useDataMigration.ts";
 // Lazy: the migration panel (and the migration engine it loads) is only
 // needed when the owner opens it, so it stays out of the first-load bundle.
@@ -1803,7 +1802,6 @@ export function ChartPanel({
   // Phase 3 browser-data migration (anonymous drawings -> Supabase, with a
   // backup first). Runs once on first sign-in; no-ops without a session.
   useDataMigration();
-  const syncStatus = useSyncStatus();
   const [showMigration, setShowMigration] = useState(false);
   const [showSync, setShowSync] = useState(false);
   useEffect(()=>warmPanels([loadDrawingSettings,loadChartSettings,loadSyncPanel,loadMigrationPanel]),[]);
@@ -4004,28 +4002,6 @@ export function ChartPanel({
         ))}
       </ChartLegendHeader>
 
-      {/* Autosave status — small, unobtrusive, never a popup. Click it for
-          the data-migration summary, a re-run, and the backup download. */}
-      <button
-        type="button"
-        onClick={() => {setShowSync(false);setShowMigration(v=>!v);}}
-        aria-label="Autosave and data migration status"
-        aria-expanded={showMigration}
-        className="nexus-chart-sync-overlay absolute top-1.5 right-2 z-10 text-[10px] text-muted-foreground hover:text-foreground"
-        title={syncStatus.detail || "Autosave status — click for data migration"}
-      >
-        {syncStatus.state === "saving"
-          ? "● Saving…"
-          : syncStatus.state === "supabase"
-            ? "● Saved to Supabase"
-            : syncStatus.state === "offline"
-              ? "● Offline — saved locally"
-              : syncStatus.state === "conflict"
-                ? "● Sync conflict — resolve"
-                : syncStatus.state === "stuck"
-                  ? "● Sync stuck — retry"
-                  : "● Saved locally"}
-      </button>
       {/* Sync diagnostics (Phase 4) — per-table sync state, outbox, Realtime,
           conflicts, and the migration summary. Opens the diagnostics panel. */}
       <button
