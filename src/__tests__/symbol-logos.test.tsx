@@ -1,69 +1,72 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SymbolFlags } from "../pages/chart/ui.tsx";
 
 /**
- * Phase 6 issue 1: every instrument gets a logo — TradeX-style coins for
- * non-forex categories, never a blank grey disc. Forex pairs keep their
- * overlapping flag circles.
+ * Real TradingView logos only: every instrument shows the logo from
+ * TradingView's own logo CDN (https://s3-symbol-logo.tradingview.com/),
+ * hotlinked — nothing is drawn locally. Forex pairs show TradingView's two
+ * overlapping country flags; anything else shows its single TradingView
+ * logo. A symbol with no verified TradingView logo renders no icon at all
+ * (never a letter coin, a hand-drawn flag, or a blank disc), and a logo
+ * image that fails to load disappears instead of showing a broken image.
  */
-describe("SymbolFlags (Phase 6 issue 1 — TradeX coin logos)", () => {
-  const coinText = (symbol: string, category?: string) => {
-    const { container } = render(<SymbolFlags symbol={symbol} size={32} category={category} />);
-    // The coin is a single span whose text is the coin glyph.
-    const coin = container.querySelector("span.flex");
-    return coin ? coin.textContent : null;
+describe("SymbolFlags (real TradingView logos)", () => {
+  const imgs = (symbol: string) => {
+    const { container } = render(<SymbolFlags symbol={symbol} size={32} />);
+    return [...container.querySelectorAll("img")].map((img) => img.getAttribute("src"));
   };
 
-  it("gold shows the Au coin", () => {
-    expect(coinText("XAUUSD", "commodity")).toBe("Au");
-    expect(coinText("GOLD", "commodity")).toBe("Au");
-    expect(coinText("frxXAUUSD", "commodity")).toBe("Au");
+  it("a forex pair renders TradingView's two country flags", () => {
+    // DOM order is quote first (right circle, behind), base second (left
+    // circle, in front) — the same overlapping layout as TradingView.
+    expect(imgs("FX:EURUSD")).toEqual([
+      "https://s3-symbol-logo.tradingview.com/country/US.svg",
+      "https://s3-symbol-logo.tradingview.com/country/EU.svg",
+    ]);
+    expect(imgs("FX:GBPUSD")).toEqual([
+      "https://s3-symbol-logo.tradingview.com/country/US.svg",
+      "https://s3-symbol-logo.tradingview.com/country/GB.svg",
+    ]);
+    // Old Deriv spelling of the same pair resolves to the same real flags.
+    expect(imgs("frxEURUSD")).toEqual([
+      "https://s3-symbol-logo.tradingview.com/country/US.svg",
+      "https://s3-symbol-logo.tradingview.com/country/EU.svg",
+    ]);
   });
 
-  it("silver shows the Ag coin", () => {
-    expect(coinText("XAGUSD", "commodity")).toBe("Ag");
-    expect(coinText("SILVER", "commodity")).toBe("Ag");
+  it("gold and silver use TradingView's metal logos, not Au/Ag coins", () => {
+    expect(imgs("FX:XAUUSD")).toEqual(["https://s3-symbol-logo.tradingview.com/metal/gold.svg"]);
+    expect(imgs("FX:XAGUSD")).toEqual(["https://s3-symbol-logo.tradingview.com/metal/silver.svg"]);
+    expect(imgs("GOLD")).toEqual(["https://s3-symbol-logo.tradingview.com/metal/gold.svg"]);
   });
 
-  it("crypto shows the right coin", () => {
-    expect(coinText("BTCUSD", "crypto")).toBe("₿");
-    expect(coinText("ETHUSD", "crypto")).toBe("Ξ");
-    // Any other crypto gets its base's first letter.
-    expect(coinText("SOLUSD", "crypto")).toBe("S");
+  it("crypto, stocks and indices use their TradingView logos", () => {
+    expect(imgs("BINANCE:BTCUSDT")).toEqual(["https://s3-symbol-logo.tradingview.com/crypto/XTVCBTC.svg"]);
+    expect(imgs("BINANCE:SOLUSDT")).toEqual(["https://s3-symbol-logo.tradingview.com/crypto/XTVCSOL.svg"]);
+    expect(imgs("NASDAQ:AAPL")).toEqual(["https://s3-symbol-logo.tradingview.com/apple.svg"]);
+    expect(imgs("NASDAQ:NVDA")).toEqual(["https://s3-symbol-logo.tradingview.com/nvidia.svg"]);
+    expect(imgs("SP:SPX")).toEqual(["https://s3-symbol-logo.tradingview.com/indices/s-and-p-500.svg"]);
+    expect(imgs("NASDAQ:NDX")).toEqual(["https://s3-symbol-logo.tradingview.com/indices/nasdaq-100.svg"]);
+    expect(imgs("COMEX:GC1!")).toEqual(["https://s3-symbol-logo.tradingview.com/metal/gold.svg"]);
+    expect(imgs("TVC:USOIL")).toEqual(["https://s3-symbol-logo.tradingview.com/crude-oil.svg"]);
   });
 
-  it("an index shows its first two letters", () => {
-    expect(coinText("SPX500", "index")).toBe("SP");
-  });
-
-  it("a stock shows its first letter", () => {
-    expect(coinText("AAPL", "stock")).toBe("A");
-  });
-
-  it("a non-forex symbol never renders a blank disc", () => {
-    for (const [symbol, category] of [
-      ["XAUUSD", "commodity"],
-      ["GOLD", "commodity"],
-      ["BTCUSD", "crypto"],
-      ["SPX500", "index"],
-      ["AAPL", "stock"],
-    ] as const) {
-      expect(coinText(symbol, category)).not.toBe("");
-      expect(coinText(symbol, category)).not.toBeNull();
+  it("a symbol with no verified TradingView logo renders no icon at all", () => {
+    for (const symbol of ["DERIV:R_100", "VOLATILITY75", "XPTUSD", "ZZZQQQ"]) {
+      const { container } = render(<SymbolFlags symbol={symbol} size={32} />);
+      expect(container.querySelector("img")).toBeNull();
+      // No letter coin, no hand-drawn flag, no blank disc — nothing.
+      expect(container.textContent).toBe("");
+      expect(container.querySelector("span")).toBeNull();
     }
   });
 
-  it("a forex pair still renders the overlapping flags, not a coin", () => {
-    const { container } = render(<SymbolFlags symbol="EURUSD" size={32} category="forex" />);
-    // Flags: a relative wrapper with two flag circles, no coin text.
-    expect(container.querySelector("span.flex")).toBeNull();
-    expect(container.querySelector("span.relative")).not.toBeNull();
-  });
-
-  it("the coin colour follows TradeX (gold is the metal colour)", () => {
-    const { container } = render(<SymbolFlags symbol="XAUUSD" size={32} category="commodity" />);
-    const coin = container.querySelector("span.flex") as HTMLElement;
-    expect(coin.style.backgroundColor).toBe("rgb(184, 144, 44)"); // #b8902c
+  it("a logo image that fails to load disappears instead of breaking", () => {
+    const { container } = render(<SymbolFlags symbol="FX:EURUSD" size={32} />);
+    const first = container.querySelector("img") as HTMLImageElement;
+    expect(first).not.toBeNull();
+    fireEvent.error(first);
+    expect(container.querySelector("img")).toBeNull();
   });
 });

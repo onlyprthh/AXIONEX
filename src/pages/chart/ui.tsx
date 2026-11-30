@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useDismiss } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
 import { Star } from "lucide-react";
-import { displayTicker } from "../../market/symbols.ts";
+import { tvLogoUrls } from "../../market/symbolLogos.ts";
 
 /**
  * Small building blocks shared by the TradingView-style chart page: toolbar
@@ -322,279 +322,35 @@ export function Modal({
   );
 }
 
-/** Simplified inline-SVG flag art, one per currency, drawn in a 24x24 box. */
-function FlagArt({ code }: { code: string }) {
-  switch (code) {
-    case "EUR":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#003399" />
-          <g fill="#FFCC00">
-            <circle cx="12" cy="4.5" r="1.1" />
-            <circle cx="17.3" cy="6.7" r="1.1" />
-            <circle cx="19.5" cy="12" r="1.1" />
-            <circle cx="17.3" cy="17.3" r="1.1" />
-            <circle cx="12" cy="19.5" r="1.1" />
-            <circle cx="6.7" cy="17.3" r="1.1" />
-            <circle cx="4.5" cy="12" r="1.1" />
-            <circle cx="6.7" cy="6.7" r="1.1" />
-          </g>
-        </svg>
-      );
-    case "USD":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-            <rect key={i} x="0" y={i * (24 / 7)} width="24" height={24 / 7 + 0.5} fill={i % 2 === 0 ? "#B22234" : "#FFFFFF"} />
-          ))}
-          <rect width="10" height="9" fill="#3C3B6E" />
-          <g fill="#FFFFFF">
-            <circle cx="2.5" cy="2.2" r="0.7" />
-            <circle cx="5" cy="2.2" r="0.7" />
-            <circle cx="7.5" cy="2.2" r="0.7" />
-            <circle cx="2.5" cy="4.5" r="0.7" />
-            <circle cx="5" cy="4.5" r="0.7" />
-            <circle cx="7.5" cy="4.5" r="0.7" />
-            <circle cx="2.5" cy="6.8" r="0.7" />
-            <circle cx="5" cy="6.8" r="0.7" />
-            <circle cx="7.5" cy="6.8" r="0.7" />
-          </g>
-        </svg>
-      );
-    case "GBP":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#012169" />
-          <path d="M0 0L24 24M24 0L0 24" stroke="#FFFFFF" strokeWidth="4" />
-          <path d="M0 0L24 24M24 0L0 24" stroke="#C8102E" strokeWidth="1.6" />
-          <path d="M12 0V24M0 12H24" stroke="#FFFFFF" strokeWidth="5" />
-          <path d="M12 0V24M0 12H24" stroke="#C8102E" strokeWidth="2.6" />
-        </svg>
-      );
-    case "JPY":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#FFFFFF" />
-          <circle cx="12" cy="12" r="5.5" fill="#BC002D" />
-        </svg>
-      );
-    case "AUD":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#00247D" />
-          <path d="M0 0L11 10M11 0L0 10" stroke="#FFFFFF" strokeWidth="1.6" />
-          <path d="M5.5 0V10M0 5H11" stroke="#FFFFFF" strokeWidth="2" />
-          <path d="M5.5 0V10M0 5H11" stroke="#C8102E" strokeWidth="1" />
-          <g fill="#FFFFFF">
-            <circle cx="17" cy="6" r="1.2" />
-            <circle cx="20" cy="10" r="1" />
-            <circle cx="15" cy="13" r="1" />
-            <circle cx="19" cy="17" r="1.2" />
-            <circle cx="14" cy="19" r="0.9" />
-          </g>
-        </svg>
-      );
-    case "CAD":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#FFFFFF" />
-          <rect width="5" height="24" fill="#FF0000" />
-          <rect x="19" width="5" height="24" fill="#FF0000" />
-          <path
-            d="M12 5 L13.5 8.5 L17 7.5 L15 11 L18 12.5 L13.5 13 L14.5 17 L12 15 L9.5 17 L10.5 13 L6 12.5 L9 11 L7 7.5 L10.5 8.5 Z"
-            fill="#FF0000"
-          />
-        </svg>
-      );
-    case "CHF":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#DA291C" />
-          <rect x="10" y="5" width="4" height="14" fill="#FFFFFF" />
-          <rect x="5" y="10" width="14" height="4" fill="#FFFFFF" />
-        </svg>
-      );
-    case "NZD":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#00247D" />
-          <path d="M0 0L11 10M11 0L0 10" stroke="#FFFFFF" strokeWidth="1.6" />
-          <path d="M5.5 0V10M0 5H11" stroke="#FFFFFF" strokeWidth="2" />
-          <path d="M5.5 0V10M0 5H11" stroke="#C8102E" strokeWidth="1" />
-          <g fill="#C8102E" stroke="#FFFFFF" strokeWidth="0.4">
-            <circle cx="17" cy="7" r="1.1" />
-            <circle cx="20" cy="11" r="1.1" />
-            <circle cx="16" cy="13" r="1.1" />
-            <circle cx="19" cy="17" r="1.1" />
-          </g>
-        </svg>
-      );
-    case "CNY":
-      return (
-        <svg viewBox="0 0 24 24" className="h-full w-full" aria-hidden="true">
-          <rect width="24" height="24" fill="#DE2910" />
-          <polygon points="6,3.3 6.8,5.5 9,5.5 7.2,6.9 7.9,9.1 6,7.8 4.1,9.1 4.8,6.9 3,5.5 5.2,5.5" fill="#FFDE00" />
-          <g fill="#FFDE00">
-            <circle cx="13" cy="5" r="0.8" />
-            <circle cx="15.5" cy="7" r="0.8" />
-            <circle cx="15" cy="10" r="0.8" />
-            <circle cx="12" cy="11" r="0.8" />
-          </g>
-        </svg>
-      );
-    default:
-      return null;
-  }
-}
-
-const FLAG_CODES = new Set(["EUR", "USD", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD", "CNY"]);
-
-/** Split a symbol into a forex pair (base, quote) when both halves are known
- * fiat currencies; otherwise null (gold, crypto, stocks, indices). */
-function splitPair(symbol: string): [string, string] | null {
-  const raw = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
-  // Deriv forex symbols carry an "frx" prefix ("frxEURUSD"); strip it so
-  // the pair resolves to its two currency flags instead of a grey disc.
-  // Phase 4 issue 2: every Deriv forex row in Symbol Search showed no icon
-  // because "frxAUDCAD" is 9 letters, not 6.
-  const stripped = raw.replace(/^frx/i, "");
-  const code = stripped.replace(/[^A-Za-z]/g, "").toUpperCase();
-  if (code.length !== 6) return null;
-  const base = code.slice(0, 3);
-  const quote = code.slice(3);
-  if (!FLAG_CODES.has(base) || !FLAG_CODES.has(quote)) return null;
-  return [base, quote];
-}
-
 /**
- * TradeX's logo mechanism (hub/symbol_search.js): logos are drawn locally as
- * coloured "coins" — a circle with a letter/symbol, no outside images.
- * Phase 6 issue 1: only forex showed logos; everything else got a grey disc.
- * Forex pairs keep their overlapping flag circles; every other category now
- * gets a TradeX-style coin so no instrument shows a blank disc.
+ * Real TradingView logos, hotlinked from TradingView's own logo CDN —
+ * never drawn locally. A forex pair shows TradingView's two overlapping
+ * country flags (base in front, quote behind); anything else shows its
+ * single TradingView logo. A symbol with no verified TradingView logo
+ * renders nothing at all: no letter coin, no hand-drawn flag, no blank
+ * disc. If a logo image fails to load it disappears instead of showing a
+ * broken image.
  */
-const METAL_COINS: Record<string, [string, string]> = {
-  XAU: ["Au", "#b8902c"],
-  XAG: ["Ag", "#8c9196"],
-  XPT: ["Pt", "#7d8a92"],
-  XPD: ["Pd", "#8a8378"],
-  XCU: ["Cu", "#b06a3b"],
-  XAL: ["Al", "#86909a"],
-  XNI: ["Ni", "#7f8a7a"],
-  XPB: ["Pb", "#6f7480"],
-  XZN: ["Zn", "#80868c"],
-};
-
-function coinHue(s: string): number {
-  let h = 0;
-  for (const c of s) h += c.charCodeAt(0);
-  return (h * 47) % 360;
-}
-
-/** Letter-code of a symbol with provider/pair noise stripped. */
-function baseCode(symbol: string): string {
-  return displayTicker(symbol).replace(/[^A-Za-z]/g, "").toUpperCase();
-}
-
-interface CoinSpec {
-  text: string;
-  bg: string;
-  square?: boolean;
-}
-
-/** Pick a TradeX-style coin for a non-forex symbol. Returns null for forex. */
-function coinFor(symbol: string, category?: string): CoinSpec | null {
-  if (splitPair(symbol)) return null;
-  const code = baseCode(symbol);
-  const cat = (category ?? "").toLowerCase();
-
-  // Metals (commodity): Au/Ag/Pt/… with TradeX's colours. "GOLD"/"SILVER"
-  // are the same instruments under their plain names.
-  for (const [metal, [text, bg]] of Object.entries(METAL_COINS)) {
-    if (code.startsWith(metal)) return { text, bg };
-  }
-  if (code === "GOLD" || code.startsWith("GOLD")) return { text: "Au", bg: "#b8902c" };
-  if (code === "SILVER" || code.startsWith("SILVER")) return { text: "Ag", bg: "#8c9196" };
-  // Energy: TradeX draws the word on a dark coin.
-  if (/WTI|BRENT|OIL/.test(code)) return { text: "Oil", bg: "#5b5146" };
-  if (/NGAS|NATGAS/.test(code) || code === "GAS") return { text: "Gas", bg: "#5b5146" };
-
-  if (cat === "crypto" || code.startsWith("BTC") || code.startsWith("ETH")) {
-    if (code.startsWith("BTC")) return { text: "₿", bg: "#d98516" };
-    if (code.startsWith("ETH")) return { text: "Ξ", bg: "#5a6bb0" };
-    // Crypto base is the part before the quote (USDT/USDC/BTC/ETH/USD).
-    const base = code.replace(/(USDT|USDC|BTC|ETH|USD|EUR)$/, "") || code;
-    return { text: base.slice(0, 1), bg: `hsl(${coinHue(base)} 55% 42%)` };
-  }
-  if (cat === "index") {
-    return { text: code.slice(0, 2) || "•", bg: "#4b5563" };
-  }
-  if (cat === "fund") {
-    return { text: code.slice(0, 1) || "•", bg: `hsl(${coinHue(code)} 55% 42%)`, square: true };
-  }
-  // Stock / commodity / anything else: first letter on a hue-based coin.
-  // A letter coin is always better than a blank grey disc.
-  return { text: code.slice(0, 1) || "•", bg: `hsl(${coinHue(code)} 55% 42%)` };
-}
-
-/**
- * Overlapping circular currency flags for a forex pair, as on TradingView's
- * watchlist rows (base flag in front, quote flag behind). Anything that is
- * not a known forex pair gets a TradeX-style coin (metal/crypto/index/letter)
- * — never a blank grey disc. Pass the instrument's category (from Symbol
- * Search's row `type`) so the coin matches the category; when it is not
- * known the coin is inferred from the symbol string.
- */
-export function SymbolFlags({
-  symbol,
-  size = 18,
-  category,
-}: {
-  symbol: string;
-  size?: number;
-  category?: string;
-}) {
-  const pair = splitPair(symbol);
-  if (!pair) {
-    const coin = coinFor(symbol, category);
-    if (!coin) {
-      return (
-        <span aria-hidden="true" className="shrink-0 rounded-full bg-[#3a3f4b]" style={{ width: size, height: size }} />
-      );
-    }
-    const fontSize = Math.max(7, Math.round(size * (coin.text.length > 2 ? 0.3 : 0.42)));
+export function SymbolFlags({ symbol, size = 18 }: { symbol: string; size?: number }) {
+  const urls = tvLogoUrls(symbol);
+  // Remember WHICH symbol failed, so switching symbols retries its logo.
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  if (!urls || failedFor === symbol) return null;
+  if (urls.length === 1) {
     return (
-      <span
-        aria-hidden="true"
-        className="flex shrink-0 items-center justify-center overflow-hidden text-white"
-        style={{
-          width: size,
-          height: size,
-          borderRadius: coin.square ? Math.round(size * 0.18) : "50%",
-          backgroundColor: coin.bg,
-          fontSize,
-          fontWeight: 700,
-          lineHeight: 1,
-        }}
-      >
-        {coin.text}
+      <span aria-hidden="true" className="shrink-0 overflow-hidden rounded-full ring-1 ring-black/40" style={{ width: size, height: size }}>
+        <img src={urls[0]} alt="" draggable={false} onError={() => setFailedFor(symbol)} className="h-full w-full object-cover" />
       </span>
     );
   }
-  const [base, quote] = pair;
+  const [base, quote] = urls;
   return (
     <span aria-hidden="true" className="relative shrink-0" style={{ width: Math.round(size * 1.55), height: size }}>
-      <span
-        className="absolute top-0 right-0 overflow-hidden rounded-full ring-1 ring-black/40"
-        style={{ width: size, height: size }}
-      >
-        <FlagArt code={quote} />
+      <span className="absolute top-0 right-0 overflow-hidden rounded-full ring-1 ring-black/40" style={{ width: size, height: size }}>
+        <img src={quote} alt="" draggable={false} onError={() => setFailedFor(symbol)} className="h-full w-full object-cover" />
       </span>
-      <span
-        className="absolute top-0 left-0 overflow-hidden rounded-full ring-1 ring-black/40"
-        style={{ width: size, height: size }}
-      >
-        <FlagArt code={base} />
+      <span className="absolute top-0 left-0 overflow-hidden rounded-full ring-1 ring-black/40" style={{ width: size, height: size }}>
+        <img src={base} alt="" draggable={false} onError={() => setFailedFor(symbol)} className="h-full w-full object-cover" />
       </span>
     </span>
   );

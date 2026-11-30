@@ -686,7 +686,6 @@ function WatchRow({
       <span className="flex min-w-0 items-center gap-1.5 pl-3">
         {display.showLogo && <SymbolFlags symbol={symbol} size={18} />}
         <span className="nexus-watch-symbol truncate" title={label}>{label}</span>
-        {stat?.delayed && <span className="-mt-2 text-[10px] font-bold text-warning">D</span>}
       </span>
       {enabledColumns.map((c) => (
         <span
@@ -738,7 +737,7 @@ function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: Qu
   return (
     <div className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto px-3 pb-3 pt-3">
       <div className="flex items-center gap-2">
-        <SymbolFlags symbol={symbol} size={24} category={symbolInfo?.category} />
+        <SymbolFlags symbol={symbol} size={24} />
         <span className="nexus-detail-ticker text-[16px] font-semibold">{ticker}</span>
       </div>
       <div className="nexus-detail-description mt-1 text-[14px]">
