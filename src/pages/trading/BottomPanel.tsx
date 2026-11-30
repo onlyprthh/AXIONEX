@@ -24,6 +24,11 @@ import { PositionsTable } from "./PositionsTable.tsx";
 import { OrdersTable } from "./OrdersTable.tsx";
 import { computeLivePnl, computeLivePrice } from "../../lib/livePnl.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefWithLegacy,
+  writeSyncedPref,
+} from "../../lib/syncedPrefs.ts";
 
 type TradingActionError = {
   error?: { message?: string };
@@ -407,10 +412,30 @@ function TradeHistoryTable({ accountId }: { accountId: string | null }) {
 }
 
 // ── Economic Calendar ────────────────────────────────────────
+function readEconCalendarLive(): boolean {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const value = readSyncedPrefWithLegacy("econCalendarLive", "tvEconCalendar");
+  if (value === "false") return false;
+  return true;
+}
+
 function EconomicCalendar() {
-  const [useTvCalendar, setUseTvCalendar] = useState(
-    () => safeStorage.getItem("tvEconCalendar") !== "false",
-  );
+  const [useTvCalendar, setUseTvCalendar] = useState(readEconCalendarLive);
+  // A cloud restore on a fresh browser lands after this panel first read
+  // the toggle — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const next = readEconCalendarLive();
+      setUseTvCalendar((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   const isDark = !document.documentElement.classList.contains("light");
 
   const impactColor = {
@@ -426,6 +451,7 @@ function EconomicCalendar() {
           onClick={() => {
             setUseTvCalendar(false);
             safeStorage.setItem("tvEconCalendar", "false");
+            writeSyncedPref("econCalendarLive", "false");
           }}
           className={cn(
             "px-2 py-0.5 rounded text-[10px] font-medium",
@@ -440,6 +466,7 @@ function EconomicCalendar() {
           onClick={() => {
             setUseTvCalendar(true);
             safeStorage.setItem("tvEconCalendar", "true");
+            writeSyncedPref("econCalendarLive", "true");
           }}
           className={cn(
             "px-2 py-0.5 rounded text-[10px] font-medium",

@@ -12,7 +12,32 @@ import { useEconomicCalendar, type EconomicCalendarEvent } from "../../services/
 import { type NewsOverlayConfig } from "./constants.ts";
 import { extractCurrencies } from "./utils.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefJson,
+  writeSyncedPref,
+} from "../../lib/syncedPrefs.ts";
 import { toChartTime } from "../../lib/chart-time.ts";
+
+const NEWS_CONFIG_KEY = "newsOverlayConfig";
+
+const DEFAULT_NEWS_CONFIG: NewsOverlayConfig = {
+  enabled: true,
+  lineColor: "#ef4444",
+  showPast: true,
+  showFuture: true,
+  showHigh: true,
+  showMedium: false,
+  showLow: false,
+};
+
+function readNewsConfig(): NewsOverlayConfig {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const saved = readSyncedPrefJson<NewsOverlayConfig | null>("newsOverlay", NEWS_CONFIG_KEY, null);
+  if (saved && typeof saved === "object") return { ...DEFAULT_NEWS_CONFIG, ...saved };
+  return { ...DEFAULT_NEWS_CONFIG };
+}
 
 // ── Types ────────────────────────────────────────────────────
 
@@ -53,32 +78,38 @@ export function useNewsOverlay(
   chartData: CandlestickData<Time>[],
   breaks?: NewsOverlayBreaks,
 ): UseNewsOverlayReturn {
-  const [newsConfig, setNewsConfig] = useState<NewsOverlayConfig>(() => {
-    const saved = safeStorage.getItem("newsOverlayConfig");
-    if (saved)
-      try {
-        return JSON.parse(saved) as NewsOverlayConfig;
-      } catch {
-        /* ignore */
-      }
-    return {
-      enabled: true,
-      lineColor: "#ef4444",
-      showPast: true,
-      showFuture: true,
-      showHigh: true,
-      showMedium: false,
-      showLow: false,
-    } satisfies NewsOverlayConfig;
-  });
+  const [newsConfig, setNewsConfig] = useState<NewsOverlayConfig>(readNewsConfig);
   const [showNewsConfigDialog, setShowNewsConfigDialog] = useState(false);
   const [newsPopup, setNewsPopup] = useState<NewsPopupState | null>(null);
   const newsMarkersRef = useRef<HTMLDivElement[]>([]);
 
-  // Persist news config
+  // Persist news config (cloud row + per-device fallback). The first run
+  // is skipped: it would echo the just-read value into the prefs blob and
+  // look like a local edit to the cloud merge.
+  const persistedRef = useRef(false);
   useEffect(() => {
-    safeStorage.setItem("newsOverlayConfig", JSON.stringify(newsConfig));
+    if (!persistedRef.current) {
+      persistedRef.current = true;
+      return;
+    }
+    safeStorage.setItem(NEWS_CONFIG_KEY, JSON.stringify(newsConfig));
+    writeSyncedPref("newsOverlay", JSON.stringify(newsConfig));
   }, [newsConfig]);
+
+  // A cloud restore on a fresh browser lands after this hook first read
+  // the config — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const next = readNewsConfig();
+      setNewsConfig((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
 
   // Past/future filtering needs a clock. Keep it in state on a one-minute
   // cadence rather than reading Date.now() inside the memo: render stays pure

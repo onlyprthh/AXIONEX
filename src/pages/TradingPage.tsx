@@ -7,6 +7,7 @@ import { CHART_PANE_KEY, paneLayout, normalizePaneSymbols, replacePaneSymbol, pa
 import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet, X } from "lucide-react";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
+import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
@@ -86,9 +87,30 @@ const SIDE_PAGE_KEY = "tv_side_page";
 const SIDE_W_KEY = "tv_side_width";
 
 function readSidePage(): SidePage | null {
-  const v = safeStorage.getItem(SIDE_PAGE_KEY);
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const v = getChartPreferencesFromStorage().sidePage;
   if (v === "none") return null;
   return v === "objtree" || v === "watchlist" ? v : "watchlist";
+}
+
+
+type InitialPanes = {layout?:PaneLayoutId;symbols?:string[];intervals?:string[];active?:number;sync?:PaneSyncOptions};
+
+/** Parse a chart-panes blob; a corrupt blob reads as "no saved panes". */
+function parsePanesBlob(raw: string): InitialPanes {
+  try {
+    const parsed: unknown = JSON.parse(raw || "{}");
+    return (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as InitialPanes;
+  } catch {
+    return {};
+  }
+}
+
+function readInitialPanes(): InitialPanes {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  return parsePanesBlob(getChartPreferencesFromStorage().chartPanes);
 }
 
 /** Typing outside inputs, like TradingView: letters open symbol search. */
@@ -107,11 +129,21 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
 
   const [paneApis,setPaneApis]=useState<Record<number,IChartApi|null>>({});
   const registerPaneApi=useCallback((index:number,api:IChartApi|null)=>setPaneApis(prev=>prev[index]===api?prev:{...prev,[index]:api}),[]);
-  const [initialLayout] = useState(() => normalizeWorkspaceLayout(safeStorage.getJSON<unknown>(WORKSPACE_LAYOUT_KEY, {
-    mode: safeStorage.getItem("nexus_fx_overview") === "1" ? "overview" : "analysis",
-    sideWidth: Number(safeStorage.getItem(SIDE_W_KEY)) || 260,
-    bottomHeight: Number(safeStorage.getItem(BOTTOM_H_KEY)) || 260,
-  }), window.innerWidth, window.innerHeight));
+  const [initialLayout] = useState(() => {
+    // The cloud row wins; the per-device keys are the signed-out fallback
+    // (and the one-time legacy source adopted on sign-in).
+    const prefs = getChartPreferencesFromStorage();
+    return normalizeWorkspaceLayout({
+      mode: prefs.workspaceMode,
+      sideWidth: Number(prefs.sideWidth) || 260,
+      bottomHeight: Number(prefs.bottomHeight) || 260,
+    }, window.innerWidth, window.innerHeight);
+  });
+  // Last layout this tab wrote to the cloud row, for the restore
+  // listener below. Written only inside effects (never from the plain
+  // mode/page functions): a stale prefs snapshot arriving mid-resize
+  // matches the last write and is skipped instead of clobbering the drag.
+  const lastWrittenLayoutRef = useRef(JSON.stringify({ mode: initialLayout.mode, sideWidth: initialLayout.sideWidth, bottomHeight: initialLayout.bottomHeight }));
   const [focusMode, setFocusMode] = useState(initialLayout.mode === "focus");
   const [overview, setOverview] = useState(initialLayout.mode === "overview");
   const [commandsOpen, setCommandsOpen] = useState(false);
@@ -121,6 +153,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     setFocusMode(mode === "focus");
     setOverview(mode === "overview");
     safeStorage.setItem("nexus_fx_overview", mode === "overview" ? "1" : "0");
+    updateChartPreferences({ workspaceMode: mode });
   };
   const [search, setSearch] = useState<{ open: boolean; query: string; mode: "change" | "add"; source?: string }>({
     open: false,
@@ -140,6 +173,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     setMobileInspectorOpen(hosted && p !== null && window.matchMedia("(max-width: 767px)").matches);
     setSidePageState(p);
     safeStorage.setItem(SIDE_PAGE_KEY, p ?? "none");
+    updateChartPreferences({ sidePage: p ?? "none" });
   };
   const [tradeOpen, setTradeOpen] = useState(false);
   const [draft, setDraft] = useState<{symbol:string;exits:DraftExits} | null>(null);
@@ -158,7 +192,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // The bottom panel shows Replay Trading while a replay is on.
   const replayOn = replay.mode !== "off";
   const overviewOn = overview && !replayOn;
-  const [initialPanes]=useState(()=>safeStorage.getJSON<{layout?:PaneLayoutId;symbols?:string[];intervals?:string[];active?:number;sync?:PaneSyncOptions}>(CHART_PANE_KEY,{}));
+  const [initialPanes]=useState(readInitialPanes);
   const [multiLayout,setMultiLayout]=useState<PaneLayoutId>(()=>{const saved=paneLayout(initialPanes.layout);return saved.id==="single"?"four-grid":saved.id;});
   const [activePane,setActivePane]=useState(()=>Number.isInteger(initialPanes.active)&&initialPanes.active!>=0&&initialPanes.active!<paneLayout(multiLayout).count?initialPanes.active!:0);
   const [paneSymbols,setPaneSymbols]=useState(()=>replacePaneSymbol(normalizePaneSymbols(initialPanes.symbols,t.selectedSymbol),activePane,t.selectedSymbol));
@@ -170,7 +204,15 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // instruments are intentionally allowed in other slots.
   const visibleSymbols=useMemo(()=>effectivePaneValues(paneSymbols,activePane,t.selectedSymbol,overviewOn&&paneSync.symbol,activeLayout.count),[paneSymbols,activePane,t.selectedSymbol,overviewOn,paneSync.symbol,activeLayout.count]);
   const visibleIntervals=useMemo(()=>effectivePaneValues(paneIntervals,activePane,t.timeframe,overviewOn&&paneSync.interval,activeLayout.count),[paneIntervals,activePane,t.timeframe,overviewOn,paneSync.interval,activeLayout.count]);
-  useEffect(()=>{safeStorage.setJSON(CHART_PANE_KEY,{layout:multiLayout,symbols:visibleSymbols,intervals:visibleIntervals,active:activePane,sync:paneSync});},[multiLayout,visibleSymbols,visibleIntervals,activePane,paneSync]);
+  useEffect(()=>{
+    const next={layout:multiLayout,symbols:visibleSymbols,intervals:visibleIntervals,active:activePane,sync:paneSync};
+    safeStorage.setJSON(CHART_PANE_KEY,next);
+    // Mirror to the cloud row, but never echo the just-read values back:
+    // the mount run (and any cloud-applied run) writes exactly what the
+    // blob already holds, and that must not look like a local edit.
+    const raw=JSON.stringify(next);
+    if (getChartPreferencesFromStorage().chartPanes !== raw) updateChartPreferences({ chartPanes: raw });
+  },[multiLayout,visibleSymbols,visibleIntervals,activePane,paneSync]);
   const togglePaneSync=(key:keyof PaneSyncOptions,value:boolean)=>{setPaneSymbols(visibleSymbols);setPaneIntervals(visibleIntervals);setPaneSync(prev=>({...prev,[key]:value}));};
   const activatePane=(index:number)=>{
     if(index===activePane)return;
@@ -544,11 +586,76 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       safeStorage.setJSON(WORKSPACE_LAYOUT_KEY, { mode: workspaceMode, sideWidth, bottomHeight });
       safeStorage.setItem(SIDE_W_KEY, String(sideWidth));
       safeStorage.setItem(BOTTOM_H_KEY, String(bottomHeight));
+      // Mirror to the cloud row, but never echo the just-read values
+      // back: the mount run writes exactly what the blob already holds.
+      const prefs = getChartPreferencesFromStorage();
+      if (prefs.workspaceMode !== workspaceMode || prefs.sideWidth !== String(sideWidth) || prefs.bottomHeight !== String(bottomHeight)) {
+        updateChartPreferences({ workspaceMode, sideWidth: String(sideWidth), bottomHeight: String(bottomHeight) });
+      }
+      lastWrittenLayoutRef.current = JSON.stringify({ mode: workspaceMode, sideWidth, bottomHeight });
     };
     const timer = window.setTimeout(save, 160);
     window.addEventListener("pagehide", save);
     return () => { window.clearTimeout(timer); window.removeEventListener("pagehide", save); };
   }, [workspaceMode, sideWidth, bottomHeight]);
+
+  // Apply layout / panes / side-page values that arrive from the cloud
+  // (a fresh browser's restore, or another tab) — only when they differ
+  // from both the live state and the last value this tab wrote, so our
+  // own echo and stale snapshots never clobber a live resize.
+  useEffect(() => {
+    const refresh = () => {
+      const prefs = getChartPreferencesFromStorage();
+      const incomingLayout = JSON.stringify({ mode: prefs.workspaceMode, sideWidth: Number(prefs.sideWidth) || 260, bottomHeight: Number(prefs.bottomHeight) || 260 });
+      const liveLayout = JSON.stringify({ mode: workspaceMode, sideWidth, bottomHeight });
+      if (incomingLayout !== liveLayout && incomingLayout !== lastWrittenLayoutRef.current) {
+        const layout = normalizeWorkspaceLayout({ mode: prefs.workspaceMode, sideWidth: Number(prefs.sideWidth) || 260, bottomHeight: Number(prefs.bottomHeight) || 260 }, window.innerWidth, window.innerHeight);
+        lastWrittenLayoutRef.current = incomingLayout;
+        setFocusMode(layout.mode === "focus");
+        setOverview(layout.mode === "overview");
+        setSideWidth(layout.sideWidth);
+        setBottomHeight(layout.bottomHeight);
+      }
+      const incomingPage = prefs.sidePage;
+      const livePage = sidePage ?? "none";
+      if (incomingPage !== livePage) {
+        setSidePageState(incomingPage === "none" ? null : incomingPage as SidePage);
+      }
+      const incomingPanes = parsePanesBlob(prefs.chartPanes);
+      {
+        // Normalize the incoming panes into the same shape as the live
+        // state before comparing (the "single" layout id normalizes to
+        // "four-grid", like the initializer does).
+        const nextLayoutId = (() => {
+          const id = paneLayout(incomingPanes.layout ?? multiLayout).id;
+          return id === "single" ? "four-grid" : id;
+        })();
+        const nextSymbols = Array.isArray(incomingPanes.symbols)
+          ? replacePaneSymbol(normalizePaneSymbols(incomingPanes.symbols, t.selectedSymbol), activePane, t.selectedSymbol)
+          : visibleSymbols;
+        const nextIntervals = Array.isArray(incomingPanes.intervals)
+          ? Array.from({ length: 4 }, (_, i) => { const value = incomingPanes.intervals?.[i]; return isTimeframe(value) ? value : t.timeframe; })
+          : visibleIntervals;
+        const nextActive = Number.isInteger(incomingPanes.active) ? incomingPanes.active! : activePane;
+        const nextSync = incomingPanes.sync ? normalizePaneSync(incomingPanes.sync) : paneSync;
+        const incomingRaw = JSON.stringify({ layout: nextLayoutId, symbols: nextSymbols, intervals: nextIntervals, active: nextActive, sync: nextSync });
+        const livePanes = JSON.stringify({ layout: multiLayout, symbols: visibleSymbols, intervals: visibleIntervals, active: activePane, sync: paneSync });
+        if (incomingRaw !== livePanes) {
+          if (nextLayoutId !== multiLayout) setMultiLayout(nextLayoutId);
+          setPaneSymbols(nextSymbols);
+          setPaneIntervals(nextIntervals);
+          setActivePane(nextActive);
+          setPaneSync(nextSync);
+        }
+      }
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, [workspaceMode, sideWidth, bottomHeight, sidePage, multiLayout, visibleSymbols, visibleIntervals, activePane, paneSync, t.selectedSymbol, t.timeframe]);
   const beginResize = (e: React.PointerEvent, axis: "x" | "y") => {
     if (e.button !== 0) return;
     e.preventDefault();

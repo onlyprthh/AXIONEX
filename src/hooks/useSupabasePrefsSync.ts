@@ -4,6 +4,7 @@ import {
   updateChartPreferences,
   hasStoredPreferenceDifference,
   legacyFavoritePatch,
+  legacyCloudSettingsPatch,
   storedFavorites,
   type FavoritePreferenceKey,
   type ChartPreferences,
@@ -176,9 +177,19 @@ export function useSupabasePrefsSync(enabled=true): void {
           observedPrefs.current={owner,revision:0,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
           const migration = legacyFavoritePatch({});
           if (Object.keys(migration).length) updateChartPreferences(migration);
+          const settingsMigration = legacyCloudSettingsPatch({});
+          if (Object.keys(settingsMigration).length) updateChartPreferences(settingsMigration);
           return;
         }
         if (pendingPrefsRef.current || before !== JSON.stringify(getChartPreferencesFromStorage()) || !remote) {
+          // No cloud row yet (a fresh account, or the row was never
+          // written): there is nothing to conflict with, so adopt the
+          // legacy per-device settings now — the next local change (or
+          // this adoption itself) uploads them.
+          if (!remote && !pendingPrefsRef.current && before === JSON.stringify(getChartPreferencesFromStorage())) {
+            const settingsMigration = legacyCloudSettingsPatch({});
+            if (Object.keys(settingsMigration).length) updateChartPreferences(settingsMigration);
+          }
           // L6: the local prefs changed mid-load, so the snapshot is
           // stale — retry the merge once after the change settles
           // instead of aborting with no retry.
@@ -208,12 +219,22 @@ export function useSupabasePrefsSync(enabled=true): void {
           const migration = legacyFavoritePatch(remote.prefs);
           if (Object.keys(migration).length) updateChartPreferences(migration);
         };
+        // Adopt the legacy per-device settings (theme, backup toggle,
+        // layout, recent colours, …) into the cloud row, same guard as
+        // favorites: only keys neither the cloud row nor the local store
+        // has yet. Runs wherever the favorites migration runs.
+        const migrateLegacySettings = () => {
+          if (getPending(prefsScope("")) || pendingPrefsRef.current) return;
+          const migration = legacyCloudSettingsPatch(remote.prefs);
+          if (Object.keys(migration).length) updateChartPreferences(migration);
+        };
         if (Object.keys(patch).length === 0) {
           if (!getPending(prefsScope(""))) {
             recordWritten(prefsScope(""), remote.revision, local);
             if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(local as unknown as Record<string,unknown>)};
           }
           migrateFavorites();
+          migrateLegacySettings();
           return;
         }
         // Conflict: the local prefs were edited since this device last
@@ -273,6 +294,7 @@ export function useSupabasePrefsSync(enabled=true): void {
           }
         }finally{applyingRemoteRef.current=false;}
         if (!localChanged || !cloudChanged) migrateFavorites();
+        if (!localChanged || !cloudChanged) migrateLegacySettings();
       })().catch(() => undefined).finally(() => {
         inFlight = false;
         if (again && !cancelled) { again = false; attempt(false); }

@@ -4,6 +4,11 @@ import type { Quote } from "../adapter/types.ts";
 import { wsClient } from "./ws.ts";
 import type { Account, Order, Position, Symbol, User } from "./schemas.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefWithLegacy,
+  writeSyncedPref,
+} from "../lib/syncedPrefs.ts";
 import { getDefaultSymbol } from "../market/config.ts";
 import { readChartUrl, readLastSymbol } from "../routing.ts";
 
@@ -314,7 +319,9 @@ interface TradingState {
 }
 
 export const useTradingStore = create<TradingState>((set, get) => ({
-  activeAccountId: safeStorage.getItem("active_account"),
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  activeAccountId: readSyncedPrefWithLegacy("activeAccountId", "active_account") ?? null,
   accounts: [],
   positions: [],
   orders: [],
@@ -327,6 +334,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
 
   setActiveAccount: (id) => {
     safeStorage.setItem("active_account", id);
+    writeSyncedPref("activeAccountId", id);
     set({ activeAccountId: id });
   },
 
@@ -464,3 +472,15 @@ wsClient.onStateChange((state) => {
   }
   wasWsConnected = state === "connected";
 });
+
+// A cloud restore on a fresh browser lands after this store first read the
+// active account — pick it up when the prefs blob changes.
+if (typeof window !== "undefined") {
+  const refreshActiveAccount = () => {
+    const next = readSyncedPrefWithLegacy("activeAccountId", "active_account") ?? null;
+    const current = useTradingStore.getState().activeAccountId;
+    if (next !== current) useTradingStore.setState({ activeAccountId: next });
+  };
+  window.addEventListener(CHART_PREFS_UPDATED_EVENT, refreshActiveAccount);
+  window.addEventListener("storage", refreshActiveAccount);
+}

@@ -21,6 +21,11 @@
  * testable without a network.
  */
 import { safeStorage } from "../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefWithLegacy,
+  writeSyncedPref,
+} from "../lib/syncedPrefs.ts";
 import { diagnostics } from "./diagnostics.ts";
 import { feedStatus } from "./feeds/status.ts";
 
@@ -34,14 +39,32 @@ export const BACKUP_PROVIDER_IDS: readonly string[] = ["deriv"];
 const listeners = new Set<() => void>();
 
 function readStored(): boolean {
-  try {
-    return safeStorage.getItem(BACKUP_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const value = readSyncedPrefWithLegacy("backupServers", BACKUP_STORAGE_KEY);
+  return value === "true" || value === "1";
 }
 
 let enabled = readStored();
+
+// A cloud restore on a fresh browser lands after this module first read
+// the toggle — pick it up when the prefs blob changes.
+if (typeof window !== "undefined") {
+  const refresh = () => {
+    const next = readStored();
+    if (next === enabled) return;
+    enabled = next;
+    for (const fn of [...listeners]) {
+      try {
+        fn();
+      } catch (err) {
+        console.error("[backup] listener threw", err);
+      }
+    }
+  };
+  window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+  window.addEventListener("storage", refresh);
+}
 
 /** Backup servers on/off, as the user last left it (default off). */
 export function isBackupEnabled(): boolean {
@@ -57,6 +80,7 @@ export function setBackupEnabled(value: boolean): void {
     // Storage may be blocked (private mode, iframe); the in-memory
     // value still applies for this session.
   }
+  writeSyncedPref("backupServers", value ? "true" : "false");
   for (const fn of [...listeners]) {
     try {
       fn();

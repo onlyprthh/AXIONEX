@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { safeStorage } from "../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefWithLegacy,
+  writeSyncedPref,
+} from "../lib/syncedPrefs.ts";
 import { getLockManager } from "../lib/web-locks.ts";
 import type { Candle } from "../services/schemas.ts";
 import { ReplayEngine, type ReplayState } from "./engine.ts";
@@ -69,7 +74,9 @@ interface Options {
 }
 
 function readSpeed(): number {
-  const v = Number(safeStorage.getItem(SPEED_KEY));
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const v = Number(readSyncedPrefWithLegacy("replaySpeed", SPEED_KEY));
   return (REPLAY_SPEEDS as readonly number[]).includes(v) ? v : DEFAULT_SPEED;
 }
 
@@ -307,6 +314,22 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
   const setSpeed = useCallback((value: number) => {
     setSpeedState(value);
     safeStorage.setItem(SPEED_KEY, String(value));
+    writeSyncedPref("replaySpeed", String(value));
+  }, []);
+
+  // A cloud restore on a fresh browser lands after this hook first read
+  // the speed — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const next = readSpeed();
+      setSpeedState((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
   }, []);
 
   // The pace: one move per tick, several bars per move at the top speeds.

@@ -1,6 +1,7 @@
 import { displayTicker } from "./market/symbols.ts";
 import { isTimeframe, parseTimeframe } from "./market/timeframes.ts";
 import type { Timeframe } from "./pages/trading/constants.ts";
+import { readSyncedPrefWithLegacy, writeSyncedPref } from "./lib/syncedPrefs.ts";
 
 /**
  * TradingView's chart URL: `/chart/?symbol=NASDAQ:AAPL&interval=15`.
@@ -119,7 +120,9 @@ const LAST_SYMBOL_KEY = "last_symbol";
 /** The symbol a bare `/chart/` opens on. */
 export function readLastSymbol(): string | null {
   try {
-    return window.localStorage.getItem(LAST_SYMBOL_KEY);
+    // The cloud row wins; the per-device key is the signed-out fallback
+    // (and the one-time legacy source adopted on sign-in).
+    return readSyncedPrefWithLegacy("lastSymbol", LAST_SYMBOL_KEY) ?? null;
   } catch {
     return null;
   }
@@ -131,4 +134,5 @@ export function writeLastSymbol(symbol: string): void {
   } catch {
     // Private mode / blocked storage: the default symbol is used next time.
   }
+  writeSyncedPref("lastSymbol", symbol);
 }

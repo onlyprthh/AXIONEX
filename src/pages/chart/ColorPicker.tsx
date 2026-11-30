@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefJson,
+  writeSyncedPref,
+} from "../../lib/syncedPrefs.ts";
 import { cn } from "../../lib/utils.ts";
 import { baseHex } from "./colors.ts";
 
@@ -33,16 +38,15 @@ const CUSTOM_EVENT = "tv-picker-custom-colors";
 const MAX_CUSTOM = 29;
 
 function readCustom(): string[] {
-  try {
-    const v: unknown = JSON.parse(safeStorage.getItem(CUSTOM_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((c): c is string => typeof c === "string") : [];
-  } catch {
-    return [];
-  }
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const v: unknown = readSyncedPrefJson("customColors", CUSTOM_KEY, null);
+  return Array.isArray(v) ? v.filter((c): c is string => typeof c === "string") : [];
 }
 
 function writeCustom(next: string[]): void {
   safeStorage.setItem(CUSTOM_KEY, JSON.stringify(next));
+  writeSyncedPref("customColors", JSON.stringify(next));
   window.dispatchEvent(new Event(CUSTOM_EVENT));
 }
 
@@ -52,7 +56,15 @@ function useCustomColors(): [string[], (c: string) => void, (i: number) => void]
   useEffect(() => {
     const sync = () => setColors(readCustom());
     window.addEventListener(CUSTOM_EVENT, sync);
-    return () => window.removeEventListener(CUSTOM_EVENT, sync);
+    // A cloud restore on a fresh browser lands after this picker first
+    // read the custom colours — pick it up when the prefs blob changes.
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(CUSTOM_EVENT, sync);
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
   }, []);
   const add = (c: string) => {
     const list = readCustom();

@@ -1,8 +1,13 @@
 import { BarChart3, Check, Search, Star } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MEASURE_TOOLS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
 import { INDICATOR_REGISTRY, type IndicatorType } from "../../lib/indicators.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
+import {
+  CHART_PREFS_UPDATED_EVENT,
+  readSyncedPrefJson,
+  writeSyncedPref,
+} from "../../lib/syncedPrefs.ts";
 import { cn } from "../../lib/utils.ts";
 import { Modal } from "./ui.tsx";
 
@@ -12,8 +17,10 @@ const PROFILE_TOOLS = ["frvp", "avp"] as const;
 type ProfileTool = (typeof PROFILE_TOOLS)[number];
 
 function readFavorites(): IndicatorType[] {
+  // The cloud row wins; the per-device key is the signed-out fallback
+  // (and the one-time legacy source adopted on sign-in).
+  const stored: unknown = readSyncedPrefJson("indicatorFavorites", FAVORITES_KEY, null);
   try {
-    const stored: unknown = JSON.parse(safeStorage.getItem(FAVORITES_KEY) ?? "[]");
     if (Array.isArray(stored)) return INDICATOR_REGISTRY.filter(({ type }) => stored.includes(type)).map(({ type }) => type);
   } catch {
     // The library starts with no favorites if saved data is invalid.
@@ -37,6 +44,20 @@ export function IndicatorsDialog({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("Indicators");
   const [favorites, setFavorites] = useState(readFavorites);
+  // A cloud restore on a fresh browser lands after this dialog first read
+  // the favorites — pick it up when the prefs blob changes.
+  useEffect(() => {
+    const refresh = () => {
+      const next = readFavorites();
+      setFavorites((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
   const q = query.trim().toLowerCase();
   const matches = (...terms: string[]) => terms.some((term) => term.toLowerCase().includes(q));
   const profiles = PROFILE_TOOLS.filter((type) => matches(MEASURE_TOOLS[type].name));
@@ -50,6 +71,7 @@ export function IndicatorsDialog({
     const next = favorites.includes(type) ? favorites.filter((item) => item !== type) : [...favorites, type];
     setFavorites(next);
     safeStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+    writeSyncedPref("indicatorFavorites", JSON.stringify(next));
   };
 
   return (

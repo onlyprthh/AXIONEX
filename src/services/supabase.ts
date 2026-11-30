@@ -42,6 +42,15 @@ import { recordCollectionReceipt } from "./collection-receipts.ts";
 import { isUuid } from "../lib/uid.ts";
 import { getOwnerAccessToken } from "../owner/session-token.ts";
 import { raceWithSignal } from "../market/abort.ts";
+// The stored-user-id + outbox-key helpers live in ./workspace-scope.ts
+// (which only needs the session token + project URL). They used to live
+// here, but workspace-scope is imported by the cloud-synced leaf store
+// (src/lib/syncedPrefs.ts), and importing this whole client module from
+// there created a workspace-scope ↔ supabase ↔ revisions cycle and pulled
+// the sync internals into the market-feeds chunk. Re-exported so existing
+// importers (drawing-sync-staging, realtime) keep working.
+import { getStoredSupabaseUserId, outboxKeyFor } from "./workspace-scope.ts";
+export { getStoredSupabaseUserId, outboxKeyFor };
 
 /** Sync states. "conflict" and "stuck" are Phase 4 additions. */
 export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline" | "conflict" | "stuck";
@@ -91,10 +100,6 @@ function readSessionClaims(): { sub?: unknown; exp?: unknown } | null {
 }
 
 /** Local cache and queue partition, including while an offline session awaits renewal. */
-export function getStoredSupabaseUserId(): string | null {
-  const claims = readSessionClaims();
-  return typeof claims?.sub === "string" && claims.sub ? claims.sub : null;
-}
 
 /** The Supabase Auth user id (the JWT `sub`), or null without a usable session. */
 export function getSupabaseUserId(): string | null {
@@ -477,23 +482,9 @@ function nextOutboxSeq(): number {
 }
 let operationSequence = 0;
 
-function outboxKey(userId: string): string {
-  return "nexus-sync-v1:" + encodeURIComponent(supabaseUrl()) + ":" + encodeURIComponent(userId);
-}
-
-/**
- * The outbox storage key prefix for a user (used by the lazy recovery
- * module and tests). It is the same string the legacy single-key outbox
- * used; after the per-entry change it is a *prefix*, not a key holding
- * the queue — each entry lives under `prefix + "entry:" + seq + ":" + id`.
- */
-export function outboxKeyFor(userId: string): string {
-  return outboxKey(userId);
-}
-
 /** Prefix of every per-entry outbox key for a user. */
 function outboxEntryPrefix(userId: string): string {
-  return outboxKey(userId) + ":entry:";
+  return outboxKeyFor(userId) + ":entry:";
 }
 function outboxEntryKey(userId: string, entry: PendingWrite): string {
   return outboxEntryPrefix(userId) + entry.seq + ":" + entry.id;
@@ -524,7 +515,7 @@ export function isValidOutboxEntry(row: unknown): row is PendingWrite {
 function listOutboxEntries(userId: string): PendingWrite[] | null {
   try {
     const prefix = outboxEntryPrefix(userId);
-    const legacy = readLegacyOutbox(strictLocalStorage.getItem(outboxKey(userId)));
+    const legacy = readLegacyOutbox(strictLocalStorage.getItem(outboxKeyFor(userId)));
     if (!legacy) return null;
     const entries = new Map(legacy.map((entry) => [outboxEntryKey(userId, entry), entry]));
     for (const key of strictLocalStorage.keys()) {
@@ -568,7 +559,7 @@ function readLegacyOutbox(raw: string | null): PendingWrite[] | null {
 // Only the drain migrates, while holding the same lock as queue delivery.
 function migrateLegacyOutbox(userId: string): boolean {
   try {
-    const key = outboxKey(userId);
+    const key = outboxKeyFor(userId);
     const raw = strictLocalStorage.getItem(key);
     if (raw === null) return true;
     const entries = readLegacyOutbox(raw);
@@ -702,7 +693,7 @@ function deadLetterEntry(userId: string, op: PendingWrite, status: number, attem
 export async function retryDeadLetter(id: string): Promise<boolean> {
   const userId = syncUserId();
   if (!userId) return false;
-  const queued = await withOutboxLock(outboxKey(userId) + ":drain", () => requeueDeadLetter(userId, id)).catch(() => false);
+  const queued = await withOutboxLock(outboxKeyFor(userId) + ":drain", () => requeueDeadLetter(userId, id)).catch(() => false);
   if (!queued || syncUserId() !== userId) return false;
   resetRetryState();
   return scheduleWrite(userId);
@@ -864,7 +855,7 @@ export function listOutboxRepairs(): OutboxRepair[] {
 // ── Drain / queue ─────────────────────────────────────────────────────────
 
 function scheduleWrite(userId: string): Promise<boolean> {
-  const key = outboxKey(userId);
+  const key = outboxKeyFor(userId);
   const existing = writeTails.get(key);
   if (existing) return existing as Promise<boolean>;
   const result = Promise.resolve().then(() =>
@@ -884,7 +875,7 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
     if(ack){
       for(const mutation of envelope.p_operations){
         if(mutation.table==="drawings"||mutation.table==="chart_preferences"||PAPER_TABLES.has(mutation.table))continue;
-        if(!recordCollectionReceipt(outboxKey(owner),mutation.table,{...mutation.row,revision:mutation.expected_revision+1}))return false;
+        if(!recordCollectionReceipt(outboxKeyFor(owner),mutation.table,{...mutation.row,revision:mutation.expected_revision+1}))return false;
       }
     }
     const changes = envelope.p_operations.flatMap(m => {
@@ -918,7 +909,7 @@ function recordOutboxRevision(table: SyncTable | null, op: PendingWrite, ack: bo
       for(const row of rows){
         // Old unversioned entries have no row acknowledgement to promote.
         if(!isRecord(row)||row.revision===undefined)continue;
-        if(row.user_id!==owner||!recordCollectionReceipt(outboxKey(owner),table,row))return false;
+        if(row.user_id!==owner||!recordCollectionReceipt(outboxKeyFor(owner),table,row))return false;
       }
       return true;
     }catch{return false;}
