@@ -5,7 +5,7 @@
 services:
   - type: web
     name: tv-relay-server
-    branch: feat/tv-relay-server
+    branch: main
     runtime: node
     rootDir: tv-relay-server
     plan: free
