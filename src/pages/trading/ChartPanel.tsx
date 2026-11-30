@@ -2219,7 +2219,12 @@ export function ChartPanel({
     candles: allCandles,
     selectedSymbol,
     timeframe,
-    tickSize: symbolInfo?.tickSize,
+    // The symbol resolve is async and can fail (the relay's /symbol
+    // endpoint 502s); the profile grid must never fall back to a
+    // two-decimal tick on a five-decimal symbol — that collapsed every
+    // forex profile to a single row. Fall back to the chart's own
+    // minMove (the same value the price scale uses).
+    tickSize: symbolInfo?.tickSize ?? getMinMove(pipDigits),
     managerRef: drawingManagerRef,
     chartEpoch,
     activeProvider,

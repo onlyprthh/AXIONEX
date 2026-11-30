@@ -373,7 +373,10 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: "no lower-timeframe bars returned" });
               return;
             }
-            const result = calculateVolumeProfile(gridBars, ltfJob.rows, ltfJob.valueArea, tickSize ?? 0.01, {
+            // An unknown tick size degrades to equal slices (tickAlignedRows
+            // returns null for NaN) — never a fabricated 0.01 grid, which
+            // collapsed five-decimal forex profiles to a single row.
+            const result = calculateVolumeProfile(gridBars, ltfJob.rows, ltfJob.valueArea, tickSize ?? NaN, {
               rowLayout: ltfJob.rowLayout,
               rowSize: ltfJob.rowSize,
             });

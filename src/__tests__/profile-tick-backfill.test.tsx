@@ -108,16 +108,18 @@ describe("useProfileTickBackfill (issue #20)", () => {
     replayEnd?: number | null;
     candles?: Candle[];
     timeframe?: string;
+    /** Explicit undefined means the symbol resolve failed/pending. */
+    tickSize?: number;
   }) => {
     const { manager, snaps, ltfSnaps } = managerStub();
     const hook = renderHook(
-      ({ activeProvider, replayEnd, drawings, timeframe, candles }: typeof props) =>
+      ({ activeProvider, replayEnd, drawings, timeframe, candles, tickSize }: typeof props) =>
         useProfileTickBackfill({
           drawings,
           candles: candles ?? bars,
           selectedSymbol: "FX:EURUSD",
           timeframe: timeframe ?? "1h",
-          tickSize: 0.00001,
+          tickSize: "tickSize" in props ? tickSize : 0.00001,
           managerRef: { current: manager },
           activeProvider: activeProvider ?? "deriv",
           replayEnd: replayEnd ?? null,
@@ -375,6 +377,58 @@ describe("useProfileTickBackfill (issue #20)", () => {
       expect(total).toBeCloseTo(4776 * 1000, 5);
       expect(result.profile.pocPrice).toBeGreaterThanOrEqual(1.1004);
       expect(result.profile.pocPrice).toBeLessThanOrEqual(1.1006);
+    }
+  });
+
+  it("an LTF profile with an unresolved tick size still spans the full row count (never a one-row 0.01 grid)", async () => {
+    const HOUR = 3600;
+    const LO = 1.08638, HI = 1.09399;
+    // 48 hourly chart bars carrying real volume, so the range takes the
+    // LTF path instead of the tick path.
+    const chartBars = Array.from({ length: 48 }, (_, i) => ({
+      time: T0 + i * HOUR,
+      open: 1.09,
+      high: 1.0939,
+      low: 1.0864,
+      close: 1.09,
+      volume: 100,
+    }));
+    // 1m LTF bars ramping across the range — the real EURUSD window that
+    // collapsed to a single row in production (1 Dec 2026): the symbol
+    // resolve had failed, so the hook got no tick size at all.
+    getCandles.mockImplementation(async (req: { timeframe?: string; fromMs?: number; toMs?: number }) => {
+      const start = Math.floor((req.fromMs ?? T0 * 1000) / 1000);
+      const end = Math.floor((req.toMs ?? (T0 + 48 * HOUR) * 1000) / 1000);
+      const count = Math.max(0, Math.floor((end - start) / 60));
+      return Array.from({ length: count }, (_, i) => {
+        const mid = LO + ((HI - LO) * i) / Math.max(1, count - 1);
+        return { time: start + i * 60, open: mid, high: mid + 0.0001, low: mid - 0.0001, close: mid, volume: 100 };
+      });
+    });
+    const { ltfSnaps } = render({
+      drawings: [frvp("p1", T0, T0 + 48 * HOUR - 1)],
+      candles: chartBars,
+      timeframe: "1h",
+      tickSize: undefined, // symbol resolve failed/pending — the production case
+    });
+    await settle();
+
+    const snap = ltfSnaps.get("p1");
+    expect(snap?.status).toBe("ready");
+    const result = snap?.result;
+    expect(result?.kind).toBe("profile");
+    if (result?.kind === "profile") {
+      // Equal slices when the tick size is unknown: the full 24 rows, not
+      // the single 0.01-high row the old fallback produced.
+      expect(result.profile.up.length).toBe(24);
+      expect(result.profile.hi).toBeGreaterThan(1.094);
+      expect(result.profile.hi).toBeLessThan(1.095);
+      expect(result.profile.lo).toBeGreaterThan(1.086);
+      expect(result.profile.lo).toBeLessThan(1.0865);
+      expect(result.profile.pocPrice).toBeGreaterThanOrEqual(LO);
+      expect(result.profile.pocPrice).toBeLessThanOrEqual(HI);
+      const total = result.profile.up.reduce((a, b) => a + b, 0) + result.profile.down.reduce((a, b) => a + b, 0);
+      expect(total).toBeCloseTo(2880 * 100, 5);
     }
   });
 

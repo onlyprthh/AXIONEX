@@ -143,4 +143,39 @@ describe("volume profile value-area lines and row layouts (drawings-recon 04 P3)
       expect(totals.reduce((a, b) => a + b, 0)).toBe(140);
     }
   });
+
+  it("a five-decimal forex range keeps its rows at the real tick size — a 0.01 tick collapses it to one row", () => {
+    // The production EURUSD window (1m bars, 27–30 Nov 2026): the range is
+    // 0.00781 wide, narrower than a single 0.01 tick.
+    const bars = Array.from({ length: 24 }, (_, i) => {
+      const mid = 1.08638 + ((1.09399 - 1.08638) * i) / 23;
+      return { time: 1_700_000_000 + i * 60, open: mid, high: mid + 0.0001, low: mid - 0.0001, close: mid, volume: 100 };
+    });
+    const correct = calculateVolumeProfile(bars, 24, 70, 0.00001);
+    expect(correct.kind).toBe("profile");
+    if (correct.kind === "profile") {
+      expect(correct.profile.up.length).toBe(24);
+      expect(correct.profile.rowH).toBeCloseTo(0.00033, 5);
+      expect(correct.profile.hi).toBeCloseTo(1.09409, 5);
+      expect(correct.profile.lo).toBeCloseTo(1.08628, 5);
+    }
+    // The old fallback tick (0.01): the whole range fits in one tick, so
+    // the profile becomes a single row — one solid up/down band on the
+    // chart, with POC in the middle and VAH/VAL at the box edges.
+    const collapsed = calculateVolumeProfile(bars, 24, 70, 0.01);
+    expect(collapsed.kind).toBe("profile");
+    if (collapsed.kind === "profile") {
+      expect(collapsed.profile.up.length).toBe(1);
+      expect(collapsed.profile.rowH).toBe(0.01);
+      expect(collapsed.profile.vaHighPrice).toBeCloseTo(1.09628, 5);
+      expect(collapsed.profile.pocPrice).toBeCloseTo(1.09128, 5);
+    }
+    // An unknown tick size degrades to equal slices, never a fabricated grid.
+    const unknown = calculateVolumeProfile(bars, 24, 70, NaN);
+    expect(unknown.kind).toBe("profile");
+    if (unknown.kind === "profile") {
+      expect(unknown.profile.up.length).toBe(24);
+      expect(unknown.profile.rowH).toBeCloseTo(0.00781 / 24, 8);
+    }
+  });
 });
