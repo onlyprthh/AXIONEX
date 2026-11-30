@@ -10,6 +10,7 @@ import {
 import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, recordPending, recordWritten, clearPending } from "../services/revisions.ts";
 import { getConflicts, recordConflict, reconcileConfirmedConflict, resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
 import { mergePreferenceSnapshots, preferenceEditBase, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
+import { legacyFavoritePatch, storedFavorites, hasStoredPreferenceDifference } from "../hooks/useChartPreferences.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -349,5 +350,47 @@ describe("independent preference edits",()=>{
   it("preserves a real same-field conflict rather than silently claiming success",()=>{
     const result=mergePreferenceSnapshots({cursorMode:"cross"},{cursorMode:"dot"},{cursorMode:"arrow"});
     expect(result.conflicts).toEqual(["cursorMode"]);
+  });
+});
+
+
+describe("ordered favorite preference compatibility", () => {
+  it("merges a local favorite list into an older cloud snapshot without a favorite field", () => {
+    const result = mergePreferenceSnapshots({cursorMode:"cross"}, {cursorMode:"cross",favoriteDrawingTools:["trendline","horizontal"]}, {cursorMode:"dot"});
+    expect(result.conflicts).toEqual([]);
+    expect(result.upload).toBe(true);
+    expect(result.merged).toMatchObject({cursorMode:"dot",favoriteDrawingTools:["trendline","horizontal"]});
+  });
+  it("preserves concurrent edits to the same ordered favorite list as a conflict", () => {
+    const result = mergePreferenceSnapshots({favoriteDrawingTools:["trendline"]}, {favoriteDrawingTools:[]}, {favoriteDrawingTools:["trendline","rectangle"]});
+    expect(result.conflicts).toEqual(["favoriteDrawingTools"]);
+  });
+  it("round-trips favorites and explicit empty lists through chart preferences", () => {
+    signIn();
+    updateChartPreferences({favoriteDrawingTools:["trendline","rectangle","trendline"],favoriteChartStyles:["Line"]});
+    expect(getChartPreferencesFromStorage().favoriteDrawingTools).toEqual(["trendline","rectangle"]);
+    expect(getChartPreferencesFromStorage().favoriteChartStyles).toEqual(["Line"]);
+    updateChartPreferences({favoriteDrawingTools:[]});
+    expect(getChartPreferencesFromStorage().favoriteDrawingTools).toEqual([]);
+  });
+});
+
+
+describe("legacy favorites and fresh workspace hydration", () => {
+  it("recovers legacy favorites without reviving an explicitly empty cloud list", () => {
+    signIn();
+    localStorage.setItem("opencharts_favorite_drawing_tools", JSON.stringify(["trendline","rectangle","trendline"]));
+    expect(legacyFavoritePatch({})).toEqual({favoriteDrawingTools:["trendline","rectangle"]});
+    expect(legacyFavoritePatch({favoriteDrawingTools:[]})).toEqual({});
+    updateChartPreferences({favoriteDrawingTools:[]});
+    expect(storedFavorites("favoriteDrawingTools")).toEqual([]);
+    expect(legacyFavoritePatch({})).toEqual({});
+  });
+  it("does not mistake fresh defaults for a competing local change", () => {
+    signIn();
+    const fresh = getChartPreferencesFromStorage();
+    expect(hasStoredPreferenceDifference(fresh,{cursorMode:"dot"})).toBe(false);
+    updateChartPreferences({cursorMode:"arrow"});
+    expect(hasStoredPreferenceDifference(getChartPreferencesFromStorage(),{cursorMode:"dot"})).toBe(true);
   });
 });

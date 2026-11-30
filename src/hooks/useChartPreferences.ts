@@ -4,6 +4,8 @@ import { isTimeframe } from "../market/timeframes.ts";
 import { useAuthStore } from "../services/store.tsx";
 import { dispatchSyncStatus } from "../services/supabase.ts";
 import { toast } from "../services/toast.ts";
+import { safeStorage } from "../lib/safe-storage.ts";
+import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import {
   getTraderPrefsStorageKey,
   readTraderPrefs as readScopedTraderPrefs,
@@ -14,6 +16,9 @@ export interface ChartPreferences {
   /** Serialized per-tool defaults and templates, synced with the account. */
   drawingDefaults: string;
   drawingTemplates: string;
+  /** Ordered tool and chart-style favourites, scoped to the workspace owner. */
+  favoriteDrawingTools: string[];
+  favoriteChartStyles: string[];
   showBidLine: boolean;
   showAskLine: boolean;
   overlayPositionsOnChart: boolean;
@@ -257,6 +262,8 @@ export const CHART_PREFS_UPDATED_EVENT = "chart-preferences-updated";
 export const DEFAULT_CHART_PREFS: ChartPreferences = {
   drawingDefaults: "{}",
   drawingTemplates: "[]",
+  favoriteDrawingTools: [],
+  favoriteChartStyles: [],
   // TradingView shows one last-price label, not bid/ask lines.
   showBidLine: false,
   showAskLine: false,
@@ -800,6 +807,46 @@ function toStringArray(input: string | undefined, fallback: string[]): string[] 
   }
 }
 
+export const FAVORITE_PREF_KEYS = {
+  opencharts_favorite_drawing_tools: "favoriteDrawingTools",
+  opencharts_favorite_chart_styles: "favoriteChartStyles",
+} as const;
+export type FavoriteStorageKey = keyof typeof FAVORITE_PREF_KEYS;
+export type FavoritePreferenceKey = (typeof FAVORITE_PREF_KEYS)[FavoriteStorageKey];
+
+function cleanFavorites(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter((v): v is string => typeof v === "string" && v.length > 0))] : [];
+}
+
+export function storedFavorites(key: FavoritePreferenceKey): string[] | undefined {
+  const raw = readTraderPrefs()[key];
+  return raw === undefined ? undefined : cleanFavorites(toStringArray(raw, []));
+}
+
+export function legacyFavorites(key: FavoriteStorageKey): string[] {
+  return cleanFavorites(safeStorage.getJSON<unknown>(key, []));
+}
+
+/** No implicit migration until the cloud row has been inspected. An explicitly
+ * empty cloud or local array is authoritative and must never resurrect stars. */
+export function legacyFavoritePatch(remote: Record<string, unknown>): Partial<ChartPreferences> {
+  const patch: Partial<ChartPreferences> = {};
+  for (const key of Object.keys(FAVORITE_PREF_KEYS) as FavoriteStorageKey[]) {
+    const pref = FAVORITE_PREF_KEYS[key];
+    if (pref in remote || storedFavorites(pref) !== undefined) continue;
+    const values = legacyFavorites(key);
+    if (values.length) patch[pref] = values;
+  }
+  return patch;
+}
+
+/** A fresh browser's defaults are not evidence of a competing local edit. */
+export function hasStoredPreferenceDifference(local: ChartPreferences, remote: Record<string, unknown>): boolean {
+  const stored = readTraderPrefs();
+  return Object.keys(remote).some(key => key in stored && key in local &&
+    !jsonContentEqual(local[key as keyof ChartPreferences], remote[key]));
+}
+
 export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): ChartPreferences {
   const result = { ...DEFAULT_CHART_PREFS };
   for (const key of BOOL_PREF_KEYS) {
@@ -836,6 +883,8 @@ export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): Chart
     : "29 Sep '97";
   result.pricePrecision = isValidPrecision(result.pricePrecision) ? result.pricePrecision : "";
   result.activePlugins = toStringArray(prefs.activePlugins, DEFAULT_CHART_PREFS.activePlugins);
+  result.favoriteDrawingTools = cleanFavorites(toStringArray(prefs.favoriteDrawingTools, []));
+  result.favoriteChartStyles = cleanFavorites(toStringArray(prefs.favoriteChartStyles, []));
   // Intervals (Phase 4): stored as JSON arrays in the prefs row, so they
   // sync with everything else. Only valid timeframes survive.
   result.customIntervals = toStringArray(prefs.customIntervals, DEFAULT_CHART_PREFS.customIntervals).filter(isTimeframe);

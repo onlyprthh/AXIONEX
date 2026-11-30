@@ -6,6 +6,11 @@ import type { Timeframe } from "../trading/constants.ts";
 import {
   getChartPreferencesFromStorage,
   updateChartPreferences,
+  CHART_PREFS_UPDATED_EVENT,
+  FAVORITE_PREF_KEYS,
+  storedFavorites,
+  legacyFavorites,
+  type FavoriteStorageKey,
 } from "../../hooks/useChartPreferences.ts";
 import {
   activeList,
@@ -366,28 +371,32 @@ export function usePinnedIntervals() {
   return { intervals, toggle };
 }
 
-export function useFavorites(key: string) {
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const stored: unknown = JSON.parse(safeStorage.getItem(key) ?? "[]");
-      return Array.isArray(stored) ? [...new Set(stored.filter((value): value is string => typeof value === "string"))] : [];
-    } catch {
-      return [];
-    }
-  });
+export function useFavorites(key: FavoriteStorageKey) {
+  const pref = FAVORITE_PREF_KEYS[key];
+  const [favorites, setFavorites] = useState<string[]>(() => storedFavorites(pref) ?? legacyFavorites(key));
+  useEffect(() => {
+    const refresh = () => setFavorites(storedFavorites(pref) ?? legacyFavorites(key));
+    refresh();
+    window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, [key, pref]);
+  const save = (next: string[]) => updateChartPreferences({ [pref]: next });
   const toggle = (item: string) => {
-    const next = favorites.includes(item) ? favorites.filter((favorite) => favorite !== item) : [...favorites, item];
-    setFavorites(next);
-    safeStorage.setItem(key, JSON.stringify(next));
+    const latest = storedFavorites(pref) ?? legacyFavorites(key);
+    save(latest.includes(item) ? latest.filter(f => f !== item) : [...latest, item]);
   };
   const move = (item: string, target: string) => {
-    const from = favorites.indexOf(item), to = favorites.indexOf(target);
+    const latest = storedFavorites(pref) ?? legacyFavorites(key);
+    const from = latest.indexOf(item), to = latest.indexOf(target);
     if (from < 0 || to < 0 || from === to) return;
-    const next = [...favorites];
+    const next = [...latest];
     next.splice(from, 1);
     next.splice(to, 0, item);
-    setFavorites(next);
-    safeStorage.setJSON(key, next);
+    save(next);
   };
   return { favorites, toggle, move };
 }

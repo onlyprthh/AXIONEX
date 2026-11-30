@@ -2,6 +2,10 @@ import { useEffect, useRef } from "react";
 import {
   getChartPreferencesFromStorage,
   updateChartPreferences,
+  hasStoredPreferenceDifference,
+  legacyFavoritePatch,
+  storedFavorites,
+  type FavoritePreferenceKey,
   type ChartPreferences,
 } from "./useChartPreferences.ts";
 import {
@@ -15,7 +19,7 @@ import {
 } from "../services/supabase.ts";
 import { bumpRevision, currentRevision, getPending, getWritten, observeRevision, prefsScope, recordPending, recordWritten } from "../services/revisions.ts";
 import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
-import { jsonContentEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
+import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
 import { uid } from "../lib/uid.ts";
@@ -39,6 +43,21 @@ import { uid } from "../lib/uid.ts";
 const PREFS_DEBOUNCE_MS = 350;
 
 /** Key-order-independent shallow equality for prefs objects. */
+const FAVORITE_FIELDS = ["favoriteDrawingTools", "favoriteChartStyles"] as const;
+
+function normalizeFavoriteFields(prefs: Record<string, unknown>): Record<string, unknown> {
+  return { favoriteDrawingTools: [], favoriteChartStyles: [], ...prefs };
+}
+
+function matchesPrefsBaseline(value: unknown, hash: string): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  try {
+    const base: unknown = JSON.parse(hash);
+    return !!base && typeof base === "object" && !Array.isArray(base) &&
+      prefsEqual(normalizeFavoriteFields(value as Record<string, unknown>), normalizeFavoriteFields(base as Record<string, unknown>));
+  } catch { return false; }
+}
+
 function prefsEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const k of keys) {
@@ -62,8 +81,12 @@ export function mergePreferenceSnapshots(base: Record<string,unknown>,local:Reco
   const object=(value:unknown):Record<string,unknown>|null=>{
     try{const v=typeof value==="string"?JSON.parse(value):value;return v&&typeof v==="object"&&!Array.isArray(v)?v:null;}catch{return null;}
   };
-  for(const key of Object.keys(remote)){
+  for(const key of new Set([...Object.keys(remote), ...FAVORITE_FIELDS])){
     if(!(key in local))continue;
+    if ((FAVORITE_FIELDS as readonly string[]).includes(key)) {
+      merged[key] = merge(key, base[key] ?? [], local[key] ?? [], remote[key] ?? []);
+      continue;
+    }
     if(key==="drawingDefaults"){
       const b=object(base[key]),l=object(local[key]),r=object(remote[key]);
       if(b&&l&&r){
@@ -151,6 +174,8 @@ export function useSupabasePrefsSync(enabled=true): void {
         if (cancelled || owner !== workspaceScope()) return;
         if (atomic && remote === null && !pendingPrefsRef.current && before === JSON.stringify(getChartPreferencesFromStorage())) {
           observedPrefs.current={owner,revision:0,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
+          const migration = legacyFavoritePatch({});
+          if (Object.keys(migration).length) updateChartPreferences(migration);
           return;
         }
         if (pendingPrefsRef.current || before !== JSON.stringify(getChartPreferencesFromStorage()) || !remote) {
@@ -172,33 +197,41 @@ export function useSupabasePrefsSync(enabled=true): void {
         const local = getChartPreferencesFromStorage();
         const patch: Partial<ChartPreferences> = {};
         for (const [key, value] of Object.entries(remote.prefs)) {
-          if (key in local && !jsonContentEqual(local[key as keyof ChartPreferences], value)) {
+          const hydrateFavorite = (FAVORITE_FIELDS as readonly string[]).includes(key) &&
+            Array.isArray(value) && storedFavorites(key as FavoritePreferenceKey) === undefined;
+          if (key in local && (hydrateFavorite || !jsonContentEqual(local[key as keyof ChartPreferences], value))) {
             (patch as Record<string, unknown>)[key] = value;
           }
         }
+        const migrateFavorites = () => {
+          if (getPending(prefsScope("")) || pendingPrefsRef.current) return;
+          const migration = legacyFavoritePatch(remote.prefs);
+          if (Object.keys(migration).length) updateChartPreferences(migration);
+        };
         if (Object.keys(patch).length === 0) {
           if (!getPending(prefsScope(""))) {
             recordWritten(prefsScope(""), remote.revision, local);
             if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(local as unknown as Record<string,unknown>)};
           }
+          migrateFavorites();
           return;
         }
         // Conflict: the local prefs were edited since this device last
         // wrote them AND the cloud moved past that write too. Record it
         // (the local version is preserved for "Keep mine") and show the
         // cloud version — never silently overwrite. With no last-written
-        // baseline (never wrote from this browser) the cloud row itself
-        // is the baseline: differing local prefs count as locally
-        // changed (H4), and a pending (unacked) write is the baseline
+        // baseline (never wrote from this browser), only explicitly stored
+        // settings are evidence of local edits, not built-in defaults.
+        // A pending (unacked) write is the baseline
         // when one is queued (M6-sync).
         const pending = getPending(prefsScope(""));
         const written = getWritten(prefsScope(""));
         const baseline = pending ?? written;
         const localChanged = !!pending || (written
-          ? !matchesWrittenContent(local, written.hash)
-          : !prefsEqual(local as unknown as Record<string, unknown>, remote.prefs));
+          ? !matchesPrefsBaseline(local, written.hash)
+          : hasStoredPreferenceDifference(local, remote.prefs));
         const cloudChanged = pending ? remote.revision >= pending.revision : !written ||
-          remote.revision > written.revision || !matchesWrittenContent(remote.prefs, written.hash);
+          remote.revision > written.revision || !matchesPrefsBaseline(remote.prefs, written.hash);
         if (!cloudChanged) return;
         // When both devices edited different settings, merge without forcing
         // the owner to choose an entire settings snapshot.
@@ -239,6 +272,7 @@ export function useSupabasePrefsSync(enabled=true): void {
             if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(applied)};
           }
         }finally{applyingRemoteRef.current=false;}
+        if (!localChanged || !cloudChanged) migrateFavorites();
       })().catch(() => undefined).finally(() => {
         inFlight = false;
         if (again && !cancelled) { again = false; attempt(false); }

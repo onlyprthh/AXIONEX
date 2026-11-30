@@ -2356,7 +2356,7 @@ export function ChartPanel({
   const handleResetView = useCallback(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.priceScale("right").applyOptions({ autoScale: true });
+    candleSeriesRef.current?.priceScale().applyOptions({ autoScale: true });
     resetPriceOverrideRef.current?.();
     const range = initialView(chart, candleSeriesRef.current?.data().length ?? 0, rightMarginRef.current);
     // Back to TradingView's default price-scale zoom (21 labels). Fit the
@@ -2723,6 +2723,8 @@ export function ChartPanel({
     // active; the type-switch effect below applies their options and the
     // data sync keeps them fed from the CandlestickSeries.
     const lineSeries = chart.addLineSeries({
+      // The transparent OHLC backbone alone controls the shared price viewport.
+      autoscaleInfoProvider: () => null,
       priceFormat,
       color: colors.text,
       lineWidth: 1,
@@ -2734,6 +2736,8 @@ export function ChartPanel({
     });
     lineSeriesRef.current = lineSeries;
     const areaSeries = chart.addAreaSeries({
+      // The transparent OHLC backbone alone controls the shared price viewport.
+      autoscaleInfoProvider: () => null,
       priceFormat,
       lineColor: colors.text,
       topColor: withOpacity(colors.text, 0.25),
@@ -2746,6 +2750,8 @@ export function ChartPanel({
     });
     areaSeriesRef.current = areaSeries;
     const barSeries = chart.addBarSeries({
+      // The transparent OHLC backbone alone controls the shared price viewport.
+      autoscaleInfoProvider: () => null,
       priceFormat,
       upColor: colors.candles.upColor,
       downColor: colors.candles.downColor,
@@ -2755,6 +2761,8 @@ export function ChartPanel({
     });
     barSeriesRef.current = barSeries;
     const baselineSeries = chart.addBaselineSeries({
+      // The transparent OHLC backbone alone controls the shared price viewport.
+      autoscaleInfoProvider: () => null,
       priceFormat,
       baseValue: { type: "price", price: 0 },
       topLineColor: "#089981",
@@ -2771,6 +2779,8 @@ export function ChartPanel({
     });
     baselineSeriesRef.current = baselineSeries;
     const haSeries = chart.addCandlestickSeries({
+      // The transparent OHLC backbone alone controls the shared price viewport.
+      autoscaleInfoProvider: () => null,
       priceFormat,
       ...colors.candles,
       lastValueVisible: false,
@@ -2894,6 +2904,11 @@ export function ChartPanel({
     // part holds the price range manually (auto-scale off) until it is reset
     // by double-clicking the price scale or Alt + R.
     const paneEl = containerRef.current;
+    const priceAxisAt = (x: number) => {
+      const left = candleSeries.options().priceScaleId === "left";
+      const leftWidth = left ? chart.priceScale("left").width() : 0;
+      return left ? x < leftWidth : x > chart.timeScale().width();
+    };
     let pan: { x: number; y: number; min: number; max: number; perPx: number } | null = null;
     const applyOverride = () => candleSeries.applyOptions({ autoscaleInfoProvider: candleSeries.options().autoscaleInfoProvider });
     // TradingView's default price-scale zoom: fit the bars actually in
@@ -2915,7 +2930,7 @@ export function ChartPanel({
       const data = candleSeries.data() as CandlestickData<Time>[];
       const close = last?.close ?? data[data.length - 1]?.close;
       if (close == null || data.length === 0) return;
-      const margins = chart.priceScale("right").options().scaleMargins;
+      const margins = candleSeries.priceScale().options().scaleMargins;
       // Widen the step to the visible bars' range when a volatile symbol
       // (BTCUSD, gold) moves further than 20x minMove — otherwise the
       // window is so narrow the live price falls outside it on fresh load.
@@ -2957,12 +2972,12 @@ export function ChartPanel({
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       const paneH = rect.height - chart.timeScale().height();
-      if (x < 0 || x > chart.timeScale().width() || y < 0 || y > paneH) return;
+      if (x < 0 || x > rect.width || priceAxisAt(x) || y < 0 || y > paneH) return;
       const top = candleSeries.coordinateToPrice(0);
       const bottom = candleSeries.coordinateToPrice(paneH);
       if (top === null || bottom === null) return;
       // Undo the scale margins lightweight-charts adds around the range.
-      const m = chart.priceScale("right").options().scaleMargins;
+      const m = candleSeries.priceScale().options().scaleMargins;
       const span = top - bottom;
       pan = {
         x: e.clientX,
@@ -2982,7 +2997,7 @@ export function ChartPanel({
       // view as you scroll through time). Phase 4 issue 4.
       if (!priceOverrideRef.current && Math.abs(e.clientY - pan.y) < 2 && Math.abs(e.clientX - pan.x) < 2) return;
       priceOverrideRef.current = { min: pan.min + shift, max: pan.max + shift };
-      chart.priceScale("right").applyOptions({ autoScale: true });
+      candleSeries.priceScale().applyOptions({ autoScale: true });
       applyOverride();
     };
     const onPaneUp = (e: MouseEvent) => {
@@ -3011,7 +3026,7 @@ export function ChartPanel({
         initialView(chart, candleSeries.data().length, rightMarginRef.current);
         return;
       }
-      if (e.clientX - rect.left <= chart.timeScale().width()) return;
+      if (!priceAxisAt(e.clientX - rect.left)) return;
       priceOverrideRef.current = null;
       applyOverride();
     };
@@ -3020,13 +3035,13 @@ export function ChartPanel({
     const onAxisWheel = (e: WheelEvent) => {
       const rect = paneEl.getBoundingClientRect();
       const paneH = rect.height - chart.timeScale().height();
-      if (e.clientX - rect.left <= chart.timeScale().width() || e.clientY - rect.top > paneH || e.deltaY === 0) return;
+      if (!priceAxisAt(e.clientX - rect.left) || e.clientY - rect.top > paneH || e.deltaY === 0) return;
       e.preventDefault();
       e.stopPropagation();
       const top = candleSeries.coordinateToPrice(0);
       const bottom = candleSeries.coordinateToPrice(paneH);
       if (top === null || bottom === null) return;
-      const m = chart.priceScale("right").options().scaleMargins;
+      const m = candleSeries.priceScale().options().scaleMargins;
       const span = top - bottom;
       const max = priceOverrideRef.current?.max ?? top - span * m.top;
       const min = priceOverrideRef.current?.min ?? bottom + span * m.bottom;
@@ -3040,7 +3055,7 @@ export function ChartPanel({
       const k = Math.max(0.1, (from + (paneH - 1) * 0.2) / (to + (paneH - 1) * 0.2));
       const mid = (max + min) / 2;
       priceOverrideRef.current = { min: mid - (mid - min) * k, max: mid + (max - mid) * k };
-      chart.priceScale("right").applyOptions({ autoScale: true });
+      candleSeries.priceScale().applyOptions({ autoScale: true });
       applyOverride();
     };
     paneEl.addEventListener("wheel", onAxisWheel, { capture: true, passive: false });
@@ -3249,8 +3264,16 @@ export function ChartPanel({
   const syncAltSeries = useCallback(() => {
     const type = chartPrefs.chartType || "Candles";
     const candles = candleSeriesRef.current?.data() as CandlestickData<Time>[] | undefined;
-    if (!candles || candles.length === 0) return;
+    if (!candles) return;
     const source = chartPrefs.linePriceSource || "Close";
+    const activeSeries = type === "Line" ? (chartPrefs.lineStyle === "Gradient" ? areaSeriesRef.current : lineSeriesRef.current)
+      : type === "Area" ? areaSeriesRef.current : type === "Bars" ? barSeriesRef.current
+      : type === "Baseline" ? baselineSeriesRef.current : type === "Heikin Ashi" ? haSeriesRef.current : null;
+    // Hidden series must never contribute stale timestamps after interval changes.
+    for (const series of [lineSeriesRef.current, areaSeriesRef.current, barSeriesRef.current, baselineSeriesRef.current, haSeriesRef.current]) {
+      if (series && (series !== activeSeries || candles.length === 0) && series.data().length) series.setData([]);
+    }
+    if (!candles.length) return;
     const setOrUpdate = <T extends { time: Time }>(
       series: ISeriesApi<"Line" | "Area" | "Bar" | "Baseline" | "Candlestick"> | null,
       data: T[],
@@ -3297,6 +3320,8 @@ export function ChartPanel({
     // The area fill fades from 28% of the picked opacity at the line to
     // fully transparent at the bottom (TradingView's gradient look).
     const lineAlpha = hexAlpha(lineColor);
+    const timeScale = chartRef.current?.timeScale();
+    const previousRange = timeScale?.getVisibleLogicalRange();
     lineSeriesRef.current?.applyOptions({
       visible: type === "Line" && !gradient,
       color: lineColor,
@@ -3325,6 +3350,10 @@ export function ChartPanel({
       ...colors.candles,
     });
     syncAltSeries();
+    const nextRange = timeScale?.getVisibleLogicalRange();
+    if (timeScale && previousRange && nextRange && (Math.abs(previousRange.from - nextRange.from) > 1e-6 || Math.abs(previousRange.to - nextRange.to) > 1e-6)) {
+      timeScale.setVisibleLogicalRange(previousRange);
+    }
   }, [
     chartPrefs.chartType,
     chartPrefs.linePriceSource,
@@ -3370,7 +3399,13 @@ export function ChartPanel({
     const timeBorderVisible = showAxisBorders || colorScaleLines !== "";
     const priceBorderColor = colorScaleLines || colors.text;
     const margins = { top: Number(topMargin) / 100, bottom: Number(bottomMargin) / 100 };
-    candleSeriesRef.current?.applyOptions({ priceScaleId: left ? "left" : "right" });
+    const priceScaleId = left ? "left" : "right";
+    candleSeriesRef.current?.applyOptions({ priceScaleId });
+    lineSeriesRef.current?.applyOptions({ priceScaleId });
+    areaSeriesRef.current?.applyOptions({ priceScaleId });
+    barSeriesRef.current?.applyOptions({ priceScaleId });
+    baselineSeriesRef.current?.applyOptions({ priceScaleId });
+    haSeriesRef.current?.applyOptions({ priceScaleId });
     chart?.applyOptions({
       layout: { fontSize: Number(scaleFontSize) },
       // Grid colour (Settings > Canvas, or the theme fallback) and line
