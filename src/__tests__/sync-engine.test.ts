@@ -552,8 +552,8 @@ describe("non-UUID ids are never sent", () => {
     expect(await syncCatalogToCloud(defaultCatalog())).toBe(true);
     expect(bodies).toHaveLength(1);
     const rows = bodies[0]!;
-    expect(rows).toHaveLength(2); // Red list + TradingView; hotlists never upload
-    expect(rows.map((r) => r.name).sort()).toEqual(["Red list", "TradingView"]);
+    expect(rows).toHaveLength(2); // Red list + My watchlist; hotlists never upload
+    expect(rows.map((r) => r.name).sort()).toEqual(["My watchlist", "Red list"]);
     for (const row of rows) expect(row.id).toBeUndefined();
   });
 

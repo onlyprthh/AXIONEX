@@ -91,6 +91,8 @@ interface RelaySymbolInfo {
   type?: string;
   pricescale?: number;
   minmov?: number;
+  /** The exchange the relay's TradingView record attributes this symbol to (e.g. "FXCM" for FX:EURUSD). */
+  exchange?: string;
 }
 
 interface RelayQuote {
@@ -129,6 +131,8 @@ export function toQuoteStats(id: string, q: RelayQuote | undefined): QuoteStats 
     low: q.low_price,
     prevClose: q.prev_close_price,
     volume: q.volume,
+    bid: q.bid != null && Number.isFinite(q.bid) ? q.bid : undefined,
+    ask: q.ask != null && Number.isFinite(q.ask) ? q.ask : undefined,
     provider: TV_RELAY_PROVIDER_ID,
     delayed,
   };
@@ -374,6 +378,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
         description: info.description,
         type: info.type,
         tickSize: tickFromPricescale(info.pricescale, info.minmov),
+        exchange: info.exchange,
       });
     },
 

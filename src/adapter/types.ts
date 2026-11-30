@@ -256,6 +256,9 @@ export interface QuoteStats {
   low?: number;
   prevClose?: number;
   volume?: number;
+  /** Best bid/ask from the quote (relay /quotes), when the feed carries them. */
+  bid?: number;
+  ask?: number;
   provider: string;
   delayed?: boolean;
 }

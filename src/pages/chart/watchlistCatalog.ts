@@ -72,14 +72,17 @@ function hotlist(id: string, name: (typeof HOTLIST_NAMES)[number]): WatchlistLis
 /**
  * The fresh catalogue, rebuilt from TradingView symbols (30 Nov 2026 —
  * the old single-symbol "forex" default is deleted, not patched): one
- * "TradingView" list holding the full default watchlist — forex, metals,
+ * "My watchlist" list holding the full default watchlist — forex, metals,
  * indices, stocks, crypto, futures — plus the flagged Red list and the 9
- * hotlists.
+ * hotlists. The default list's name is just a starting name, never a
+ * hardcoded header: it is a normal created list the user can rename,
+ * delete, or replace, and the panel header always shows the active
+ * list's real name.
  */
 export function defaultCatalog(): WatchlistCatalog {
   return {
     lists: [
-      { id: "tradingview", name: "TradingView", kind: "created", sections: DEFAULT_WATCHLIST.map((s) => ({ ...s, symbols: [...s.symbols] })) },
+      { id: "tradingview", name: "My watchlist", kind: "created", sections: DEFAULT_WATCHLIST.map((s) => ({ ...s, symbols: [...s.symbols] })) },
       { id: "red", name: "Red list", kind: "flagged", sections: [{ section: "SECTION 1", symbols: ["NASDAQ:AAPL", "NASDAQ:TSLA"] }] },
       ...HOTLIST_NAMES.map((name, i) => hotlist(`hotlist-${i + 1}`, name)),
     ],
@@ -141,7 +144,7 @@ export function readCatalog(): WatchlistCatalog {
     // Fall through to the legacy list, then the default.
   }
   // Migrate the pre-catalogue single list (tv_watchlist_v1) into
-  // "TradingView", preserving the user's symbols and sections (old
+  // "My watchlist", preserving the user's symbols and sections (old
   // provider ids are mapped to TradingView ids on the way in).
   try {
     const raw = safeStorage.getItem(LEGACY_KEY);
@@ -244,25 +247,82 @@ export function mergeCatalogRows(local: WatchlistCatalog, rows: readonly Watchli
   const cloudIds = new Set(rows.map(row => row.id));
   const cloudLists = rows.map(row => {
     const list = rowToList(row);
-    const same = local.lists.find(l => l.kind !== "hotlist" && l.name === row.name);
+    // A cloud row matches the local list of the same name — and a row
+    // still named "TradingView" (the pre-rename seed name) matches the
+    // local default list, whose seed name is now "My watchlist". Without
+    // that alias the rename would duplicate the list for every user
+    // whose cloud row still carries the old name. The merged list keeps
+    // the cloud row's name: a saved name is the user's real name, and
+    // only they rename it.
+    const same = local.lists.find(l => l.kind !== "hotlist" && (l.name === row.name || (l.id === "tradingview" && row.name === "TradingView")));
     // Do not reuse an id belonging to another live cloud row.
     const id = same && (same.id === row.id || !cloudIds.has(same.id)) ? same.id : row.id;
     return { ...list, id };
   });
   const cloudNames = new Set(cloudLists.map(l => l.name));
-  const localOnly = local.lists.filter(l => l.kind !== "hotlist" && !cloudNames.has(l.name) && !cloudIds.has(l.id) && !deleted.has(`name:${l.name}`));
+  const localOnly = local.lists.filter(l => l.kind !== "hotlist" && !cloudNames.has(l.name) && !cloudIds.has(l.id) && !deleted.has(`name:${l.name}`) && !(l.id === "tradingview" && cloudNames.has("TradingView")));
   const lists = [...cloudLists, ...localOnly, ...local.lists.filter(l => l.kind === "hotlist")];
   const defaultRow = rows.find(r => r.is_default);
   const activeId = (defaultRow && cloudLists.find(l => l.name === defaultRow.name)?.id) || local.activeId;
   return { lists, activeId: lists.some(l => l.id === activeId) ? activeId : (lists[0]?.id ?? local.activeId) };
 }
 
-/** Immutable rename operations; duplicate and blank names are rejected. */
+/** Immutable rename operations; duplicate and blank names are rejected. Created and flagged lists rename like on TradingView; hotlists are presets and never rename. */
 export function renameCatalogList(catalog: WatchlistCatalog, id: string, value: string): WatchlistCatalog | null {
   const list = catalog.lists.find(l => l.id === id);
   const name = value.trim();
-  if (!list || list.kind !== "created" || !name || catalog.lists.some(l => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) return null;
+  if (!list || list.kind === "hotlist" || !name || catalog.lists.some(l => l.id !== id && l.name.toLowerCase() === name.toLowerCase())) return null;
   return { ...catalog, lists: catalog.lists.map(l => l.id === id ? { ...l, name } : l) };
+}
+
+/**
+ * Immutable list deletion. Created and flagged lists delete like on
+ * TradingView; hotlists are presets and never delete. Refuses the last
+ * remaining user-owned list — the panel always has at least one list to
+ * show, and an empty catalogue has no honest header to display.
+ */
+export function deleteCatalogList(catalog: WatchlistCatalog, id: string): WatchlistCatalog | null {
+  const list = catalog.lists.find(l => l.id === id);
+  if (!list || list.kind === "hotlist") return null;
+  const owned = catalog.lists.filter(l => l.kind !== "hotlist");
+  if (owned.length <= 1) return null;
+  const lists = catalog.lists.filter(l => l.id !== id);
+  const activeId = catalog.activeId === id ? (lists.find(l => l.kind !== "hotlist") ?? lists[0]!).id : catalog.activeId;
+  return { lists, activeId };
+}
+
+/**
+ * Move one element of an array from one index to another (pure, immutable).
+ * Out-of-range or no-op moves return a copy unchanged. These lived in the
+ * new shell's watchlist types; they are pure list helpers, so they live
+ * here now, next to the other catalog operations.
+ */
+export function reorderSections(
+  sections: readonly WatchlistSection[],
+  from: number,
+  to: number,
+): WatchlistSection[] {
+  if (from < 0 || from >= sections.length || to < 0 || to >= sections.length || from === to) {
+    return [...sections];
+  }
+  const next = [...sections];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved!);
+  return next;
+}
+
+export function reorderSymbols(
+  symbols: readonly string[],
+  from: number,
+  to: number,
+): string[] {
+  if (from < 0 || from >= symbols.length || to < 0 || to >= symbols.length || from === to) {
+    return [...symbols];
+  }
+  const next = [...symbols];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved!);
+  return next;
 }
 
 export function renameCatalogSection(catalog: WatchlistCatalog, id: string, previous: string, value: string): WatchlistCatalog | null {
@@ -423,7 +483,8 @@ function currencyOf(symbol: string): string {
   return "USD";
 }
 
-function symbolTypeOf(symbol: string): string {
+/** The symbol's TradingView type label ("Forex", "Crypto", …), from its id prefix. */
+export function symbolTypeOf(symbol: string): string {
   const { exchange, ticker } = parseId(symbol);
   if (["FX", "FX_IDC", "OANDA", "FOREXCOM", "FXCM", "SAXO", "PEPPERSTONE"].includes(exchange)) return "Forex";
   if (["BINANCE", "COINBASE", "BITSTAMP", "KRAKEN", "CRYPTO"].includes(exchange) || /^[A-Z]+USD$/.test(ticker)) return "Crypto";

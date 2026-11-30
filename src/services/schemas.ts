@@ -156,6 +156,8 @@ export const SymbolSchema = z.object({
   name: z.string(),
   displayName: z.string().nullable(),
   category: z.string(),
+  /** The exchange the data source attributes this symbol to (e.g. "FXCM" for FX:EURUSD). Absent for symbols that were never resolved through a provider. */
+  exchange: z.string().nullable().optional(),
   contractSize: z.number(),
   tickSize: z.number(),
   tickValue: z.number(),

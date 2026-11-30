@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { api } from "../services/api.ts";
-import type { Symbol } from "../services/schemas.ts";
+import type { Candle, Symbol } from "../services/schemas.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { getConfiguredProviders } from "./config.ts";
 import { relayBaseUrl } from "./feeds/tvRelayAdapter.ts";
@@ -123,6 +123,25 @@ export function useResolvedSymbol(id: string): {
 }
 
 /**
+ * Daily history for one symbol (the symbol-detail panel's ranges,
+ * performance and seasonals): up to 1200 daily bars — about 4½ years —
+ * from the live relay. Cached 10 minutes; daily bars only move once a
+ * day, so no polling. An empty array means the history could not be
+ * loaded (the panel shows honest empty states, never invented bars).
+ */
+export function useSymbolDaily(symbol: string): { bars: Candle[]; loading: boolean } {
+  const provider = useActiveProvider(symbol);
+  const { data, isLoading } = useQuery({
+    queryKey: ["market", "daily", symbol, provider],
+    queryFn: () => api.getCandles(symbol, "1d", 1200),
+    enabled: !!symbol,
+    staleTime: 10 * 60_000,
+    retry: 1,
+  });
+  return { bars: data ?? [], loading: isLoading };
+}
+
+/**
  * Last price and day change for a list of symbols (watchlist columns, symbol
  * details). Polled every 10s; `last` and the change follow live ticks between
  * polls.
@@ -168,6 +187,8 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
         last,
         asOfMs: tick.timestamp < 1e12 ? tick.timestamp * 1000 : tick.timestamp,
         change,
+        bid: tick.bid,
+        ask: tick.ask,
         changePct: prev ? (change / prev) * 100 : base.changePct,
         high: base.high != null ? Math.max(base.high, last) : undefined,
         low: base.low != null ? Math.min(base.low, last) : undefined,

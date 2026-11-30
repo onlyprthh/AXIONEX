@@ -14,6 +14,9 @@ import {
 } from "../../hooks/useChartPreferences.ts";
 import {
   activeList,
+  deleteCatalogList,
+  reorderSections,
+  reorderSymbols,
   loadCatalogFromCloud,
   nextCopyName,
   nextSectionName,
@@ -26,7 +29,7 @@ import {
   type WatchlistCatalog,
   type WatchlistList,
 } from "./watchlistCatalog.ts";
-import { SYNC_REMOTE_EVENT } from "../../services/persistence.ts";
+import { SYNC_REMOTE_EVENT, watchlistsCollection } from "../../services/persistence.ts";
 import { isPersistenceActive, ownerId } from "../../services/persistence.ts";
 
 /** Debounce for watchlist-catalog cloud writes (list edits come in bursts). */
@@ -296,6 +299,65 @@ export function useWatchlist() {
       saveSections(
         sections.map((s) => ({ ...s, symbols: s.symbols.filter((x) => x !== symbol) })),
       ),
+    /**
+     * Delete a list, like on TradingView: the list disappears locally at
+     * once, and the cloud row is tombstoned so it stays deleted on every
+     * device (the same tombstone protocol as renames). Hotlists are
+     * presets and never delete; the last user-owned list cannot be
+     * deleted — the panel always has at least one list. Returns false
+     * when the list cannot be deleted.
+     */
+    deleteList: (id: string): boolean => {
+      const latest = catalogRef.current;
+      const target = latest.lists.find((l) => l.id === id);
+      if (!target || target.kind === "hotlist") return false;
+      const next = deleteCatalogList(latest, id);
+      if (!next) return false;
+      save(next);
+      // Tombstone the cloud row so a later load cannot resurrect it; the
+      // local tombstone in the collection cache already suppresses it
+      // here, and the outbox carries the delete when sync is available.
+      if (isPersistenceActive()) void watchlistsCollection.deleteByKey(`name:${target.name}`);
+      return true;
+    },
+    /**
+     * Move a section one step up/down inside a list. Uses the pure
+     * `reorderSections` helper and saves through the same path as every
+     * other watchlist edit, so the order syncs like everything else.
+     * Moving the first section up (or the last down) is a no-op.
+     */
+    moveSection: (listId: string, section: string, direction: -1 | 1) => {
+      const latest = catalogRef.current;
+      const target = latest.lists.find((l) => l.id === listId);
+      if (!target) return;
+      const from = target.sections.findIndex((s) => s.section === section);
+      if (from < 0) return;
+      const to = from + direction;
+      if (to < 0 || to >= target.sections.length) return;
+      const next = reorderSections(target.sections, from, to);
+      save({
+        ...latest,
+        lists: latest.lists.map((l) => (l.id === listId ? { ...l, sections: next } : l)),
+      });
+    },
+    /**
+     * Move a symbol one step up/down inside its own section of the active
+     * list. Same save path as every other edit, so the order syncs.
+     * Moving the first symbol up (or the last down) is a no-op.
+     */
+    moveSymbol: (symbol: string, direction: -1 | 1) => {
+      const current = sections;
+      const sectionIndex = current.findIndex((s) => s.symbols.includes(symbol));
+      if (sectionIndex < 0) return;
+      const section = current[sectionIndex]!;
+      const from = section.symbols.indexOf(symbol);
+      const to = from + direction;
+      if (to < 0 || to >= section.symbols.length) return;
+      const nextSymbols = reorderSymbols(section.symbols, from, to);
+      saveSections(
+        current.map((s, i) => (i === sectionIndex ? { ...s, symbols: nextSymbols } : s)),
+      );
+    },
   };
 }
 

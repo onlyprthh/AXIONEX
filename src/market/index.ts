@@ -18,6 +18,7 @@ export {
   useMarketInterest,
   useQuoteStats,
   useResolvedSymbol,
+  useSymbolDaily,
   useSymbolSessions,
 } from "./hooks.ts";
 export type { InstrumentGroup } from "./feeds/instrumentSearch.ts";

@@ -1,12 +1,17 @@
-import { displayTicker } from "../../market/symbols.ts";
+import { displayTicker, parseId } from "../../market/symbols.ts";
+import { detailExchangeLabel } from "../../market/exchangeLabel.ts";
 import { AlarmClock, ChevronDown, CircleHelp, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { priceDigits, type useWatchlist } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
-import { type QuoteStats, marketStatusAt, useMarketInterest, useQuoteStats, useSymbolSessions } from "../../market/index.ts";
+import { type QuoteStats, marketStatusAt, useActiveProvider, useMarketInterest, useQuoteStats, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
 import type { Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
 import { notAvailable } from "./notAvailable.ts";
+import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
+import { compactVolume, fmtPrice, fmtSigned, fmtSignedPct } from "./detailFormat.ts";
+import { averageVolume30d, fiftyTwoWeekRange, performancePct, seasonalLines, PERF_WINDOWS } from "./detailData.ts";
+import { DETAIL_SECTIONS, isDetailSectionOn, type DetailSectionId } from "./detailSections.ts";
 import { MenuDivider, MenuItem, MenuTitle, Modal, Popover, Switch, SymbolFlags } from "./ui.tsx";
 import {
   GROUP_BY_OPTIONS,
@@ -14,6 +19,7 @@ import {
   displayNameFor,
   groupSymbols,
   parseUpload,
+  symbolTypeOf,
   useWatchlistDisplay,
   type WatchlistDisplayPrefs,
 } from "./watchlistCatalog.ts";
@@ -152,6 +158,25 @@ export function WatchlistPage({
   const tracks = ["minmax(92px, 1fr)", ...enabledColumns.map(() => "max-content"), "24px"].join(" ");
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
 
+  // Defensive: the catalogue always holds at least one list (delete
+  // refuses the last user-owned list), but an empty catalogue must show
+  // an honest empty state, never a fake name or a crash.
+  if (!watchlist.activeList) {
+    return (
+      <div className="flex h-full min-h-0 flex-col items-start justify-center gap-2 px-4">
+        <p className="text-[14px] font-semibold">No watchlists yet</p>
+        <p className="text-[13px] text-muted-foreground">Create a watchlist to start tracking symbols.</p>
+        <button
+          type="button"
+          onClick={() => setWatchlistsOpen(true)}
+          className="mt-1 flex h-8 items-center rounded-[4px] bg-white px-3 text-[13px] font-medium text-black"
+        >
+          Create watchlist
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="nexus-watchlist-heading flex h-[50px] shrink-0 items-center justify-between pl-3 pr-1.5">
@@ -165,7 +190,10 @@ export function WatchlistPage({
           <span className="truncate">{watchlist.activeList.name}</span> <ChevronDown className="h-4 w-4 shrink-0" />
         </button>
         <div className="flex shrink-0 items-center">
-          {watchlist.activeList.kind === "created" && <button type="button" title="Rename watchlist" aria-label="Rename watchlist" onClick={() => setListEdit({ id: watchlist.activeId, value: watchlist.activeList.name })} className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"><Pencil size={15}/></button>}
+          {/* The header shows the ACTIVE list's real name — never a hardcoded
+              title. Created and flagged lists rename like on TradingView;
+              hotlists are presets and never rename. */}
+          {watchlist.activeList.kind !== "hotlist" && <button type="button" title="Rename watchlist" aria-label="Rename watchlist" onClick={() => setListEdit({ id: watchlist.activeId, value: watchlist.activeList.name })} className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"><Pencil size={15}/></button>}
           <button
             type="button"
             title="Add symbols"
@@ -257,7 +285,7 @@ export function WatchlistPage({
       </div>
 
       <div className="nexus-watchlist-separator h-[4px] shrink-0 bg-background" />
-      <SymbolDetails symbol={selected} stat={stats[selected]} symbolInfo={symbolInfo} />
+      <SymbolDetails symbol={selected} stat={stats[selected]} symbolInfo={symbolInfo} className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto" />
       <WatchlistsDialog key={wlSession} open={watchlistsOpen} onClose={() => setWatchlistsOpen(false)} watchlist={watchlist} />
     </div>
   );
@@ -387,6 +415,9 @@ function WatchlistsDialog({
   const [tab, setTab] = useState<"mine" | "hotlists">("mine");
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState<{ mode: "create" | "rename"; value: string } | null>(null);
+  // Two-step delete confirm (a list id, or null): first click arms it,
+  // second click deletes. No list is ever deleted on a single stray click.
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const active = watchlist.activeList;
   const flagged = watchlist.lists.filter((l) => l.kind === "flagged");
@@ -402,23 +433,56 @@ function WatchlistsDialog({
     watchlist.setActive(id);
     onClose();
   };
-  const listRow = (l: { id: string; name: string; sections: { symbols: string[] }[] }) => (
-    <button
-      key={l.id}
-      type="button"
-      onClick={() => pick(l.id)}
-      className={cn(
-        "flex h-[40px] w-full items-center justify-between rounded px-3 text-left text-[14px] hover:bg-secondary",
-        l.id === active.id && "bg-secondary",
-      )}
-    >
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-medium">{l.name}</span>
-        {l.id === active.id && <span className="shrink-0 text-[12px] text-muted-foreground">Current</span>}
-      </span>
-      <span className="shrink-0 text-[13px] text-muted-foreground">{countLabel(l)}</span>
-    </button>
-  );
+  const doDelete = (id: string, name: string) => {
+    if (watchlist.deleteList(id)) {
+      toast.success("Watchlist deleted", `${name} was deleted`);
+    } else {
+      toast.warning("Could not delete list", "Hotlists never delete, and the last watchlist is kept.");
+    }
+    setConfirmDelete(null);
+  };
+  const listRow = (l: { id: string; name: string; kind: string; sections: { symbols: string[] }[] }) => {
+    const deletable = l.kind !== "hotlist";
+    const confirming = confirmDelete === l.id;
+    return (
+      <div
+        key={l.id}
+        className={cn(
+          "group flex h-[40px] w-full items-center justify-between rounded px-1 text-left text-[14px] hover:bg-secondary",
+          l.id === active.id && "bg-secondary",
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => pick(l.id)}
+          className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded px-2"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-medium">{l.name}</span>
+            {l.id === active.id && <span className="shrink-0 text-[12px] text-muted-foreground">Current</span>}
+          </span>
+          <span className="shrink-0 text-[13px] text-muted-foreground">{countLabel(l)}</span>
+        </button>
+        {deletable && (
+          <button
+            type="button"
+            title={confirming ? "Click again to delete" : `Delete ${l.name}`}
+            aria-label={confirming ? `Confirm delete ${l.name}` : `Delete ${l.name}`}
+            onClick={() => (confirming ? doDelete(l.id, l.name) : setConfirmDelete(l.id))}
+            onBlur={() => {
+              if (confirming) setConfirmDelete(null);
+            }}
+            className={cn(
+              "flex h-[28px] shrink-0 items-center justify-center rounded px-2 text-[12px]",
+              confirming ? "bg-destructive font-medium text-white" : "text-muted-foreground opacity-0 hover:bg-secondary hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100",
+            )}
+          >
+            {confirming ? "Delete?" : <Trash2 className="h-4 w-4" />}
+          </button>
+        )}
+      </div>
+    );
+  };
   const listText = (l: typeof active) =>
     [l.name, ...l.sections.flatMap((s) => (s.symbols.length > 0 ? [`[${s.section}]`, ...s.symbols] : []))].join("\n");
   const shareLink = (l: typeof active) => {
@@ -480,7 +544,12 @@ function WatchlistsDialog({
               type="button"
               title="List menu"
               aria-label="List menu"
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={() => {
+                // An armed delete inside the menu must not survive the menu
+                // closing (or reopening): toggling the menu disarms it.
+                setConfirmDelete(null);
+                setMenuOpen((v) => !v);
+              }}
               className="flex h-[34px] w-[34px] items-center justify-center rounded hover:bg-secondary"
             >
               <Ellipsis className="h-[20px] w-[20px]" strokeWidth={1.25} />
@@ -520,6 +589,20 @@ function WatchlistsDialog({
             onClick={() => { watchlist.clearList(active.id); toast.warning("List cleared", `${active.name} is now empty`); setMenuOpen(false); }}
           >
             Clear list
+          </MenuItem>
+          <MenuItem
+            icon={<Trash2 className="h-4 w-4" />}
+            disabled={!editable}
+            onClick={() => {
+              if (confirmDelete === active.id) {
+                doDelete(active.id, active.name);
+                setMenuOpen(false);
+              } else {
+                setConfirmDelete(active.id);
+              }
+            }}
+          >
+            {confirmDelete === active.id ? "Click again to delete" : "Delete list"}
           </MenuItem>
           <MenuDivider />
           <MenuItem
@@ -717,80 +800,478 @@ function compact(v: number): string {
   return v.toFixed(0);
 }
 
-function SymbolDetails({ symbol, stat, symbolInfo }: { symbol: string; stat?: QuoteStats; symbolInfo?: Symbol }) {
-  const colon = symbol.indexOf(":");
-  const exchange = colon > 0 ? symbol.slice(0, colon) : "";
-  const ticker = displayTicker(symbol);
-  const d = stat ? priceDigits(stat.last) : 2;
-  const tone = !stat || stat.change >= 0 ? "text-success" : "text-destructive";
+/**
+ * The symbol detail card, rebuilt to look and work like real TradingView's
+ * detail card.
+ *
+ * Order (TradingView's): header (logo + symbol, description, exchange,
+ * category), big price + change, "Market open", then the sections in
+ * TradingView's "..." menu order — Bid & Ask, Volume, Price ranges,
+ * Valuation history, Market breadth, Performance, Seasonals, Community,
+ * Latest news, Notes, Key stats, Pricing model, Earnings, Dividends,
+ * Financials, Technicals, Analysts, Bonds, Profile. The "..." menu
+ * toggles each section with a checkbox; the toggles persist in the
+ * existing chart-preferences store, defaulting to TradingView's own
+ * defaults (see `detailSections.ts`).
+ *
+ * DATA RULES: every number comes from the live relay. Bid/ask, volume,
+ * open/high/low/prev-close come from the live quote (`QuoteStats`);
+ * the 52-week range, performance % and seasonals are computed from real
+ * daily history bars (`useSymbolDaily`, /history 1d, 1200 bars); the
+ * 30-day average volume is the mean of the last 30 daily volumes. A
+ * section whose data is genuinely unavailable shows an honest empty
+ * state — never an invented, estimated or hardcoded number. The exchange
+ * follows the ACTIVE source (Prtha, 30 Nov 2026): OANDA in TradingView
+ * (relay) mode, FXCM when Backup servers are serving — see
+ * `detailExchangeLabel` in `src/market/exchangeLabel.ts`.
+ */
+
+/** TradingView renders the last (pip) digit of a forex price superscript — 1.0875⁰, 1.0874². */
+function PipPrice({ value, digits }: { value: number; digits: number }) {
+  const text = fmtPrice(value, digits);
+  if (digits < 3) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, -1)}
+      <sup className="text-[0.62em] leading-none">{text.slice(-1)}</sup>
+    </>
+  );
+}
+
+/** A horizontal range bar with min/max labels and a marker at the current price. */
+function RangeBar({
+  label,
+  low,
+  high,
+  value,
+  digits,
+}: {
+  label: string;
+  low: number;
+  high: number;
+  value: number;
+  digits: number;
+}) {
+  const span = high - low;
+  const pct = span > 0 ? Math.min(100, Math.max(0, ((value - low) / span) * 100)) : 50;
+  return (
+    <div>
+      <div className="flex items-baseline justify-between text-[13px]">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-medium tabular-nums">
+          <PipPrice value={low} digits={digits} /> – <PipPrice value={high} digits={digits} />
+        </span>
+      </div>
+      <div className="relative mt-1.5 h-[6px] rounded-full bg-secondary">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-primary/40" style={{ width: `${pct}%` }} />
+        <div
+          className="absolute top-1/2 h-[10px] w-[2px] -translate-x-1/2 -translate-y-1/2 rounded bg-foreground"
+          style={{ left: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+const SEASONAL_COLORS = ["#2962ff", "#ff9800", "#4caf50"];
+
+/** Seasonals: one close-per-day line per calendar year (last 3 years with enough history). */
+function SeasonalsChart({ bars }: { bars: Parameters<typeof seasonalLines>[0] }) {
+  const years = useMemo(() => seasonalLines(bars), [bars]);
+  if (!years) {
+    return (
+      <p className="text-[13px] text-muted-foreground">
+        Seasonals need at least two years of daily history — the live feed has not returned enough yet.
+      </p>
+    );
+  }
+  const all = years.flatMap((y) => y.points.map((p) => p.y));
+  const min = Math.min(...all);
+  const max = Math.max(...all);
+  const span = max - min || 1;
+  const W = 320;
+  const H = 120;
+  const padX = 6;
+  const padTop = 8;
+  const padBottom = 18;
+  const toX = (x: number) => padX + x * (W - padX * 2);
+  const toY = (y: number) => padTop + (1 - (y - min) / span) * (H - padTop - padBottom);
+  const pathFor = (points: { x: number; y: number }[]) =>
+    points.map((p, i) => `${i === 0 ? "M" : "L"}${toX(p.x).toFixed(1)},${toY(p.y).toFixed(1)}`).join(" ");
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Seasonal price lines by year">
+        {[0, 1, 2, 3].map((i) => (
+          <line
+            key={i}
+            x1={padX}
+            x2={W - padX}
+            y1={padTop + ((H - padTop - padBottom) * i) / 3}
+            y2={padTop + ((H - padTop - padBottom) * i) / 3}
+            stroke="currentColor"
+            strokeOpacity={0.12}
+            strokeWidth={1}
+          />
+        ))}
+        {years.map((y, i) => (
+          <path
+            key={y.year}
+            d={pathFor(y.points)}
+            fill="none"
+            stroke={SEASONAL_COLORS[i % SEASONAL_COLORS.length]}
+            strokeWidth={1.5}
+          />
+        ))}
+        <text x={padX} y={H - 4} fontSize={9} fill="currentColor" opacity={0.55}>
+          Jan
+        </text>
+        <text x={W / 2 - 8} y={H - 4} fontSize={9} fill="currentColor" opacity={0.55}>
+          Jul
+        </text>
+        <text x={W - padX - 16} y={H - 4} fontSize={9} fill="currentColor" opacity={0.55}>
+          Dec
+        </text>
+      </svg>
+      <div className="mt-1 flex flex-wrap gap-3">
+        {years.map((y, i) => (
+          <span key={y.year} className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+            <span
+              className="inline-block h-[8px] w-[8px] rounded-full"
+              style={{ backgroundColor: SEASONAL_COLORS[i % SEASONAL_COLORS.length] }}
+            />
+            {y.year}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Sections the relay cannot feed at all — the honest empty state, never invented data. */
+const UNAVAILABLE_SECTION_NOTE: Partial<Record<DetailSectionId, string>> = {
+  notes: "Notes are not available yet.",
+  latestNews: "Latest news is not available yet.",
+};
+
+function SectionShell({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="border-t border-border/60 px-3 py-3">
+      <h3 className="mb-2 text-[13px] font-semibold text-foreground">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+export function SymbolDetails({
+  symbol,
+  stat: statProp,
+  symbolInfo,
+  className,
+}: {
+  symbol: string;
+  stat?: QuoteStats;
+  symbolInfo?: Symbol;
+  className?: string;
+}) {
+  const prefs = useChartPreferences();
+  // The caller may pass the watchlist's already-fetched stats; otherwise
+  // this component polls useQuoteStats itself — either way the numbers
+  // come from the relay adapter's getStats, never a second data path.
+  const fetched = useQuoteStats([symbol]);
+  const stat = statProp ?? fetched[symbol];
+  const { bars, loading: dailyLoading } = useSymbolDaily(symbol);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Close the "..." menu on an outside click.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [menuOpen]);
+
+  const parsed = parseId(symbol);
+  const ticker = parsed.ticker;
+  // The quote currency, only when the ticker itself carries it
+  // (EURUSD → USD, USDJPY → JPY, BTCUSDT → USDT); never guessed for
+  // symbols whose quote currency the id does not state.
+  const quoteCurrency = /^[A-Z]{6}$/.test(ticker)
+    ? ticker.slice(3)
+    : /USDT$/.test(ticker)
+      ? "USDT"
+      : /USDC$/.test(ticker)
+        ? "USDC"
+        : "";
+  // TradingView-style display name where the app has one, else the
+  // feed's description, else the bare ticker — never invented.
+  const description = displayNameFor(symbol) || symbolInfo?.displayName || ticker;
+  const category = symbolInfo?.category
+    ? symbolInfo.category.charAt(0).toUpperCase() + symbolInfo.category.slice(1).toLowerCase()
+    : symbolTypeOf(symbol);
+  // The exchange follows the ACTIVE source: OANDA in TradingView (relay)
+  // mode, FXCM when Backup servers are serving (see detailExchangeLabel).
+  const provider = useActiveProvider(symbol);
+  const exchange = detailExchangeLabel(symbol, provider, symbolInfo?.exchange ?? parsed.exchange ?? null);
+
+  const digits = stat ? priceDigits(stat.last, symbolInfo?.tickSize) : 5;
+  const change = stat?.change ?? 0;
+  const changePct = stat?.changePct ?? 0;
+  const isNegative = change < 0;
+  const isPositive = change > 0;
+  const changeClass = isNegative
+    ? "text-[#f23645]"
+    : isPositive
+      ? "text-[#089981]"
+      : "text-muted-foreground";
+
+  const perf = useMemo(() => performancePct(bars), [bars]);
+  const range52 = useMemo(() => fiftyTwoWeekRange(bars), [bars]);
+  const avgVol30 = useMemo(() => averageVolume30d(bars), [bars]);
+
+  const toggleSection = (id: DetailSectionId) => {
+    const next = { ...(prefs.detailSections ?? {}), [id]: !isDetailSectionOn(prefs.detailSections, id) };
+    updateChartPreferences({ detailSections: next });
+  };
+
+  const on = (id: DetailSectionId) => isDetailSectionOn(prefs.detailSections, id);
+  const hasDaily = bars.length > 0;
+
+  return (
+    <div className={className}>
+      {/* Header: logo + symbol, description, exchange, category — and the "..." menu. */}
+      <div className="flex items-start justify-between gap-2 px-3 pt-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <SymbolFlags symbol={symbol} size={32} />
+          <div className="min-w-0">
+            <div className="truncate text-[16px] font-semibold leading-tight">{ticker}</div>
+            <div className="truncate text-[13px] text-muted-foreground">
+              {description}
+              {exchange ? ` · ${exchange}` : ""}
+            </div>
+            <div className="text-[13px] text-muted-foreground">{category}</div>
+          </div>
+        </div>
+        <div ref={menuRef} className="relative shrink-0">
+          <button
+            type="button"
+            title="Detail sections"
+            aria-label="Detail sections"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+            className="flex h-[28px] w-[28px] items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
+            <Ellipsis size={18} />
+          </button>
+          {menuOpen && (
+            <div className="absolute right-0 top-full z-10 max-h-[320px] w-[220px] overflow-y-auto rounded-[4px] border border-border bg-card p-1 shadow-[0_2px_16px_rgba(0,0,0,0.4)]">
+              {DETAIL_SECTIONS.map((s) => (
+                <label
+                  key={s.id}
+                  className="flex h-[32px] cursor-pointer items-center gap-2 rounded-[4px] px-2 text-[13px] hover:bg-secondary"
+                >
+                  <input
+                    type="checkbox"
+                    checked={on(s.id)}
+                    onChange={() => toggleSection(s.id)}
+                    className="h-[14px] w-[14px] shrink-0 accent-[#2962ff]"
+                  />
+                  <span className="truncate">{s.label}</span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Big price + change, market status. */}
+      <div className="px-3 pb-3 pt-2">
+        <div className="text-[24px] font-semibold leading-tight tabular-nums">
+          {stat ? (
+            <>
+              <PipPrice value={stat.last} digits={digits} />{" "}
+              {quoteCurrency ? (
+                <span className="text-[14px] font-normal text-muted-foreground">{quoteCurrency}</span>
+              ) : null}
+            </>
+          ) : (
+            "—"
+          )}
+        </div>
+        <div className={`text-[13px] tabular-nums ${changeClass}`}>
+          {stat ? (
+            <>
+              {change > 0 ? "+" : ""}
+              {fmtSigned(change, digits)} ({changePct > 0 ? "+" : ""}
+              {fmtSignedPct(changePct)})
+            </>
+          ) : (
+            "—"
+          )}
+        </div>
+        <MarketStatus symbol={symbol} stat={stat} />
+      </div>
+
+      {on("bidAsk") && (
+        <SectionShell title="Bid & Ask">
+          {stat?.bid != null && stat?.ask != null ? (
+            <div className="flex gap-2">
+              <span className="flex-1 rounded-[4px] bg-secondary px-2 py-1.5 text-[13px]">
+                <span className="mr-1.5 text-muted-foreground">Bid</span>
+                <span className="font-medium tabular-nums">
+                  <PipPrice value={stat.bid} digits={digits} />
+                </span>
+              </span>
+              <span className="flex-1 rounded-[4px] bg-secondary px-2 py-1.5 text-[13px]">
+                <span className="mr-1.5 text-muted-foreground">Ask</span>
+                <span className="font-medium tabular-nums">
+                  <PipPrice value={stat.ask} digits={digits} />
+                </span>
+              </span>
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Bid/Ask is not available for this symbol.</p>
+          )}
+        </SectionShell>
+      )}
+
+      {on("volume") && (
+        <SectionShell title="Volume">
+          <div className="flex items-baseline justify-between text-[13px]">
+            <span className="text-muted-foreground">Volume</span>
+            <span className="font-medium tabular-nums">
+              {stat?.volume != null ? compactVolume(stat.volume) : "N/A"}
+            </span>
+          </div>
+          <div className="mt-1 flex items-baseline justify-between text-[13px]">
+            <span className="text-muted-foreground">Avg. volume (30D)</span>
+            <span className="font-medium tabular-nums">
+              {avgVol30 != null ? compactVolume(avgVol30) : "N/A"}
+            </span>
+          </div>
+          {stat?.volume != null && avgVol30 != null && avgVol30 > 0 && (
+            <div className="mt-2 h-[6px] overflow-hidden rounded-full bg-secondary">
+              <div
+                className="h-full rounded-full bg-primary/60"
+                style={{ width: `${Math.min(100, (stat.volume / avgVol30) * 100)}%` }}
+              />
+            </div>
+          )}
+        </SectionShell>
+      )}
+
+      {on("priceRanges") && (
+        <SectionShell title="Price ranges">
+          <div className="flex flex-col gap-3">
+            {stat?.low != null && stat?.high != null ? (
+              <RangeBar label="Day's range" low={stat.low} high={stat.high} value={stat.last} digits={digits} />
+            ) : (
+              <p className="text-[13px] text-muted-foreground">Day&apos;s range is not available for this symbol.</p>
+            )}
+            {range52 ? (
+              <RangeBar label="52wk range" low={range52.low} high={range52.high} value={stat?.last ?? range52.high} digits={digits} />
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                {dailyLoading
+                  ? "Loading 52-week range…"
+                  : "52-week range needs a year of daily history — the live feed has not returned enough yet."}
+              </p>
+            )}
+          </div>
+        </SectionShell>
+      )}
+
+      {on("performance") && (
+        <SectionShell title="Performance">
+          {hasDaily ? (
+            <div className="grid grid-cols-3 gap-1.5">
+              {PERF_WINDOWS.map(({ key, label }) => {
+                const value: number | null = perf[key];
+                return (
+                  <div key={key} className="rounded-[4px] bg-secondary px-2 py-1.5 text-center">
+                    <div className="text-[11px] text-muted-foreground">{label}</div>
+                    <div
+                      className={`text-[13px] font-medium tabular-nums ${
+                        value == null ? "text-muted-foreground" : value < 0 ? "text-[#f23645]" : "text-[#089981]"
+                      }`}
+                    >
+                      {value == null ? "—" : fmtSignedPct(value)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">
+              {dailyLoading
+                ? "Loading performance…"
+                : "Performance needs daily history — the live feed has not returned any yet."}
+            </p>
+          )}
+        </SectionShell>
+      )}
+
+      {on("seasonals") && (
+        <SectionShell title="Seasonals">
+          <SeasonalsChart bars={bars} />
+        </SectionShell>
+      )}
+
+      {DETAIL_SECTIONS.filter((s) => !s.hasData && on(s.id)).map((s) => (
+        <SectionShell key={s.id} title={s.label}>
+          <p className="text-[13px] text-muted-foreground">
+            {UNAVAILABLE_SECTION_NOTE[s.id] ?? "Not available from the live feed."}
+          </p>
+        </SectionShell>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Market status, from the symbol's TradingView session (re-checked
+ * every 30s so "Market open" does not go stale while the panel sits
+ * open). "Market open" / "Market closed" / "Pre-market" /
+ * "Post-market" / "Overnight session" / "Market holiday" — the
+ * exchange's own session, never a guess.
+ */
+function MarketStatus({ symbol, stat }: { symbol: string; stat?: QuoteStats }) {
   const sessions = useSymbolSessions(symbol);
-  // The status is re-checked every 30s so "Market open" does not go stale
-  // while the panel sits open (Date.now() in render is impure; keep it in state).
+  // Re-checked every 30 s so "Market open" does not go stale while the
+  // panel sits open.
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
   const status = sessions ? marketStatusAt(sessions, nowMs) : null;
-  const statusLabel = status === "open" ? "Market open" : status === "pre" ? "Pre-market" : status === "post" ? "Post-market" : status === "holiday" ? "Market holiday" : status === "overnight" ? "Overnight session" : status ? "Market closed" : null;
-  const statusDot = status === "open" ? "bg-success" : status === "pre" || status === "post" || status === "overnight" ? "bg-warning" : "bg-destructive";
+  const statusLabel =
+    status === "open"
+      ? "Market open"
+      : status === "pre"
+        ? "Pre-market"
+        : status === "post"
+          ? "Post-market"
+          : status === "holiday"
+            ? "Market holiday"
+            : status === "overnight"
+              ? "Overnight session"
+              : status
+                ? "Market closed"
+                : null;
+  const open = status === "open" || status === "pre" || status === "post" || status === "overnight";
   return (
-    <div className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto px-3 pb-3 pt-3">
-      <div className="flex items-center gap-2">
-        <SymbolFlags symbol={symbol} size={24} />
-        <span className="nexus-detail-ticker text-[16px] font-semibold">{ticker}</span>
-      </div>
-      <div className="nexus-detail-description mt-1 text-[14px]">
-        {symbolInfo?.displayName ?? ticker}
-        {exchange && <span className="text-muted-foreground"> · {exchange}</span>}
-      </div>
-      {symbolInfo?.category && (
-        <div className="mt-0.5 text-[13px] capitalize text-muted-foreground">{symbolInfo.category.toLowerCase()}</div>
-      )}
-      <div className="nexus-detail-price mt-3 flex flex-col items-start gap-1">
-        <span className="nexus-detail-last text-[28px] font-semibold tabular-nums leading-none">{stat ? fmt(stat.last, d) : "—"}</span>
-        {stat && (
-          <span className={cn("nexus-detail-change text-[14px] tabular-nums", tone)}>
-            {stat.change < 0 ? "−" : "+"}
-            {fmt(Math.abs(stat.change), d)} {stat.changePct < 0 ? "−" : "+"}
-            {Math.abs(stat.changePct).toFixed(2)}%
-          </span>
-        )}
-      </div>
-      {stat && (
-        <div className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <span className={cn("h-2 w-2 rounded-full", stat.delayed ? "bg-warning" : "bg-muted-foreground")} />
-          {stat.delayed ? "Delayed snapshot" : "Quote snapshot"} · via {stat.provider}
-        </div>
-      )}
+    <div className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
       {statusLabel && (
-        <div className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <span className={cn("h-2 w-2 rounded-full", statusDot)} />
-          {statusLabel}
-        </div>
+        <>
+          <span className={`h-[7px] w-[7px] rounded-full ${open ? "bg-[#089981]" : "bg-[#f23645]"}`} />
+          <span>{statusLabel}</span>
+        </>
       )}
-      {stat && (
-        <details className="axionex-quote-facts" open>
-          <summary>Session details</summary>
-          <div className="nexus-detail-stats mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px]">
-            <DetailCell label="Open" value={stat.open != null ? fmt(stat.open, d) : "—"} />
-            <DetailCell label="Prev. close" value={stat.prevClose != null ? fmt(stat.prevClose, d) : "—"} right />
-            <DetailCell label="Volume" value={stat.volume != null && Number.isFinite(stat.volume) ? compact(stat.volume) : "N/A"} />
-            <DetailCell label="Day's range" value={stat.low != null && stat.high != null ? `${fmt(stat.low, d)} – ${fmt(stat.high, d)}` : "—"} wide />
-          </div>
-        </details>
-      )}
+      {stat?.delayed && <span>· Delayed quote snapshot</span>}
+      {stat && <span>· via {stat.provider}</span>}
     </div>
   );
 }
-
-function DetailCell({ label, value, right, wide }: { label: string; value: ReactNode; right?: boolean; wide?: boolean }) {
-  return (
-    <div className={cn("flex min-w-0 flex-col", right && "items-end text-right", wide && "col-span-2")}>
-      <span className="text-muted-foreground">{label}</span>
-      <span className="tabular-nums">{value}</span>
-    </div>
-  );
-}
-
-

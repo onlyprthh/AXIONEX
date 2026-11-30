@@ -91,7 +91,7 @@ describe("tvRelay provider contract", () => {
       if (url.includes("/symbols")) {
         return jsonResponse([{ id: "NSE:NIFTY", exchange: "NSE", symbol: "NIFTY", description: "Nifty 50", type: "index", currency: "INR", country: "IN" }]);
       }
-      return jsonResponse({ description: "Nifty 50", type: "index", pricescale: 100, minmov: 1 });
+      return jsonResponse({ description: "Nifty 50", type: "index", pricescale: 100, minmov: 1, exchange: "NSE" });
     });
     const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
     const results = await p.search("NIFTY");
@@ -99,13 +99,16 @@ describe("tvRelay provider contract", () => {
     const symbol = await p.resolve("NSE:NIFTY");
     expect(symbol?.id).toBe("NSE:NIFTY");
     expect(symbol?.tickSize).toBe(0.01);
+    // The relay's own exchange attribution (NSE here; FXCM for FX:EURUSD)
+    // is plumbed through, so the detail card shows the feed's source.
+    expect(symbol?.exchange).toBe("NSE");
     p.dispose?.();
   });
 
   it("reports a fresh quote as live and a stale quote as delayed", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const fresh = vi.fn(async () =>
-      jsonResponse({ "FX:EURUSD": { lp: 1.09147, lp_time: nowSec, ch: -0.00188, chp: -0.17, open_price: 1.09387, high_price: 1.09399, low_price: 1.09038, prev_close_price: 1.09335, volume: 51486 } }),
+      jsonResponse({ "FX:EURUSD": { lp: 1.09147, lp_time: nowSec, ch: -0.00188, chp: -0.17, open_price: 1.09387, high_price: 1.09399, low_price: 1.09038, prev_close_price: 1.09335, volume: 51486, bid: 1.09142, ask: 1.09152 } }),
     );
     const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fresh as unknown as typeof fetch });
     const stats = await p.getStats("FX:EURUSD");
@@ -113,6 +116,9 @@ describe("tvRelay provider contract", () => {
     expect(stats?.asOfMs).toBe(nowSec * 1000);
     expect(stats?.delayed).toBe(false);
     expect(stats?.provider).toBe("tvrelay");
+    // Bid/ask from the relay quote feed the detail card's Bid & Ask pills.
+    expect(stats?.bid).toBe(1.09142);
+    expect(stats?.ask).toBe(1.09152);
     p.dispose?.();
 
     const stale = vi.fn(async () =>

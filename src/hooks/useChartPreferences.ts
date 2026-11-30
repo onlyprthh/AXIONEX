@@ -6,6 +6,7 @@ import { dispatchSyncStatus } from "../services/supabase.ts";
 import { toast } from "../services/toast.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { jsonContentEqual } from "../lib/drawing-equals.ts";
+import { parseDetailSections, type DetailSectionVisibility } from "../pages/chart/detailSections.ts";
 import {
   getTraderPrefsStorageKey,
   readTraderPrefs as readScopedTraderPrefs,
@@ -253,6 +254,12 @@ export interface ChartPreferences {
   challengeDailyLossLine: boolean;
   challengeMaxDrawdownLine: boolean;
   challengeProfitTargetLine: boolean;
+  /**
+   * Symbol-detail "..." menu toggles (TradingView's section checkboxes).
+   * Only the user's overrides are stored; a missing key reads as
+   * TradingView's default for that section. Null = never saved.
+   */
+  detailSections: DetailSectionVisibility | null;
 }
 
 type TraderPrefs = Record<string, string>;
@@ -429,6 +436,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   challengeDailyLossLine: false,
   challengeMaxDrawdownLine: false,
   challengeProfitTargetLine: false,
+  detailSections: null,
 };
 
 /** Boolean preference keys read straight through `toBool` with their default. */
@@ -889,6 +897,9 @@ export function getChartPreferencesFromStorage(prefs = readTraderPrefs()): Chart
   // sync with everything else. Only valid timeframes survive.
   result.customIntervals = toStringArray(prefs.customIntervals, DEFAULT_CHART_PREFS.customIntervals).filter(isTimeframe);
   result.pinnedIntervals = toStringArray(prefs.pinnedIntervals, DEFAULT_CHART_PREFS.pinnedIntervals).filter(isTimeframe);
+  // Symbol-detail toggles: stored as a JSON object in the prefs row;
+  // invalid values ignored (null = TradingView defaults).
+  result.detailSections = parseDetailSections(prefs.detailSections);
   return result;
 }
 

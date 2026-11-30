@@ -6,6 +6,7 @@ import {
   CATALOG_KEY,
   HOTLIST_NAMES,
   defaultCatalog,
+  deleteCatalogList,
   displayNameFor,
   groupSymbols,
   mergeCatalogRows,
@@ -18,11 +19,11 @@ import {
 } from "../pages/chart/watchlistCatalog.ts";
 
 describe("watchlist catalogues", () => {
-  it("starts on the TradingView list with the full default watchlist", () => {
+  it("starts on the My watchlist list with the full default watchlist", () => {
     const catalog = defaultCatalog();
     expect(catalog.activeId).toBe("tradingview");
     const list = catalog.lists.find((l) => l.id === "tradingview");
-    expect(list?.name).toBe("TradingView");
+    expect(list?.name).toBe("My watchlist");
     expect(list?.sections).toEqual(DEFAULT_WATCHLIST);
   });
 
@@ -141,10 +142,13 @@ describe("watchlist rename", () => {  it("retains the local editor and selected 
     const next = renameCatalogList(catalog, "tradingview", " FX Majors ")!;
     expect(next.activeId).toBe("tradingview");
     expect(next.lists.find(l => l.id === "tradingview")).toMatchObject({ name: "FX Majors", sections: DEFAULT_WATCHLIST });
-    expect(catalog.lists.find(l => l.id === "tradingview")?.name).toBe("TradingView");
+    expect(catalog.lists.find(l => l.id === "tradingview")?.name).toBe("My watchlist");
     expect(renameCatalogList(catalog, "tradingview", "red list")).toBeNull();
     expect(renameCatalogList(catalog, "tradingview", " ")).toBeNull();
-    expect(renameCatalogList(catalog, "red", "Other")).toBeNull();
+    // Flagged lists rename like on TradingView (the Red list keeps its
+    // flagged kind); hotlists are presets and never rename.
+    expect(renameCatalogList(catalog, "red", "Other")?.lists.find(l => l.id === "red")).toMatchObject({ name: "Other", kind: "flagged" });
+    expect(renameCatalogList(catalog, "hotlist-1", "Other")).toBeNull();
   });
   it("renames a section in place and preserves its symbols", () => {
     const catalog = defaultCatalog();
@@ -152,6 +156,40 @@ describe("watchlist rename", () => {  it("retains the local editor and selected 
     expect(next.lists.find(l => l.id === "tradingview")?.sections[0]).toEqual({ section: "Majors", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD", "FX:AUDUSD", "FX:USDCAD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "SP:SPX", "NASDAQ:NDX", "FX:XAGUSD", "TVC:DXY"] });
     expect(renameCatalogSection(catalog, "tradingview", "missing", "Majors")).toBeNull();
     expect(renameCatalogSection(catalog, "tradingview", "SECTION 1", "")).toBeNull();
+  });
+});
+
+describe("watchlist delete", () => {
+  it("deletes a created list and moves the active list to the next owned list", () => {
+    const catalog = defaultCatalog();
+    const withExtra = { ...catalog, lists: [...catalog.lists, { id: "forex", name: "forex", kind: "created" as const, sections: [] }], activeId: "forex" };
+    const next = deleteCatalogList(withExtra, "forex")!;
+    expect(next.lists.map((l) => l.id)).not.toContain("forex");
+    expect(next.activeId).toBe("tradingview");
+    expect(next.lists.filter((l) => l.kind === "hotlist")).toHaveLength(9);
+  });
+
+  it("deletes the flagged Red list, but never a hotlist or the last owned list", () => {
+    const catalog = defaultCatalog();
+    expect(deleteCatalogList(catalog, "red")?.lists.map((l) => l.id)).not.toContain("red");
+    expect(deleteCatalogList(catalog, "hotlist-1")).toBeNull();
+    // After the Red list is gone, the default list is the last owned
+    // list and is kept; the panel always has at least one list.
+    const onlyDefault = deleteCatalogList(catalog, "red")!;
+    expect(deleteCatalogList(onlyDefault, "tradingview")).toBeNull();
+    expect(deleteCatalogList(catalog, "no-such-list")).toBeNull();
+  });
+
+  it("merges a cloud row still named TradingView into the renamed default list, without duplicating it", () => {
+    const local = defaultCatalog();
+    const at = "2026-11-28T00:00:00Z";
+    const rows = [{ id: "cloud-tv", user_id: "owner", name: "TradingView", symbols: ["FX:EURUSD"], groups: [], is_default: true, created_at: at, updated_at: at, revision: 1, deleted_at: null }];
+    const merged = mergeCatalogRows(local, rows, new Set());
+    // One list, keeping the local editor id and the saved cloud name.
+    expect(merged.lists.filter((l) => l.name === "TradingView")).toHaveLength(1);
+    expect(merged.lists.filter((l) => l.name === "My watchlist")).toHaveLength(0);
+    expect(merged.lists.find((l) => l.name === "TradingView")?.id).toBe("tradingview");
+    expect(merged.activeId).toBe("tradingview");
   });
 });
 

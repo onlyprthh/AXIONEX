@@ -732,6 +732,31 @@ export class SyncedCollection<T extends SyncRowBase> {
     return oldAck && newAck;
   }
 
+  /**
+   * Delete one row by key: tombstone it (`deleted_at` + bumped revision)
+   * so the delete propagates to the cloud and a stale queued save cannot
+   * resurrect it — the same tombstone protocol as `renameWatchlist`.
+   * When the row was never synced here, only the local tombstone is
+   * recorded, so a stale remote row of the same name cannot resurrect it
+   * on the next load.
+   */
+  async deleteByKey(key: string): Promise<boolean> {
+    const user = ownerId();
+    if (!user) return false;
+    const state = this.readWritableState();
+    if (!state) return false;
+    const at = nowIso();
+    const tombstones = { ...state.tombstones, [key]: at };
+    const existing = state.rows.find((r) => this.keyOf(r) === key);
+    if (!existing) return this.writeState({ rows: state.rows, tombstones });
+    const deleted: T = { ...existing, revision: existing.revision + 1, deleted_at: at, updated_at: at };
+    const rows = [...state.rows.filter((r) => this.keyOf(r) !== key), deleted];
+    if (!this.writeState({ rows, tombstones })) return false;
+    const ok = await this.queueUpsert([deleted]);
+    if (!ok || ownerId() !== user) return false;
+    return this.markSynced(deleted);
+  }
+
   /** Save several rows in one outbox write (one batch upsert). */
   async saveMany(items: T[]): Promise<boolean> {
     const user = ownerId();
