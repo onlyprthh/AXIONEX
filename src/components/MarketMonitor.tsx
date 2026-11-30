@@ -36,9 +36,10 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
   const manifests = [...FEED_MANIFESTS,...FALLBACK_MANIFESTS];
   const providers = manifests.map(m=>({...m,metrics:snapshot.providers[m.id],view:describeProvider(enabled.includes(m.id),statuses[m.id],snapshot.providers[m.id],now,m.id==="tvrelay"&&relayMissing)}));
   // Backup servers: the old feeds, shown only here — never in the live
-  // list above — with their own toggle. The toggle persists (localStorage)
-  // and the composite switches modes on its own when the relay drops or
-  // recovers; this dialog only flips the switch and reports the mode.
+  // list above. The switch below chooses the feed outright —
+  // TradingView or backup, never both — and persists (localStorage);
+  // there is no automatic failover. This dialog only flips the switch
+  // and reports the mode.
   const backupOn = isBackupEnabled();
   const feedMode = hasAdapter() ? getAdapter().marketData.getFeedMode?.() ?? "relay" : "relay";
   const backupProviders = BACKUP_MANIFESTS.map(m=>({...m,metrics:snapshot.providers[m.id],view:describeProvider(backupOn,statuses[m.id],snapshot.providers[m.id],now)}));
@@ -69,20 +70,18 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
       <section className="mt-4"><div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Data providers</h3><span className="text-[11px] text-muted-foreground">Auto-checking · 5–15 s after response</span></div><p className="mb-2 text-[11px] text-muted-foreground">Measured request time. While checking, elapsed time counts up; completed values stay until the next real result.</p><div className="divide-y divide-border rounded-lg border border-border">{providers.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div>{enabled.includes(p.id)&&<div className="mt-1 tabular-nums"><span className={`text-sm font-semibold ${p.metrics?.probeStartedAt!=null?"text-amber-400":p.metrics?.lastProbeOk===false?"text-red-400":"text-foreground"}`}>{p.metrics?.probeStartedAt!=null?`${Math.max(0,probeClock-p.metrics.probeStartedAt)} ms`:p.metrics?.lastProbeMs!=null?`${p.metrics.lastProbeMs} ms`:"—"}</span><span className="ml-2 text-[10px] text-muted-foreground">{p.metrics?.probeStartedAt!=null?"Checking…":p.metrics?.lastProbeAt!=null?`${p.metrics.lastProbeOk===false?"Failed · ":""}${Math.max(0,Math.floor((probeClock-p.metrics.lastProbeAt)/1000))}s ago`:"Awaiting check"}</span></div>}</div></div>)}</div></section>
       <section className="mt-4 rounded-lg border border-border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">Backup servers</h3>
-          <label className="flex cursor-pointer items-center gap-2 text-xs">
-            <input type="checkbox" checked={backupOn} onChange={(e) => setBackupEnabled(e.target.checked)} className="h-4 w-4 accent-current" aria-label="Backup servers" />
-            <span>{backupOn ? "On" : "Off"}</span>
-          </label>
+          <h3 className="text-sm font-semibold">Feed</h3>
+          <div role="group" aria-label="Active feed" className="flex overflow-hidden rounded-md border border-border text-xs">
+            <button type="button" aria-pressed={feedMode === "relay"} onClick={() => setBackupEnabled(false)} className={`px-3 py-1.5 font-medium ${feedMode === "relay" ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/50"}`}>TradingView</button>
+            <button type="button" aria-pressed={feedMode === "backup"} onClick={() => setBackupEnabled(true)} className={`px-3 py-1.5 font-medium ${feedMode === "backup" ? "bg-amber-400/20 text-amber-400" : "text-muted-foreground hover:bg-secondary/50"}`}>Backup servers</button>
+          </div>
         </div>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          {backupOn
-            ? feedMode === "backup"
-              ? "The TV relay is down, so prices are coming from the backup servers (Deriv). The moment the relay answers again it takes over and the backups disconnect all at once."
-              : "Armed: if the TV relay goes down, prices switch to the backup servers automatically. The relay is up right now, so the backups are idle."
-            : "Off: prices come only from the TV relay. Turn this on to allow automatic failover to the old providers (Deriv) when the relay is down."}
+          {feedMode === "backup"
+            ? "Prices come from the backup servers (Deriv). The TV relay is disconnected — only one feed is live at a time. Switch back to TradingView to return to it."
+            : "Prices come from the TV Relay (TradingView). The backup servers are disconnected — only one feed is live at a time. Switch to Backup servers to use them instead."}
         </p>
-        <p className="mt-2 text-xs">Active feed: <strong>{feedMode === "backup" ? "Backup servers" : "TV Relay"}</strong>{feedMode === "backup" ? " — TV Relay is down" : ""}</p>
+        <p className="mt-2 text-xs">Active feed: <strong>{feedMode === "backup" ? "Backup servers" : "TV Relay"}</strong></p>
         <div className="mt-2 divide-y divide-border rounded-lg border border-border">{backupProviders.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{feedMode==="backup"&&p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div><div className="mt-1 text-[10px] text-muted-foreground">{p.markets}</div></div></div>)}</div>
       </section>
       <section className="mt-4 rounded-lg border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Cloud sync</h3><span className={`text-xs ${HEALTH_TEXT[cloudSummary.tone]}`}>{cloudSummary.title}</span></div><p className="mt-1 text-xs text-muted-foreground">{cloud.pendingTotal} waiting · {cloud.conflicts.length} conflicts · {cloud.deadLetters.length} failed saves</p><p className="mt-1 text-xs text-muted-foreground">{cloudSummary.detail}</p></section>

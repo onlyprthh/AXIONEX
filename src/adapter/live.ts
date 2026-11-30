@@ -19,13 +19,14 @@ import type { OpenChartsAdapter } from "./types.ts";
  * the browser).
  *
  * Backup servers (30 Nov 2026): Deriv is constructed here too, but it
- * never serves while the relay is up — the composite gates routing,
- * search and interest on the active feed mode (see
- * `src/market/backupFailover.ts`). Its health probe is gated the same
- * way, so with Backup servers off Deriv never opens a socket at all.
- * When the toggle is on and the relay goes down, Deriv takes over for
- * forex / metals / crypto; the moment the relay answers again the
- * composite disconnects it all at once and the relay takes over.
+ * only serves while the Backup servers switch is ON — the switch
+ * chooses the feed outright (see `src/market/backupFailover.ts`):
+ * OFF → TV relay, ON → Deriv. The composite gates routing, search,
+ * interest and health on the active feed, so the inactive feed never
+ * opens a socket and never reports Online. There is no automatic
+ * failover: if the chosen feed goes down it shows as down and the user
+ * flips the switch. The moment the user switches back to the relay,
+ * Deriv disconnects all at once and the relay takes over.
  * Every other provider from the old feed set is quarantined in
  * `src/market/legacy-providers/` and is not constructed here. Every tick
  * marks the paper engine, and every symbol the trader opens is

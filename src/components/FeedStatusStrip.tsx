@@ -120,7 +120,7 @@ export function FeedStatusStrip({
           </button>
         }>
           <MenuTitle>Market data sources</MenuTitle>
-          {feedMode === "backup" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">Active feed: Backup servers — TV Relay is down</div>}
+          {feedMode === "backup" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">Active feed: Backup servers (selected in Market connections)</div>}
           {sources.map(sourceButton)}
           <MenuDivider />
           <MenuItem icon={<Activity size={15} />} onClick={() => { setSourcesOpen(false); setMonitor(true); }}>
@@ -139,7 +139,7 @@ export function FeedStatusStrip({
       aria-label="Market data source status"
     >
       <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
-      {feedMode === "backup" && <span title="Backup servers are serving prices — the TV Relay is down" className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">Backup servers</span>}
+      {feedMode === "backup" && <span title="Backup servers are serving prices — selected in Market connections" className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">Backup servers</span>}
       {monitor && <PanelBoundary fallback={null}><MarketMonitor currentSource={currentSource} onClose={() => setMonitor(false)} /></PanelBoundary>}
       {sources.map(sourceButton)}
     </div>

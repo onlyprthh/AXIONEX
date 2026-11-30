@@ -55,15 +55,17 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
 export const FEED_ORDER: readonly string[] = FEED_MANIFESTS.map((m) => m.id);
 
 /**
- * Backup servers (30 Nov 2026): the old feeds, kept as the failover for
- * when the TV relay is down — Deriv (`src/market/feeds/deriv.ts`) first
- * for forex/metals/crypto, the rest quarantined in
- * `src/market/legacy-providers/` (see its README). They are OFF by
- * default: nothing here is constructed unless the user enables Backup
- * servers in the Market Monitor, and the moment the relay answers again
- * they disconnect all at once and the relay takes over. These manifests
- * are shown only in the monitor's Backup servers section, never in the
- * live feed list, so the strip never shows two live feeds at once.
+ * Backup servers (30 Nov 2026): the old feeds, kept as the alternative
+ * to the TV relay — Deriv (`src/market/feeds/deriv.ts`) first for
+ * forex/metals/crypto, the rest quarantined in
+ * `src/market/legacy-providers/` (see its README). They serve only
+ * while the user selects Backup servers in the Market Monitor — the
+ * switch chooses the feed outright (TradingView or backup, never
+ * both), and there is no automatic failover. The moment the user
+ * switches back to TradingView they disconnect all at once and the
+ * relay takes over. These manifests are shown only in the monitor's
+ * Backup servers section, never in the live feed list, so the strip
+ * never shows two live feeds at once.
  */
 export const BACKUP_MANIFESTS: readonly FeedManifest[] = [
   {
@@ -73,7 +75,7 @@ export const BACKUP_MANIFESTS: readonly FeedManifest[] = [
     needs: "none",
     official: false,
     default_on: false,
-    markets: "forex, metals, crypto and volatility indices (Deriv — backup only, active only while the TV relay is down)",
+    markets: "forex, metals, crypto and volatility indices (Deriv — backup only, active only while Backup servers are selected)",
     terms: "https://deriv.com/terms-and-conditions/",
     notice: "Backup feed. Serves the same TradingView ids as the relay (FX:EURUSD, …), so a failover never renames the instrument; Deriv-only volatility indices keep their DERIV:R_* ids.",
   },

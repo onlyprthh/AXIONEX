@@ -1,24 +1,23 @@
 /**
- * Backup servers (30 Nov 2026, Prtha's order): when the TV relay goes
- * down, feeds fall back to the old providers (Deriv first for forex /
- * metals / crypto); the moment the relay answers again it takes over and
- * the backup providers disconnect all at once.
+ * Feed switch: TradingView relay OR backup servers — never both.
+ * (30 Nov 2026, Prtha's order, corrected 23:18 IST.)
  *
- * Two separate facts decide the active feed — never one alone:
- *  - the toggle: Backup servers on/off, persisted in localStorage
- *    (`tvBackupServers`), default OFF (relay-only, as before);
- *  - relay health: read from the existing feed-status hub
- *    (`feedStatus`) and the existing health probes (`diagnostics`), never
- *    from a new endpoint. The relay counts as down only when the hub
- *    says so (offline / reconnecting with no fresh tick) or a probe ran
- *    and failed; a relay that was never probed yet counts as up, so the
- *    app never fails over on first load before the first check.
+ * The "Backup servers" toggle IS the switch, not an arming flag:
+ *  - OFF → every price comes from the TV relay (TradingView).
+ *  - ON  → every price comes from the backup servers (Deriv first for
+ *    forex / metals / crypto).
+ * Exactly one feed is live at a time. There is NO automatic failover:
+ * if the chosen feed goes down, the app shows it down honestly and the
+ * user flips the switch to the other feed. A failure must never silently
+ * run both feeds at once, and the inactive feed must never open a
+ * connection or report Online.
  *
- * The composite (`createCompositeMarketData`) owns the actual switch: it
- * subscribes to the toggle and to feed-status changes, recomputes the
- * mode, and gates routing/search/interest on it. This module only holds
- * the persisted toggle and the mode computation, so both stay unit-
- * testable without a network.
+ * The toggle persists in localStorage (`tvBackupServers`), default OFF
+ * (relay-only, as before). The composite (`createCompositeMarketData`)
+ * owns the actual switch: it subscribes to the toggle, recomputes the
+ * mode, gates routing/search/interest/health on it, and disconnects the
+ * feed that stops serving. This module only holds the persisted toggle
+ * and the mode computation, so both stay unit-testable without a network.
  */
 import { safeStorage } from "../lib/safe-storage.ts";
 import {
@@ -103,6 +102,11 @@ export function subscribeBackupEnabled(fn: () => void): () => void {
  * hides a feed that is still ticking. A feed that never reported and
  * was never probed is not down — it is unknown, and unknown stays on
  * the relay.
+ *
+ * Diagnostic helper only: it no longer selects the feed mode. The
+ * toggle alone chooses the feed (see getFeedMode); a down relay in
+ * relay mode shows as down, it never silently switches the user to
+ * backup.
  */
 export function isRelayDown(): boolean {
   const status = feedStatus.get("tvrelay");
@@ -116,9 +120,9 @@ export function isRelayDown(): boolean {
   return false;
 }
 
-/** The feed serving prices right now: relay, unless backups are on and the relay is down. */
+/** The feed serving prices right now: the toggle alone chooses it — backup servers on means backup, off means the TV relay. Relay health never flips it: a down relay shows as down, it never silently switches the user to the other feed. */
 export function getFeedMode(): FeedMode {
-  return enabled && isRelayDown() ? "backup" : "relay";
+  return enabled ? "backup" : "relay";
 }
 
 /** Test seam: reset the module to its stored value. */
