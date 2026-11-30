@@ -461,7 +461,7 @@ describe("per-tool defaults and templates", () => {
     // Extend Right. TV Style order: Volume Profile, Values, Width,
     // Placement, Up/Down, Value area up/down, VAH, VAL, POC, Histogram Box.
     expect(byTab("inputs")).toEqual([
-      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileExtendRight",
+      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileExtendRight", "profileShowPriceScaleLabels",
     ]);
     expect(byTab("style")).toEqual([
       "profileShowHistogram", "profileShowValues", "profileValuesColor", "profileWidth", "profilePlacement",
@@ -469,7 +469,7 @@ describe("per-tool defaults and templates", () => {
       "profileShowVah", "profileVahColor", "profileVahWidth", "profileVahLineStyle", "profileShowVal", "profileValColor", "profileValWidth", "profileValLineStyle",
       "profileShowPoc", "profilePocColor", "profilePocWidth", "profilePocLineStyle",
       "profileShowDevelopingPoc", "profileDevelopingPocColor", "profileDevelopingPocWidth", "profileDevelopingPocLineStyle",
-      "profileShowDevelopingVa", "profileDevelopingVaColor", "profileDevelopingVaWidth", "profileDevelopingVaLineStyle", "profileBoxColor", "profileBoxOpacity", "profileShowPriceScaleLabels",
+      "profileShowDevelopingVa", "profileDevelopingVaColor", "profileDevelopingVaWidth", "profileDevelopingVaLineStyle", "profileBoxColor", "profileBoxOpacity",
     ]);
     expect(s.fields.map((f) => f.key)).not.toContain("text");
     expect(s.fields.map((f) => f.key)).not.toContain("profileShowLabels");

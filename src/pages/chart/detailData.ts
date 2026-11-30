@@ -514,8 +514,19 @@ const sig = (n: number): string => Number(n.toPrecision(4)).toString();
  * formula (0.5 × oscillator score + 0.5 × MA score). Null when the
  * history is too short to vote (under 35 closes) — the panel shows an
  * honest empty state instead of a guessed rating.
+ *
+ * The trailing bar is dropped when its 24h period has not ended yet:
+ * the relay returns the still-forming current daily bar as the last
+ * bar, and its close/high/low move with live price, so the votes it
+ * drives are unstable — on 1 Dec 2026 the live card read "Sell"
+ * (oscillators 3 buy · 3 sell · 5 neutral) and the same computation
+ * re-run 5 minutes later read 4 buy · 3 sell · 4 neutral, while the
+ * forming bar's volume was 876 against ~100–140k for a full day.
+ * TradingView's daily Technicals are computed from completed daily
+ * bars: dropping the forming bar reproduces TV's "Strong sell"
+ * (oscillators 1 buy · 3 sell · 7 neutral) on the same live bars.
  */
-export function technicalSummary(bars: readonly DailyBarLike[]): TechnicalSummary | null {
+export function technicalSummary(bars: readonly DailyBarLike[], nowMs = Date.now()): TechnicalSummary | null {
   const sorted = sortedBars(bars);
   // Aligned OHLCV — a bar only counts when open/high/low/close are all
   // finite, so every signal reads the same bars (the relay returns full
@@ -523,11 +534,18 @@ export function technicalSummary(bars: readonly DailyBarLike[]): TechnicalSummar
   const aligned = sorted.filter((b) =>
     [b.open, b.high, b.low, b.close].every((v) => v != null && Number.isFinite(v)),
   );
-  const closes = aligned.map((b) => b.close!);
+  // Drop the still-forming current daily bar (see above): its period
+  // ends at bar time + 24h, and until then it is live price, not a
+  // completed daily close. A bar stamped exactly at a period boundary
+  // (time + 24h === now) is complete and kept.
+  const complete = aligned.length > 0 && aligned[aligned.length - 1]!.time + DAY_MS > nowMs
+    ? aligned.slice(0, -1)
+    : aligned;
+  const closes = complete.map((b) => b.close!);
   if (closes.length < 35) return null;
-  const highs = aligned.map((b) => b.high!);
-  const lows = aligned.map((b) => b.low!);
-  const volumes = aligned.map((b) => b.volume ?? null);
+  const highs = complete.map((b) => b.high!);
+  const lows = complete.map((b) => b.low!);
+  const volumes = complete.map((b) => b.volume ?? null);
   const last = closes[closes.length - 1]!;
   const signals: TechnicalSignal[] = [];
   const osc = { buy: 0, sell: 0, neutral: 0 };

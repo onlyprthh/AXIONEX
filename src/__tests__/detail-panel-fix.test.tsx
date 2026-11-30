@@ -79,6 +79,85 @@ describe("technicalSummary", () => {
     );
     expect(s?.rating).toBe(ms?.rating);
   });
+
+  it("ignores the still-forming current daily bar — it is live price, not a completed close", () => {
+    // Live failure 1 Dec 2026: the relay returns the forming current
+    // daily bar as the last bar (volume 876 vs ~100–140k for a full
+    // day), and its live-moving close flipped RSI/Momentum/Stochastic
+    // RSI to buy — "Sell" instead of TV's "Strong sell" — with the
+    // votes drifting again within 5 minutes. Dropping it reproduces
+    // TV's rating on the same live bars (1 buy · 3 sell · 7 neutral).
+    const nowMs = Date.UTC(2026, 10, 30, 23, 8);
+    const closes = Array.from({ length: 300 }, (_, i) => 1.3 - i * 0.001 - i * i * 0.000002);
+    const timed = (cs: number[], lastTimeMs: number): DailyBarLike[] =>
+      cs.map((close, i) => ({
+        time: (lastTimeMs - (cs.length - 1 - i) * 86400_000) / 1000,
+        open: close,
+        high: close + 0.002,
+        low: close - 0.002,
+        close,
+        volume: 1000,
+      }));
+    const complete = timed(closes, nowMs - 86400_000);
+    const lastClose = closes[closes.length - 1]!;
+    const forming: DailyBarLike = {
+      time: (nowMs - 3600_000) / 1000,
+      open: lastClose + 0.05,
+      high: lastClose + 0.052,
+      low: lastClose + 0.048,
+      close: lastClose + 0.05,
+      volume: 50,
+    };
+    const withForming = technicalSummary([...complete, forming], nowMs);
+    const withoutForming = technicalSummary(complete, nowMs);
+    expect(withForming).toEqual(withoutForming);
+    expect(withForming!.rating).toBe("Strong sell");
+    expect(withForming!.oscillators).toEqual({ buy: 2, sell: 3, neutral: 5 });
+  });
+
+  it("keeps a completed last bar — a bar stamped exactly one day ago counts", () => {
+    // Boundary: last bar time + 24h === now is complete, so its
+    // up-jumping close must move the votes (unlike the forming bar).
+    const nowMs = Date.UTC(2026, 10, 30, 23, 8);
+    const closes = Array.from({ length: 300 }, (_, i) => 1.3 - i * 0.001 - i * i * 0.000002);
+    closes[closes.length - 1] = closes[closes.length - 1]! + 0.05;
+    const timed = (cs: number[], lastTimeMs: number): DailyBarLike[] =>
+      cs.map((close, i) => ({
+        time: (lastTimeMs - (cs.length - 1 - i) * 86400_000) / 1000,
+        open: close,
+        high: close + 0.002,
+        low: close - 0.002,
+        close,
+        volume: 1000,
+      }));
+    const full = timed(closes, nowMs - 86400_000);
+    const sFull = technicalSummary(full, nowMs);
+    const sTrunc = technicalSummary(full.slice(0, -1), nowMs);
+    expect(sFull!.movingAverages.buy).toBeGreaterThan(sTrunc!.movingAverages.buy);
+  });
+
+  it("still returns a rating when the forming bar leaves exactly 35 complete bars, and null below that", () => {
+    const nowMs = Date.UTC(2026, 10, 30, 23, 8);
+    const timed = (n: number): DailyBarLike[] =>
+      Array.from({ length: n }, (_, i) => ({
+        time: (nowMs - 86400_000 - (n - 1 - i) * 86400_000) / 1000,
+        open: 1.0,
+        high: 1.002,
+        low: 0.998,
+        close: 1.0,
+        volume: 1000,
+      }));
+    const forming: DailyBarLike = {
+      time: (nowMs - 3600_000) / 1000,
+      open: 1.0,
+      high: 1.002,
+      low: 0.998,
+      close: 1.0,
+      volume: 50,
+    };
+    expect(technicalSummary([...timed(35), forming], nowMs)).not.toBeNull();
+    expect(technicalSummary([...timed(34), forming], nowMs)).toBeNull();
+  });
 });
 
 describe("parseDetailSplit / parseSymbolNotes", () => {
