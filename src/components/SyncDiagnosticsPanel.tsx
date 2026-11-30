@@ -2,7 +2,8 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { drawingScope,getDrawingWrittenSnapshot } from "../services/revisions.ts";
 import { drawingsEqual,matchesWrittenContent } from "../lib/drawing-equals.ts";
-import { supabaseDrawings } from "../services/supabase.ts";
+import { verifyDrawingCopies, type DrawingVerification } from "../services/drawing-verification.ts";
+import { workspaceDrawingKey, workspaceScope } from "../services/workspace-scope.ts";
 import { SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT, getDiagnosticResetAt, resetDiagnosticHistory } from "../services/persistence.ts";
 import { SUPABASE_SYNC_EVENT, SYNC_DEAD_LETTER_EVENT } from "../services/supabase.ts";
 import type { SyncDiagnostics, TableDiagnostic } from "../services/syncDiagnostics.ts";
@@ -54,7 +55,8 @@ const STATE_DOT: Record<TableDiagnostic["state"], string> = {
 };
 
 export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: () => void;symbol?:string;drawings?:DrawingLine[] }) {
-  const [verification,setVerification]=useState<{symbol:string;drawings:DrawingLine[];matched:number;cloud:number;extra:number;at:string}|null>(null);
+  const [verification,setVerification]=useState<{symbol:string;scope:string|null;drawings:DrawingLine[];result:DrawingVerification;at:string}|null>(null);
+  const verificationScope = workspaceScope();
   const [verifying,setVerifying]=useState(false);
   const verificationGeneration = useRef(0);
   const [verifyError,setVerifyError]=useState("");
@@ -73,21 +75,42 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const ackCount=diag?.tables.find(t=>t.table==="drawings")?.acks;
   const written=useMemo(()=>({snapshot:getDrawingWrittenSnapshot(),ackTimestamp,ackCount}),[ackTimestamp,ackCount]);
   const matched=useMemo(()=>drawings.filter(d=>matchesWrittenContent(d,written.snapshot[drawingScope(symbol??"",d.id)]?.hash)).length,[drawings,symbol,written]);
-  const stillVerified=useMemo(()=>{if(!verification||verification.symbol!==symbol||verification.drawings.length!==drawings.length)return false;const byId=new Map(drawings.map(d=>[d.id,d]));return verification.drawings.every(d=>{const next=byId.get(d.id);return !!next&&drawingsEqual(next,d);});},[verification,symbol,drawings]);
+  const stillVerified=useMemo(()=>{if(!verification||verification.symbol!==symbol||verification.scope!==verificationScope||verification.drawings.length!==drawings.length)return false;const byId=new Map(drawings.map(d=>[d.id,d]));return verification.drawings.every(d=>{const next=byId.get(d.id);return !!next&&drawingsEqual(next,d);});},[verification,symbol,verificationScope,drawings]);
   const verify=async()=>{
     if(!symbol)return;
     const generation = ++verificationGeneration.current;
     setVerifying(true);setVerifyError("");setVerification(null);
     try{
-      const rows=await supabaseDrawings.list(symbol);
+      const result=await verifyDrawingCopies(symbol,drawings);
       if (generation !== verificationGeneration.current) return;
-      if(!rows)throw new Error("Database readback unavailable");
-      const active=rows.filter(r=>!r.deleted_at);
-      const byId=new Map(active.map(r=>[r.drawing_id,r.drawing]));
-      const localIds=new Set(drawings.map(d=>d.id));
-      setVerification({symbol,drawings:[...drawings],matched:drawings.filter(d=>{const remote=byId.get(d.id);return !!remote&&drawingsEqual(d,remote);}).length,cloud:active.length,extra:active.filter(r=>!localIds.has(r.drawing_id)).length,at:new Date().toISOString()});
+      setVerification({symbol,scope:verificationScope,drawings:[...drawings],result,at:new Date().toISOString()});
     }catch{if(generation===verificationGeneration.current)setVerifyError("Could not verify cloud drawings. Local drawings were not changed.");}finally{if(generation===verificationGeneration.current)setVerifying(false);}
   };
+  useEffect(() => {
+    if (!symbol) return;
+    const key = workspaceDrawingKey(symbol, verificationScope);
+    const invalidate = () => {
+      verificationGeneration.current++;
+      setVerification(null);
+      setVerifying(false);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) invalidate();
+    };
+    const onLedger = (event: Event) => {
+      const detail = (event as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
+      if (detail?.table === "drawings" || detail?.poll) invalidate();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("nexus-sync-ledger", onLedger);
+    window.addEventListener("nexus-drawings-migrated", invalidate);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("nexus-sync-ledger", onLedger);
+      window.removeEventListener("nexus-drawings-migrated", invalidate);
+    };
+  }, [symbol, verificationScope]);
+
   const refresh = async () => {
     try{const diagMod=await import("../services/syncDiagnostics.ts");
     const rtMod=await import("../services/realtime.ts").catch(()=>null);
@@ -245,7 +268,21 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
         <div className="flex items-baseline gap-2"><span className="text-2xl font-semibold tabular-nums">{matched}/{drawings.length}</span><span className="text-muted-foreground">match last confirmed save</span></div>
         <p className="leading-relaxed text-muted-foreground">{drawings.length-matched ? "Some drawings have not been confirmed against the last saved copy." : "No differences found against the last saved copy."} Check the database for a fresh result.</p>
         <button type="button" onClick={()=>void verify()} disabled={verifying} className="rounded border border-border px-2 py-1">{verifying?"Checking…":"Check drawings in database"}</button>
-        {verification&&stillVerified&&<p role="status">{verification.matched===drawings.length && verification.extra===0 ? "All drawings match the database." : `${verification.matched}/${drawings.length} match; ${verification.extra} only in database.`} Checked {formatTime(verification.at)}</p>}
+        {verification&&stillVerified&&<div role="status" className="space-y-1">
+          <p>{verification.result.matched===verification.result.localCount && verification.result.cloudOnly.length===0 && verification.result.chartMismatches.length===0 ? "All drawings match the database." : `${verification.result.matched}/${verification.result.localCount} stored drawings match; ${verification.result.cloudOnly.length} only in database.`} Checked {formatTime(verification.at)}</p>
+          <ul className="space-y-1">
+            {([
+              ["Missing from the cloud", verification.result.missing],
+              ["Cloud-only", verification.result.cloudOnly],
+              ["Content differs", verification.result.contentMismatches],
+              ["Known revision differs", verification.result.revisionMismatches],
+              ["Deleted in the cloud", verification.result.deletedRemotely],
+              ["Chart differs from local storage", verification.result.chartMismatches],
+            ] as const).filter(([, ids]) => ids.length).map(([label, ids]) =>
+              <li key={label} title={ids.slice(0, 8).join(", ")}>{label} · {ids.length}</li>
+            )}
+          </ul>
+        </div>
         {verification&&!stillVerified&&<p>Chart changed since last check. Verify again.</p>}
       </section>}
       {verifyError&&<p role="alert" className="mt-2 text-red-400">{verifyError}</p>}
