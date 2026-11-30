@@ -1,6 +1,6 @@
 {
   "framework": "vite",
-  "buildCommand": "VITE_TV_NATIVE_BRIDGE=1 npm run build:cloud",
+  "buildCommand": "if [ \"$VERCEL_ENV\" = preview ] && [ \"$VERCEL_GIT_COMMIT_REF\" = cloud-core ]; then export VITE_AXIONEX_SERVER_SESSION=1 VITE_NEXUS_OWNER_ACCESS=1; fi; VITE_TV_NATIVE_BRIDGE=1 npm run build:cloud",
   "outputDirectory": "dist",
   "trailingSlash": false,
   "headers": [

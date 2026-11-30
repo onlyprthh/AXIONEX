@@ -147,9 +147,6 @@ RESET ROLE;
 SELECT 'PASS: 15 RLS tables, 15 restrictive owner policies, anonymous/claim/tenant isolation' AS evidence;
 SELECT 'PASS: 15 revision guards, advancing revisions, stale/equal conflicts, and idempotent retries' AS evidence;
 SQL
-  # Staged transactional protocol is tested but is not a production migration.
-  cat "$root/supabase/staged/atomic-workspace-mutations.sql"
-  printf '\n'
   cat "$root/supabase/tests/atomic-workspace-mutations.sql"
 } | docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres
 

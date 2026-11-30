@@ -1,3 +1,4 @@
+import { getOwnerAccessToken } from "../../owner/session-token.ts";
 import { ProviderError } from "../types.ts";
 import { hostedTvBridge } from "../bridge-config.ts";
 
@@ -17,12 +18,8 @@ export function nativeTvBridge(): boolean {
 }
 export function nativeTvHeaders(): Record<string, string> {
   if (!nativeTvBridge()) return {};
-  try {
-    const url = new URL(import.meta.env.VITE_SUPABASE_URL as string);
-    const session = JSON.parse(localStorage.getItem("sb-" + url.hostname.split(".")[0] + "-auth-token") ?? "null") as { access_token?: unknown } | null;
-    const token = session?.access_token;
-    return typeof token === "string" && token.trim() && !/\s/.test(token) ? { Authorization: "Bearer " + token } : {};
-  } catch { return {}; }
+  const token = getOwnerAccessToken();
+  return token && token.trim() && !/\s/.test(token) ? { Authorization: "Bearer " + token } : {};
 }
 
 /** GET JSON from the bridge; bridge errors become ProviderErrors carrying the status. */

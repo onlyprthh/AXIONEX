@@ -114,7 +114,7 @@ BEGIN
     END IF;
 END $$;
 RESET ROLE;
-SELECT 'PASS: staged expected-base CAS, durable idempotency, atomic paper rollback and owner authorization' AS evidence;
+SELECT 'PASS: expected-base CAS, durable idempotency, atomic paper rollback and owner authorization' AS evidence;
 
 SET ROLE authenticated;
 DO $$
