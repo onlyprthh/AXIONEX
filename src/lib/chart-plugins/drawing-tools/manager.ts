@@ -640,6 +640,9 @@ export class DrawingToolsManager {
     const pos = this.eventPos(e);
     if (!pos) return;
     DrawingToolsManager.focused = this;
+    // Capture-phase drawing selection prevents the browser's default focus
+    // and the React bubble handler. Focus explicitly before taking over.
+    this.container.focus({ preventScroll: true });
     // Any new mousedown supersedes a deferred inline-editor open (a click
     // elsewhere, or the second click of a double-click — handleDblClick
     // cancels it again below).
@@ -1060,7 +1063,7 @@ export class DrawingToolsManager {
     return false;
   }
 
-  /** Arrow keys nudge the selection 1px (10px with Shift). */
+  /** Horizontal nudges use candle spacing; vertical nudges use screen pixels. */
   private handleArrowNudge(e: KeyboardEvent): boolean {
     const deltas: Record<string, [number, number]> = {
       ArrowLeft: [-1, 0],
@@ -1069,10 +1072,16 @@ export class DrawingToolsManager {
       ArrowDown: [0, 1],
     };
     const d = deltas[e.key];
-    if (!d || this.selectedIds.length === 0) return false;
+    if (!d || this.selectedIds.length === 0 || this.drag || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return false;
     e.preventDefault();
+    this.cancelPendingTextEdit();
     const step = e.shiftKey ? 10 : 1;
-    this.nudgeSelected(d[0] * step, d[1] * step);
+    // xToTime snaps to candle indices: a 1px move at normal zoom maps
+    // straight back to the original candle forever. Move a whole bar.
+    const dx = d[0] === 0 ? 0 : d[0] * step * this.chart.timeScale().options().barSpacing;
+    if (!Number.isFinite(dx) || (d[0] !== 0 && dx === 0)) return true;
+    this.nudgeSelected(dx, d[1] * step);
     return true;
   }
 
@@ -1112,7 +1121,7 @@ export class DrawingToolsManager {
       const entry = entries.find((en) => en.d.id === id);
       if (!origin || !entry || origin.locked) continue;
       const u = this.shiftDrawing(origin, entry, dx, dy);
-      if (u) { updates.push(u); origins.set(id, origin); }
+      if (u && !drawingsEqual(origin, u)) { updates.push(u); origins.set(id, origin); }
     }
     if (updates.length === 0) return;
     const byId = new Map(updates.map((u) => [u.id, u]));
@@ -1829,8 +1838,13 @@ export class DrawingToolsManager {
 
   /** Shift a STORED anchor by a pixel delta. */
   private shiftStored(time: number | undefined, price: number | undefined, dx: number, dy: number): DataPoint | null {
+    if (time == null || price == null) return null;
     const px = this.storedPx(time, price);
-    return px ? this.shiftPoint(px.x, px.y, dx, dy) : null;
+    if (!px) return null;
+    // Preserve the untouched axis exactly, including off-grid time anchors.
+    const nextTime = dx === 0 ? time : xToTime(this.ctx(), px.x + dx);
+    const nextPrice = dy === 0 ? price : this.series.coordinateToPrice(px.y + dy);
+    return nextTime === null || nextPrice === null ? null : { time: nextTime, price: nextPrice };
   }
 
   /** Move a whole drawing by a pixel delta (body / group drag). */
@@ -1841,6 +1855,7 @@ export class DrawingToolsManager {
     dy: number,
   ): DrawingLine | null {
     if (origin.type === "horizontal") {
+      if (dy === 0) return null; // Infinite line has no time anchor.
       const y = this.series.priceToCoordinate(origin.price);
       if (y === null) return null;
       const price = this.series.coordinateToPrice(y + dy);
@@ -1868,8 +1883,7 @@ export class DrawingToolsManager {
     if (!pts || !origin.points || pts.length !== origin.points.length) return null;
     const moved: DataPoint[] = [];
     for (const p of origin.points) {
-      const px = this.storedPx(p.time, p.price);
-      const m = px ? this.shiftPoint(px.x, px.y, dx, dy) : null;
+      const m = this.shiftStored(p.time, p.price, dx, dy);
       if (!m) return null;
       moved.push(m);
     }
@@ -1880,8 +1894,7 @@ export class DrawingToolsManager {
     if (origin.controlPoints && entry.controlPts) {
       controlPoints = [];
       for (const p of origin.controlPoints) {
-        const px = this.storedPx(p.time, p.price);
-        const m = px ? this.shiftPoint(px.x, px.y, dx, dy) : null;
+        const m = this.shiftStored(p.time, p.price, dx, dy);
         if (!m) return null;
         controlPoints.push(m);
       }
@@ -1983,11 +1996,6 @@ export class DrawingToolsManager {
       stopPrice: origin.stopPrice != null ? origin.stopPrice + dPrice : undefined,
       targetPrice: origin.targetPrice != null ? origin.targetPrice + dPrice : undefined,
     };
-  }
-
-  private shiftPoint(x: number | null, y: number | null, dx: number, dy: number): DataPoint | null {
-    if (x === null || y === null) return null;
-    return this.toPoint({ x: x + dx, y: y + dy });
   }
 
   private endDrag(): void {
