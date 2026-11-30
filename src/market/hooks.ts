@@ -7,6 +7,7 @@ import { useTradingStore } from "../services/store.tsx";
 import { getConfiguredProviders } from "./config.ts";
 import { isAggregateListingExchange, selectCanonicalListingExchange } from "./exchangeLabel.ts";
 import { TV_RELAY_PROVIDER_ID, relayBaseUrl } from "./feeds/tvRelayAdapter.ts";
+import { readLastKnownStats, writeLastKnownStats } from "./lastKnownStats.ts";
 import { parseId } from "./symbols.ts";
 import type { SymbolSessions } from "./session.ts";
 import type { QuoteStats } from "./types.ts";
@@ -19,6 +20,43 @@ import {
 
 const INSTRUMENT_DEBOUNCE_MS = 70;
 const STATS_POLL_MS = 10_000;
+
+/**
+ * First-load stagger: the first stats batch must settle before the
+ * per-symbol resolves and daily history fire. On mount the app used to
+ * fire ~21 concurrent TradingView sessions in the relay (16 /symbol
+ * resolves, daily history, chart history, stats, WS), which serialize
+ * at ~3.5–6s each — the rows landed at 20–45s. Deferring the resolves
+ * and history until the stats batch has landed leaves ~3 sessions in
+ * the initial burst, so the rows' /quotes is not queued behind ~18
+ * other sessions. The flag flips on first settle (success or final
+ * failure), so a dead feed never blocks the resolves forever.
+ */
+let statsPrimed = false;
+const statsPrimedListeners = new Set<() => void>();
+function markStatsPrimed(): void {
+  if (statsPrimed) return;
+  statsPrimed = true;
+  for (const listener of [...statsPrimedListeners]) listener();
+}
+export function useStatsPrimed(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      statsPrimedListeners.add(onChange);
+      return () => {
+        statsPrimedListeners.delete(onChange);
+      };
+    },
+    () => statsPrimed,
+    () => statsPrimed,
+  );
+}
+
+/** The feed mode the adapter is serving under right now ("relay" / "backup" / null). */
+function currentFeedMode(): string | null {
+  if (!hasAdapter()) return null;
+  return getAdapter().marketData.getFeedMode?.() ?? null;
+}
 
 /**
  * Symbol Search, TradeX-style: one row per instrument with a badge per
@@ -110,10 +148,16 @@ export function useResolvedSymbol(id: string): {
   error: string | null;
 } {
   const provider = useActiveProvider(id);
+  const primed = useStatsPrimed();
   const { data, isLoading, error } = useQuery({
     queryKey: ["market", "resolve", id, provider],
     queryFn: () => api.resolveSymbol(id),
-    enabled: !!id,
+    // Deferred until the first stats batch lands (see useStatsPrimed):
+    // a resolve is a TradingView session in the relay, and 16 of them
+    // fired on mount used to queue the rows' /quotes behind them. The
+    // rows fall back to the 3-digit precision heuristic meanwhile, so
+    // nothing looks wrong while waiting.
+    enabled: !!id && primed,
     staleTime: 5 * 60_000,
     retry: 1,
   });
@@ -168,10 +212,13 @@ export function useCanonicalListingExchange(
  */
 export function useSymbolDaily(symbol: string): { bars: Candle[]; loading: boolean } {
   const provider = useActiveProvider(symbol);
+  const primed = useStatsPrimed();
   const { data, isLoading } = useQuery({
     queryKey: ["market", "daily", symbol, provider],
     queryFn: () => api.getCandles(symbol, "1d", 1200),
-    enabled: !!symbol,
+    // Deferred like the resolves: a 1200-bar history is a TradingView
+    // session, and the first stats batch goes ahead of it.
+    enabled: !!symbol && primed,
     staleTime: 10 * 60_000,
     retry: 1,
   });
@@ -182,10 +229,22 @@ export function useSymbolDaily(symbol: string): { bars: Candle[]; loading: boole
  * Last price and day change for a list of symbols (watchlist columns, symbol
  * details). Polled every 10s; `last` and the change follow live ticks between
  * polls.
+ *
+ * First-load behaviour: while the first poll is pending, the hook serves
+ * the last-known stats cached from the previous successful poll (see
+ * lastKnownStats.ts), flagged via `lastKnown` so the UI labels them —
+ * never presented as live, and cleared the moment fresh stats arrive.
+ * The first settle (success or final failure) also primes the
+ * first-load stagger (see useStatsPrimed).
  */
-export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
+export function useQuoteStats(symbols: string[]): {
+  stats: Record<string, QuoteStats>;
+  /** True when `stats` are last-known (cached) values shown while the first poll is pending. */
+  lastKnown: boolean;
+} {
   const key = useMemo(() => [...new Set(symbols)].sort(), [symbols]);
-  const { data } = useQuery({
+  const [cached] = useState(() => readLastKnownStats());
+  const { data, status } = useQuery({
     queryKey: ["market", "stats", ...key],
     queryFn: async () => {
       const settled = await Promise.allSettled(key.map((s) => api.getQuoteStats(s)));
@@ -201,8 +260,20 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
     placeholderData: (prev) => prev,
   });
 
+  // The first stats batch has settled (or finally failed): the deferred
+  // resolves and history may fire now.
+  useEffect(() => {
+    if (status !== "pending") markStatsPrimed();
+  }, [status]);
+
+  // Cache every successful poll so the next cold load has real
+  // last-known prices to show while the first poll is pending.
+  useEffect(() => {
+    if (data && Object.keys(data).length > 0) writeLastKnownStats(data, currentFeedMode());
+  }, [data]);
+
   const ticks = useTradingStore((s) => s.ticks);
-  return useMemo(() => {
+  const merged = useMemo(() => {
     const out: Record<string, QuoteStats> = {};
     for (const s of key) {
       const base = data?.[s];
@@ -240,6 +311,24 @@ export function useQuoteStats(symbols: string[]): Record<string, QuoteStats> {
     }
     return out;
   }, [key, data, ticks]);
+
+  // Serve the last-known cache only while no fresh data exists for these
+  // symbols, and only when it was saved under the feed mode serving now.
+  // The cached stats are returned verbatim (no tick merge): a ticking
+  // price would contradict the "last known" label.
+  const mode = currentFeedMode();
+  const fresh = data != null && Object.keys(data).length > 0;
+  const usableCache = useMemo(() => {
+    if (!cached || (cached.feedMode != null && mode != null && cached.feedMode !== mode)) return {};
+    const out: Record<string, QuoteStats> = {};
+    for (const s of key) {
+      const c = cached.stats[s];
+      if (c) out[s] = c;
+    }
+    return out;
+  }, [cached, key, mode]);
+  const lastKnown = !fresh && Object.keys(usableCache).length > 0;
+  return { stats: fresh ? merged : usableCache, lastKnown };
 }
 
 // Interest from every mounted component, unioned, so a watchlist and a chart
@@ -337,9 +426,12 @@ interface TvSymbolInfo {
  * TradingView does not know the symbol.
  */
 export function useSymbolSessions(symbol: string): SymbolSessions | null {
+  const primed = useStatsPrimed();
   const { data } = useQuery({
     queryKey: ["market", "tv-sessions", symbol],
-    enabled: getConfiguredProviders().includes("tvrelay"),
+    // Deferred like the resolves: the /symbol fetch is a TradingView
+    // session, and the first stats batch goes ahead of it.
+    enabled: getConfiguredProviders().includes("tvrelay") && primed,
     queryFn: async (): Promise<SymbolSessions | null> => {
       const res = await fetch(`${relayBaseUrl()}/symbol?symbol=${encodeURIComponent(symbol)}`, { redirect: "error" });
       if (!res.ok) return null;

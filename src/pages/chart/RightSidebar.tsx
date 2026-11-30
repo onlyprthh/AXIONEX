@@ -152,7 +152,7 @@ export function WatchlistPage({
   const [display, setDisplay] = useWatchlistDisplay();
   const all = useMemo(() => [...new Set([...watchlist.symbols, selected])], [watchlist.symbols, selected]);
   useMarketInterest(all);
-  const stats = useQuoteStats(all);
+  const { stats, lastKnown: statsLastKnown } = useQuoteStats(all);
   const groups = useMemo(() => groupSymbols(watchlist.sections, display.groupBy), [watchlist.sections, display.groupBy]);
   const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
   // One intrinsic grid sizes every numeric column to its widest visible quote.
@@ -227,6 +227,15 @@ export function WatchlistPage({
         </div>
       </div>
 
+      {/* While the first poll is pending, the rows show last-known prices
+          cached from the previous successful poll — clearly labelled, and
+          cleared the moment fresh stats arrive. Never presented as live. */}
+      {statsLastKnown && (
+        <div role="status" className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-1 text-[11px] text-amber-400">
+          last known — updating…
+        </div>
+      )}
+
       {listEdit && listEdit.id === watchlist.activeId && (
         <div className="flex shrink-0 items-center gap-1 border-b border-border p-2">
           <input autoFocus aria-label="Watchlist name" value={listEdit.value} disabled={renaming} onFocus={e => e.currentTarget.select()} onChange={e => setListEdit({ ...listEdit, value: e.target.value })} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveListName(); } if (e.key === "Escape" && !renaming) { e.stopPropagation(); setListEdit(null); } }} className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs" />
@@ -288,7 +297,7 @@ export function WatchlistPage({
       </div>
 
       <div className="nexus-watchlist-separator h-[4px] shrink-0 bg-background" />
-      <SymbolDetails symbol={selected} stat={stats[selected]} symbolInfo={symbolInfo} className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto" />
+      <SymbolDetails symbol={selected} stat={stats[selected]} lastKnown={statsLastKnown} symbolInfo={symbolInfo} className="nexus-symbol-details max-h-[48%] shrink-0 overflow-y-auto" />
       <WatchlistsDialog key={wlSession} open={watchlistsOpen} onClose={() => setWatchlistsOpen(false)} watchlist={watchlist} />
     </div>
   );
@@ -976,11 +985,14 @@ function SectionShell({ title, children }: { title: string; children: React.Reac
 export function SymbolDetails({
   symbol,
   stat: statProp,
+  lastKnown: lastKnownProp,
   symbolInfo,
   className,
 }: {
   symbol: string;
   stat?: QuoteStats;
+  /** True when `stat` is a last-known (cached) value, from the watchlist's own poll. */
+  lastKnown?: boolean;
   symbolInfo?: Symbol;
   className?: string;
 }) {
@@ -988,8 +1000,12 @@ export function SymbolDetails({
   // The caller may pass the watchlist's already-fetched stats; otherwise
   // this component polls useQuoteStats itself — either way the numbers
   // come from the relay adapter's getStats, never a second data path.
-  const fetched = useQuoteStats([symbol]);
-  const stat = statProp ?? fetched[symbol];
+  const { stats: fetchedStats, lastKnown: fetchedLastKnown } = useQuoteStats([symbol]);
+  const stat = statProp ?? fetchedStats[symbol];
+  // The label follows whichever stats are actually displayed: the
+  // watchlist's staleness when its stat is shown, this component's own
+  // poll when it falls back to that.
+  const lastKnown = statProp ? (lastKnownProp ?? false) : fetchedLastKnown;
   const { bars, loading: dailyLoading } = useSymbolDaily(symbol);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -1135,6 +1151,12 @@ export function SymbolDetails({
             "—"
           )}
         </div>
+        {/* Last-known prices are labelled, never presented as live. */}
+        {lastKnown && stat && (
+          <div role="status" className="pt-1 text-[11px] text-amber-400">
+            last known — updating…
+          </div>
+        )}
         <MarketStatus symbol={symbol} stat={stat} />
       </div>
 

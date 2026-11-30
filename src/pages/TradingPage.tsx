@@ -254,7 +254,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // is serving now (see useBackupFailoverSync).
   useBackupFailoverSync();
   useMarketInterest([t.selectedSymbol]);
-  const stats = useQuoteStats([t.selectedSymbol])[t.selectedSymbol];
+  const { stats: statsBySymbol, lastKnown: statsLastKnown } = useQuoteStats([t.selectedSymbol]);
+  const stats = statsBySymbol[t.selectedSymbol];
   const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;
   const currentStats = !activeProvider || stats?.provider === activeProvider ? stats : undefined;
   // A stats price without a timestamp, or older than 60 s, is not a live
@@ -732,13 +733,13 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             onSelectDrawing={(id) => window.dispatchEvent(new CustomEvent(SELECT_DRAWING_EVENT, { detail: id }))}
             bar={crosshairBar}
             intraday={!["1d", "1w"].includes(t.timeframe)}
-            dayChange={stats ? { change: stats.change, changePct: stats.changePct } : null}
+            dayChange={stats && !statsLastKnown ? { change: stats.change, changePct: stats.changePct } : null}
           /></PanelBoundary>
         );
       default:
         return null;
     }
-  }, [assignSymbol, visibleSidePage, t, watchlist, crosshairBar, stats]);
+  }, [assignSymbol, visibleSidePage, t, watchlist, crosshairBar, stats, statsLastKnown]);
 
   const exportWorkspace = () => {
     const file = createWorkspaceFile({ mode: workspaceMode, sideWidth, bottomHeight }, theme, getChartPreferencesFromStorage());
