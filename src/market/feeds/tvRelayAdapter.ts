@@ -107,6 +107,33 @@ interface RelayQuote {
   prev_close_price?: number;
 }
 
+/** One relay quote -> the app's QuoteStats, or null when it carries no usable last price. */
+export function toQuoteStats(id: string, q: RelayQuote | undefined): QuoteStats | null {
+  if (!q || q.lp == null || !Number.isFinite(q.lp)) return null;
+  const asOfMs = q.lp_time != null && Number.isFinite(q.lp_time) ? q.lp_time * 1000 : undefined;
+  // A quote is "delayed" only when it is actually stale. The relay's
+  // anonymous TradingView feed is live for FX/metals/crypto (verified
+  // tick-for-tick against tradingview.com), so a fresh quote must never
+  // be labelled delayed. Same 60s freshness bound the health classifier
+  // uses for its recent/aging line; no timestamp means we cannot prove
+  // freshness, so that stays delayed.
+  const delayed = asOfMs == null || Date.now() - asOfMs > 60_000;
+  return {
+    symbol: id,
+    last: q.lp,
+    asOfMs,
+    change: q.ch ?? 0,
+    changePct: q.chp ?? 0,
+    open: q.open_price,
+    high: q.high_price,
+    low: q.low_price,
+    prevClose: q.prev_close_price,
+    volume: q.volume,
+    provider: TV_RELAY_PROVIDER_ID,
+    delayed,
+  };
+}
+
 export interface TvRelayOptions {
   fetchImpl?: typeof fetch;
   /** Override the base URL (tests); defaults to VITE_TV_RELAY_URL. */
@@ -175,7 +202,46 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       reconnectTimer = null;
       connect();
     }, reconnectDelayMs);
-    reconnectDelayMs = Math.min(30_000, reconnectDelayMs * 2);
+    // Cap at 10s (was 30s): the relay is a free Render instance that takes
+    // ~30s to cold-start, and a 30s backoff could leave the client idle for
+    // up to another 30s AFTER the instance woke. A failed WS handshake is
+    // one cheap HTTP upgrade, so retrying every ≤10s bounds the post-wake
+    // wait without hammering anything.
+    reconnectDelayMs = Math.min(10_000, reconnectDelayMs * 2);
+  };
+
+  // ── Batched stats ──────────────────────────────────────────────────
+  // The watchlist asks for all 16 symbols at once (useQuoteStats) and the
+  // composite calls getStats once per symbol. Issuing 16 single-symbol
+  // /quotes requests in parallel starved the tail: the relay serializes
+  // them (~3.5–6s each under 16-way concurrency), so the tail never
+  // answered inside the composite's 6s per-attempt timeout and those rows
+  // stayed "—" forever. Coalesce every getStats call made on the same tick
+  // into ONE batched /quotes?symbols=a,b,c request (~1–2s for all 16,
+  // verified live). A call that arrives while a batch is already in flight
+  // starts a new batch; each caller still gets its own symbol's result.
+  interface StatsWaiter {
+    resolve: (value: QuoteStats | null) => void;
+    reject: (reason: unknown) => void;
+  }
+  let statsBatch: { symbols: Set<string>; waiters: Map<string, StatsWaiter[]> } | null = null;
+  const flushStatsBatch = () => {
+    const batch = statsBatch;
+    statsBatch = null;
+    if (!batch || batch.symbols.size === 0) return;
+    relayGet<Record<string, RelayQuote>>("/quotes", { symbols: [...batch.symbols].join(",") }).then(
+      (quotes) => {
+        for (const [id, waiters] of batch.waiters) {
+          const stat = toQuoteStats(id, quotes[id]);
+          for (const waiter of waiters) waiter.resolve(stat);
+        }
+      },
+      (err: unknown) => {
+        for (const waiters of batch.waiters.values()) {
+          for (const waiter of waiters) waiter.reject(err);
+        }
+      },
+    );
   };
 
   const connect = () => {
@@ -337,31 +403,20 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     },
 
     async getStats(id): Promise<QuoteStats | null> {
-      const quotes = await relayGet<Record<string, RelayQuote>>("/quotes", { symbols: id });
-      const q = quotes[id];
-      if (!q || q.lp == null || !Number.isFinite(q.lp)) return null;
-      const asOfMs = q.lp_time != null && Number.isFinite(q.lp_time) ? q.lp_time * 1000 : undefined;
-      // A quote is "delayed" only when it is actually stale. The relay's
-      // anonymous TradingView feed is live for FX/metals/crypto (verified
-      // tick-for-tick against tradingview.com), so a fresh quote must never
-      // be labelled delayed. Same 60s freshness bound the health classifier
-      // uses for its recent/aging line; no timestamp means we cannot prove
-      // freshness, so that stays delayed.
-      const delayed = asOfMs == null || Date.now() - asOfMs > 60_000;
-      return {
-        symbol: id,
-        last: q.lp,
-        asOfMs,
-        change: q.ch ?? 0,
-        changePct: q.chp ?? 0,
-        open: q.open_price,
-        high: q.high_price,
-        low: q.low_price,
-        prevClose: q.prev_close_price,
-        volume: q.volume,
-        provider: TV_RELAY_PROVIDER_ID,
-        delayed,
-      };
+      // Join the pending batch (or start one): it flushes on the next
+      // microtask, so all concurrent callers from one poll share a single
+      // batched /quotes request instead of 16 serialized single-symbol ones.
+      if (!statsBatch) {
+        statsBatch = { symbols: new Set(), waiters: new Map() };
+        queueMicrotask(flushStatsBatch);
+      }
+      const batch = statsBatch;
+      batch.symbols.add(id);
+      const waiters = batch.waiters.get(id) ?? [];
+      batch.waiters.set(id, waiters);
+      return new Promise<QuoteStats | null>((resolve, reject) => {
+        waiters.push({ resolve, reject });
+      });
     },
 
     setInterest(ids, emit) {

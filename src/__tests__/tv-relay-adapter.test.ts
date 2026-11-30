@@ -124,6 +124,33 @@ describe("tvRelay provider contract", () => {
     p2.dispose?.();
   });
 
+  it("coalesces concurrent getStats calls into one batched /quotes request", async () => {
+    // Regression: 16 parallel single-symbol requests starved the tail —
+    // the relay serializes them (~3.5–6s each under 16-way concurrency),
+    // so the tail never answered inside the composite's 6s timeout and
+    // those watchlist rows stayed "—". One batched request answers all 16.
+    const nowSec = Math.floor(Date.now() / 1000);
+    const symbols = [
+      "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD",
+      "FX:AUDUSD", "FX:USDCAD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT",
+      "BINANCE:SOLUSDT", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA",
+      "SP:SPX", "NASDAQ:NDX", "FX:XAGUSD", "TVC:DXY",
+    ];
+    const fetchImpl = vi.fn(async (url: string) => {
+      const params = new URL(url).searchParams.get("symbols")?.split(",") ?? [];
+      expect(params.sort()).toEqual([...symbols].sort());
+      const body: Record<string, unknown> = {};
+      for (const [i, s] of symbols.entries()) body[s] = { lp: 1 + i, lp_time: nowSec, ch: 0, chp: 0 };
+      return jsonResponse(body);
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const results = await Promise.all(symbols.map((s) => p.getStats(s)));
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(results.map((r) => r?.symbol)).toEqual(symbols);
+    expect(results.map((r) => r?.last)).toEqual(symbols.map((_, i) => 1 + i));
+    p.dispose?.();
+  });
+
   it("selftest reports the relay reachable without claiming a live stream", async () => {
     const ok = vi.fn(async (url: string) =>
       url.includes("/health") ? jsonResponse({ status: "ok" }) : jsonResponse({ "FX:EURUSD": { lp: 1.09 } }),
