@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { technicalSummary, type DailyBarLike } from "../pages/chart/detailData.ts";
+import fxDailyFixture from "./fixtures/fx-eurusd-daily-2026-11-30.json";
 import { DETAIL_SECTIONS } from "../pages/chart/detailSections.ts";
 import { parseDetailSplit, parseSymbolNotes } from "../hooks/useChartPreferences.ts";
 import { WatchlistPage } from "../pages/chart/RightSidebar.tsx";
@@ -86,7 +87,10 @@ describe("technicalSummary", () => {
     // day), and its live-moving close flipped RSI/Momentum/Stochastic
     // RSI to buy — "Sell" instead of TV's "Strong sell" — with the
     // votes drifting again within 5 minutes. Dropping it reproduces
-    // TV's rating on the same live bars (1 buy · 3 sell · 7 neutral).
+    // TV's "Strong sell" rating; the oscillator split is
+    // symbol-dependent (the card's FX:EURUSD bars read 1 buy · 4 sell ·
+    // 6 neutral — see the fixture test below — while OANDA:EURUSD bars
+    // read 1 buy · 3 sell · 7 neutral).
     const nowMs = Date.UTC(2026, 10, 30, 23, 8);
     const closes = Array.from({ length: 300 }, (_, i) => 1.3 - i * 0.001 - i * i * 0.000002);
     const timed = (cs: number[], lastTimeMs: number): DailyBarLike[] =>
@@ -157,6 +161,45 @@ describe("technicalSummary", () => {
     };
     expect(technicalSummary([...timed(35), forming], nowMs)).not.toBeNull();
     expect(technicalSummary([...timed(34), forming], nowMs)).toBeNull();
+  });
+
+  it("reads the live card's exact breakdown on the app's own FX:EURUSD bars — not the OANDA variant", () => {
+    // Residual 1 Dec 2026: the live Preview card read oscillators
+    // 1 buy · 4 sell · 6 neutral while the first offline re-run expected
+    // 1 buy · 3 sell · 7 neutral. The re-run had fetched OANDA:EURUSD
+    // bars; the card computes from the app's own symbol id FX:EURUSD,
+    // whose daily OHLC differ slightly — and every live row (RSI 29.1,
+    // Stochastic %K 6.2, CCI −105.6, ADX 42.4, Stochastic RSI Fast 32.6)
+    // matches the FX bars exactly. The only differing vote is Awesome
+    // Oscillator, a knife-edge local-peak test (see detailData.ts).
+    // The rating is "Strong sell" on both — what TradingView shows.
+    const fixture = fxDailyFixture as {
+      source: string;
+      bars: [number, number, number, number, number, number | null][];
+    };
+    const bars: DailyBarLike[] = fixture.bars.map(([time, open, high, low, close, volume]) => ({
+      time,
+      open,
+      high,
+      low,
+      close,
+      volume: volume ?? undefined,
+    }));
+    // Live re-check window: 1 Dec 04:51–04:55 IST = 30 Nov 23:21–23:25 UTC.
+    const s = technicalSummary(bars, Date.parse("2026-11-30T23:23:00Z"));
+    expect(s).not.toBeNull();
+    expect(s!.rating).toBe("Strong sell");
+    expect(s!.oscillators).toEqual({ buy: 1, sell: 4, neutral: 6 });
+    expect(s!.movingAverages).toEqual({ buy: 0, sell: 15, neutral: 0 });
+    const vote = (name: string) => s!.signals.find((x) => x.name === name)?.signal;
+    expect(vote("Awesome Oscillator")).toBe("sell");
+    expect(vote("Momentum (10)")).toBe("sell");
+    expect(vote("MACD Level (12, 26)")).toBe("sell");
+    expect(vote("Bull Bear Power")).toBe("sell");
+    expect(vote("Williams Percent Range (14)")).toBe("buy");
+    expect(s!.signals.find((x) => x.name === "RSI (14)")?.display).toBe("29.1");
+    expect(s!.signals.find((x) => x.name === "Stochastic %K (14, 3, 3)")?.display).toBe("6.2");
+    expect(s!.signals.find((x) => x.name === "Stochastic RSI Fast (3, 3, 14, 14)")?.display).toBe("32.6");
   });
 });
 

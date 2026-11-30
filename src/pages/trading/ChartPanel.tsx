@@ -55,7 +55,6 @@ import { SessionHighlighting } from "../../lib/chart-plugins/session-highlightin
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
 import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
 import { MEASURE_TOOLS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
-import { VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import { cn } from "../../lib/utils.ts";
 import { api } from "../../services/api.ts";
 import { recordAlertFired } from "../../services/persistence.ts";
@@ -1860,7 +1859,7 @@ export function ChartPanel({
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<string[]>([]);
   const [showDrawingSettings, setShowDrawingSettings] = useState(false);
   const [indicatorEditor, setIndicatorEditor] = useState<
-    { kind: "indicator"; type: IndicatorType } | { kind: "profile"; id: string } | { kind: "volume" } | null
+    { kind: "indicator"; type: IndicatorType } | { kind: "volume" } | null
   >(null);
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
@@ -3924,9 +3923,6 @@ export function ChartPanel({
     ? indicators.find(({ type }) => type === indicatorEditor.type)
     : undefined;
   const editedConfig = INDICATOR_REGISTRY.find(({ type }) => type === editedIndicator?.type);
-  const editedProfile = indicatorEditor?.kind === "profile"
-    ? profiles.find(({ id }) => id === indicatorEditor.id)
-    : undefined;
 
   return (
     <div className="relative w-full h-full">
@@ -3998,7 +3994,20 @@ export function ChartPanel({
             showBackground={chartPrefs.showIndicatorBackground}
             backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
             onToggle={() => onUpdateDrawing({ ...profile, hidden: !profile.hidden })}
-            onSettings={() => setIndicatorEditor({ kind: "profile", id: profile.id })}
+            // A volume profile is a DRAWING, not an indicator: its gear
+            // must open the same full drawing-settings dialog as the
+            // toolbar Settings button (and the canvas double-click
+            // onRequestSettings path) — select it, then open settings.
+            // It used to open the indicator param editor instead
+            // (setIndicatorEditor kind "profile"), a number-only form
+            // that can only show Rows + Value area, so the "Labels on
+            // price scale" toggle was unreachable from the legend gear
+            // even though it exists on the full dialog's Inputs tab.
+            onSettings={() => {
+              setSelectedDrawingIds([profile.id]);
+              setTextEdit(null);
+              setShowDrawingSettings(true);
+            }}
             onRemove={() => onRemoveDrawing(profile.id)}
           />
         ))}
@@ -4041,20 +4050,6 @@ export function ChartPanel({
           label={editedConfig.label}
           values={{ ...editedConfig.defaultParams, ...editedIndicator.settings.params }}
           onSave={(params) => onUpdateIndicator(editedIndicator.type, { params })}
-          onClose={() => setIndicatorEditor(null)}
-        />
-      )}
-      {editedProfile && (
-        <ChartIndicatorSettings
-          key={editedProfile.id}
-          label={MEASURE_TOOLS[editedProfile.type].name}
-          values={{
-            rows: editedProfile.profileRows ?? VOLUME_PROFILE_DEFAULTS.rows,
-            valueArea: editedProfile.profileValueArea ?? VOLUME_PROFILE_DEFAULTS.valueArea,
-          }}
-          onSave={({ rows, valueArea }) => {
-            onUpdateDrawing?.({ ...editedProfile, profileRows: rows, profileValueArea: valueArea });
-          }}
           onClose={() => setIndicatorEditor(null)}
         />
       )}

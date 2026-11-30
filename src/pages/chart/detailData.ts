@@ -523,8 +523,17 @@ const sig = (n: number): string => Number(n.toPrecision(4)).toString();
  * re-run 5 minutes later read 4 buy · 3 sell · 4 neutral, while the
  * forming bar's volume was 876 against ~100–140k for a full day.
  * TradingView's daily Technicals are computed from completed daily
- * bars: dropping the forming bar reproduces TV's "Strong sell"
- * (oscillators 1 buy · 3 sell · 7 neutral) on the same live bars.
+ * bars: dropping the forming bar reproduces TV's "Strong sell" rating
+ * on the same live bars. The oscillator SPLIT is symbol-dependent —
+ * the card computes from the app's own symbol id (FX:EURUSD), whose
+ * daily OHLC differ slightly from the OANDA:EURUSD variant the first
+ * re-run used (1 buy · 3 sell · 7 neutral there). On FX:EURUSD bars
+ * the same computation reads 1 buy · 4 sell · 6 neutral: the only
+ * differing vote is Awesome Oscillator, a knife-edge local-peak test
+ * (OANDA aoLast −0.0164361 vs ao1 −0.0164429 → neutral; FX aoLast
+ * −0.0164333 vs ao1 −0.0164168 → sell — a ~1e-5 difference in the
+ * median-price SMAs). The rating — what TradingView shows — is
+ * "Strong sell" either way.
  */
 export function technicalSummary(bars: readonly DailyBarLike[], nowMs = Date.now()): TechnicalSummary | null {
   const sorted = sortedBars(bars);
