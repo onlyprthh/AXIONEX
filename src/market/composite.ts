@@ -21,6 +21,7 @@ import { diagnostics } from "./diagnostics.ts";
 import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 import { KNOWN_PROVIDERS } from "./config.ts";
 import { getFeedMode, subscribeBackupEnabled, type FeedMode } from "./backupFailover.ts";
+import { resetBackupActivation, runBackupActivation } from "./backupActivation.ts";
 import {
   filterByCategory,
   filterBySource,
@@ -241,8 +242,9 @@ export interface LiveMarketData extends MarketDataSource {
   startFeedHealth(intervalMs?:number): () => void;
   /**
    * The feed serving prices right now — "relay" normally, "backup" while
-   * Backup servers are on and the TV relay is down (see
-   * src/market/backupFailover.ts). Never both at once: the router only
+   * Backup servers are selected (see src/market/backupFailover.ts).
+   * The toggle alone chooses it: never both at once, and a down feed
+   * never silently switches the user to the other one. The router only
    * ever sends a symbol to the active mode's providers.
    */
   getFeedMode(): FeedMode;
@@ -390,9 +392,6 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     const prev = prevFeedState.get(id);
     prevFeedState.set(id, status.state);
     refreshConnState();
-    // A feed reporting offline / reconnecting (or back online) can flip
-    // the active feed mode — recheck on every state change.
-    recheckMode();
     if (status.state !== "online" || (prev !== "reconnecting" && prev !== "offline")) return;
     const provider = providers.find((p) => p.id === id);
     if (!provider) return;
@@ -427,18 +426,21 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     }
   };
   let unsubscribeFeed: (() => void) | undefined;
-  /** Backup toggle subscription + 2 s mode backstop (hybrid + backup only). */
+  /** Backup toggle subscription (the toggle alone flips the mode). */
   let unsubscribeBackupToggle: (() => void) | undefined;
-  let modeTimer: ReturnType<typeof setInterval> | undefined;
 
-  // ── Backup servers (failover) ──────────────────────────────────────
-  // One feed serves at a time. "relay" is the TV relay; "backup" is the
-  // old providers (Deriv first), active only while Backup servers are
-  // enabled AND the relay is down. The mode is recomputed whenever the
-  // toggle flips, a feed reports a state change, or the 2 s backstop
-  // timer fires. A flip clears every per-symbol pin and quote (never show
-  // one mode's prices as the other's) and, on the way back to the relay,
-  // disconnects every backup provider all at once.
+  // ── Feed switch: TradingView relay OR backup servers ───────────────
+  // Exactly one feed serves at a time, chosen by the Backup servers
+  // toggle alone (see src/market/backupFailover.ts): OFF → TV relay,
+  // ON → the old providers (Deriv first). There is no automatic
+  // failover: if the chosen feed goes down it shows as down, it never
+  // silently switches the user to the other feed. The mode is applied
+  // whenever the toggle flips or the adapter connects; feed health
+  // never flips it. A flip clears every per-symbol pin and quote
+  // (never show one feed's prices as the other's), disconnects the
+  // feed that stops serving, and resets that feed's status to
+  // Disconnected so no stale Online lingers. On the way back to the
+  // relay, every backup provider is disposed all at once.
   // No backup providers were passed → no gating at all (demo / tests).
   const backupIds = new Set(options.backupProviders ?? []);
   const hasBackup = backupIds.size > 0;
@@ -455,6 +457,21 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     quoteSources.clear();
     statsCache.clear();
     shortfalls.clear();
+    // The outgoing feed goes clean immediately: its last-tick clock stays
+    // "recent" for 30 s otherwise, so the monitor would show BOTH feeds
+    // "Receiving prices" after the flip. Only the diagnostics recency is
+    // cleared here — the hub state is deliberately left alone: reporting
+    // the outgoing feed "disconnected" from inside the switch re-enters
+    // the mode check while the flip is in flight, and `isRelayDown()`
+    // reads a "disconnected" relay with a fresh last tick as up, which
+    // flips the mode straight back. The providers report their own hub
+    // state when their interest is withdrawn (the relay adapter reports
+    // "disconnected" on setInterest([]), Deriv on dispose).
+    for (const p of providers) {
+      const isOutgoing = prev === "backup" ? backupIds.has(p.id) : !backupIds.has(p.id);
+      if (!isOutgoing) continue;
+      diagnostics.clearProvider(p.id);
+    }
     if (prev === "backup") {
       // The relay is back: every backup provider goes offline at once.
       for (const p of providers) {
@@ -463,9 +480,20 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
         try { p.dispose?.(); } catch { /* already disposed */ }
       }
     }
-    // (A switch to backup needs no extra work here: applyInterest below
-    // subscribes the backup providers. The flip is announced to the UI
-    // by the feed-mode listeners and the strip's Backup servers chip.)
+    // The feed that stops serving is Disconnected now — its last Online
+    // must not linger in the status hub while the other feed serves.
+    for (const p of providers) {
+      if (modeAllows(p)) continue;
+      feedStatus.report(p.id, "disconnected", `not the active feed — serving: ${next === "backup" ? "Backup servers" : "TV Relay"}`);
+    }
+    // A switch to backup starts the staged switch-on: the monitor shows
+    // "Turning on the backup servers…" and brings the providers up one by
+    // one, checking each connection (see src/market/backupActivation.ts).
+    // A switch back to the relay resets it. The flip itself is announced
+    // to the UI by the feed-mode listeners and the strip's Backup servers
+    // chip.
+    if (next === "backup") runBackupActivation(providers.filter((p) => backupIds.has(p.id)));
+    else resetBackupActivation();
     notify(providerListeners);
     for (const fn of [...modeListeners]) {
       try { fn(next); } catch (err) { console.error("[market] feed-mode listener threw", err); }
@@ -473,6 +501,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     refreshConnState();
     if (streamEnabled) applyInterest();
   };
+  /** One-shot mode apply from the toggle (or on connect): the toggle alone chooses the feed. */
   const recheckMode = () => {
     if (!hasBackup || !options.hybrid) return;
     applyModeSwitch(getFeedMode());
@@ -1018,14 +1047,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       refreshConnState();
     },
 
-    connect: () => { streamEnabled = true; unsubscribeFeed ??= feedStatus.subscribe(onFeedState); applyInterest(); if (options.hybrid && !freshnessTimer) freshnessTimer = setInterval(refreshConnState, 1000); if (hasBackup && !unsubscribeBackupToggle) unsubscribeBackupToggle = subscribeBackupEnabled(recheckMode); if (hasBackup && !modeTimer) modeTimer = setInterval(recheckMode, 2000); recheckMode(); refreshConnState(); },
+    connect: () => { streamEnabled = true; unsubscribeFeed ??= feedStatus.subscribe(onFeedState); applyInterest(); if (options.hybrid && !freshnessTimer) freshnessTimer = setInterval(refreshConnState, 1000); if (hasBackup && !unsubscribeBackupToggle) unsubscribeBackupToggle = subscribeBackupEnabled(recheckMode); recheckMode(); refreshConnState(); },
 
     disconnect() {
       streamEnabled = false;
       unsubscribeFeed?.(); unsubscribeFeed = undefined;
       unsubscribeBackupToggle?.(); unsubscribeBackupToggle = undefined;
-      if (modeTimer) clearInterval(modeTimer);
-      modeTimer = undefined;
       if (freshnessTimer) clearInterval(freshnessTimer);
       freshnessTimer = undefined;
       lastQuote.clear();
@@ -1038,7 +1065,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     },
 
     startFeedHealth(intervalMs) {
-      return startFeedHealth(providers,intervalMs);
+      // Health checks probe the ACTIVE feed only: probing the inactive
+      // feed would open its connection (Deriv's selftest is a live RPC)
+      // and report it Online while the other feed serves — both feeds
+      // online at once, which the switch forbids.
+      return startFeedHealth(providers, intervalMs, (p) => modeAllows(p));
     },
   };
 }

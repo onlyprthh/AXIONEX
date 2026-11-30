@@ -95,7 +95,16 @@ export async function runFeedHealthCheck(providers: readonly MarketProvider[], l
 // quicker, independent probes; closing it returns to the toolbar cadence.
 const timers = new Map<string,{ acquire: (interval: number)=>()=>void }>();
 export const MONITOR_HEALTH_INTERVAL_MS=5_000;
-export function startFeedHealth(providers:readonly MarketProvider[],intervalMs=HEALTH_INTERVAL_MS):()=>void {
+/**
+ * Health checks probe the ACTIVE feed only. `isActive` (when given)
+ * decides per provider, per pass, whether it may be probed at all:
+ * probing the inactive feed would open its connection — Deriv's
+ * selftest is a live RPC over its socket — and report it Online while
+ * the other feed serves, i.e. both feeds online at once, which the
+ * feed switch forbids. A provider that is not active is never probed
+ * and never reported by this runner.
+ */
+export function startFeedHealth(providers:readonly MarketProvider[],intervalMs=HEALTH_INTERVAL_MS,isActive?:(p:MarketProvider)=>boolean):()=>void {
   const key=providers.map(p=>p.id).sort().join(",");
   const existing=timers.get(key);
   if(existing)return existing.acquire(intervalMs);
@@ -109,6 +118,7 @@ export function startFeedHealth(providers:readonly MarketProvider[],intervalMs=H
     const requested=Math.min(...subscriptions.values());
     const fast=requested<HEALTH_INTERVAL_MS && (typeof document==="undefined"||document.visibilityState!=="hidden");
     for(const p of providers){
+      if(isActive && !isActive(p))continue;
       if(!p.selftest||running.has(p.id)||activeProbes.has(p))continue;
       const interval=fast?Math.max(requested,p.id==="tvrelay"?15000:p.id==="deriv"?10000:5000):HEALTH_INTERVAL_MS;
       const last=completed.get(p.id);

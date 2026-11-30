@@ -35,3 +35,30 @@ export function describeProvider(enabled:boolean, status:FeedStatus|undefined, m
   if (reachable) return {...evidence,label:"Available · idle",detail:"Service responded, but no recent accepted price events. This is not proof of live streaming.",tone:"neutral"};
   return {...base,label:"Not checked yet",detail:"No successful health check or recent price event recorded.",tone:"neutral"};
 }
+
+export interface FeedProviderView {
+  view: { recent: boolean; reachable: boolean; tone: HealthTone };
+}
+
+/**
+ * Count the ACTIVE feed's providers for the monitor's summary tiles:
+ * total = the providers in the list, receiving = accepted a tick in the
+ * last 30 s, reachable = answered a probe or has a live connection,
+ * issues = the ones in a bad/warn state. The caller passes only the
+ * active feed's rows — in backup mode that is the backup providers, so
+ * the count never mixes the idle relay in (the old code counted only the
+ * live list, so backup mode read "0 / 1" even while Deriv was ticking).
+ */
+export function countFeedProviders(providers: readonly FeedProviderView[]): {
+  total: number;
+  receiving: number;
+  reachable: number;
+  issues: number;
+} {
+  return {
+    total: providers.length,
+    receiving: providers.filter((p) => p.view.recent).length,
+    reachable: providers.filter((p) => p.view.reachable).length,
+    issues: providers.filter((p) => p.view.tone === "bad" || p.view.tone === "warn").length,
+  };
+}

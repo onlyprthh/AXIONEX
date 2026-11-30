@@ -3,7 +3,7 @@ import type { CandleRequest } from "../adapter/types.ts";
 import { abortError, combineSignals, raceWithSignal } from "../market/abort.ts";
 import { candlesFrom, candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { feedStatus } from "../market/feeds/status.ts";
-import { createBinanceProvider } from "../market/legacy-providers/binance.ts";
+import { createBinanceProvider } from "../market/feeds/binance.ts";
 import { createYahooProvider } from "../market/legacy-providers/yahoo.ts";
 import { makeSymbol } from "../market/symbols.ts";
 import { type LiveTick, type MarketProvider, ProviderError } from "../market/types.ts";

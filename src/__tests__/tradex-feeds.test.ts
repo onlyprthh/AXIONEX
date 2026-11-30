@@ -3,8 +3,8 @@ import { diagnostics } from "../market/diagnostics.ts";
 import { abortError } from "../market/abort.ts";
 import { candlesFromMeta, createCompositeMarketData } from "../market/composite.ts";
 import { resampleBars } from "../market/feeds/bars.ts";
-import { createBybitProvider, parseBybitTicker } from "../market/legacy-providers/bybit.ts";
-import { createCoinbaseProvider, toCoinbaseProduct } from "../market/legacy-providers/coinbase.ts";
+import { createBybitProvider, parseBybitTicker } from "../market/feeds/bybit.ts";
+import { createCoinbaseProvider, toCoinbaseProduct } from "../market/feeds/coinbase.ts";
 import {
   createDerivProvider,
   instrumentKeyOfSymbol,
@@ -20,13 +20,13 @@ import {
   providerIdOfSymbolId,
   rankGroups,
 } from "../market/feeds/instrumentSearch.ts";
-import { createKrakenProvider, toKrakenPair } from "../market/legacy-providers/kraken.ts";
+import { createKrakenProvider, toKrakenPair } from "../market/feeds/kraken.ts";
 import { FALLBACK_MANIFESTS, FEED_MANIFESTS } from "../market/feeds/manifest.ts";
-import { createOkxProvider, toOkxInstId } from "../market/legacy-providers/okx.ts";
+import { createOkxProvider, toOkxInstId } from "../market/feeds/okx.ts";
 import { runFeedHealthCheck } from "../market/feeds/health.ts";
 import { loadRecentSymbols, saveRecentSymbol } from "../market/feeds/recentSymbols.ts";
 import { feedStatus, FEED_STATE_LABEL, feedDisplayLabel } from "../market/feeds/status.ts";
-import { createBinanceProvider } from "../market/legacy-providers/binance.ts";
+import { createBinanceProvider } from "../market/feeds/binance.ts";
 import { createTradingViewProvider } from "../market/legacy-providers/tradingview.ts";
 import { createYahooProvider } from "../market/legacy-providers/yahoo.ts";
 import { makeSymbol } from "../market/symbols.ts";
@@ -315,9 +315,10 @@ describe("groupSearchResults", () => {
     const groups = groupSearchResults(results);
     expect(groups).toHaveLength(2);
     const btc = groups.find((g) => g.key === "BTCUSD")!;
-    // Quarantined providers have no manifest, so badges fall back to the
-    // first three letters of the provider id, in result order.
-    expect(btc.sources.map((s) => s.short)).toEqual(["BIN", "BYB", "COI", "KRA", "OKX"]);
+    // Backup providers have manifests again (restored 1 Dec 2026), so
+    // badges use the manifest shorts — CB and KRK, not the id-derived
+    // fallbacks COI and KRA.
+    expect(btc.sources.map((s) => s.short)).toEqual(["BIN", "BYB", "CB", "KRK", "OKX"]);
     expect(btc.category).toBe("CRYPTO");
     expect(groups.find((g) => g.key === "EURUSD")!.sources.map((s) => s.short)).toEqual(["DER"]);
   });

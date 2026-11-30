@@ -16,9 +16,9 @@ import {
   type SymbolSearchResult,
 } from "../types.ts";
 import { isAbortError } from "../abort.ts";
-import { feedStatus } from "../feeds/status.ts";
-import type { FeedSymbol } from "../feeds/manifest.ts";
-import { instrumentKeyOf } from "../feeds/instrumentSearch.ts";
+import { feedStatus } from "./status.ts";
+import type { FeedSymbol } from "./manifest.ts";
+import { instrumentKeyOf } from "./instrumentSearch.ts";
 
 /**
  * Bybit public market data, straight from the browser.

@@ -369,6 +369,19 @@ export function useMarketInterest(symbols: string[], priority: "chart" | "alerts
   }, [owner, key, priority]);
 }
 
+/** Which feed is serving prices right now ("relay" or "backup"), live: re-reads when the switch flips. */
+export function useFeedMode(): "relay" | "backup" {
+  const subscribe = useCallback((onChange: () => void) => {
+    if (!hasAdapter()) return () => undefined;
+    return getAdapter().marketData.onFeedModeChange?.(onChange) ?? (() => undefined);
+  }, []);
+  const read = useCallback(() => {
+    if (!hasAdapter()) return "relay" as const;
+    return getAdapter().marketData.getFeedMode?.() ?? ("relay" as const);
+  }, []);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
 /** Which provider is serving `symbol` right now (null until its history loads). */
 export function useActiveProvider(symbol: string): string | null {  const subscribe = useCallback((onChange: () => void) => {
     if (!hasAdapter()) return () => undefined;
@@ -426,12 +439,16 @@ interface TvSymbolInfo {
  * TradingView does not know the symbol.
  */
 export function useSymbolSessions(symbol: string): SymbolSessions | null {
+  // Sessions come from the relay's TradingView symbol info — only while
+  // the relay is the active feed. In backup mode the relay is not
+  // serving, so no relay request is made at all (null, honestly).
+  // Deferred like the resolves: the /symbol fetch is a TradingView
+  // session, and the first stats batch goes ahead of it.
   const primed = useStatsPrimed();
+  const feedMode = useFeedMode();
   const { data } = useQuery({
     queryKey: ["market", "tv-sessions", symbol],
-    // Deferred like the resolves: the /symbol fetch is a TradingView
-    // session, and the first stats batch goes ahead of it.
-    enabled: getConfiguredProviders().includes("tvrelay") && primed,
+    enabled: getConfiguredProviders().includes("tvrelay") && primed && feedMode === "relay",
     queryFn: async (): Promise<SymbolSessions | null> => {
       const res = await fetch(`${relayBaseUrl()}/symbol?symbol=${encodeURIComponent(symbol)}`, { redirect: "error" });
       if (!res.ok) return null;

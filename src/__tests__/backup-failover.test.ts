@@ -1,5 +1,6 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { CandleRequest } from "../adapter/types.ts";
+import { __clearAdapter, setAdapter } from "../adapter/registry.ts";
 import {
   getFeedMode,
   isBackupEnabled,
@@ -10,8 +11,11 @@ import {
 import { createCompositeMarketData } from "../market/composite.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { makeSymbol } from "../market/symbols.ts";
+import { useFeedMode } from "../market/hooks.ts";
 import type { Candle } from "../services/schemas.ts";
 import type { MarketProvider } from "../market/types.ts";
+import type { LiveTick } from "../market/types.ts";
+import { act, renderHook } from "@testing-library/react";
 
 const candle = (time: number, close = 1): Candle => ({ time, open: close, high: close, low: close, close, volume: 1 });
 
@@ -31,7 +35,7 @@ function fakeProvider(id: string, opts: Partial<MarketProvider> = {}): MarketPro
 
 const req = (over: Partial<CandleRequest> = {}): CandleRequest => ({ symbol: "FX:EURUSD", timeframe: "1h", limit: 10, ...over });
 
-describe("backup servers toggle", () => {
+describe("backup servers switch", () => {
   beforeEach(() => {
     window.localStorage.removeItem("tvBackupServers");
     resetBackupStateForTests();
@@ -61,29 +65,34 @@ describe("backup servers toggle", () => {
     expect(isRelayDown()).toBe(false);
   });
 
-  it("stays on the relay while backups are off, even when the relay is down", () => {
+  it("the toggle alone chooses the feed — a down relay never flips it", () => {
+    // Relay down, toggle off: still relay (shown as down, never silent failover).
     feedStatus.report("tvrelay", "offline", "relay stream failed");
+    expect(isRelayDown()).toBe(true);
     expect(getFeedMode()).toBe("relay");
+    // Toggle on: backup serves immediately — no relay outage needed.
     setBackupEnabled(true);
     expect(getFeedMode()).toBe("backup");
+    // Toggle off: back to the relay, even though it is still down.
     setBackupEnabled(false);
     expect(getFeedMode()).toBe("relay");
   });
 });
 
-describe("composite backup failover", () => {
+describe("composite feed switch", () => {
   beforeEach(() => {
     window.localStorage.removeItem("tvBackupServers");
     resetBackupStateForTests();
     feedStatus.reset();
   });
 
-  it("serves from the relay while it is up, falls back to Deriv when it drops, and returns when it recovers", async () => {
+  it("switches to backup on the toggle alone and back on toggle off, disconnecting the old feed", async () => {
     const relayCandles = vi.fn(async () => [candle(60, 1)]);
     const derivCandles = vi.fn(async () => [candle(60, 2)]);
+    const relaySetInterest = vi.fn(() => undefined);
     const derivSetInterest = vi.fn(() => undefined);
     const derivDispose = vi.fn(() => undefined);
-    const relay = fakeProvider("tvrelay", { getCandles: relayCandles });
+    const relay = fakeProvider("tvrelay", { getCandles: relayCandles, setInterest: relaySetInterest });
     const deriv = fakeProvider("deriv", { getCandles: derivCandles, setInterest: derivSetInterest, dispose: derivDispose });
     const md = createCompositeMarketData([relay, deriv], { hybrid: true, backupProviders: ["deriv"] });
     const modes: string[] = [];
@@ -97,17 +106,18 @@ describe("composite backup failover", () => {
       expect(await md.getCandles(req())).toEqual([candle(60, 1)]);
       expect(derivCandles).not.toHaveBeenCalled();
 
-      // Arm backups, then the relay drops: Deriv takes over.
+      // Flip the switch to backup: Deriv takes over at once, relay or not.
       setBackupEnabled(true);
-      feedStatus.report("tvrelay", "offline", "relay stream failed");
       expect(md.getFeedMode()).toBe("backup");
       expect(modes).toEqual(["backup"]);
       expect(await md.getCandles(req())).toEqual([candle(60, 2)]);
       expect(relayCandles).toHaveBeenCalledTimes(1);
       expect(derivSetInterest).toHaveBeenCalledWith(["FX:EURUSD"], expect.any(Function));
+      // The relay was unsubscribed on the way out.
+      expect(relaySetInterest).toHaveBeenCalledWith([], expect.any(Function));
 
-      // The relay recovers: it takes over and Deriv disconnects all at once.
-      feedStatus.tick("tvrelay", "streaming FX:EURUSD");
+      // Flip back: the relay takes over and Deriv disconnects all at once.
+      setBackupEnabled(false);
       expect(md.getFeedMode()).toBe("relay");
       expect(modes).toEqual(["backup", "relay"]);
       expect(derivSetInterest).toHaveBeenCalledWith([], expect.any(Function));
@@ -135,6 +145,111 @@ describe("composite backup failover", () => {
       expect(res.results.map((r) => r.provider)).toEqual(["tvrelay"]);
     } finally {
       md.disconnect?.();
+    }
+  });
+
+  it("never delivers a tick from the inactive feed", async () => {
+    let relayEmit: ((tick: LiveTick) => void) | null = null;
+    let derivEmit: ((tick: LiveTick) => void) | null = null;
+    const relay = fakeProvider("tvrelay", {
+      setInterest: (_ids, emit) => { relayEmit = emit; },
+    });
+    const deriv = fakeProvider("deriv", {
+      setInterest: (_ids, emit) => { derivEmit = emit; },
+    });
+    const md = createCompositeMarketData([relay, deriv], { hybrid: true, backupProviders: ["deriv"] });
+    const seen: Array<{ symbol: string; source?: string }> = [];
+    md.subscribe((event) => {
+      if (event.type === "tick") seen.push({ symbol: event.symbol, source: event.source });
+    });
+    md.connect?.();
+    try {
+      md.setSymbolInterest?.(["FX:EURUSD"]);
+      expect(relayEmit).not.toBeNull();
+      const tick = (over: Partial<LiveTick> = {}): LiveTick => ({
+        symbol: "FX:EURUSD", bid: 1.0871, ask: 1.0872, timestamp: Date.now(), ...over,
+      });
+      // Relay mode: a relay tick arrives.
+      relayEmit!(tick());
+      expect(seen).toEqual([{ symbol: "FX:EURUSD", source: "tvrelay" }]);
+      // Switch to backup: the relay's ticks are dropped, Deriv's arrive.
+      setBackupEnabled(true);
+      expect(md.getFeedMode()).toBe("backup");
+      relayEmit!(tick());
+      expect(seen).toHaveLength(1);
+      expect(derivEmit).not.toBeNull();
+      derivEmit!(tick());
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toEqual({ symbol: "FX:EURUSD", source: "deriv" });
+    } finally {
+      md.disconnect?.();
+      setBackupEnabled(false);
+    }
+  });
+
+  it("health checks probe only the active feed", async () => {
+    vi.useFakeTimers();
+    try {
+      const relaySelftest = vi.fn(async () => ({ ok: true, msg: "relay up", live: true }));
+      const derivSelftest = vi.fn(async () => ({ ok: true, msg: "3 symbols", live: true }));
+      const relay = fakeProvider("tvrelay", { selftest: relaySelftest });
+      const deriv = fakeProvider("deriv", { selftest: derivSelftest });
+      const md = createCompositeMarketData([relay, deriv], { hybrid: true, backupProviders: ["deriv"] });
+      md.connect?.();
+      // Relay mode: only the relay is probed; Deriv's socket is never touched.
+      const stop = md.startFeedHealth?.(5000);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(relaySelftest).toHaveBeenCalled();
+      expect(derivSelftest).not.toHaveBeenCalled();
+      // Switch to backup: Deriv is probed now, the relay no longer is.
+      relaySelftest.mockClear();
+      derivSelftest.mockClear();
+      setBackupEnabled(true);
+      expect(md.getFeedMode()).toBe("backup");
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(derivSelftest).toHaveBeenCalled();
+      expect(relaySelftest).not.toHaveBeenCalled();
+      // The relay's stale Online is reset to Disconnected on the switch.
+      expect(feedStatus.get("tvrelay").state).toBe("disconnected");
+      stop?.();
+      md.disconnect?.();
+    } finally {
+      vi.useRealTimers();
+      setBackupEnabled(false);
+    }
+  });
+});
+
+describe("useFeedMode", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem("tvBackupServers");
+    resetBackupStateForTests();
+    feedStatus.reset();
+    __clearAdapter();
+  });
+  afterEach(() => {
+    __clearAdapter();
+    setBackupEnabled(false);
+  });
+
+  it("reads the switch and updates when it flips", () => {
+    const md = createCompositeMarketData(
+      [fakeProvider("tvrelay"), fakeProvider("deriv")],
+      { hybrid: true, backupProviders: ["deriv"] },
+    );
+    const restore = setAdapter({ name: "test", marketData: md } as never);
+    md.connect?.();
+    try {
+      const { result, unmount } = renderHook(() => useFeedMode());
+      expect(result.current).toBe("relay");
+      act(() => setBackupEnabled(true));
+      expect(result.current).toBe("backup");
+      act(() => setBackupEnabled(false));
+      expect(result.current).toBe("relay");
+      unmount();
+    } finally {
+      md.disconnect?.();
+      restore();
     }
   });
 });

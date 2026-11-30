@@ -2,11 +2,12 @@
  * Feed manifests for the status strip and the Market Monitor.
  *
  * Live set (30 Nov 2026): the TV relay only (every market). Deriv was
- * disconnected at Prtha's order on 30 Nov 2026 (relay-only feed): its
- * manifest was removed with it, so the strip only ever shows feeds the
- * app can actually use. The old TradeX feed set (Bybit, Binance,
- * Coinbase, Kraken, OKX, Biquote) and the poll fallbacks (Yahoo,
- * TradingView bridge) are quarantined in
+ * disconnected at Prtha's order on 30 Nov 2026 (relay-only feed) and came
+ * back as the backup feed the same day; on 1 Dec 2026 the other
+ * no-key providers (Biquote, Binance, Bybit, Coinbase, Kraken, OKX) were
+ * restored from quarantine as backup-only feeds too, at his order
+ * ("other providers are missing from backup"). The poll fallbacks
+ * (Yahoo, TradingView bridge) stay quarantined in
  * `src/market/legacy-providers/` — their manifests were removed with
  * them. `short` is the 3-letter code the connection-status strip
  * shows.
@@ -55,15 +56,24 @@ export const FEED_MANIFESTS: readonly FeedManifest[] = [
 export const FEED_ORDER: readonly string[] = FEED_MANIFESTS.map((m) => m.id);
 
 /**
- * Backup servers (30 Nov 2026): the old feeds, kept as the failover for
- * when the TV relay is down — Deriv (`src/market/feeds/deriv.ts`) first
- * for forex/metals/crypto, the rest quarantined in
- * `src/market/legacy-providers/` (see its README). They are OFF by
- * default: nothing here is constructed unless the user enables Backup
- * servers in the Market Monitor, and the moment the relay answers again
- * they disconnect all at once and the relay takes over. These manifests
- * are shown only in the monitor's Backup servers section, never in the
- * live feed list, so the strip never shows two live feeds at once.
+ * Backup servers (30 Nov 2026, restored 1 Dec 2026): the old feeds, kept
+ * as the alternative to the TV relay — Deriv (`src/market/feeds/deriv.ts`)
+ * first for forex/metals/crypto, then Biquote (the Deriv failover for
+ * FX/metals/crypto) and the crypto venues (Binance, Bybit, Coinbase,
+ * Kraken, OKX), all restored from quarantine on 1 Dec 2026 at Prtha's
+ * order ("other providers are missing from backup"). They serve only
+ * while the user selects Backup servers in the Market Monitor — the
+ * switch chooses the feed outright (TradingView or backup, never both),
+ * and there is no automatic failover. The moment the user switches back
+ * to TradingView they disconnect all at once and the relay takes over.
+ * These manifests are shown only in the monitor's Backup servers
+ * section, never in the live feed list, so the strip never shows two live
+ * feeds at once. TradingView-bridge and Yahoo stay quarantined in
+ * `src/market/legacy-providers/` — the bridge route does not exist on the
+ * Vercel deployment for Yahoo, and the TradingView bridge needs an owner
+ * session plus VITE_TV_NATIVE_BRIDGE=1, so neither can serve in backup
+ * mode as configured; stocks, indices and DXY therefore have no backup
+ * coverage until one of those is set up.
  */
 export const BACKUP_MANIFESTS: readonly FeedManifest[] = [
   {
@@ -73,9 +83,75 @@ export const BACKUP_MANIFESTS: readonly FeedManifest[] = [
     needs: "none",
     official: false,
     default_on: false,
-    markets: "forex, metals, crypto and volatility indices (Deriv — backup only, active only while the TV relay is down)",
+    markets: "forex, metals, crypto and volatility indices (Deriv — backup only, active only while Backup servers are selected)",
     terms: "https://deriv.com/terms-and-conditions/",
     notice: "Backup feed. Serves the same TradingView ids as the relay (FX:EURUSD, …), so a failover never renames the instrument; Deriv-only volatility indices keep their DERIV:R_* ids.",
+  },
+  {
+    id: "biquote",
+    name: "Biquote (backup)",
+    short: "BIQ",
+    needs: "none",
+    official: false,
+    default_on: false,
+    markets: "forex, metals, crypto (free, no key — Deriv failover)",
+    terms: "https://biquote.io/terms.html",
+    notice: "MT5 broker CFD feed ('MetaTrader 5 (Broker 1)') for the FX/metals/crypto served here — indicative prices, not exchange data; OHLC history partly bootstrapped from Yahoo Finance. Biquote aggregates other third-party sources for other instruments.",
+  },
+  {
+    id: "binance",
+    name: "Binance (backup)",
+    short: "BIN",
+    needs: "none",
+    official: false,
+    default_on: false,
+    markets: "crypto spot (free public market data)",
+    terms: "https://www.binance.com/en/terms",
+    notice: "Binance blocks some jurisdictions and data-centre IPs.",
+  },
+  {
+    id: "bybit",
+    name: "Bybit (backup)",
+    short: "BYB",
+    needs: "none",
+    official: false,
+    default_on: false,
+    markets: "crypto perpetuals, spot, inverse + metals (free, no login)",
+    terms: "https://www.bybit.com/en/terms-of-service/",
+    notice: "Bybit blocks some countries and many cloud / data-centre IPs.",
+  },
+  {
+    id: "coinbase",
+    name: "Coinbase (backup)",
+    short: "CB",
+    needs: "none",
+    official: false,
+    default_on: false,
+    markets: "crypto spot (USD pairs)",
+    terms: "https://docs.cdp.coinbase.com/exchange/",
+    notice: "",
+  },
+  {
+    id: "kraken",
+    name: "Kraken (backup)",
+    short: "KRK",
+    needs: "none",
+    official: false,
+    default_on: false,
+    markets: "crypto spot (USD pairs), newest 720 candles per timeframe",
+    terms: "https://docs.kraken.com/api/",
+    notice: "",
+  },
+  {
+    id: "okx",
+    name: "OKX (backup)",
+    short: "OKX",
+    needs: "none",
+    official: false,
+    default_on: false,
+    markets: "crypto spot (USDT pairs)",
+    terms: "https://www.okx.com/docs-v5/en/",
+    notice: "",
   },
 ];
 
@@ -88,7 +164,7 @@ export const BACKUP_MANIFESTS: readonly FeedManifest[] = [
 export const FALLBACK_MANIFESTS: readonly FeedManifest[] = [];
 
 export function feedManifest(id: string): FeedManifest | undefined {
-  return FEED_MANIFESTS.find((m) => m.id === id) ?? FALLBACK_MANIFESTS.find((m) => m.id === id);
+  return FEED_MANIFESTS.find((m) => m.id === id) ?? FALLBACK_MANIFESTS.find((m) => m.id === id) ?? BACKUP_MANIFESTS.find((m) => m.id === id);
 }
 
 /** Manifest for a backup feed id (Deriv, …), or undefined when unknown. */

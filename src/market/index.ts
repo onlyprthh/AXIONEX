@@ -15,6 +15,7 @@ export {
   useActiveProvider,
   useBackupFailoverSync,
   useCanonicalListingExchange,
+  useFeedMode,
   useInstrumentSearch,
   useMarketInterest,
   useQuoteStats,

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createBiquoteProvider, toBiquoteSymbol, type BiquoteHub, type BiquoteTick } from "../market/legacy-providers/biquote.ts";
+import { createBiquoteProvider, toBiquoteSymbol, type BiquoteHub, type BiquoteTick } from "../market/feeds/biquote.ts";
 import { BROWSER_PROVIDERS } from "../market/config.ts";
 import { FEED_MANIFESTS } from "../market/feeds/manifest.ts";
 import { feedStatus } from "../market/feeds/status.ts";
@@ -117,11 +117,11 @@ describe("toBiquoteSymbol", () => {
   });
 });
 
-// ── Registration (quarantine) ──────────────────────────────────
-// Biquote is archived in src/market/legacy-providers/: it is no longer a
-// live provider, so it must not appear in the browser provider order or
-// the feed manifests — while its behaviour tests above still pass
-// against the archived module.
+// ── Registration (backup-only) ──────────────────────────────────
+// Biquote lives in src/market/feeds/ as a BACKUP provider (1 Dec 2026):
+// it serves only while Backup servers are the active feed, so it must
+// not appear in the browser provider order or the live feed manifests —
+// while its behaviour tests above still pass against the module.
 
 describe("registration", () => {
   it("is not a live provider: absent from the browser provider order", () => {

@@ -51,6 +51,8 @@ export class FeedStatusHub {
   private version = 0;
   private snapshotCache: Record<string, FeedStatus> | null = null;
   private snapshotVersion = -1;
+  /** Last per-feed tick notification, for the ≤1/s throttle in `tick`. */
+  private lastTickNotifyAt = new Map<string, number>();
 
   report(id: string, state: FeedState, msg: string): void {
     const prev = this.statuses.get(id);
@@ -78,11 +80,33 @@ export class FeedStatusHub {
     if (prev?.state !== "online") {
       this.statuses.set(id, { ...(prev ?? INITIAL), lastTickAt: Date.now() });
       this.report(id, "online", msg ?? prev?.msg ?? "streaming");
+      // Seed the throttle clock: the transition itself is the notification
+      // for this second, so the next tick inside the same second stays
+      // silent instead of notifying at once (lastTickNotifyAt starts at 0).
+      this.lastTickNotifyAt.set(id, Date.now());
       return;
     }
-    // Already online: refresh the timestamp silently. Notifying listeners
-    // on every tick would re-render the status strip several times a second.
-    this.statuses.set(id, { ...prev, lastTickAt: Date.now(), updatedAt: Date.now() });
+    // Already online: refresh the timestamp, and notify listeners at most
+    // once a second. The toolbar shows a "last tick HH:MM:SS" tooltip per
+    // feed, and a silent update froze it while prices were ticking; but
+    // notifying on every tick would re-render the strip several times a
+    // second. One notification per second keeps the timestamp live without
+    // the per-tick churn.
+    const now = Date.now();
+    this.statuses.set(id, { ...prev, lastTickAt: now, updatedAt: now });
+    const lastNotified = this.lastTickNotifyAt.get(id) ?? 0;
+    if (now - lastNotified >= 1000) {
+      this.lastTickNotifyAt.set(id, now);
+      this.version++;
+      const next = this.statuses.get(id)!;
+      for (const fn of [...this.listeners]) {
+        try {
+          fn(id, next);
+        } catch (err) {
+          console.error("[feeds] status listener threw", err);
+        }
+      }
+    }
   }
 
   get(id: string): FeedStatus {
@@ -115,6 +139,7 @@ export class FeedStatusHub {
   /** Test seam. */
   reset(): void {
     this.statuses.clear();
+    this.lastTickNotifyAt.clear();
     this.version++;
   }
 }
