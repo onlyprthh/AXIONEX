@@ -52,7 +52,7 @@ are separately classified; they do not constitute a production data backend.
 - Resolve atomic preference baseline/ack recovery and merge handling.
 - Full source inventory, security/runtime tests and repeated gates remain.
 
-## Phase status
+## Phase status at the first checkpoint
 Phase 1: first standard CI pass succeeded; strict verification remains open.
 Phase 2: not started; no compartment production-ready.
 Phase 3: final report withheld until evidence supports readiness.
@@ -120,3 +120,34 @@ Phase 3: final report withheld until evidence supports readiness.
   migration 20261127040000 also has no distinct ledger entry, although
   the live schema has its revision and tombstone columns and Realtime
   publication coverage for all 15 tables. No ledger writes were performed.
+
+### Atomic migration verification and remaining database work
+
+- Comparison against disposable PostgreSQL built from e045c3c matched all
+  77 normalized live catalog signatures checked (columns, constraints,
+  indexes, policies, triggers and two existing functions). This comparison
+  describes matching schema effects without changing either migration ledger.
+- An isolated HTTP PostgREST check accepted an approved-owner mutation,
+  returned the same receipt on replay, and read an empty paper snapshot.
+- The hosted paper child tables lack owner/account foreign keys. Read-only
+  checks found zero current orphan rows in positions, orders and history.
+  Before adding constraints, verify legacy account identity and queue ordering
+  during first save, retry and migration, including account upserts by label.
+- Vercel preview t2W8NDs9hVJ49BK82ESw3Dah5RMs for checkpoint 2f189b8 is
+  READY. Its protected chart URL returned HTTP 200 and expected app HTML.
+  This was an HTTP preview check before the app's Google owner sign-in.
+- CI 46357039877 completed successfully on d8a3f65, including typecheck,
+  lint, standard units, both app builds, owner-fixture browser regression,
+  owner isolation, atomic database acceptance, library and package checks.
+  The first local application pass produced the same standard results,
+  including 1,562 unit passes and 31 owner-fixture browser passes. It also
+  ran the cloud smoke and a 36-second responsiveness sample. Live-provider
+  opt-ins were exercised separately, twice.
+- Additional runtime storage paths found by tracing the shared storage
+  wrapper include theme, recent symbols, color/icon selection, chart tools
+  and indicators, trade sound, alerts, panel state, diagnostics and sync
+  receipts. Preserve owner-scoped migration input during the cutover.
+- Next application slice: move OAuth exchange and refresh to same-origin
+  server endpoints using secure HttpOnly cookies, define the session
+  contract for PostgREST, Realtime and the native market bridge, and verify
+  owner sign-in, reload and sign-out in an isolated owner-enabled preview.
