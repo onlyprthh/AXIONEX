@@ -215,6 +215,18 @@ export interface MarketDataSource {
    */
   startFeedHealth?(intervalMs?:number): () => void;
   /**
+   * Manual connection refresh (Market connections dialog "Refresh"
+   * button, 1 Dec 2026): force the ACTIVE feed to reconnect and
+   * re-probe on demand instead of waiting for the next automatic
+   * check — the active providers drop and rebuild their connections,
+   * a full health probe runs now, and the quote-stats cache clears
+   * so the next poll fetches fresh quotes. Active feed only: the
+   * inactive feed is never touched. Resolves when the probe run
+   * finishes; the probe outcome is reported honestly, never faked.
+   * Omitted by sources without live feeds (demo).
+   */
+  refreshActiveFeed?(): Promise<void>;
+  /**
    * The feed serving prices right now — "relay" normally, "backup" while
    * Backup servers are on and the TV relay is down. Omitted by sources
    * without a failover.

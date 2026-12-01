@@ -15,7 +15,7 @@ import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, typ
 import { abortError, isAbortError, raceWithSignal } from "./abort.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
 import { DERIV_HISTORY_BAR_LIMIT } from "./feeds/deriv.ts";
-import { startFeedHealth } from "./feeds/health.ts";
+import { runFeedHealthCheck, startFeedHealth } from "./feeds/health.ts";
 import { HistoryCache, type HistoryPage } from "./historyCache.ts";
 import { diagnostics } from "./diagnostics.ts";
 import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
@@ -244,6 +244,16 @@ export interface LiveMarketData extends MarketDataSource {
    */
   startFeedHealth(intervalMs?:number): () => void;
   /**
+   * Manual connection refresh (Market connections dialog "Refresh"
+   * button, 1 Dec 2026): force the ACTIVE feed to reconnect and
+   * re-probe on demand instead of waiting for the next automatic
+   * check. Active feed only — the inactive feed's providers are
+   * never touched, so the either/or rule holds. Resolves when the
+   * probe run finishes; the probe outcome is reported honestly.
+   * Concurrent calls share the one in-flight refresh.
+   */
+  refreshActiveFeed(): Promise<void>;
+  /**
    * The feed serving prices right now — "relay" normally, "backup" while
    * Backup servers are selected (see src/market/backupFailover.ts).
    * The toggle alone chooses it: never both at once, and a down feed
@@ -273,6 +283,8 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   const quoteSources = new Map<string, string>();
   const statsCache = new Map<string, { at: number; value: QuoteStats }>();
   const statsFlights = new Map<string, Promise<QuoteStats | null>>();
+  /** In-flight manual connection refresh (shared by concurrent callers). */
+  let refreshInFlight: Promise<void> | null = null;
   let streamEnabled = true;
 
   const notify = (set: Set<() => void>) => {
@@ -668,11 +680,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     return (name ? providers.find((p) => p.id === name && p.canHandle(id)) : undefined) ?? route(id)[0];
   };
 
-  function applyInterest() {
-    const groups = new Map<MarketProvider, string[]>(providers.map((p) => [p, []]));
+  function applyInterest(only?: readonly MarketProvider[]) {
+    const targets = only ?? providers;
+    const groups = new Map<MarketProvider, string[]>(targets.map((p) => [p, []]));
     for (const id of interest) {
       const p = providerFor(id);
-      if (p) groups.get(p)!.push(id);
+      if (p && groups.has(p)) groups.get(p)!.push(id);
     }
     if (!streamEnabled) return;
     for (const [p, ids] of groups) p.setInterest(ids, (tick) => emit(tick, p.id));
@@ -1089,6 +1102,43 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       // and report it Online while the other feed serves — both feeds
       // online at once, which the switch forbids.
       return startFeedHealth(providers, intervalMs, (p) => modeAllows(p));
+    },
+
+    refreshActiveFeed(): Promise<void> {
+      // One refresh at a time: a second tap while one is in flight
+      // shares the running refresh instead of stacking reconnects.
+      if (refreshInFlight) return refreshInFlight;
+      refreshInFlight = (async () => {
+        const activeProviders = providers.filter(modeAllows);
+        if (streamEnabled) {
+          // Force a fresh connection on the ACTIVE feed only: dispose
+          // is each provider's own teardown (the relay drops its WS,
+          // Deriv closes its socket, trade streams close theirs),
+          // and re-applying the current interest rebuilds it
+          // immediately instead of waiting out the reconnect backoff.
+          // The gap-fill on reconnect then recovers any bars formed
+          // while the stream was down, exactly as on a natural drop.
+          // Inactive providers are never called — no dispose, no
+          // setInterest — so the either/or rule holds through a
+          // refresh: a relay-mode refresh never opens a backup
+          // socket, and a backup-mode refresh never touches the relay.
+          for (const p of activeProviders) {
+            try { p.dispose?.(); } catch { /* a failed teardown must not block the re-subscribe */ }
+          }
+          applyInterest(activeProviders);
+        }
+        // Fresh quotes: drop the 5 s quote-stats cache so the next
+        // watchlist poll fetches live quotes instead of cached rows.
+        statsCache.clear();
+        // Full (non-lightweight) health probe for the active feed's
+        // providers, now — not the next timer cycle. The real outcome
+        // lands in diagnostics and the monitor shows it; a failed
+        // probe still shows failed, nothing is faked.
+        await runFeedHealthCheck(activeProviders);
+      })().finally(() => {
+        refreshInFlight = null;
+      });
+      return refreshInFlight;
     },
   };
 }

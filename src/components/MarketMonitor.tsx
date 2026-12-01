@@ -20,6 +20,10 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
   const [cloud, setCloud] = useState(() => getSyncDiagnostics(getRealtimeState()));
   const [rates, setRates] = useState<Record<string,number>>({});
   const [probeClock,setProbeClock]=useState(Date.now);
+  const marketData = hasAdapter() ? getAdapter().marketData : null;
+  const canRefresh = typeof marketData?.refreshActiveFeed === "function";
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(null);
   useEffect(()=>{
     const stop=hasAdapter()?getAdapter().marketData.startFeedHealth?.(MONITOR_HEALTH_INTERVAL_MS):undefined;
     const timer=window.setInterval(()=>{setProbeClock(Date.now());setSnapshot(diagnostics.snapshot());},200);
@@ -82,6 +86,24 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
   const cloudSummary=summarizeSync(cloud);
   const accepted=entries.reduce((n,m)=>n+m.accepted,0);
   const rejected=entries.reduce((n,m)=>n+m.rejected,0);
+  /** Manual connection refresh: one at a time, and a tap inside the
+   * 3 s cooldown after a refresh is ignored so the relay is not
+   * hammered. Failures are already reported into diagnostics and
+   * shown in this dialog, so the button itself never throws. */
+  const REFRESH_COOLDOWN_MS = 3000;
+  const refreshCoolingDown = lastRefreshedAt != null && probeClock - lastRefreshedAt < REFRESH_COOLDOWN_MS;
+  const onRefreshConnection = () => {
+    if (!canRefresh || refreshing || refreshCoolingDown) return;
+    setRefreshing(true);
+    void Promise.resolve()
+      .then(() => marketData!.refreshActiveFeed!())
+      .catch(() => undefined)
+      .finally(() => {
+        setLastRefreshedAt(Date.now());
+        setRefreshing(false);
+        setSnapshot(diagnostics.snapshot());
+      });
+  };
   return createPortal(<div className="opencharts"><div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
     <section role="dialog" aria-modal="true" aria-label="Market Infrastructure Monitor" className="max-h-[88vh] w-full max-w-3xl overflow-auto rounded-xl border border-border bg-card p-5 text-foreground shadow-2xl" onClick={e=>e.stopPropagation()}>
       <header className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">Market connections</h2><p className="mt-1 text-xs text-muted-foreground">Price delivery, provider availability and cloud sync</p></div><button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-secondary">Close</button></header>
@@ -94,7 +116,7 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
       </section>
       {active&&<section className="mt-3 rounded-lg border border-border p-3"><p className="text-xs text-muted-foreground">Current chart source</p><div className="mt-1 flex flex-wrap items-center justify-between gap-2"><span className="font-semibold">{active.name}</span><span className={`text-xs font-medium ${HEALTH_TEXT[active.view.tone]}`}>{active.view.label}</span></div><p className="mt-1 text-xs text-muted-foreground">{active.view.detail} Provider status is not a guarantee of this instrument's freshness.</p></section>}
       {issues.length>0&&<section className="mt-3 rounded-lg border border-border p-3"><h3 className="text-sm font-semibold text-amber-400">Needs attention</h3>{issues.map(p=><p key={p.id} className="mt-2 break-words text-xs"><strong>{p.name}:</strong> {p.view.detail}</p>)}</section>}
-      <section className="mt-4"><div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Data providers</h3><span className="text-[11px] text-muted-foreground">Auto-checking · 5–15 s after response</span></div><p className="mb-2 text-[11px] text-muted-foreground">Measured request time. While checking, elapsed time counts up; completed values stay until the next real result.</p><div className="divide-y divide-border rounded-lg border border-border">{providers.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div>{enabled.includes(p.id)&&<div className="mt-1 tabular-nums"><span className={`text-sm font-semibold ${p.metrics?.probeStartedAt!=null?"text-amber-400":p.metrics?.lastProbeOk===false?"text-red-400":"text-foreground"}`}>{p.metrics?.probeStartedAt!=null?`${Math.max(0,probeClock-p.metrics.probeStartedAt)} ms`:p.metrics?.lastProbeMs!=null?`${p.metrics.lastProbeMs} ms`:"—"}</span><span className="ml-2 text-[10px] text-muted-foreground">{p.metrics?.probeStartedAt!=null?"Checking…":p.metrics?.lastProbeAt!=null?`${p.metrics.lastProbeOk===false?"Failed · ":""}${Math.max(0,Math.floor((probeClock-p.metrics.lastProbeAt)/1000))}s ago`:"Awaiting check"}</span></div>}</div></div>)}</div></section>
+      <section className="mt-4"><div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">Data providers</h3><div className="flex flex-wrap items-center justify-end gap-2">{lastRefreshedAt != null && <span className="text-[11px] text-muted-foreground">Last refresh {new Date(lastRefreshedAt).toLocaleTimeString()}</span>}<span className="text-[11px] text-muted-foreground">Auto-checking · 5–15 s after response</span>{canRefresh && <button type="button" onClick={onRefreshConnection} disabled={refreshing || refreshCoolingDown} data-testid="refresh-connection" title="Reconnect the current feed and re-run the health checks now" className="rounded-md border border-border px-2.5 py-1 text-[11px] font-medium hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50">{refreshing ? "Refreshing…" : "Refresh connection"}</button>}</div></div><p className="mb-2 text-[11px] text-muted-foreground">Measured request time. While checking, elapsed time counts up; completed values stay until the next real result.</p><div className="divide-y divide-border rounded-lg border border-border">{providers.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div>{enabled.includes(p.id)&&<div className="mt-1 tabular-nums"><span className={`text-sm font-semibold ${p.metrics?.probeStartedAt!=null?"text-amber-400":p.metrics?.lastProbeOk===false?"text-red-400":"text-foreground"}`}>{p.metrics?.probeStartedAt!=null?`${Math.max(0,probeClock-p.metrics.probeStartedAt)} ms`:p.metrics?.lastProbeMs!=null?`${p.metrics.lastProbeMs} ms`:"—"}</span><span className="ml-2 text-[10px] text-muted-foreground">{p.metrics?.probeStartedAt!=null?"Checking…":p.metrics?.lastProbeAt!=null?`${p.metrics.lastProbeOk===false?"Failed · ":""}${Math.max(0,Math.floor((probeClock-p.metrics.lastProbeAt)/1000))}s ago`:"Awaiting check"}</span></div>}</div></div>)}</div></section>
       <section className="mt-4 rounded-lg border border-border p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">Feed</h3>
