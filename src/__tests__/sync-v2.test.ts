@@ -210,6 +210,43 @@ describe("sync v2 — brief scenarios", () => {
     expect(listPreserved().find((e) => e.id === "dismiss-me")!.status).toBe("dismissed");
   });
 
+  it("(2b) a queued op that WINS with newer HLC → displaced server version archived, not silently dropped", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+
+    const d1 = mkDrawing("d1", { color: "#ff0000" });
+    expect(await supabaseDrawings.upsert(SYMBOL, "1h", d1 as never)).toBe(true);
+    // A edits the same field (colour → green) and queues it.
+    const aDrawing = mkDrawing("d1", { color: "#00ff00" });
+    const aOp = buildOp("drawings", drawingRow(aDrawing), aDrawing, "upsert");
+    expect(aOp).not.toBeNull();
+    expect(persistJournalOp(USER, aOp!)).toBe(true);
+    // B edits the same field (colour → blue) from the same base, but
+    // with an EARLIER HLC — so A's queued op WINS on drain.
+    const bDrawing = mkDrawing("d1", { color: "#0000ff" });
+    const bReceipt = await deviceBOp(server, [
+      { table: "drawings", row: drawingRow(bDrawing), kind: "upsert", base_revision: 1, base_content: d1, hlc_ms: Date.now() - 60000, hlc_counter: 0, hlc_node: "tab-b" },
+    ]);
+    expect(bReceipt[0]!.revision).toBe(2);
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    // A's newer-HLC version is live at rev 3 …
+    const serverRow = server.getRow("drawings", `drawing:${SYMBOL}:d1`)!;
+    expect(serverRow.revision).toBe(3);
+    expect(serverRow.row.drawing).toEqual(aDrawing);
+    expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(3);
+    // … and B's displaced version is preserved for review, not dropped.
+    // (The real RPC used to lose it here: the win path overwrote the
+    // live row with result 'merged' and neither archived the displaced
+    // version nor echoed it in the receipt. The fake server always
+    // echoed it, so this pins the client half; supabase/tests/sync-v2.sql
+    // pins the server half.)
+    expect(listPreserved()).toHaveLength(1);
+    expect(listPreserved()[0]).toMatchObject({ table: "drawings", reason: "same-row-both-edited", local_content: bDrawing });
+  });
+
   it("(3) two tabs, prefs, disjoint keys → merged, no archive, no prompt", async () => {
     installLocksMock();
     signIn();

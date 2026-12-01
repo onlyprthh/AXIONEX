@@ -760,11 +760,40 @@ BEGIN
                             'UPDATE public.%I AS t SET %s FROM jsonb_populate_record(NULL::public.%I, $1) AS r WHERE %s',
                             v_table, v_set, v_table, v_where)
                           USING v_row_clean, v_new_revision, v_hlc_ms, v_hlc_counter, v_hlc_node, p_operation_id, v_hlc_node;
+                        -- The op wins, but the displaced live version is
+                        -- the loser and must be archived, same rule as the
+                        -- lose path below. This RPC is the only place that
+                        -- sees both versions at once: the winner's receipt
+                        -- would otherwise carry no archive, and the other
+                        -- tab's pull sees only "remote advanced past my
+                        -- acked baseline", so without this insert the
+                        -- displaced version would vanish from the
+                        -- preserved record.
+                        INSERT INTO axionex_private.sync_conflicts
+                            (user_id, table_name, row_key, field_key, local_content, remote_content, base_content,
+                             local_revision, remote_revision, hlc_ms, hlc_counter, hlc_node, reason)
+                          VALUES
+                            (v_owner, v_table, v_row_key, NULL, v_current_content, v_new_content, v_base_content,
+                             v_current_revision, v_new_revision, v_current_hlc_ms, v_current_hlc_counter, v_current_hlc_node, 'same-row-both-edited')
+                          RETURNING id INTO v_conflict_id;
                         v_result_kind := 'merged';
                         v_result_revision := v_new_revision;
                         v_result_ms := v_hlc_ms;
                         v_result_counter := v_hlc_counter;
                         v_result_content := v_new_content;
+                        v_result := v_result || jsonb_build_array(jsonb_build_object(
+                            'table', v_table, 'revision', v_result_revision,
+                            'hlc_ms', v_result_ms, 'hlc_counter', v_result_counter,
+                            'result', v_result_kind, 'content', v_result_content,
+                            'archived', true, 'archived_content', v_current_content,
+                            'archived_reason', 'same-row-both-edited', 'archived_id', v_conflict_id::text));
+                        INSERT INTO axionex_private.sync_op_log
+                            (op_id, user_id, table_name, row_key, kind, base_revision, base_content, new_content,
+                             hlc_ms, hlc_counter, hlc_node, result_revision, result)
+                          VALUES
+                            (p_operation_id, v_owner, v_table, v_row_key, v_kind, v_base, v_base_content, v_new_content,
+                             v_hlc_ms, v_hlc_counter, v_hlc_node, v_result_revision, v_result_kind);
+                        CONTINUE;
                     ELSE
                         INSERT INTO axionex_private.sync_conflicts
                             (user_id, table_name, row_key, field_key, local_content, remote_content, base_content,

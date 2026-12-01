@@ -115,6 +115,28 @@ BEGIN
     IF v_receipt->0->>'revision' <> '3' OR v_receipt->0->>'result' <> 'merged' THEN
         RAISE EXCEPTION 'stale-base merge did not win with newer HLC: %', v_receipt;
     END IF;
+    -- The win path archives the DISPLACED live version (rev 2, price
+    -- 110): the RPC is the only place that sees both versions at once,
+    -- so without this the loser would vanish from the preserved record
+    -- (the winner's receipt echoes it; the other tab's pull cannot tell
+    -- a merge-displacement from a plain newer remote edit). IS DISTINCT
+    -- FROM, not <>, so a MISSING archived key fails instead of passing
+    -- silently on a NULL comparison.
+    IF (v_receipt->0->>'archived') IS DISTINCT FROM 'true'
+       OR (v_receipt->0->'archived_content') IS DISTINCT FROM '{"type":"trendline","price":110}'::jsonb
+       OR (v_receipt->0->>'archived_reason') IS DISTINCT FROM 'same-row-both-edited' THEN
+        RAISE EXCEPTION 'win-path merge did not echo the displaced version: %', v_receipt;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
+                   WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d1'
+                   AND reason = 'same-row-both-edited'
+                   AND local_content = '{"type":"trendline","price":110}'::jsonb
+                   AND remote_content = '{"type":"trendline","price":120}'::jsonb
+                   AND local_revision = 2 AND remote_revision = 3
+                   AND hlc_ms = 2000 AND hlc_node = 'tab-a'
+                   AND status = 'preserved') THEN
+        RAISE EXCEPTION 'win-path displaced version not archived';
+    END IF;
     -- Stale base (1, row is at 3), OLDER HLC: the op loses, archived, rev stays 3.
     v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
         jsonb_build_object('table','drawings','kind','upsert','base_revision',1,

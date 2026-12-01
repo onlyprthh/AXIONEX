@@ -330,6 +330,28 @@ redesign here.
   helper's `COALESCE(p_base, '{}')` did not fire and
   `jsonb_object_keys` raised on a scalar. The RPC now normalizes a JSON
   null base to SQL NULL at both extraction points.
+- **RPC win-path archive gap (found by verification trace, fixed
+  here):** the per-row HLC-LWW win branch overwrote the live row with
+  result `'merged'` and neither inserted the displaced version into
+  `sync_conflicts` nor echoed it in the receipt — while the lose path
+  did both. The winner's receipt handler (`recordAckedOp`) only mirrors
+  an archive when the receipt carries one, and the other tab's pull
+  (`loadFromCloud` / `mergeRemoteDrawings`) sees only "remote advanced
+  past my acked baseline" (local == base, so no local archive fires),
+  so the displaced version vanished from the preserved record end to
+  end. The win branch now archives the displaced version
+  (`same-row-both-edited`, loser's HLC) and echoes it in the receipt,
+  mirroring the lose path. The TS fake server always echoed it, so the
+  TS suite never caught the divergence — `supabase/tests/sync-v2.sql`
+  now asserts the win-path archive row + receipt echo, and scenario
+  (2b) pins the client half. Adjacent, NOT fixed here: a stale-base
+  tombstone deletes the live row with result `'applied'` and no archive
+  either, while the TS mirror (`mergeRowContent`) archives the displaced
+  live content on that path — same class of gap, needs a decision
+  before touching. Also still open: `syncPreservedFromServer` has no
+  callers, so a tab that never drained the winning op never sees
+  server archive rows in its own diagnostics (the table is not
+  PostgREST-exposed, so pulling it needs a new RPC, not a small fix).
 
 ## SQL deviations from the brief (documented)
 
