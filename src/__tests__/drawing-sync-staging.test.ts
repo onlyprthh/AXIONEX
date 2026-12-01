@@ -31,6 +31,25 @@ describe("scoped drawing writes", () => {
     expect(drawingEditBase(null,{revision:8,drawing:null})).toBe(8);
     expect(drawingEditBase(drawing,undefined)).toBeNull();
     expect(drawingEditBase(null,undefined)).toBe(0);
+    // A restore re-adds the exact observed drawing: it descends from
+    // the observed row even though it is absent locally (before null).
+    expect(drawingEditBase(null,{revision:7,drawing},drawing)).toBe(7);
+    expect(drawingEditBase(null,{revision:7,drawing},{...drawing,price:101})).toBeNull();
+  });
+  it("flushes a restore staged against a stale-live observed base instead of stranding it",async()=>{
+    signIn("fixture-restore");
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_DRAWINGS","1");
+    const send=vi.spyOn(sync,"queueAtomicMutationsSync").mockReturnValue(true);
+    // The observed base is still the live row (no pull has refreshed it
+    // to the tombstone yet), but the restore re-adds that exact row —
+    // so the observed revision is its base and the flush proceeds.
+    const origins=new Map([[drawing.id,{before:null,observed:{revision:7,drawing}}]]);
+    stageDrawingWrite(eur,"1h",[drawing],false,Promise.resolve(true),origins);
+    await expect(flushWorkspace()).resolves.toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[1]).toEqual([
+      expect.objectContaining({expected_revision:7,row:expect.objectContaining({drawing,deleted_at:null})}),
+    ]);
   });
   it("retains a frozen exact-base gesture across queue failure and a later revision observation",async()=>{
     signIn("fixture-cas");

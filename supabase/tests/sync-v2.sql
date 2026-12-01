@@ -358,6 +358,64 @@ BEGIN
         RAISE EXCEPTION 'current-base tombstone archived a version nobody displaced';
     END IF;
 
+    -- B3. Resurrection: a pure restore stamped after the delete
+    -- resurrects the row; a divergent edit or a stale restore does not.
+    -- d1 is tombstoned at rev 4 (HLC 5000, content price 120); the
+    -- divergent edit (price 140, HLC 7000) above already proved the
+    -- tombstone still wins when the content differs.
+    -- (a) A restore re-sending the exact tombstoned content with a
+    -- newer HLC resurrects: result 'applied', rev 5, live, and no new
+    -- archive row (a pure restore displaces nothing).
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',4,
+            'base_content','{"type":"trendline","price":120}'::jsonb,
+            'hlc_ms',7000,'hlc_counter',0,'hlc_node','tab-b',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d1',
+                'drawing','{"type":"trendline","price":120}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'result' <> 'applied' OR v_receipt->0->>'revision' <> '5'
+       OR v_receipt->0->'content' <> '{"type":"trendline","price":120}'::jsonb THEN
+        RAISE EXCEPTION 'pure restore did not resurrect: %', v_receipt;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.drawings WHERE symbol = 'V2_TEST' AND drawing_id = 'd1'
+                   AND revision = 5 AND deleted_at IS NULL) THEN
+        RAISE EXCEPTION 'resurrected row is not live';
+    END IF;
+    IF (SELECT count(*) FROM axionex_private.sync_conflicts
+         WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d1'
+           AND reason = 'edit-vs-delete') <> 1 THEN
+        RAISE EXCEPTION 'pure restore archived a version it did not displace';
+    END IF;
+    -- (b) Delete it again (HLC 8000, rev 6); a restore stamped BEFORE
+    -- that delete (HLC 7000) is stale and loses: archived-loser, the
+    -- tombstone stands at rev 6, the loser is archived.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','tombstone','base_revision',5,
+            'base_content','{"type":"trendline","price":120}'::jsonb,
+            'hlc_ms',8000,'hlc_counter',0,'hlc_node','tab-a',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d1',
+                'drawing','{"type":"trendline","price":120}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '6' OR v_receipt->0->>'result' <> 'applied' THEN
+        RAISE EXCEPTION 're-tombstone failed: %', v_receipt;
+    END IF;
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',6,
+            'base_content','{"type":"trendline","price":120}'::jsonb,
+            'hlc_ms',7000,'hlc_counter',0,'hlc_node','tab-b',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d1',
+                'drawing','{"type":"trendline","price":120}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'result' <> 'archived-loser' OR v_receipt->0->>'revision' <> '6' THEN
+        RAISE EXCEPTION 'stale restore resurrected a deleted row: %', v_receipt;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.drawings WHERE symbol = 'V2_TEST' AND drawing_id = 'd1'
+                   AND revision = 6 AND deleted_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'stale restore cleared the tombstone';
+    END IF;
+    IF (SELECT count(*) FROM axionex_private.sync_conflicts
+         WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d1'
+           AND reason = 'edit-vs-delete') <> 2 THEN
+        RAISE EXCEPTION 'stale restore loser not archived';
+    END IF;
+
     -- C. Prefs: disjoint keys merge, same-key divergent archives per key,
     -- base_uncertain falls back to per-key LWW + union.
     v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(

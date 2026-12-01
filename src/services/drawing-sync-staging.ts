@@ -10,11 +10,26 @@ export interface ObservedDrawingBase {
   revision: number;
   drawing: DrawingLine | null;
 }
-/** Capture from the actually rendered drawing, never a later global revision. */
-export function drawingEditBase(before: DrawingLine | null, observed: ObservedDrawingBase | undefined): number | null {
+/**
+ * Capture from the actually rendered drawing, never a later global revision.
+ *
+ * `next` is the drawing being written (an upsert). A restore re-adds a
+ * drawing that is absent locally (`before === null`) — when the drawing
+ * it re-adds is exactly the observed row, it descends from that row and
+ * the observed revision is its base. Without this, a restore staged
+ * before any pull refreshed the observed base (e.g. an undo pressed
+ * right after the delete was acked) computed `null` here, the flush
+ * skipped it forever, and the sync chip sat on "Needs attention" with
+ * the drawing stranded local-only.
+ */
+export function drawingEditBase(before: DrawingLine | null, observed: ObservedDrawingBase | undefined, next?: DrawingLine | null): number | null {
   if (!observed) return before === null ? 0 : null;
   if (!Number.isSafeInteger(observed.revision) || observed.revision <= 0) return null;
-  if (before === null) return observed.drawing === null ? observed.revision : null;
+  if (before === null) {
+    if (observed.drawing === null) return observed.revision;
+    if (next && drawingsEqual(next, observed.drawing)) return observed.revision;
+    return null;
+  }
   return observed.drawing && drawingsEqual(before, observed.drawing) ? observed.revision : null;
 }
 interface StagedDrawing {
@@ -82,7 +97,7 @@ export function stageDrawingWrite(
     const followsPrevious = previous && origin &&
       (previous.deleted ? origin.before === null : !!origin.before && drawingsEqual(previous.drawing, origin.before));
     edit.expectedRevision = followsPrevious ? previous.expectedRevision ?? null
-      : origin ? drawingEditBase(origin.before, origin.observed) : null;
+      : origin ? drawingEditBase(origin.before, origin.observed, drawing) : null;
     edit.operationId = operationId;
     edit.atomicRow = JSON.parse(JSON.stringify({user_id:user,symbol,timeframe,drawing_id:drawing.id,
       drawing,deleted_at:deleted?at:null,updated_at:at})) as Record<string,unknown>;

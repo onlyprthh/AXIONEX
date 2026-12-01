@@ -146,15 +146,28 @@ per-scope merge. HLC as ordering metadata only. No CRDT library.**
   stale-base tombstone win path, where the displaced live version is
   archived instead of deleted silently. Delete vs delete →
   idempotent. A stale queued save never resurrects a row deleted
-  elsewhere.
+  elsewhere — EXCEPT a pure restore: an undo re-sends the row's prior
+  content with a fresh HLC stamped after the delete was acked, and
+  when that HLC is strictly newer than the delete's AND the content
+  is identical to the tombstoned row's, the row resurrects (revision
+  +1, `deleted_at` cleared, no archive — a pure restore displaces
+  nothing). A divergent edit, or a restore stamped before the delete,
+  still loses to the tombstone. (2 Dec 2026: the owner's marquee test
+  deleted 16 EURUSD drawings; 15 undo-restores were archived as
+  `edit-vs-delete` losers because the rule had no restore exception.
+  Fixed in `axionex_commit_mutations_v2` + the `mergeRowContent`
+  mirror, and the 15 losers + the 16th drawing were replayed by
+  migration `20261202010000_resurrect_archived_drawings.sql`.)
 - **The other 13 tables, per row:** only one side changed → take it.
   Both changed to identical content → take it, no conflict.
   Both changed to different content → newer-HLC version becomes the
   live row; the loser's full content + base + both revisions + HLC
   goes to `sync_conflicts` (reason `same-row-both-edited`). Edit vs
   delete → the tombstone wins, the edited version is archived
-  (`edit-vs-delete`). Delete vs delete → idempotent. A stale queued
-  save never resurrects a row deleted elsewhere.
+  (`edit-vs-delete`) — except a pure restore (identical content,
+  strictly newer HLC), which resurrects the row. Delete vs delete →
+  idempotent. A stale queued save never resurrects a row deleted
+  elsewhere.
 - **Chart preferences, per key:** 3-way merge against `base_content`
   (the `mergePreferenceSnapshots` logic, moved server-side into
   `axionex_merge_prefs_keys`): per key, only one side changed → take it;

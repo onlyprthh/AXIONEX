@@ -18,6 +18,11 @@
 --    paper transaction. A stale base NEVER rejects.
 --  * A stale-base tombstone archives the displaced live version
 --    (edit-vs-delete) instead of deleting it silently.
+--  * Edit vs delete RESURRECTS on a pure restore: an upsert that
+--    re-sends the tombstoned row's content with a strictly newer HLC
+--    (an undo issued after the delete was acked) clears the tombstone
+--    instead of losing as edit-vs-delete. A divergent edit, or a
+--    restore stamped before the delete, still loses to the tombstone.
 --  * axionex_list_preserved lets a tab pull the server archive rows
 --    (sync_conflicts is not PostgREST-exposed) on refresh.
 --  * The nexus_guard_sync_revision trigger is dropped: it is the
@@ -631,6 +636,17 @@ BEGIN
                                   OR (v_op->'base_content') = 'null'::jsonb
                                THEN NULL ELSE v_op->'base_content' END;
         v_kind := v_op->>'kind';
+        -- An upsert is a live write by definition: it must clear any
+        -- tombstone on the row. The client sends deleted_at NULL for
+        -- upserts, but a legacy envelope may omit the column entirely
+        -- — and the UPDATE's SET list is built from the row's keys, so
+        -- without this a resurrection would leave deleted_at set.
+        -- Deletes are tombstone ops, never upserts, so no live delete
+        -- is lost here; and content derivation strips deleted_at, so
+        -- merge comparisons are unaffected.
+        IF v_kind = 'upsert' THEN
+            v_row := v_row || jsonb_build_object('deleted_at', NULL);
+        END IF;
         v_hlc_ms := (v_op->>'hlc_ms')::bigint;
         v_hlc_counter := (v_op->>'hlc_counter')::integer;
         v_hlc_node := COALESCE(v_op->>'hlc_node', '');
@@ -771,8 +787,40 @@ BEGIN
                     v_result_content := v_current_content;
                 END IF;
             ELSIF v_current_deleted THEN
-                -- Edit vs delete: the tombstone wins; the edited
-                -- version is archived (Restore-as-copy can bring it back).
+                -- Edit vs delete: a PURE RESTORE resurrects the row, a
+                -- divergent edit loses to the tombstone. A restore
+                -- re-sends the row's prior content with a fresh HLC
+                -- stamped after the delete was acked (an undo issued
+                -- after the delete): when its HLC is strictly newer
+                -- than the delete's AND its content is identical to
+                -- the tombstoned content, it is causally newer than
+                -- the delete and resurrects the row (revision +1,
+                -- deleted_at cleared, HLC = the op's stamp). Nothing
+                -- is displaced — the content is unchanged — so nothing
+                -- is archived. Any other edit against a tombstone (a
+                -- divergent edit, or a restore stamped before the
+                -- delete) loses: the tombstone stands and the edited
+                -- version is archived for review (Restore-as-copy can
+                -- bring it back). A stale queued save still never
+                -- resurrects a row deleted elsewhere.
+                IF (v_hlc_ms, v_hlc_counter, v_hlc_node) > (v_current_hlc_ms, v_current_hlc_counter, v_current_hlc_node)
+                   AND v_new_content IS NOT DISTINCT FROM v_current_content THEN
+                    -- Resurrection: the generic UPDATE writes the op's
+                    -- content (identical to the tombstoned row's) and
+                    -- — the upsert row carries deleted_at NULL
+                    -- (normalised above) — clears the tombstone.
+                    EXECUTE format(
+                        'UPDATE public.%I AS t SET %s FROM jsonb_populate_record(NULL::public.%I, $1) AS r WHERE %s',
+                        v_table, v_set, v_table, v_where)
+                      USING v_row_clean, v_new_revision, v_hlc_ms, v_hlc_counter, v_hlc_node, p_operation_id, v_hlc_node;
+                    v_result_kind := 'applied';
+                    v_result_revision := v_new_revision;
+                    v_result_ms := v_hlc_ms;
+                    v_result_counter := v_hlc_counter;
+                    v_result_content := v_new_content;
+                    -- Fall through to the shared op-log + receipt tail
+                    -- (no archive: a pure restore displaces nothing).
+                ELSE
                 INSERT INTO axionex_private.sync_conflicts
                     (user_id, table_name, row_key, field_key, local_content, remote_content, base_content,
                      local_revision, remote_revision, hlc_ms, hlc_counter, hlc_node, reason)
@@ -798,6 +846,7 @@ BEGIN
                     (p_operation_id, v_owner, v_table, v_row_key, v_kind, v_base, v_base_content, v_new_content,
                      v_hlc_ms, v_hlc_counter, v_hlc_node, v_result_revision, v_result_kind);
                 CONTINUE;
+                END IF;
             ELSIF v_current_revision = v_base THEN
                 -- Fast path: the base is current, apply and advance once.
                 EXECUTE format(

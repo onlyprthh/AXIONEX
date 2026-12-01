@@ -22,15 +22,21 @@
  *    fields; a field the local side overwrote unseen is archived
  *    with 'dead-letter-replay' (same provenance as prefs).
  *    Edit vs delete: the tombstone wins, the edited version is
- *    archived. Delete vs delete: idempotent, no conflict. A stale
- *    queued save must never resurrect a row deleted elsewhere.
+ *    archived — EXCEPT a pure restore (the op re-sends the
+ *    tombstoned row's content) stamped strictly after the delete,
+ *    which resurrects the row instead. Delete vs delete:
+ *    idempotent, no conflict. A stale queued save must never
+ *    resurrect a row deleted elsewhere.
  *  - THE OTHER 13 TABLES (one row per key): per-ROW HLC-LWW. Same
  *    row, only one side changed vs the base → take the changed side.
  *    Both changed to identical content → take it, no conflict. Both
  *    changed to different content → the newer-HLC version becomes
  *    the live row; the loser's full content is archived.
  *    Edit vs delete: the tombstone wins, the edited version is
- *    archived. Delete vs delete: idempotent, no conflict.
+ *    archived — EXCEPT a pure restore (the op re-sends the
+ *    tombstoned row's content) stamped strictly after the delete,
+ *    which resurrects the row instead. Delete vs delete:
+ *    idempotent, no conflict.
  *  - CHART PREFERENCES (one row per symbol; symbol '' = global): per-key
  *    3-way merge against the base. Per key, only one side changed →
  *    take it; neither → keep base; both changed to the same value →
@@ -195,8 +201,18 @@ export function mergeRowContent(
   remoteDeleted: boolean,
   perField = false,
 ): MergeOutcome {
-  // A stale queued save must never resurrect a row deleted elsewhere.
+  // A stale queued save must never resurrect a row deleted elsewhere —
+  // but a PURE RESTORE does: an undo re-sends the row's prior content
+  // with a fresh HLC stamped after the delete was acked. When the
+  // op's HLC is strictly newer than the delete's AND its content is
+  // identical to the tombstoned row's, it is causally newer than the
+  // delete and resurrects the row. A divergent edit (different
+  // content), or a restore stamped before the delete, still loses to
+  // the tombstone and is archived below.
   if (remoteDeleted && !localIsTombstone) {
+    if (compareHlc(localHlc, remoteHlc) > 0 && sameJson(local, remote)) {
+      return { result: "applied", content: local };
+    }
     return {
       result: "archived-loser",
       content: remote,

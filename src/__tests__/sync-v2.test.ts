@@ -761,6 +761,51 @@ describe("sync v2 — brief scenarios", () => {
     expect(listPreserved()[0]!.status).toBe("restored");
   });
 
+  it("(8b) undo-restore: a pure restore stamped after the delete resurrects the row; a stale restore still loses", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+
+    const d1 = mkDrawing("d1", { color: "#ff0000" });
+    expect(await supabaseDrawings.upsert(SYMBOL, "1h", d1 as never)).toBe(true);
+    expect(await supabaseDrawings.remove(SYMBOL, "d1", d1 as never, "1h")).toBe(true);
+    expect(server.getRow("drawings", `drawing:${SYMBOL}:d1`)!.revision).toBe(2);
+    // The undo re-sends the exact pre-delete drawing (same content)
+    // with the tombstone as its base and a fresh stamp (hlcNow is
+    // monotonic, so it orders after the delete): the row comes back.
+    const restoreOp = buildOp("drawings", drawingRow(d1), d1, "upsert", {
+      base: { server_revision: 2, hlc_ms: 0, hlc_counter: 0, hlc_node: "", content: d1, updated_at: "" },
+    });
+    expect(restoreOp).not.toBeNull();
+    expect(persistJournalOp(USER, restoreOp!)).toBe(true);
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    const resurrected = server.getRow("drawings", `drawing:${SYMBOL}:d1`)!;
+    expect(resurrected.revision).toBe(3);
+    expect(resurrected.row.deleted_at).toBeNull();
+    expect(listPreserved()).toHaveLength(0);
+    // Delete it again, then replay the same restore content with a
+    // stamp OLDER than the delete: a stale save must never resurrect.
+    expect(await supabaseDrawings.remove(SYMBOL, "d1", d1 as never, "1h")).toBe(true);
+    expect(server.getRow("drawings", `drawing:${SYMBOL}:d1`)!.revision).toBe(4);
+    const staleOp = buildOp("drawings", drawingRow(d1), d1, "upsert", {
+      base: { server_revision: 4, hlc_ms: 0, hlc_counter: 0, hlc_node: "", content: d1, updated_at: "" },
+    });
+    expect(staleOp).not.toBeNull();
+    staleOp!.hlc_ms = 1;
+    staleOp!.hlc_counter = 0;
+    staleOp!.hlc_node = "tab-b";
+    expect(persistJournalOp(USER, staleOp!)).toBe(true);
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    const stillDeleted = server.getRow("drawings", `drawing:${SYMBOL}:d1`)!;
+    expect(stillDeleted.revision).toBe(4);
+    expect(stillDeleted.row.deleted_at).toBeTruthy();
+    expect(listPreserved()).toHaveLength(1);
+    expect(listPreserved()[0]).toMatchObject({ reason: "edit-vs-delete", local_content: d1 });
+  });
+
   it("(9) paper atomicity: an envelope with a stale account base is archived whole — nothing applied, balances unchanged", async () => {
     installLocksMock();
     signIn();
