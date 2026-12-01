@@ -60,10 +60,6 @@ export function setOnImageLoaded(fn: () => void): ()=>void {
   imageListeners.add(fn);return ()=>{imageListeners.delete(fn);};
 }
 
-export function isAnnotationTool(type: string): type is AnnotationToolType {
-  return type in ANNOTATION_TOOLS;
-}
-
 /** Drawings whose text is being edited in place: their text is left to the editor. */
 export const editingText = new Set<string>();
 

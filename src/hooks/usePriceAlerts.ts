@@ -4,7 +4,7 @@ import { useMarketInterest } from "../market/index.ts";
 import { alertsCollection, ownerId, SYNC_REMOTE_EVENT, type AlertRow } from "../services/persistence.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { toast } from "../services/toast.ts";
-import { alreadyPastLevel, crossesPrice, belongsToAlertOwner, isPriceAlert, quoteIsFresh, quoteSeriesChanged, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
+import { crossesPrice, belongsToAlertOwner, isPriceAlert, quoteIsFresh, quoteSeriesChanged, PRICE_ALERT_NAMES, type PriceAlertType, type AlertQuote } from "../lib/price-alerts.ts";
 import { raisePriceAlarm, readPersistedAlarms, stopLocalAlarms } from "../lib/alert-sound.ts";
 import { broadcastAlertFired, newTabId, subscribeAlertFired, withAlertFiring } from "../lib/alert-firing.ts";
 import { displayTicker } from "../market/symbols.ts";
@@ -17,14 +17,6 @@ const tabId = newTabId();
 export function readPriceAlerts() {
   const owner = ownerId();
   return alertsCollection.getAll().filter(row => isPriceAlert(row) && belongsToAlertOwner(row, owner));
-}
-
-/** True when an armed alert's price is already past its level (G6): it waits for a round trip. */
-export function isAlertAlreadyPast(row: AlertRow): boolean {
-  if (!row.enabled) return false;
-  const q = useTradingStore.getState().ticks[row.symbol];
-  if (!q || !quoteIsFresh(q)) return false;
-  return alreadyPastLevel(row.condition.kind as PriceAlertType, Number(row.condition.price), q);
 }
 
 export function usePriceAlerts() {

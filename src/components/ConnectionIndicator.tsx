@@ -2,7 +2,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import type { LiveMarketData } from "../market/composite.ts";
-import { wsClient, type ConnectionState } from "@/services/ws";
+import { wsClient } from "@/services/ws";
 import { cn } from "@/lib/utils";
 import { WifiOff } from "lucide-react";
 
@@ -13,10 +13,6 @@ function subscribeToWsState(callback: () => void) {
 
 function getWsSnapshot() {
   return wsClient.state;
-}
-
-export function useConnectionState(): ConnectionState {
-  return useSyncExternalStore(subscribeToWsState, getWsSnapshot);
 }
 
 /**

@@ -173,5 +173,3 @@ export function deleteTemplate(name: string, tool?: string, side?: "long" | "sho
   );
 }
 
-/** Alias with the drawing-template name (the chart-template delete is separate). */
-export const deleteDrawingTemplate = deleteTemplate;

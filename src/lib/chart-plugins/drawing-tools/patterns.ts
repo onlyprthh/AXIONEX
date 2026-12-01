@@ -48,10 +48,6 @@ export const PATTERNS: Record<PatternType, PatternSpec> = {
   elliotttriple: { points: 6, color: "#6aa84f", name: "Elliott triple combo wave (W·X·Y·X·Z)", fill: false },
 };
 
-export function isPattern(type: string): type is PatternType {
-  return type in PATTERNS;
-}
-
 // Elliott labels at the default "Intermediate" degree: bracketed, 18px regular.
 const ELLIOTT_LABELS: Partial<Record<PatternType, string[]>> = {
   elliottimpulse: ["0", "1", "2", "3", "4", "5"],

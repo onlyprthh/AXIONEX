@@ -50,12 +50,6 @@ export function migrateCurveDrawing(d: DrawingLine): DrawingLine {
   };
 }
 
-/** Anchor points of a curve (first two points), excluding control points. */
-export function curveAnchors(d: DrawingLine): { time: number; price: number }[] {
-  if (d.type !== "curve" && d.type !== "doublecurve") return d.points ?? [];
-  return (d.points ?? []).slice(0, 2);
-}
-
 /** Line-width ceiling per type: the brush family draws fat strokes
  * (the highlighter is 20px by default), everything else caps at 4px. */
 

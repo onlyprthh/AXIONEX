@@ -261,16 +261,6 @@ export function toIndicatorCandles(candles: CandlestickData<Time>[], volumeData?
   }));
 }
 
-/** Format seconds remaining as M:SS or H:MM:SS */
-export function formatCountdown(totalSec: number): string {
-  if (totalSec <= 0) return "0:00";
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = Math.floor(totalSec % 60);
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
 /** Extract currency codes from a symbol name */
 export function extractCurrencies(symbol: string): string[] {
   const upper = symbol.toUpperCase().replace(/[^A-Z]/g, "");

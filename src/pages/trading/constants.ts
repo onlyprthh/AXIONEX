@@ -605,20 +605,7 @@ export interface DrawingLine {
   alertMessage?: string;
 }
 
-/** Swatch palette for the floating drawing toolbar (TradingView-style). */
-export const DRAWING_COLORS = [
-  "#2962ff",
-  "#f0b90b",
-  "#089981",
-  "#f23645",
-  "#9c27b0",
-  "#ff9800",
-  "#787b86",
-  "#ffffff",
-] as const;
-
 export const DRAWING_WIDTHS = [0.5, 0.75] as const;
-export const FINE_DRAWING_WIDTHS = DRAWING_WIDTHS;
 export const DEFAULT_DRAWING_STROKE = 0.75;
 export const MAX_DRAWING_STROKE = DEFAULT_DRAWING_STROKE;
 export const DRAWING_SELECTION_ACCENT = "#527d89";
@@ -649,7 +636,6 @@ export function normalizeDrawingStrokeWidths(d: DrawingLine): DrawingLine {
   }
   return next;
 }
-export const FINE_STROKE_TOOLS: ReadonlySet<string> = new Set(["rectangle", "curve", "doublecurve", "daterange", "pricerange", "datepricerange", "position", "horizontal", "horzray"]);
 export function minimumDrawingWidth(_type: string): number { return 0.5; }
 
 /**
@@ -658,9 +644,6 @@ export function minimumDrawingWidth(_type: string): number { return 0.5; }
  * toolbar). Creation, dialog and renderer must all agree on this value.
  */
 export const DEFAULT_FILL_OPACITY = 0.14;
-
-/** Settings-schema version stamped on drawings when edited in the dialog. */
-export const DRAWING_SCHEMA_VERSION = 1;
 
 /** One bar of `tf` in milliseconds (months count as 30 days). */
 export function timeframeMs(tf: string): number {
