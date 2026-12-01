@@ -63,21 +63,38 @@ function closeAtOrBefore(bars: readonly DailyBarLike[], atMs: number): number | 
  * before the window start (7/30/90/180/365 days ago, or the last close
  * of the previous calendar year for YTD). Null per window when the
  * history does not reach that far back.
+ *
+ * Two stability rules, matching technicalSummary in the same file:
+ * the still-forming current daily bar is dropped (its close is live
+ * price, so the 1W value wobbled intraday as the forming close moved),
+ * and the window starts are anchored to the latest *complete* bar's
+ * date (start of day, UTC) instead of wall-clock Date.now() — so the
+ * reference close is the same all day instead of sliding with the
+ * clock.
  */
 export function performancePct(
   bars: readonly DailyBarLike[],
   nowMs = Date.now(),
 ): Record<PerfKey, number | null> {
   const sorted = sortedBars(bars);
-  const latest = sorted.length ? sorted[sorted.length - 1]!.close : null;
+  // Drop the still-forming current daily bar: its period ends at bar
+  // time + 24h, and until then it is live price, not a completed daily
+  // close. A bar stamped exactly at a period boundary (time + 24h ===
+  // now) is complete and kept.
+  const complete =
+    sorted.length > 0 && sorted[sorted.length - 1]!.time + DAY_MS > nowMs ? sorted.slice(0, -1) : sorted;
+  const latest = complete.length ? complete[complete.length - 1]!.close : null;
   const out = { "1W": null, "1M": null, "3M": null, "6M": null, YTD: null, "1Y": null } as Record<
     PerfKey,
     number | null
   >;
   if (latest == null || !Number.isFinite(latest) || latest === 0) return out;
+  // Anchor: start of day (UTC) of the latest complete bar's date.
+  const latestDate = new Date(complete[complete.length - 1]!.time);
+  const anchor = Date.UTC(latestDate.getUTCFullYear(), latestDate.getUTCMonth(), latestDate.getUTCDate());
   const days: Record<Exclude<PerfKey, "YTD">, number> = { "1W": 7, "1M": 30, "3M": 90, "6M": 180, "1Y": 365 };
   for (const [key, d] of Object.entries(days) as [Exclude<PerfKey, "YTD">, number][]) {
-    const ref = closeAtOrBefore(sorted, nowMs - d * DAY_MS);
+    const ref = closeAtOrBefore(complete, anchor - d * DAY_MS);
     out[key] = ref != null && ref !== 0 ? ((latest - ref) / ref) * 100 : null;
   }
   const yearStart = new Date(nowMs);
