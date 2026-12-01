@@ -15,6 +15,7 @@
  */
 import type { SymbolSearchResult } from "../types.ts";
 import { parseId } from "../symbols.ts";
+import { isAggregateListingExchange } from "../exchangeLabel.ts";
 import { feedManifest, FEED_ORDER } from "./manifest.ts";
 import { TV_RELAY_PROVIDER_ID } from "./tvRelayAdapter.ts";
 
@@ -29,8 +30,12 @@ export interface InstrumentSource {
   ticker: string;
   /**
    * Badge text for this variant, when it is not the provider's 3-letter
-   * code — a relay row's exchange (`OANDA`, `VANTAGE`, `FXCM`), i.e. the
-   * provider of that variant. Absent: the badge shows `short`.
+   * code — a relay row's exchange in TradingView's display spelling
+   * (`OANDA`, `Vantage`, `Capital.com`), i.e. the provider of that
+   * variant. For the aggregate forex buckets (`FX:`, `FX_IDC:`) it is the
+   * listing exchange from the id (`FX`, `FX_IDC`) — the record's exchange
+   * there names the data provider (FXCM / ICE), which TradingView never
+   * displays (see `variantLabel`). Absent: the badge shows `short`.
    */
   label?: string;
 }
@@ -180,10 +185,21 @@ export function groupSearchResults(results: SymbolSearchResult[]): InstrumentGro
  * leads); `rankGroups` only re-orders by query relevance.
  *
  * The badge label is the variant's exchange for relay rows — TradingView's
- * own spelling (`OANDA`, `Vantage`, `FXCM`) — and the provider's 3-letter
- * code for backup rows (`DER`, `BIQ`, …), where the provider itself is
- * the label.
+ * own spelling (`OANDA`, `Vantage`, `Capital.com`) — and the provider's
+ * 3-letter code for backup rows (`DER`, `BIQ`, …), where the provider
+ * itself is the label. One exception: the aggregate forex buckets (`FX:`,
+ * `FX_IDC:`) — their record's exchange names the DATA provider (FXCM /
+ * ICE), which TradingView never displays, so those rows are badged with
+ * the listing exchange from the id (`FX`, `FX_IDC`). Otherwise plain
+ * `FX:EURUSD` hides behind an "FXCM" badge and is unfindable in search.
  */
+function variantLabel(r: SymbolSearchResult): string | undefined {
+  if (r.provider !== TV_RELAY_PROVIDER_ID) return undefined;
+  const listing = parseId(r.id).exchange;
+  if (isAggregateListingExchange(listing)) return listing;
+  return r.exchange || undefined;
+}
+
 export function groupSearchVariants(results: SymbolSearchResult[]): InstrumentGroup[] {
   const groups = new Map<string, InstrumentGroup>();
   for (const r of results) {
@@ -196,7 +212,7 @@ export function groupSearchVariants(results: SymbolSearchResult[]): InstrumentGr
       short: manifest?.short ?? r.provider.slice(0, 3).toUpperCase(),
       id: r.id,
       ticker: r.symbol,
-      label: r.provider === TV_RELAY_PROVIDER_ID && r.exchange ? r.exchange : undefined,
+      label: variantLabel(r),
     };
     groups.set(variantId, {
       id: variantId,

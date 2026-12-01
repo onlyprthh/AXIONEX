@@ -419,7 +419,11 @@ describe("groupSearchVariants", () => {
     const xau = groups.filter((g) => g.key === "XAUUSD");
     expect(xau).toHaveLength(4);
     expect(xau.map((g) => g.sources[0]!.id)).toEqual(["FX_IDC:XAUUSD", "VANTAGE:XAUUSD", "OANDA:XAUUSD", "FX:XAUUSD"]);
-    expect(xau.map((g) => g.sources[0]!.label)).toEqual(["ICE", "Vantage", "OANDA", "FXCM"]);
+    // Broker rows keep TradingView's display spelling; the aggregate
+    // buckets are badged with their listing exchange from the id — the
+    // record's exchange there names the data provider (ICE / FXCM),
+    // which TradingView never displays (see variantLabel).
+    expect(xau.map((g) => g.sources[0]!.label)).toEqual(["FX_IDC", "Vantage", "OANDA", "FX"]);
     expect(xau.map((g) => g.id)).toEqual([
       "tvrelay::FX_IDC:XAUUSD",
       "tvrelay::VANTAGE:XAUUSD",
@@ -487,6 +491,29 @@ describe("groupSearchVariants", () => {
     expect(ranked.map((g) => g.sources[0]!.id)).toEqual(["FX:EURUSD", "OANDA:EURUSD", "VANTAGE:EURUSD"]);
     // Typing the full id ranks it first too.
     expect(rankGroups(groupSearchVariants(relayEur), "FX:EURUSD")[0]!.sources[0]!.id).toBe("FX:EURUSD");
+  });
+
+  it("badges plain FX:EURUSD as FX, not FXCM — live relay rows, live order", () => {
+    // Regression (2 Dec 2026, live production): the relay returns the
+    // canonical variant third with exchange "FXCM" (its DATA provider),
+    // so the row wore an "FXCM" badge and plain FX:EURUSD was unfindable
+    // in search even though it ranked first. The badge must be the
+    // listing exchange from the id; broker rows keep TV's spelling.
+    const liveRelayEur = [
+      { id: "FX_IDC:EURUSD", symbol: "EURUSD", exchange: "ICE", description: "EURO / U.S. DOLLAR", type: "forex", provider: "tvrelay" },
+      { id: "OANDA:EURUSD", symbol: "EURUSD", exchange: "OANDA", description: "EUR/USD", type: "forex", provider: "tvrelay" },
+      { id: "FX:EURUSD", symbol: "EURUSD", exchange: "FXCM", description: "Euro vs. US Dollar", type: "forex", provider: "tvrelay" },
+      { id: "FOREXCOM:EURUSD", symbol: "EURUSD", exchange: "FOREXCOM", description: "Euro / U.S. Dollar", type: "forex", provider: "tvrelay" },
+      { id: "VANTAGE:EURUSD", symbol: "EURUSD", exchange: "Vantage", description: "Euro vs US Dollar", type: "forex", provider: "tvrelay" },
+    ];
+    const groups = groupSearchVariants(liveRelayEur);
+    expect(groups.map((g) => g.sources[0]!.label)).toEqual(["FX_IDC", "OANDA", "FX", "FOREXCOM", "Vantage"]);
+    const ranked = rankGroups(groups, "EURUSD");
+    expect(ranked[0]!.sources[0]!.id).toBe("FX:EURUSD");
+    expect(ranked[0]!.sources[0]!.label).toBe("FX");
+    // No row is badged with a data provider for an aggregate bucket.
+    expect(groups.map((g) => g.sources[0]!.label)).not.toContain("FXCM");
+    expect(groups.map((g) => g.sources[0]!.label)).not.toContain("ICE");
   });
 
   it("filters variant rows by source and category", () => {
