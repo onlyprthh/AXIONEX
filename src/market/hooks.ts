@@ -39,6 +39,21 @@ function markStatsPrimed(): void {
   statsPrimed = true;
   for (const listener of [...statsPrimedListeners]) listener();
 }
+/**
+ * Re-arm the first-load stagger: the next stats batch (for a new symbol
+ * set, e.g. after switching watchlists) must settle before the deferred
+ * resolves/history fire again. Without this the gate stayed primed from
+ * the first load and 16 new resolves fired into the relay at once.
+ */
+function resetStatsPrimed(): void {
+  if (!statsPrimed) return;
+  statsPrimed = false;
+  for (const listener of [...statsPrimedListeners]) listener();
+}
+/** Test seam: re-arm the first-load stagger. */
+export function resetStatsPrimedForTests(): void {
+  resetStatsPrimed();
+}
 export function useStatsPrimed(): boolean {
   return useSyncExternalStore(
     (onChange) => {
@@ -262,22 +277,59 @@ export function useSymbolDaily(symbol: string): {
  * never presented as live, and cleared the moment fresh stats arrive.
  * The first settle (success or final failure) also primes the
  * first-load stagger (see useStatsPrimed).
+ *
+ * Freshness is per symbol: `placeholderData` carries the previous list's
+ * batch across a watchlist switch, and that batch covers none of the new
+ * symbols — so a symbol counts as fresh only when `data` itself carries
+ * it, and every other symbol falls back to the last-known cache instead
+ * of rendering empty. The cache is time-bounded (10 minutes) and
+ * re-read whenever the requested symbols or the serving feed change.
  */
+export const LAST_KNOWN_MAX_AGE_MS = 10 * 60_000;
+
 export function useQuoteStats(symbols: string[]): {
   stats: Record<string, QuoteStats>;
   /** True when `stats` are last-known (cached) values shown while the first poll is pending. */
   lastKnown: boolean;
+  /** The first stats-poll failure message, or null — surfaced, never swallowed. */
+  error: string | null;
 } {
   const key = useMemo(() => [...new Set(symbols)].sort(), [symbols]);
-  const [cached] = useState(() => readLastKnownStats());
-  const { data, status } = useQuery({
-    queryKey: ["market", "stats", ...key],
+  const keyJson = JSON.stringify(key);
+  const feedMode = useFeedMode();
+  // Re-read the last-known cache whenever the requested symbols or the
+  // serving feed change — a mount-once read kept serving the previous
+  // list's (or feed's) cache after a switch.
+  const [cached, setCached] = useState(() => readLastKnownStats());
+  const prevKeyRef = useRef(keyJson);
+  const prevModeRef = useRef(feedMode);
+  useEffect(() => {
+    setCached(readLastKnownStats());
+    if (prevKeyRef.current !== keyJson) {
+      prevKeyRef.current = keyJson;
+      resetStatsPrimed();
+    }
+    // The cache read above is feed-scoped, so a feed flip re-reads it
+    // even when the symbol set is unchanged.
+    prevModeRef.current = feedMode;
+  }, [keyJson, feedMode]);
+  const statsErrorRef = useRef<string | null>(null);
+  const { data, status, isPlaceholderData } = useQuery({
+    // The feed mode is part of the key: relay and backup stats are never
+    // interchangeable, and flipping feeds must not reuse the other feed's
+    // rows (the feed-mode gate in lastKnownStats.ts stays as well).
+    queryKey: ["market", "stats", feedMode, ...key],
     queryFn: async () => {
       const settled = await Promise.allSettled(key.map((s) => api.getQuoteStats(s)));
       const out: Record<string, QuoteStats> = {};
+      let firstError: string | null = null;
       settled.forEach((r, i) => {
         if (r.status === "fulfilled" && r.value) out[key[i]!] = r.value;
+        else if (r.status === "rejected" && firstError === null) {
+          firstError = r.reason instanceof Error ? r.reason.message : String(r.reason);
+        }
       });
+      statsErrorRef.current = firstError;
       return out;
     },
     enabled: key.length > 0,
@@ -287,10 +339,13 @@ export function useQuoteStats(symbols: string[]): {
   });
 
   // The first stats batch has settled (or finally failed): the deferred
-  // resolves and history may fire now.
+  // resolves and history may fire now. Placeholder data does not count:
+  // while the new list's batch is still in flight the carried-over batch
+  // reads as "success", and marking primed on it would fire the new
+  // resolves before the new batch lands.
   useEffect(() => {
-    if (status !== "pending") markStatsPrimed();
-  }, [status]);
+    if (status !== "pending" && !isPlaceholderData) markStatsPrimed();
+  }, [status, isPlaceholderData]);
 
   // Cache every successful poll so the next cold load has real
   // last-known prices to show while the first poll is pending.
@@ -299,19 +354,53 @@ export function useQuoteStats(symbols: string[]): {
   }, [data]);
 
   const ticks = useTradingStore((s) => s.ticks);
-  const merged = useMemo(() => {
+  // Serve the last-known cache only while no fresh data exists for these
+  // symbols, and only when it was saved under the feed mode serving now.
+  // The cache is time-bounded: entries older than LAST_KNOWN_MAX_AGE_MS
+  // are dropped instead of sticking as a "last known — updating…" banner
+  // on a dead poll (savedAt was written but never read).
+  const mode = currentFeedMode();
+  const usableCache = useMemo(() => {
+    if (!cached) return {};
+    // eslint-disable-next-line react-hooks/purity -- the cache's age is render-time data: it is evaluated when the stats are read, exactly like the health chip.
+    if (cached.savedAt > 0 && Date.now() - cached.savedAt > LAST_KNOWN_MAX_AGE_MS) return {};
+    if (cached.feedMode != null && mode != null && cached.feedMode !== mode) return {};
     const out: Record<string, QuoteStats> = {};
     for (const s of key) {
-      const base = data?.[s];
-      const tick = ticks[s];
+      const c = cached.stats[s];
+      if (c) out[s] = c;
+    }
+    return out;
+  }, [cached, key, mode]);
+  const { merged, lastKnown } = useMemo(() => {
+    const out: Record<string, QuoteStats> = {};
+    let stale = false;
+    for (const s of key) {
+      // Freshness is per symbol: a carried-over placeholder batch for a
+      // previous list covers none of these symbols, so each symbol falls
+      // back to its own last-known entry instead of rendering empty.
+      const base = data?.[s] ?? usableCache[s];
       if (!base) continue;
+      const fromCache = data?.[s] == null;
+      const tick = ticks[s];
       // A stored tick can be arbitrarily old after a disconnect — never
       // merge one older than 60 s (same line as the health chip).
       // eslint-disable-next-line react-hooks/purity -- freshness is render-time data: the tick's age is evaluated when the stats are read, exactly like the health chip.
-      if (!tick || !(tick.bid > 0) || (tick.source && tick.source !== base.provider) || Date.now() - (tick.timestamp < 1e12 ? tick.timestamp * 1000 : tick.timestamp) > 60_000) {
+      const tickFresh =
+        !!tick &&
+        tick.bid > 0 &&
+        (!tick.source || tick.source === base.provider) &&
+        Date.now() - (tick.timestamp < 1e12 ? tick.timestamp * 1000 : tick.timestamp) <= 60_000;
+      if (!tickFresh) {
+        // Cached stats are returned verbatim (no tick merge): a ticking
+        // price would contradict the "last known" label.
+        if (fromCache) stale = true;
         out[s] = base;
         continue;
       }
+      // A fresh live tick proves the feed is live even when the stats
+      // poll is down, so a tick-merged cached row never carries the
+      // stale banner either — its price moves with the live tick.
       const last = (tick.bid + tick.ask) / 2;
       // Re-derive the change from the reference close, so it moves with the price.
       const prev = base.prevClose ?? base.last - base.change;
@@ -335,26 +424,9 @@ export function useQuoteStats(symbols: string[]): {
         low: base.low != null ? Math.min(base.low, last) : undefined,
       };
     }
-    return out;
-  }, [key, data, ticks]);
-
-  // Serve the last-known cache only while no fresh data exists for these
-  // symbols, and only when it was saved under the feed mode serving now.
-  // The cached stats are returned verbatim (no tick merge): a ticking
-  // price would contradict the "last known" label.
-  const mode = currentFeedMode();
-  const fresh = data != null && Object.keys(data).length > 0;
-  const usableCache = useMemo(() => {
-    if (!cached || (cached.feedMode != null && mode != null && cached.feedMode !== mode)) return {};
-    const out: Record<string, QuoteStats> = {};
-    for (const s of key) {
-      const c = cached.stats[s];
-      if (c) out[s] = c;
-    }
-    return out;
-  }, [cached, key, mode]);
-  const lastKnown = !fresh && Object.keys(usableCache).length > 0;
-  return { stats: fresh ? merged : usableCache, lastKnown };
+    return { merged: out, lastKnown: stale };
+  }, [key, data, ticks, usableCache]);
+  return { stats: merged, lastKnown, error: statsErrorRef.current };
 }
 
 // Interest from every mounted component, unioned, so a watchlist and a chart
@@ -413,8 +485,16 @@ export function useMarketInterest(symbols: string[], priority: "chart" | "alerts
 /** Which feed is serving prices right now ("relay" or "backup"), live: re-reads when the switch flips. */
 export function useFeedMode(): "relay" | "backup" {
   const subscribe = useCallback((onChange: () => void) => {
-    if (!hasAdapter()) return () => undefined;
-    return getAdapter().marketData.onFeedModeChange?.(onChange) ?? (() => undefined);
+    // An adapter swap must re-read the mode from the new adapter: the
+    // feed-mode listener belongs to the old adapter, so subscribe to
+    // swaps too (the same pattern useMarketInterest already uses).
+    const offAdapter = onAdapterChange(() => onChange());
+    if (!hasAdapter()) return offAdapter;
+    const offFeed = getAdapter().marketData.onFeedModeChange?.(onChange) ?? (() => undefined);
+    return () => {
+      offFeed();
+      offAdapter();
+    };
   }, []);
   const read = useCallback(() => {
     if (!hasAdapter()) return "relay" as const;
@@ -425,8 +505,14 @@ export function useFeedMode(): "relay" | "backup" {
 
 /** Which provider is serving `symbol` right now (null until its history loads). */
 export function useActiveProvider(symbol: string): string | null {  const subscribe = useCallback((onChange: () => void) => {
-    if (!hasAdapter()) return () => undefined;
-    return getAdapter().marketData.onActiveProviderChange?.(onChange) ?? (() => undefined);
+    // As in useFeedMode: an adapter swap re-reads from the new adapter.
+    const offAdapter = onAdapterChange(() => onChange());
+    if (!hasAdapter()) return offAdapter;
+    const offProvider = getAdapter().marketData.onActiveProviderChange?.(onChange) ?? (() => undefined);
+    return () => {
+      offProvider();
+      offAdapter();
+    };
   }, []);
   const read = useCallback(() => {
     if (!hasAdapter()) return null;
@@ -446,16 +532,26 @@ export function useActiveProvider(symbol: string): string | null {  const subscr
  */
 export function useBackupFailoverSync(): void {
   const qc = useQueryClient();
+  // The adapter can be swapped mid-session (re-mount, replacement): the
+  // feed-mode listener is bound to the adapter captured at mount, so
+  // re-bind when the adapter changes instead of keeping the stale one.
+  const [adapterGen, setAdapterGen] = useState(0);
+  useEffect(() => onAdapterChange(() => setAdapterGen((n) => n + 1)), []);
   useEffect(() => {
     if (!hasAdapter()) return;
     const md = getAdapter().marketData;
     if (!md.onFeedModeChange) return;
     // Every notification is a real flip (the composite only notifies on
-    // a change), so every one refetches the candles from the new feed.
+    // a change), so every one refetches from the new feed. The candles
+    // came from the other feed — and so did the stats and resolves, so
+    // all three invalidate; the stats key carries the feed mode, so the
+    // old feed's rows are never reused as the new feed's.
     return md.onFeedModeChange(() => {
       void qc.invalidateQueries({ queryKey: ["candles"] });
+      void qc.invalidateQueries({ queryKey: ["market", "stats"] });
+      void qc.invalidateQueries({ queryKey: ["market", "resolve"] });
     });
-  }, [qc]);
+  }, [qc, adapterGen]);
 }
 
 interface TvSubsession {
