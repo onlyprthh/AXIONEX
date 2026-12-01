@@ -131,8 +131,11 @@ export function toQuoteStats(id: string, q: RelayQuote | undefined): QuoteStats 
     symbol: id,
     last: q.lp,
     asOfMs,
-    change: q.ch ?? 0,
-    changePct: q.chp ?? 0,
+    // No `?? 0`: when the relay omits ch/chp the change is unknown, and
+    // every consumer renders "—" for it — a fabricated 0.00% would be
+    // invented data.
+    change: q.ch,
+    changePct: q.chp,
     open: q.open_price,
     high: q.high_price,
     low: q.low_price,
@@ -244,7 +247,11 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     const batch = statsBatch;
     statsBatch = null;
     if (!batch || batch.symbols.size === 0) return;
-    relayGet<Record<string, RelayQuote>>("/quotes", { symbols: [...batch.symbols].join(",") }).then(
+    // Bound the batch: a /quotes request that never answers (cold relay,
+    // stalled connection) used to leave every waiter hanging forever and
+    // the watchlist rows stuck on "—" with no error. The 8 s timeout
+    // rejects the waiters so the poll surfaces the failure and retries.
+    relayGet<Record<string, RelayQuote>>("/quotes", { symbols: [...batch.symbols].join(",") }, AbortSignal.timeout(8000)).then(
       (quotes) => {
         for (const [id, waiters] of batch.waiters) {
           const stat = toQuoteStats(id, quotes[id]);

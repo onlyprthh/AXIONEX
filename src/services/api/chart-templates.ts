@@ -50,6 +50,19 @@ function templateToRow(t: ChartTemplate): ChartTemplateRow {
   };
 }
 
+/**
+ * The layout to restore when the stored active name is empty or names no
+ * template: the default, else the most recently updated. Null when there
+ * is nothing to adopt (no templates, or the active name already names
+ * one) — the caller then leaves the active layout alone.
+ */
+export function pickAdoptedTemplate(templates: ChartTemplate[], activeName: string): ChartTemplate | null {
+  if (templates.length === 0) return null;
+  if (activeName && templates.some((t) => t.name === activeName)) return null;
+  const fallback = [...templates].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))[0];
+  return templates.find((t) => t.isDefault) ?? fallback ?? null;
+}
+
 export const chartTemplatesApi = {
   list: async (): Promise<ChartTemplate[]> => {
     await templatesCollection.load();
@@ -65,11 +78,15 @@ export const chartTemplatesApi = {
   /** Upserts by name (unique per user). */
   save: async (name: string, content: ChartTemplateContent, isDefault = false): Promise<ChartTemplate> => {
     const at = new Date().toISOString();
+    // A re-save never clears the default flag: the collection overwrites
+    // the whole row, so an autosave of the default template (which does
+    // not ask to be default) would otherwise un-default it on every tick.
+    const existing = templatesCollection.getAll().find((r) => r.name === name);
     const template: ChartTemplate = {
       id: uid(),
       name,
       layoutType: "SINGLE",
-      isDefault,
+      isDefault: isDefault || existing?.is_default === true,
       panels: [content],
       updatedAt: at,
     };

@@ -45,10 +45,6 @@ export const FIB_TOOLS: Record<FibToolType, { points: number; color: string; nam
   gannfan: { points: 2, color: "#2962ff", name: "Gann fan" },
 };
 
-export function isFibTool(type: string): type is FibToolType {
-  return type in FIB_TOOLS;
-}
-
 // TradingView palette names used by these defaults.
 const GRAY = "#808080";
 const RED = "#f23645";

@@ -364,6 +364,13 @@
 .tv-scroll::-webkit-scrollbar-corner {
   display: none;
 }
+/* A .tv-scroll area that must also scroll sideways (e.g. the Paper Trading
+ * tables, whose right columns are otherwise unreachable): unlayered like
+ * .tv-scroll so it wins over Tailwind's layered overflow utilities, and
+ * declared after .tv-scroll so its overflow-x beats .tv-scroll's hidden. */
+.tv-scroll-x {
+  overflow-x: auto;
+}
 
 
 /* ── Settings plate ─────────────────────────────────────────────────────────

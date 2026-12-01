@@ -1,16 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout } from "../lib/workspace-layout.ts";
+import { clampBottomHeight, clampSideWidth, nextSideWidthOnResize, normalizeWorkspaceLayout } from "../lib/workspace-layout.ts";
 import { classifyQuote, quoteAgeMs, resolveMarketClosure, scheduledClosure } from "../lib/workspace-health.ts";
 import { readWorkspaceFile } from "../lib/workspace-transfer.ts";
 describe("hybrid workspace layout", () => {
   it("rejects corrupt or impossible stored layout values", () => {
-    expect(normalizeWorkspaceLayout({ mode: "bad", sideWidth: Infinity, bottomHeight: -40 }, 1200, 800)).toEqual({ mode: "analysis", sideWidth: 260, bottomHeight: 120 });
+    expect(normalizeWorkspaceLayout({ mode: "bad", sideWidth: Infinity, bottomHeight: -40 }, 1200, 800)).toEqual({ mode: "analysis", sideWidth: 300, bottomHeight: 120 });
     expect(normalizeWorkspaceLayout(null, 1200, 800).mode).toBe("analysis");
   });
   it("preserves chart space and bounds panels on viewport changes", () => {
     expect(clampSideWidth(1000, 1000)).toBe(400);
     expect(clampBottomHeight(1000, 600)).toBe(420);
     expect(normalizeWorkspaceLayout({ mode: "focus", sideWidth: 300, bottomHeight: 200 }, 1200, 800).mode).toBe("focus");
+  });
+  it("never clamps the side panel below its 300px content minimum", () => {
+    expect(clampSideWidth(100, 1600)).toBe(300);
+    expect(clampSideWidth(260, 1600)).toBe(300);
+    expect(clampSideWidth(320, 1600)).toBe(320);
+    expect(clampSideWidth(1000, 900)).toBe(300);
+  });
+  it("restores the wide side width when the viewport widens again", () => {
+    // Narrow viewport squeezes 500px out and remembers it…
+    const narrowed = nextSideWidthOnResize(500, 500, 1600, 1000);
+    expect(narrowed).toEqual({ width: 400, lastWide: 500 });
+    // …a further shrink keeps the remembered width…
+    expect(nextSideWidthOnResize(400, 500, 1000, 900)).toEqual({ width: 300, lastWide: 500 });
+    // …and widening restores it instead of keeping the narrow value.
+    expect(nextSideWidthOnResize(300, 500, 900, 1600)).toEqual({ width: 500, lastWide: 500 });
+    // A height-only resize just re-clamps; a user width is never widened.
+    expect(nextSideWidthOnResize(320, 320, 1600, 1600)).toEqual({ width: 320, lastWide: 320 });
+    expect(nextSideWidthOnResize(400, 320, 1600, 1600)).toEqual({ width: 400, lastWide: 320 });
   });
 });
 describe("truthful quote health", () => {

@@ -604,7 +604,12 @@ export function createBiquoteProvider(options: BiquoteOptions = {}): MarketProvi
         // bar before the newest, so sort oldest-first first (Deriv's
         // history already arrives that way — ours does not).
         const days = cleanCandles(daily);
-        const prevClose = days.length > 1 ? days[days.length - 2]!.close : days[0]?.open;
+        // With fewer than 2 daily bars there is no previous close:
+        // today's open is not a previous close, so prevClose stays
+        // undefined instead of borrowing days[0].open. (change keeps
+        // the 0 fallback the other providers use until QuoteStats can
+        // carry an absent change — see the sweep report.)
+        const prevClose = days.length > 1 ? days[days.length - 2]!.close : undefined;
         const change = prevClose != null ? parsed.mid - prevClose : 0;
         const dayHigh = Number(tick.high);
         const dayLow = Number(tick.low);

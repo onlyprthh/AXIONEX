@@ -1,6 +1,7 @@
 import type { Quote, StorageDriver } from "../adapter/types.ts";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import type {
+  HistoryShortfall,
   OrderModification,
   PositionModification,
   QuoteStats,
@@ -17,14 +18,6 @@ import {
   loadJournal,
 } from "./persistence.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
-import type { AccountMetricsResponse } from "./api/auth.ts";
-import type {
-  CreateJournalEntryInput,
-  JournalEntriesResponse,
-  JournalEntry,
-  UpdateJournalEntryInput,
-} from "./api/journal.ts";
-import type { MarketDataCandlesPayload } from "./api/market-data.ts";
 import type { Account, Candle, Order, PlaceOrderInput, Position, Symbol } from "./schemas.ts";
 
 /**
@@ -51,6 +44,124 @@ export class ApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+/** Account risk-rule metrics, as the challenge-level lines read them. */
+export interface AccountMetricsResponse {
+  accountId: string;
+  equity: number;
+  balance: number;
+  freeMargin: number;
+  marginUsed: number;
+  floatingPnl: number;
+  dailyPnl: number;
+  ddDaily: number | null;
+  ddDailyMax: number | null;
+  ddTotal: number | null;
+  ddTotalMax: number | null;
+  ddTrailing: number | null;
+  ddTrailingMax: number | null;
+  trailingDrawdownFloor: number | null;
+  trailingDrawdownPeak: number | null;
+  trailingDrawdownMode: string | null;
+  trailingDrawdownTrailMode: string | null;
+  trailingDrawdownFloorLocked: boolean;
+  trailingDrawdownTrailToBreakeven: boolean;
+  profitTargetPercent: number | null;
+  profitTargetProgress: number;
+  minTradingDays: number | null;
+  tradingDaysCompleted: number;
+  minDaysProgress: number;
+  status: string;
+  phase: string | null;
+  highWaterMark: number | null;
+  startingBalance: number;
+  currency: string;
+  lastMarkTs: string | null;
+}
+
+/** A trade-journal entry (persisted through the central persistence layer). */
+export interface JournalEntry {
+  id: string;
+  accountId: string;
+  positionId?: string | null;
+  symbolName?: string | null;
+  side?: "BUY" | "SELL" | string | null;
+  entryPrice?: number | null;
+  exitPrice?: number | null;
+  pnl?: number | null;
+  emotion?: string | null;
+  setupType?: string | null;
+  rating?: number | null;
+  tags: string[];
+  notes: string;
+  createdAt: string;
+}
+
+export interface JournalEntriesResponse {
+  entries: JournalEntry[];
+  total: number;
+}
+
+export interface CreateJournalEntryInput {
+  accountId: string;
+  positionId?: string;
+  symbolName?: string;
+  side?: string;
+  entryPrice?: number;
+  exitPrice?: number;
+  pnl?: number;
+  emotion?: string;
+  rating?: number;
+  tags?: string[];
+  notes?: string;
+}
+
+export interface UpdateJournalEntryInput {
+  emotion?: string;
+  rating?: number;
+  tags?: string[];
+  notes?: string;
+}
+
+/** One history candle, as the chart-history query returns it. */
+export interface MarketDataCandle {
+  time: number;
+  timestamp: number | string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  // Absent when the feed carries no volume — never 0 by default.
+  volume?: number;
+}
+
+export interface MarketDataCandleMetadata {
+  historicalCoverageStart: number | null;
+  isPartial: boolean;
+  backfillQueued: boolean;
+  /**
+   * The history load came back shorter than asked for (a custom interval
+   * built from finer bars hitting the provider's per-request cap). Null
+   * when the window is complete. Deliberately separate from `isPartial`:
+   * a capped window is permanent, not a backfill in progress, so it must
+   * not trigger the 3 s partial-data refetch.
+   */
+  historyShortfall?: HistoryShortfall | null;
+  /** Actual venue that returned these candles, when the adapter reports it. */
+  historyProvider?: string;
+  /**
+   * Milliseconds until the shortfall's provider may be tried again for new
+   * history (a rate-limit cooldown), 0 / null when it is not cooling down.
+   * The diagnostic shows this honestly instead of a spinner while the
+   * engine waits. Absent when the source does not cool providers down.
+   */
+  historyCooldownMs?: number | null;
+}
+
+export interface MarketDataCandlesPayload {
+  candles: MarketDataCandle[];
+  metadata: MarketDataCandleMetadata;
 }
 
 /** Trading is optional in the contract; tell the caller plainly when it is absent. */

@@ -3,6 +3,7 @@ import { optimalCandlestickWidth } from "../../lib/chart-plugins/drawing-tools/g
 import { priceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
 import type { CandleData } from "../../lib/indicators.ts";
 import { KNOWN_CURRENCIES } from "./constants.ts";
+import { priceDigitsFor } from "../../lib/price-digits.ts";
 
 /** Check the painted body or wick under a point in chart-pane coordinates. */
 export function hitsCandlestick(
@@ -44,31 +45,14 @@ export function hitsCandlestick(
   );
 }
 
-/** Derive pip (decimal) precision from symbolInfo.tickSize or symbol name */
+/** Derive pip (decimal) precision from symbolInfo.tickSize or symbol name.
+ * Thin wrapper over the single shared rule (`priceDigitsFor`); the chart's
+ * rendered digits are unchanged — every other surface now uses the same rule. */
 export function getPipDigits(
   symbolInfo?: { tickSize?: number | string },
   symbolName?: string,
 ): number {
-  const symbolDecimals = _symbolNameDecimals(symbolName);
-  if (symbolInfo?.tickSize) {
-    const s = String(symbolInfo.tickSize);
-    const tickDecimals = s.includes(".")
-      ? s.split(".")[1]!.replace(/0+$/, "").length || s.split(".")[1]!.length
-      : 0;
-    // Use the higher of tick-derived or symbol-name-derived so forex pairs
-    // (tickSize=0.0001) still show 5 decimal places instead of 4.
-    return Math.max(tickDecimals, symbolDecimals, 2);
-  }
-  return symbolDecimals;
-}
-
-function _symbolNameDecimals(symbolName?: string): number {
-  if (!symbolName) return 5;
-  const n = symbolName.toUpperCase();
-  if (n.includes("JPY") || n.includes("XAU") || n.includes("GOLD")) return 3;
-  if (n.includes("BTC") || n.includes("ETH")) return 2;
-  if (n.includes("US30") || n.includes("SPX") || n.includes("NAS") || n.includes("DAX")) return 2;
-  return 5;
+  return priceDigitsFor({ tickSize: symbolInfo?.tickSize, symbol: symbolName });
 }
 
 /** Get the minMove for lightweight-charts priceFormat from pip digits */
@@ -259,16 +243,6 @@ export function toIndicatorCandles(candles: CandlestickData<Time>[], volumeData?
     close: c.close,
     volume: volumes.get(c.time),
   }));
-}
-
-/** Format seconds remaining as M:SS or H:MM:SS */
-export function formatCountdown(totalSec: number): string {
-  if (totalSec <= 0) return "0:00";
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = Math.floor(totalSec % 60);
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 /** Extract currency codes from a symbol name */

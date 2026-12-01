@@ -25,6 +25,7 @@ import {
   readSyncedPrefWithLegacy,
   writeSyncedPref,
 } from "../lib/syncedPrefs.ts";
+import { useAuthStore } from "../services/store.tsx";
 import { diagnostics } from "./diagnostics.ts";
 import { feedStatus } from "./feeds/status.ts";
 
@@ -71,6 +72,22 @@ if (typeof window !== "undefined") {
   };
   window.addEventListener(CHART_PREFS_UPDATED_EVENT, refresh);
   window.addEventListener("storage", refresh);
+  // Sign-in changes which prefs blob readStored() reads (the signed-out
+  // legacy key vs the owner's synced row), and the cloud restore that
+  // follows lands without a prefs event — so re-read when the auth
+  // session's user changes, or the toggle sticks to the signed-out value
+  // after sign-in. Deferred past module evaluation: the auth store
+  // reaches this module through the adapter, so subscribing synchronously
+  // at import time would read the store binding mid-cycle.
+  queueMicrotask(() => {
+    let lastUserId = useAuthStore.getState().user?.id;
+    useAuthStore.subscribe((state) => {
+      const nextUserId = state.user?.id;
+      if (nextUserId === lastUserId) return;
+      lastUserId = nextUserId;
+      refresh();
+    });
+  });
 }
 
 /** Backup servers on/off, as the user last left it (default off). */

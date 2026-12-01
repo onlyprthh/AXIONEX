@@ -605,20 +605,7 @@ export interface DrawingLine {
   alertMessage?: string;
 }
 
-/** Swatch palette for the floating drawing toolbar (TradingView-style). */
-export const DRAWING_COLORS = [
-  "#2962ff",
-  "#f0b90b",
-  "#089981",
-  "#f23645",
-  "#9c27b0",
-  "#ff9800",
-  "#787b86",
-  "#ffffff",
-] as const;
-
 export const DRAWING_WIDTHS = [0.5, 0.75] as const;
-export const FINE_DRAWING_WIDTHS = DRAWING_WIDTHS;
 export const DEFAULT_DRAWING_STROKE = 0.75;
 export const MAX_DRAWING_STROKE = DEFAULT_DRAWING_STROKE;
 export const DRAWING_SELECTION_ACCENT = "#527d89";
@@ -649,7 +636,6 @@ export function normalizeDrawingStrokeWidths(d: DrawingLine): DrawingLine {
   }
   return next;
 }
-export const FINE_STROKE_TOOLS: ReadonlySet<string> = new Set(["rectangle", "curve", "doublecurve", "daterange", "pricerange", "datepricerange", "position", "horizontal", "horzray"]);
 export function minimumDrawingWidth(_type: string): number { return 0.5; }
 
 /**
@@ -658,9 +644,6 @@ export function minimumDrawingWidth(_type: string): number { return 0.5; }
  * toolbar). Creation, dialog and renderer must all agree on this value.
  */
 export const DEFAULT_FILL_OPACITY = 0.14;
-
-/** Settings-schema version stamped on drawings when edited in the dialog. */
-export const DRAWING_SCHEMA_VERSION = 1;
 
 /** One bar of `tf` in milliseconds (months count as 30 days). */
 export function timeframeMs(tf: string): number {
@@ -710,110 +693,9 @@ export interface EconomicEvent {
   actual?: string;
 }
 
-/**
- * Placeholder economic events for the fallback calendar view. The default
- * calendar is TradingView's live widget; this table is what the toggle shows
- * when that is turned off, and is labelled as sample data in the UI.
- */
-export const MOCK_EVENTS: EconomicEvent[] = [
-  {
-    time: "08:30",
-    currency: "USD",
-    impact: "high",
-    event: "Non-Farm Payrolls",
-    forecast: "180K",
-    previous: "175K",
-  },
-  {
-    time: "10:00",
-    currency: "USD",
-    impact: "medium",
-    event: "ISM Manufacturing PMI",
-    forecast: "49.8",
-    previous: "49.2",
-  },
-  {
-    time: "14:00",
-    currency: "EUR",
-    impact: "high",
-    event: "ECB Interest Rate Decision",
-    forecast: "4.50%",
-    previous: "4.50%",
-  },
-  {
-    time: "08:00",
-    currency: "GBP",
-    impact: "medium",
-    event: "GDP m/m",
-    forecast: "0.2%",
-    previous: "0.1%",
-  },
-  {
-    time: "21:30",
-    currency: "JPY",
-    impact: "low",
-    event: "Unemployment Rate",
-    forecast: "2.5%",
-    previous: "2.5%",
-  },
-  { time: "15:30", currency: "USD", impact: "high", event: "FOMC Statement" },
-  {
-    time: "02:00",
-    currency: "CNY",
-    impact: "medium",
-    event: "CPI y/y",
-    forecast: "0.3%",
-    previous: "0.2%",
-  },
-];
-
 export interface NewsItem {
   time: string;
   title: string;
   source: string;
   impact: "bullish" | "bearish" | "neutral";
 }
-
-/**
- * Placeholder headlines for the News tab. OpenCharts ships no news feed, so
- * these exist only to show the panel's shape — they carry a "Sample" source
- * rather than a real outlet's name, and the tab labels them as sample data.
- */
-export const MOCK_NEWS: NewsItem[] = [
-  {
-    time: "2m ago",
-    title: "Fed signals potential rate cut in September meeting",
-    source: "Sample",
-    impact: "bullish",
-  },
-  {
-    time: "15m ago",
-    title: "EUR/USD breaks above key resistance at 1.0950",
-    source: "Sample",
-    impact: "bullish",
-  },
-  {
-    time: "32m ago",
-    title: "Oil prices surge on OPEC+ production cut extension",
-    source: "Sample",
-    impact: "neutral",
-  },
-  {
-    time: "1h ago",
-    title: "Bank of Japan maintains ultra-loose monetary policy",
-    source: "Sample",
-    impact: "bearish",
-  },
-  {
-    time: "2h ago",
-    title: "US Treasury yields climb ahead of jobs data",
-    source: "Sample",
-    impact: "bearish",
-  },
-  {
-    time: "3h ago",
-    title: "Gold hits record high amid geopolitical tensions",
-    source: "Sample",
-    impact: "bullish",
-  },
-];

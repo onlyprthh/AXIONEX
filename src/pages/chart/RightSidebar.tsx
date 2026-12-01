@@ -3,9 +3,11 @@ import { detailExchangeLabel } from "../../market/exchangeLabel.ts";
 import { backupFeedManifest, feedManifest } from "../../market/feeds/manifest.ts";
 import { AlarmClock, ChevronDown, CircleHelp, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { digitsFromTickSize, priceDigits, type useWatchlist } from "./shared.ts";
+import { priceDigitsFor } from "../../lib/price-digits.ts";
+import { type useWatchlist } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
-import { type QuoteStats, marketStatusAt, useActiveProvider, useCanonicalListingExchange, useMarketInterest, useQuoteStats, useResolvedSymbol, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
+import { useSymbols } from "../../services/queries.ts";
+import { type QuoteStats, marketStatusAt, useActiveProvider, useCanonicalListingExchange, useMarketInterest, useQuoteStats, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
 import type { Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
 import { notAvailable } from "./notAvailable.ts";
@@ -140,7 +142,45 @@ export function WatchlistPage({
     const n = Number(prefs.detailSplit);
     return Number.isFinite(n) && n >= 0.12 && n <= 0.85 ? n : 0.48;
   });
+  // The split is a snapshot above: re-apply it when the persisted value
+  // changes elsewhere (another tab, a reset), so settings apply instead
+  // of reverting. Drags write prefs only on release, so a drag in
+  // progress never fights this effect.
+  const appliedSplitRef = useRef(detailsSplit);
   const sidebarRef = useRef<HTMLDivElement>(null);
+  // The split clamps in pixels too, not only as a fraction: the details
+  // panel may take at most the sidebar height less ~110px, so the
+  // watchlist always keeps at least one row visible.
+  const clampSplitPx = (v: number): number => {
+    const h = sidebarRef.current?.getBoundingClientRect().height ?? 0;
+    const pxMax = h > 0 ? Math.max(0.12, (h - 110) / h) : 0.85;
+    return Math.min(0.85, pxMax, Math.max(0.12, v));
+  };
+  useEffect(() => {
+    const n = Number(prefs.detailSplit);
+    if (!Number.isFinite(n) || n < 0.12 || n > 0.85) return;
+    if (appliedSplitRef.current === n) return;
+    appliedSplitRef.current = n;
+    setDetailsSplit(clampSplitPx(n));
+    // clampSplitPx reads layout at call time; listing it would re-run this on every render and fight drags.
+  }, [prefs.detailSplit]);
+  // Narrow-sidebar flag: below ~300px the flag icon is hidden so it
+  // cannot overlap the price — the symbol truncates instead.
+  const [sidebarWidth, setSidebarWidth] = useState(0);
+  useEffect(() => {
+    const el = sidebarRef.current;
+    // jsdom (tests) has no ResizeObserver: the width stays unknown and
+    // the flag stays visible, exactly as before this change.
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => setSidebarWidth(el.getBoundingClientRect().width);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+    // Re-observe when the panel (re)mounts — the early return below can
+    // leave sidebarRef unattached on the first pass.
+  }, [watchlist.activeList]);
+  const compactSidebar = sidebarWidth > 0 && sidebarWidth < 300;
   const beginSplitDrag = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -158,7 +198,7 @@ export function WatchlistPage({
     const startSplit = detailsSplit;
     let current = startSplit;
     const splitAt = (clientY: number) =>
-      Math.min(0.85, Math.max(0.12, startSplit + (startY - clientY) / rect.height));
+      clampSplitPx(startSplit + (startY - clientY) / rect.height);
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       current = splitAt(ev.clientY);
@@ -176,11 +216,11 @@ export function WatchlistPage({
     window.addEventListener("pointercancel", up);
   };
   const resetSplit = () => {
-    setDetailsSplit(0.48);
+    setDetailsSplit(clampSplitPx(0.48));
     updateChartPreferences({ detailSplit: "0.48" });
   };
   const nudgeSplit = (delta: number) => {
-    const next = Math.min(0.85, Math.max(0.12, detailsSplit + delta));
+    const next = clampSplitPx(detailsSplit + delta);
     setDetailsSplit(next);
     updateChartPreferences({ detailSplit: String(Math.round(next * 100) / 100) });
   };
@@ -205,14 +245,33 @@ export function WatchlistPage({
   const [display, setDisplay] = useWatchlistDisplay();
   const all = useMemo(() => [...new Set([...watchlist.symbols, selected])], [watchlist.symbols, selected]);
   useMarketInterest(all);
-  const { stats, lastKnown: statsLastKnown } = useQuoteStats(all);
+  const { stats, lastKnown: statsLastKnown, error: statsError } = useQuoteStats(all);
   const groups = useMemo(() => groupSymbols(watchlist.sections, display.groupBy), [watchlist.sections, display.groupBy]);
   const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
-  // One intrinsic grid sizes every numeric column to its widest visible quote.
-  // The symbol column has a 0 minimum so a narrow sidebar truncates the
-  // symbol name instead of clipping the numeric columns off the right edge.
-  const tracks = ["minmax(0, 1fr)", ...enabledColumns.map(() => "max-content"), "24px"].join(" ");
+  // The grid uses the declared COLUMN_DEFS widths (fixed px tracks), not
+  // max-content tracks: max-content let the widest quote (or the
+  // "Extended Hours" header) inflate its track past the 202px panel
+  // floor and clip the price column off the edge.
+  const tracks = ["minmax(0, 1fr)", ...enabledColumns.map((c) => `${c.width}px`), "24px"].join(" ");
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
+  // Tick sizes for the rows come from the already-resolved symbol list
+  // (one cached query, no network) plus the selected symbol's own record
+  // — never one /symbol resolve per row, which fired 16 concurrent relay
+  // sessions on every watchlist switch. Unknown tick sizes fall back to
+  // the magnitude heuristic in the row, never a wrong digit count.
+  const { data: knownSymbols = [] } = useSymbols();
+  const tickSizeByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of knownSymbols) {
+      if (s.id) map.set(s.id, s.tickSize);
+      if (s.name) map.set(s.name, s.tickSize);
+    }
+    return map;
+  }, [knownSymbols]);
+  const tickSizeFor = (s: string): number | undefined =>
+    (s === selected ? symbolInfo?.tickSize : undefined) ??
+    tickSizeByKey.get(s) ??
+    tickSizeByKey.get(displayTicker(s));
 
   // Defensive: the catalogue always holds at least one list (delete
   // refuses the last user-owned list), but an empty catalogue must show
@@ -288,6 +347,13 @@ export function WatchlistPage({
           last known — updating…
         </div>
       )}
+      {/* A failed stats poll is surfaced, never silently served as empty
+          rows: when nothing at all came back, the reason shows here. */}
+      {statsError && Object.keys(stats).length === 0 && !statsLastKnown && (
+        <div role="status" title={statsError} className="flex shrink-0 items-center gap-1.5 truncate border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
+          Quote stats unavailable — {statsError}
+        </div>
+      )}
 
       {listEdit && listEdit.id === watchlist.activeId && (
         <div className="flex shrink-0 items-center gap-1 border-b border-border p-2">
@@ -300,7 +366,7 @@ export function WatchlistPage({
         <div className="axionex-watch-table" style={{ gridTemplateColumns: tracks }}>
           <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground">
             <span className="min-w-0 pl-3">Symbol</span>
-            {enabledColumns.map(c=><span key={c.key} className="h-full border-l border-border pr-2 text-right leading-[28px]">{c.label}</span>)}
+            {enabledColumns.map(c=><span key={c.key} className="h-full truncate border-l border-border pr-2 text-right leading-[28px]" title={c.label}>{c.label}</span>)}
             <span className="h-full border-l border-border" aria-label="Row actions" />
           </div>
         {totalSymbols === 0 && (
@@ -336,6 +402,8 @@ export function WatchlistPage({
                   key={s}
                   symbol={s}
                   stat={stats[s]}
+                  tickSize={tickSizeFor(s)}
+                  narrow={compactSidebar}
                   active={s === selected}
                   display={display}
                   enabledColumns={enabledColumns}
@@ -807,6 +875,8 @@ function TickPrice({ value, digits }: { value: number; digits: number }) {
 function WatchRow({
   symbol,
   stat,
+  tickSize,
+  narrow = false,
   active,
   display,
   enabledColumns,
@@ -816,6 +886,10 @@ function WatchRow({
 }: {
   symbol: string;
   stat?: QuoteStats;
+  /** Tick size from the already-resolved symbol list (never a per-row resolve). */
+  tickSize?: number;
+  /** Narrow sidebar: the flag is hidden so it cannot overlap the price. */
+  narrow?: boolean;
   active: boolean;
   display: WatchlistDisplayPrefs;
   enabledColumns: readonly { key: ColumnKey; label: string; width: number }[];
@@ -828,21 +902,21 @@ function WatchRow({
     if (!active) onPrefetch?.(symbol);
   };
   const tone = (value: number | undefined) => value == null || value === 0 ? "" : value > 0 ? "text-success" : "text-destructive";
-  // Full ticking precision per row: the symbol's tick size (resolved once
-  // per symbol, cached) gives the decimals — the magnitude heuristic
-  // alone shows EURUSD as "1.087" instead of "1.08723". While the resolve
-  // is pending the heuristic is the fallback, never a wrong digit count.
-  const { symbol: rowInfo } = useResolvedSymbol(symbol);
-  const d = stat ? priceDigits(stat.last, digitsFromTickSize(rowInfo?.tickSize)) : 2;
+  // Full ticking precision per row: the single shared digit rule
+  // (`priceDigitsFor`) — the symbol's tick size and name give the
+  // decimals, so EURUSD shows "1.08723" and XAUUSD shows 3 decimals
+  // like the chart, never the magnitude heuristic's 3 / 2.
+  const d = stat ? priceDigitsFor({ tickSize, symbol }, stat.last) : 2;
   const label = display.symbolMode === "name" ? displayNameFor(symbol) : ticker;
   const cell = (key: ColumnKey) => {
     switch (key) {
       case "last":
         return stat ? <TickPrice value={stat.last} digits={d} /> : "—";
       case "change":
-        return stat ? `${stat.change < 0 ? "−" : ""}${fmt(Math.abs(stat.change), d)}` : "—";
+        // A missing change is unknown, never 0.00 or NaN.
+        return stat?.change != null ? `${stat.change < 0 ? "−" : ""}${fmt(Math.abs(stat.change), d)}` : "—";
       case "changePct":
-        return stat ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : "—";
+        return stat?.changePct != null ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : "—";
       case "volume":
         // Deriv/Yahoo return no volume for FX; the app never invents one.
         return stat?.volume != null ? compact(stat.volume) : "—";
@@ -872,8 +946,8 @@ function WatchRow({
         active ? "bg-secondary ring-1 ring-inset ring-border" : "hover:bg-secondary",
       )}
     >
-      <span className="flex min-w-0 items-center gap-1.5 pl-3">
-        {display.showLogo && <SymbolFlags symbol={symbol} size={18} />}
+      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden pl-3">
+        {display.showLogo && !narrow && <SymbolFlags symbol={symbol} size={18} />}
         <span className="nexus-watch-symbol truncate" title={label}>{label}</span>
       </span>
       {enabledColumns.map((c) => (
@@ -1229,11 +1303,17 @@ export function SymbolDetails({
     providerDisplayName,
   });
 
-  const digits = stat ? priceDigits(stat.last, digitsFromTickSize(symbolInfo?.tickSize)) : 5;
-  const change = stat?.change ?? 0;
-  const changePct = stat?.changePct ?? 0;
-  const isNegative = change < 0;
-  const isPositive = change > 0;
+  const digits = stat ? priceDigitsFor({ tickSize: symbolInfo?.tickSize, symbol }, stat.last) : 5;
+  // A missing change is unknown, never a fabricated 0.00%.
+  const change = stat?.change;
+  const changePct = stat?.changePct;
+  const hasChange = change != null && changePct != null;
+  const isNegative = change != null && change < 0;
+  const isPositive = change != null && change > 0;
+  const changeText =
+    stat != null && change != null && changePct != null
+      ? `${change > 0 ? "+" : ""}${fmtSigned(change, digits)} (${changePct > 0 ? "+" : ""}${fmtSignedPct(changePct)})`
+      : null;
   const changeClass = isNegative
     ? "text-[#f23645]"
     : isPositive
@@ -1547,11 +1627,11 @@ export function SymbolDetails({
         <SymbolFlags symbol={symbol} size={32} />
         <div className="min-w-0">
           <div className="truncate text-[16px] font-semibold leading-tight">{ticker}</div>
-          <div className="text-[13px] leading-snug text-muted-foreground">
+          <div className="truncate text-[13px] leading-snug text-muted-foreground">
             {description}
             {exchange ? ` · ${exchange}` : ""}
           </div>
-          <div className="text-[13px] text-muted-foreground">{category}</div>
+          <div className="truncate text-[13px] text-muted-foreground">{category}</div>
         </div>
       </div>
       <div className="flex shrink-0 items-center">
@@ -1640,7 +1720,7 @@ export function SymbolDetails({
 
   if (collapsed) {
     return (
-      <div ref={panelRef} className={className} style={style}>
+      <div ref={panelRef} className={className} style={{ ...style, minHeight: 68 }}>
         {header}
       </div>
     );
@@ -1699,15 +1779,7 @@ export function SymbolDetails({
           )}
         </div>
         <div className={`text-[13px] tabular-nums ${changeClass}`}>
-          {stat ? (
-            <>
-              {change > 0 ? "+" : ""}
-              {fmtSigned(change, digits)} ({changePct > 0 ? "+" : ""}
-              {fmtSignedPct(changePct)})
-            </>
-          ) : (
-            "—"
-          )}
+          {hasChange ? changeText : "—"}
         </div>
         {/* Last-known prices are labelled, never presented as live. */}
         {lastKnown && stat && (

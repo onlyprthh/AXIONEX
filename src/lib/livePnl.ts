@@ -32,7 +32,13 @@ export function computeLivePnl(p: Position, tick?: LiveTick): number {
   if (Math.abs(snapDelta) < 1e-12) {
     const contractSize = p.contractSize ?? 1;
     const direction = p.side === "LONG" ? 1 : -1;
-    return (livePrice - p.entryPrice) * p.quantity * contractSize * direction;
+    const raw = (livePrice - p.entryPrice) * p.quantity * contractSize * direction;
+    // Same conversion as the engine's pnlOf: the paper account is
+    // USD-denominated, so a USD-base FX quote (USDJPY, USDCHF, …) is
+    // priced in the quote currency and the P&L converts back at the
+    // valuation price. Without the division a USDJPY move read ~150×
+    // too large (a 1-yen move on 1 lot read as $1 instead of ~$0.0066).
+    return isUsdBaseFxSymbol(p.symbolName, true) ? raw / livePrice : raw;
   }
 
   const perPriceUnit = p.unrealizedPnl / snapDelta;

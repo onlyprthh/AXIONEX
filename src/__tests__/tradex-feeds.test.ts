@@ -457,17 +457,36 @@ describe("groupSearchVariants", () => {
     expect(groups[0]!.sources[0]!.id).toBe("VANTAGE:XAUUSD");
   });
 
-  it("ranks the XAUUSD variants ahead of the GOLD row, keeping relay order", () => {
+  it("ranks the XAUUSD variants ahead of the GOLD row, canonical variant first", () => {
     const ranked = rankGroups(groupSearchVariants(relayXau), "XAUUSD");
+    // The canonical/default variant (FX:XAUUSD) ranks first, ahead of
+    // the broker variants — the other exact-ticker variants keep relay
+    // order behind it, and the GOLD row stays last.
     expect(ranked.map((g) => g.sources[0]!.id)).toEqual([
+      "FX:XAUUSD",
       "FX_IDC:XAUUSD",
       "VANTAGE:XAUUSD",
       "OANDA:XAUUSD",
-      "FX:XAUUSD",
       "TVC:GOLD",
     ]);
     // A typed EXCHANGE:TICKER ranks that exact variant first.
     expect(rankGroups(groupSearchVariants(relayXau), "OANDA:XAUUSD")[0]!.sources[0]!.id).toBe("OANDA:XAUUSD");
+  });
+
+  it("ranks plain FX:EURUSD first even when the relay lists it after broker variants", () => {
+    // Regression (fix/sweep-correctness): the canonical variant tied
+    // with every other exact-ticker variant and could be buried below
+    // the broker rows in relay order, so plain FX:EURUSD went missing
+    // from the visible results.
+    const relayEur = [
+      { id: "OANDA:EURUSD", symbol: "EURUSD", exchange: "OANDA", description: "Euro / U.S. Dollar", type: "forex", provider: "tvrelay" },
+      { id: "VANTAGE:EURUSD", symbol: "EURUSD", exchange: "Vantage", description: "Euro / U.S. Dollar", type: "forex", provider: "tvrelay" },
+      { id: "FX:EURUSD", symbol: "EURUSD", exchange: "FXCM", description: "Euro / U.S. Dollar", type: "forex", provider: "tvrelay" },
+    ];
+    const ranked = rankGroups(groupSearchVariants(relayEur), "EURUSD");
+    expect(ranked.map((g) => g.sources[0]!.id)).toEqual(["FX:EURUSD", "OANDA:EURUSD", "VANTAGE:EURUSD"]);
+    // Typing the full id ranks it first too.
+    expect(rankGroups(groupSearchVariants(relayEur), "FX:EURUSD")[0]!.sources[0]!.id).toBe("FX:EURUSD");
   });
 
   it("filters variant rows by source and category", () => {

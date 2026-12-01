@@ -261,8 +261,10 @@ export interface QuoteStats {
   /** Epoch ms the `last` price was quoted at (not the fetch time).
    * Absent = unknown age: callers must not treat the price as fresh. */
   asOfMs?: number;
-  change: number;
-  changePct: number;
+  /** Day change vs the reference close. Absent when the feed carries no
+   * change (the relay omits ch/chp) — callers render "—", never 0 or NaN. */
+  change?: number;
+  changePct?: number;
   open?: number;
   high?: number;
   low?: number;

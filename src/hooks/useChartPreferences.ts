@@ -5,7 +5,7 @@ import { useAuthStore } from "../services/store.tsx";
 import { dispatchSyncStatus } from "../services/supabase.ts";
 import { toast } from "../services/toast.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
-import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
+import { CHART_PREFS_UPDATED_EVENT, makeBlobPatchTracker } from "../lib/syncedPrefs.ts";
 import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
 
 export { CHART_PREFS_UPDATED_EVENT };
@@ -1278,7 +1278,8 @@ export function getChartPreferencesFromStorage(storedInput = readTraderPrefs()):
 }
 
 export function updateChartPreferences(patch: Partial<ChartPreferences>): TraderPrefs {
-  const next: TraderPrefs = { ...readTraderPrefs() };
+  const before = readTraderPrefs();
+  const next: TraderPrefs = { ...before };
   // Materialize older derived colors before a body color changes independently.
   next.candleBorderUpColor ??= next.candleUpColor ?? "";
   next.candleBorderDownColor ??= next.candleDownColor ?? "";
@@ -1298,21 +1299,44 @@ export function updateChartPreferences(patch: Partial<ChartPreferences>): Trader
     toast.warning("Chart settings could not be saved", "Browser storage rejected the change.");
     return readTraderPrefs();
   }
+  // Two-tab repair (see makeBlobPatchTracker): this function must stay
+  // synchronous — callers and tests read the result and the blob back in
+  // the same tick — so the async Web Locks API cannot wrap the
+  // read-modify-write. Instead the keys this write actually changed are
+  // tracked, and a concurrent tab that clobbers one back to its previous
+  // value gets the change re-applied once on top of the new blob.
+  const changed: Record<string, string> = {};
+  for (const [k, v] of Object.entries(next)) {
+    if (before[k] !== v) changed[k] = v;
+  }
+  if (Object.keys(changed).length > 0) chartPrefsTracker.track(before, changed);
+  prefsRevision++;
   dispatchChartPrefsUpdated();
   return next;
 }
 
-export function notifyChartPreferencesUpdated(): void {
-  dispatchChartPrefsUpdated();
-}
+// Bumped on every successful persisted write. The settings-preview
+// overlay is stamped with the revision it was opened against and drops
+// the moment a persisted write moves it, so a concurrent write can never
+// leave a stale preview on screen.
+let prefsRevision = 0;
+
+// Tracks this tab's recent persisted writes for two-tab lost-update
+// repair (see makeBlobPatchTracker in syncedPrefs.ts).
+const chartPrefsTracker = makeBlobPatchTracker({
+  key: () => getTraderPrefsStorageKey(useAuthStore.getState().user?.id),
+  read: () => readTraderPrefs(),
+  write: (next) => writeScopedTraderPrefs(next, useAuthStore.getState().user?.id),
+  dispatch: () => dispatchChartPrefsUpdated(),
+});
 
 // A temporary, account-scoped preview is independent of persistent settings.
-let chartPreview: { owner: symbol; storageKey: string; patch: Partial<ChartPreferences> } | null = null;
+let chartPreview: { owner: symbol; storageKey: string; patch: Partial<ChartPreferences>; revision: number } | null = null;
 
 export function previewChartPreferences(owner: symbol, patch: Partial<ChartPreferences>): void {
   const storageKey = getTraderPrefsStorageKey(useAuthStore.getState().user?.id);
   const previous = chartPreview?.owner === owner && chartPreview.storageKey === storageKey ? chartPreview.patch : {};
-  chartPreview = { owner, storageKey, patch: { ...previous, ...patch } };
+  chartPreview = { owner, storageKey, patch: { ...previous, ...patch }, revision: prefsRevision };
   dispatchChartPrefsUpdated();
 }
 
@@ -1324,9 +1348,15 @@ export function clearChartPreferencesPreview(owner: symbol): void {
 
 function getEffectiveChartPreferences(): ChartPreferences {
   const persisted = getChartPreferencesFromStorage();
-  return chartPreview && chartPreview.storageKey === getTraderPrefsStorageKey(useAuthStore.getState().user?.id)
-    ? { ...persisted, ...chartPreview.patch }
-    : persisted;
+  // The preview applies only while no persisted write has moved past the
+  // revision it was stamped with — a concurrent write drops it instead
+  // of letting a stale overlay outlive the settings it previews.
+  const preview = chartPreview;
+  const previewApplies =
+    preview !== null &&
+    preview.revision === prefsRevision &&
+    preview.storageKey === getTraderPrefsStorageKey(useAuthStore.getState().user?.id);
+  return previewApplies ? { ...persisted, ...preview.patch } : persisted;
 }
 
 export function useChartPreferences(): ChartPreferences {

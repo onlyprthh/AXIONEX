@@ -41,10 +41,6 @@ export const MEASURE_TOOLS: Record<MeasureToolType, { points: number; color: str
   datepricerange: { points: 2, color: "#2962ff", name: "Date and price range" },
 };
 
-export function isMeasureTool(type: string): type is MeasureToolType {
-  return type in MEASURE_TOOLS;
-}
-
 /** Where each range tool's stats label was last drawn (for hit testing, D8). */
 export const rangeLabelBoxes = new Map<string, { x: number; y: number; w: number; h: number }[]>();
 

@@ -39,10 +39,6 @@ export const SHAPE_TOOLS: Record<ShapeToolType, { points: number; color: string;
   doublecurve: { points: 2, color: "#673ab7", name: "Double curve" },
 };
 
-export function isShapeTool(type: string): type is ShapeToolType {
-  return type in SHAPE_TOOLS;
-}
-
 type P = { x: number; y: number };
 const add = (a: P, b: P): P => ({ x: a.x + b.x, y: a.y + b.y });
 const sub = (a: P, b: P): P => ({ x: a.x - b.x, y: a.y - b.y });

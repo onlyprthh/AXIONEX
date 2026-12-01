@@ -1,4 +1,4 @@
-import { ChartCandlestick, Copy, Eye, EyeOff, FolderPlus, ListChecks, Lock, LockOpen, Spline, Trash2, ArrowUpDown } from "lucide-react";
+import { ChartCandlestick, Eye, EyeOff, FolderPlus, ListChecks, Lock, LockOpen, Spline, Trash2, ArrowUpDown } from "lucide-react";
 import { useState } from "react";
 import { INDICATOR_REGISTRY, type IndicatorType } from "../../lib/indicators.ts";
 import { cn } from "../../lib/utils.ts";
@@ -7,7 +7,8 @@ import type { DrawingLine } from "../trading/constants.ts";
 import type { CrosshairBar } from "../trading/ChartPanel.tsx";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { notAvailable } from "./notAvailable.ts";
-import { priceDigits } from "./shared.ts";
+import { MenuDivider, MenuItem, Popover } from "./ui.tsx";
+import { priceDigitsFor } from "../../lib/price-digits.ts";
 
 /** TradingView's names for drawings in the Object tree. */
 const DRAWING_NAMES: Record<string, string> = {
@@ -155,22 +156,75 @@ function Tree({
 }: Parameters<typeof ObjectTreePage>[0]) {
   const colon = symbol.indexOf(":");
   const title = colon > 0 ? `${symbol.slice(colon + 1)} · ${symbol.slice(0, colon)}, ${intervalLabel}` : `${symbol}, ${intervalLabel}`;
+  const [manageOpen, setManageOpen] = useState(false);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const allHidden = drawings.length > 0 && drawings.every((d) => d.hidden);
+  const allLocked = drawings.length > 0 && drawings.every((d) => d.locked);
+  const closeManage = () => {
+    setManageOpen(false);
+    setConfirmDeleteAll(false);
+  };
+  // Bulk actions, built only from the existing props (one update/remove
+  // call per drawing). TradingView's exact Manage menu contents are
+  // unverified — check live TV before adding anything beyond these.
+  const setAllHidden = (hidden: boolean) => {
+    for (const d of drawings) if (d.hidden !== hidden) onUpdateDrawing({ ...d, hidden });
+    closeManage();
+  };
+  const setAllLocked = (locked: boolean) => {
+    for (const d of drawings) if (d.locked !== locked) onUpdateDrawing({ ...d, locked });
+    closeManage();
+  };
+  const deleteAll = () => {
+    for (const d of drawings) onRemoveDrawing(d.id);
+    closeManage();
+  };
   return (
     <>
       <div className="flex h-[44px] items-center border-b border-border px-3">
         <ToolIcon title="Create a group of drawings" onClick={() => notAvailable("Drawing groups")}>
           <FolderPlus className="h-[18px] w-[18px]" strokeWidth={1.25} />
         </ToolIcon>
-        <ToolIcon title="Clone" onClick={() => notAvailable("Cloning from the object tree")}>
-          <Copy className="h-[18px] w-[18px]" strokeWidth={1.25} />
-        </ToolIcon>
+        {/* No Clone button: duplicating a drawing needs an add path, and
+            the tree only receives update/remove — updateDrawing ignores
+            an unknown id, so a Clone button wired to it would silently
+            do nothing. Removed rather than left as an error stub; clone
+            needs an onAddDrawing prop plumbed from the parent. */}
         <ToolIcon title="Move to" onClick={() => notAvailable("Moving between panes")}>
           <ArrowUpDown className="h-[18px] w-[18px]" strokeWidth={1.25} />
         </ToolIcon>
         <div className="flex-1" />
-        <ToolIcon title="Manage" onClick={() => notAvailable("Managing object tree items")}>
-          <ListChecks className="h-[18px] w-[18px]" strokeWidth={1.25} />
-        </ToolIcon>
+        <Popover
+          open={manageOpen}
+          onClose={closeManage}
+          align="right"
+          className="w-[220px]"
+          trigger={
+            <ToolIcon title="Manage" onClick={() => setManageOpen((v) => !v)}>
+              <ListChecks className="h-[18px] w-[18px]" strokeWidth={1.25} />
+            </ToolIcon>
+          }
+        >
+          <div role="menu" aria-label="Manage object tree items" className="py-1">
+            <MenuItem disabled={drawings.length === 0} onClick={() => setAllHidden(!allHidden)}>
+              {allHidden ? "Show all" : "Hide all"}
+            </MenuItem>
+            <MenuItem disabled={drawings.length === 0} onClick={() => setAllLocked(!allLocked)}>
+              {allLocked ? "Unlock all" : "Lock all"}
+            </MenuItem>
+            <MenuDivider />
+            {confirmDeleteAll ? (
+              <>
+                <MenuItem onClick={deleteAll}>Delete {drawings.length} drawing{drawings.length === 1 ? "" : "s"}?</MenuItem>
+                <MenuItem onClick={() => setConfirmDeleteAll(false)}>Cancel</MenuItem>
+              </>
+            ) : (
+              <MenuItem disabled={drawings.length === 0} onClick={() => setConfirmDeleteAll(true)}>
+                Delete all
+              </MenuItem>
+            )}
+          </div>
+        </Popover>
       </div>
       <div className="tv-scroll min-h-0 flex-1 py-2">
         <Row icon={<ChartCandlestick className="h-[18px] w-[18px]" strokeWidth={1.25} />} label={title} bold />
@@ -267,7 +321,10 @@ function DataWindow({ symbol, intervalLabel, bar, intraday, dayChange }: Paramet
   const colon = symbol.indexOf(":");
   const title = colon > 0 ? `${symbol.slice(colon + 1)} · ${intervalLabel} · ${symbol.slice(0, colon)}` : `${symbol} · ${intervalLabel}`;
   if (!bar) return <div className="p-4 text-[14px] text-muted-foreground">No data</div>;
-  const d = priceDigits(bar.close);
+  // One shared digit rule (`priceDigitsFor`): the symbol name gives the
+  // decimals, so EURUSD shows 5 like the chart instead of the magnitude
+  // heuristic's 3.
+  const d = priceDigitsFor(symbol, bar.close);
   const up = bar.close >= bar.open;
   const tone = up ? "text-[#089981]" : "text-[#f23645]";
   const f = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });

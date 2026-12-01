@@ -207,6 +207,8 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
   // ── streaming (one socket per category) ─────────────────
   const sockets = new Map<BybitCategory, WebSocket>();
   const timers = new Map<BybitCategory, ReturnType<typeof setTimeout>>();
+  /** Handshake timers: one per category (see openCategory). */
+  const connectTimers = new Map<BybitCategory, ReturnType<typeof setTimeout>>();
   let wanted = new Map<string, { category: BybitCategory; symbol: string; kind: BybitKind; appId: string }>();
   let emitTick: ((tick: LiveTick) => void) | null = null;
 
@@ -222,7 +224,27 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
     const ws = new SocketImpl(`${WS}${cat}`);
     sockets.set(cat, ws);
     let pingTimer: ReturnType<typeof setInterval> | null = null;
+    // A handshake that never completes used to sit in CONNECTING
+    // forever: openCategory() early-returns while a socket exists,
+    // onclose never fires, and the reconnect never runs. Bound it like
+    // the relay: drop the socket after 10 s so onclose drives the
+    // reconnect like any other drop.
+    const prevConnect = connectTimers.get(cat);
+    if (prevConnect) clearTimeout(prevConnect);
+    connectTimers.set(cat, setTimeout(() => {
+      connectTimers.delete(cat);
+      if (sockets.get(cat) === ws && ws.readyState !== 1) {
+        try {
+          ws.close();
+        } catch {
+          // Already gone; onclose (or its absence) decides the next step.
+        }
+      }
+    }, 10_000));
     ws.onopen = () => {
+      const connectTimer = connectTimers.get(cat);
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimers.delete(cat);
       const topics = [...wanted.values()].filter((w) => w.category === cat).map(topicFor);
       if (topics.length > 0) {
         try { ws.send(JSON.stringify({ op: "subscribe", args: [...new Set(topics)] })); } catch { /* closing */ }
@@ -267,6 +289,9 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
     const schedule = () => {
       if (pingTimer) clearInterval(pingTimer);
       pingTimer = null;
+      const connectTimer = connectTimers.get(cat);
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimers.delete(cat);
       if (sockets.get(cat) !== ws) return;
       sockets.delete(cat);
       if (![...wanted.values()].some(item => item.category === cat)) return;
@@ -286,6 +311,8 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
   const closeAll = () => {
     for (const t of timers.values()) clearTimeout(t);
     timers.clear();
+    for (const t of connectTimers.values()) clearTimeout(t);
+    connectTimers.clear();
     for (const ws of sockets.values()) {
       try { ws.close(); } catch { /* already closed */ }
     }
@@ -453,6 +480,9 @@ export function createBybitProvider(options: BybitOptions = {}): MarketProvider 
           const pending = timers.get(cat);
           if (pending) clearTimeout(pending);
           timers.delete(cat);
+          const connectTimer = connectTimers.get(cat);
+          if (connectTimer) clearTimeout(connectTimer);
+          connectTimers.delete(cat);
           try { ws?.close(); } catch { /* already closed */ }
         }
       }

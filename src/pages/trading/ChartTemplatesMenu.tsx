@@ -13,6 +13,7 @@ import {
   type ChartTemplate,
   type ChartTemplateContent,
   chartTemplatesApi,
+  pickAdoptedTemplate,
 } from "../../services/api/chart-templates.ts";
 import { toast } from "../../services/toast.ts";
 import { notAvailable } from "../chart/notAvailable.ts";
@@ -86,8 +87,8 @@ function useChartTemplates() {
   });
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["chart-templates"] });
   const save = useMutation({
-    mutationFn: (vars: { name: string; content: ChartTemplateContent }) =>
-      chartTemplatesApi.save(vars.name, vars.content),
+    mutationFn: (vars: { name: string; content: ChartTemplateContent; isDefault?: boolean }) =>
+      chartTemplatesApi.save(vars.name, vars.content, vars.isDefault ?? false),
     onSuccess: invalidate,
     onError: () => toast.error("Layouts", "Failed to save layout"),
   });
@@ -245,6 +246,27 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
   const autosave = prefs.chartTemplateAutosave;
   const content = snapshotContent(prefs, activeIndicators, activePlugins);
   const activeTemplate = templates.find((t) => t.name === activeName);
+  // Restore the active layout when the stored name is empty (or names a
+  // template that no longer exists): adopt the default, else the most
+  // recently updated template — otherwise the toolbar reads "Unnamed"
+  // and autosave has no layout to write back to. Runs once, when the
+  // list first loads; applying the adopted layout's snapshot is the
+  // restore, not just its name.
+  const adoptedRef = useRef(false);
+  useEffect(() => {
+    if (adoptedRef.current || templates.length === 0) return;
+    const adopted = pickAdoptedTemplate(templates, activeName);
+    if (!adopted) return;
+    adoptedRef.current = true;
+    const c = adopted.panels[0];
+    if (c) {
+      updateChartPreferences({ ...contentToPrefsPatch(c), activeChartTemplate: adopted.name });
+      onSetIndicators((c.indicators ?? []) as IndicatorType[]);
+      onSetPlugins(c.plugins ?? []);
+    } else {
+      updateChartPreferences({ activeChartTemplate: adopted.name });
+    }
+  }, [templates, activeName, onSetIndicators, onSetPlugins]);
   const ticker = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
   // TradingView's layout card reads "EURUSD, 5" for a 5-minute chart.
   const intervalLabel = timeframe.endsWith("m") ? timeframe.slice(0, -1) : intervalShort(timeframe);
@@ -258,7 +280,12 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
   useTemplateAutosave(autosave, activeName, content, saveFn);
 
   const saveLayout = (name: string) => {
-    save.mutate({ name, content });
+    // An explicit save becomes the default when there is none yet, so
+    // there is always something for the next load to restore. Later
+    // saves do not steal the default (and a re-save never clears it —
+    // see chartTemplatesApi.save).
+    const isDefault = !templates.some((t) => t.isDefault);
+    save.mutate({ name, content, isDefault });
     updateChartPreferences({ activeChartTemplate: name });
     toast.success("Layouts", `Saved "${name}"`);
   };
@@ -303,10 +330,34 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
 
   const renameLayout = (name: string) => {
     if (!activeName || name === activeName) return;
-    save.mutate({ name, content });
-    if (activeTemplate) remove.mutate(activeTemplate.id);
-    updateChartPreferences({ activeChartTemplate: name });
-    toast.success("Layouts", `Renamed to "${name}"`);
+    const wasDefault = activeTemplate?.isDefault ?? false;
+    // The active name moves only once the save AND the removal of the
+    // old row have both succeeded: a failed mutation leaves the active
+    // layout (and its name) exactly where it was instead of pointing at
+    // a layout that was never saved.
+    save.mutate(
+      { name, content, isDefault: wasDefault },
+      {
+        onSuccess: () => {
+          if (!activeTemplate) {
+            updateChartPreferences({ activeChartTemplate: name });
+            toast.success("Layouts", `Renamed to "${name}"`);
+            return;
+          }
+          remove.mutate(activeTemplate.id, {
+            onSuccess: () => {
+              updateChartPreferences({ activeChartTemplate: name });
+              toast.success("Layouts", `Renamed to "${name}"`);
+            },
+            onError: () => {
+              // The renamed copy saved but the old row survives: the
+              // active name was never moved, so the toolbar still points
+              // at the previous layout instead of a half-renamed one.
+            },
+          });
+        },
+      },
+    );
   };
 
   const deleteTemplate = (t: ChartTemplate) => {

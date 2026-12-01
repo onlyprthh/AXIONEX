@@ -30,14 +30,34 @@ describe("detail data (from real daily history)", () => {
     // Latest close is 2026 day 259: 1.259. "Now" is just after the last bar.
     const now = Date.UTC(2026, 0, 1) + 259 * DAY + DAY;
     const perf = performancePct(bars, now);
-    // 1W: close 7 days earlier (day 253) = 1.253 -> (1.259/1.253 - 1) * 100
-    expect(perf["1W"]).toBeCloseTo(((1.259 - 1.253) / 1.253) * 100, 6);
-    // 1M: close 30 days earlier (day 230) = 1.230
-    expect(perf["1M"]).toBeCloseTo(((1.259 - 1.23) / 1.23) * 100, 6);
+    // Windows anchor to the latest complete bar's date (day 259), not
+    // wall-clock now: 1W is the close 7 days earlier (day 252) = 1.252,
+    // 1M the close 30 days earlier (day 229) = 1.229.
+    expect(perf["1W"]).toBeCloseTo(((1.259 - 1.252) / 1.252) * 100, 6);
+    // 1M: close 30 days earlier (day 229) = 1.229
+    expect(perf["1M"]).toBeCloseTo(((1.259 - 1.229) / 1.229) * 100, 6);
     // 1Y: close 365 days earlier = 2025 day 259-ish -> 1.259 (same point last year, 260-day years)
     expect(perf["1Y"]).toBeCloseTo(0, 6);
     // YTD: last close of 2025 = 1.259 -> 0
     expect(perf.YTD).toBeCloseTo(0, 6);
+  });
+
+  it("ignores the still-forming current daily bar — its live close must not wobble the windows", () => {
+    const bars = barsFor([2024, 2025, 2026]);
+    const now = Date.UTC(2026, 0, 1) + 259 * DAY + DAY;
+    const forming = {
+      time: Date.UTC(2026, 0, 1) + 260 * DAY,
+      open: 2.0,
+      high: 2.01,
+      low: 1.99,
+      close: 2.0,
+      volume: 50,
+    };
+    // The forming bar's close (2.0) would double every window if it
+    // counted as "latest"; dropping it leaves every window unchanged,
+    // and the value is the same at any wall-clock time that day.
+    expect(performancePct([...bars, forming], now)).toEqual(performancePct(bars, now));
+    expect(performancePct([...bars, forming], now + 12 * 3_600_000)).toEqual(performancePct(bars, now));
   });
 
   it("returns null per window when the history does not reach that far", () => {
@@ -93,8 +113,8 @@ describe("detail data from relay-shaped bars (time in Unix seconds)", () => {
 
   it("computes real performance % from seconds bars, not 0.00%", () => {
     const perf = performancePct(secondsBars, now);
-    expect(perf["1W"]).toBeCloseTo(((1.259 - 1.253) / 1.253) * 100, 6);
-    expect(perf["1M"]).toBeCloseTo(((1.259 - 1.23) / 1.23) * 100, 6);
+    expect(perf["1W"]).toBeCloseTo(((1.259 - 1.252) / 1.252) * 100, 6);
+    expect(perf["1M"]).toBeCloseTo(((1.259 - 1.229) / 1.229) * 100, 6);
     expect(perf["1Y"]).toBeCloseTo(0, 6);
     expect(perf.YTD).toBeCloseTo(0, 6);
   });

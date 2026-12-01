@@ -160,7 +160,7 @@ describe("stochastic", () => {
     expect(k[k.length - 1]?.value).toBeCloseTo(100, 6);
   });
 
-  it("is neutral when the window has no range", () => {
+  it("skips the bar when the window has no range, instead of inventing 50", () => {
     const flat: CandleData[] = [0, 1, 2].map((i) => ({
       time: 1000 + i,
       open: 5,
@@ -169,8 +169,23 @@ describe("stochastic", () => {
       close: 5,
       volume: 1,
     }));
-    const { k } = stochastic(flat, 3, 2);
-    expect(k[0]?.value).toBe(50);
+    // A flat window has no range to measure against: no %K point is
+    // plotted (na), never a fabricated mid-range 50.
+    expect(stochastic(flat, 3, 2)).toEqual({ k: [], d: [] });
+  });
+
+  it("skips only the flat bar in a mixed series", () => {
+    const candles = closes([1, 3, 3, 3, 5]);
+    // Bars 1–3 are all flat at 3, so the window ending at bar 3 has no
+    // range; the windows ending at bars 2 and 4 still do.
+    for (const i of [1, 2, 3]) {
+      candles[i]!.high = 3;
+      candles[i]!.low = 3;
+    }
+    const { k, d } = stochastic(candles, 3, 2);
+    expect(k.map((p) => p.time)).toEqual([candles[2]!.time, candles[4]!.time]);
+    expect(k.map((p) => p.value)).toEqual([100, (5 - 3) / 3 * 100]);
+    expect(d).toHaveLength(1);
   });
 
   it.each(INVALID_PERIODS)("returns empty lines for period %p", (period) => {

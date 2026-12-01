@@ -51,10 +51,6 @@ export const LINE_TOOLS: Record<LineToolType, LineToolSpec> = {
   sineline: { points: 2, color: "#159980", name: "Sine line" },
 };
 
-export function isLineTool(type: string): type is LineToolType {
-  return type in LINE_TOOLS;
-}
-
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 const FAR = 100_000;
 

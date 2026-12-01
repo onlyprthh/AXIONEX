@@ -14,6 +14,7 @@ import {
 } from "../../hooks/useChartPreferences.ts";
 import {
   activeList,
+  CATALOG_KEY,
   deleteCatalogList,
   reorderSections,
   reorderSymbols,
@@ -104,6 +105,9 @@ export type DateRange = (typeof DATE_RANGES)[number];
 
 const WATCHLIST_KEY = "tv_watchlist_v1";
 
+/** Dispatched by useWatchlist's save() so other hooks/tabs re-read the catalog. */
+export const WATCHLIST_UPDATED_EVENT = "axionex:watchlist-updated";
+
 /** The user's watchlist catalogues (TradingView's "Watchlists" dialog), kept in this browser. */
 export function useWatchlist() {
   const [catalog, setCatalog] = useState<WatchlistCatalog>(readCatalog);
@@ -122,6 +126,10 @@ export function useWatchlist() {
     writeCatalog(next);
     // The legacy single-list key stays in sync so an older build still sees the active list.
     safeStorage.setItem(WATCHLIST_KEY, JSON.stringify(activeList(next).sections));
+    // Notify other tabs (via the storage event the write above fires)
+    // and other hooks in this tab that the catalog changed, so a
+    // cross-tab edit is never invisible.
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(WATCHLIST_UPDATED_EVENT));
     // Sync the user's own lists to the cloud (debounced; hotlists never upload).
     if (sync && isPersistenceActive()) {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
@@ -178,14 +186,41 @@ export function useWatchlist() {
     window.addEventListener(SYNC_REMOTE_EVENT, onRemote);
     return () => window.removeEventListener(SYNC_REMOTE_EVENT, onRemote);
   }, []);
+  // A change in another tab (storage event) or another hook in this tab
+  // (WATCHLIST_UPDATED_EVENT, dispatched by save()) re-reads the catalog
+  // from disk and merges it in — the same shape as the remote handler
+  // above, minus the cloud round-trip: the catalog on disk is already
+  // the new truth. Without this listener a second tab's edits were
+  // invisible until a reload, and this tab's own stale render closure
+  // could overwrite them on its next save.
+  useEffect(() => {
+    const onLocal = (ev: Event) => {
+      if (ev.type === "storage") {
+        const key = (ev as StorageEvent).key;
+        if (typeof key === "string" && key !== CATALOG_KEY && key !== WATCHLIST_KEY) return;
+      }
+      if (renamingRef.current || syncTimerRef.current || syncInFlight.current) return;
+      const next = readCatalog();
+      if (JSON.stringify(next) === JSON.stringify(catalogRef.current)) return;
+      catalogRef.current = next;
+      setCatalog(next);
+    };
+    window.addEventListener("storage", onLocal);
+    window.addEventListener(WATCHLIST_UPDATED_EVENT, onLocal);
+    return () => {
+      window.removeEventListener("storage", onLocal);
+      window.removeEventListener(WATCHLIST_UPDATED_EVENT, onLocal);
+    };
+  }, []);
   const list = activeList(catalog);
   const sections = list.sections;
   const symbols = useMemo(() => sections.flatMap((s) => s.symbols), [sections]);
   const saveSections = (nextSections: WatchlistSection[]) => {
     const latest = catalogRef.current;
+    const active = activeList(latest);
     save({
       ...latest,
-      lists: latest.lists.map((l) => (l.id === list.id ? { ...l, sections: nextSections } : l)),
+      lists: latest.lists.map((l) => (l.id === active.id ? { ...l, sections: nextSections } : l)),
     });
   };
   return {
@@ -196,26 +231,29 @@ export function useWatchlist() {
     activeList: list,
     activeId: catalog.activeId,
     setActive: (id: string) => {
-      if (catalog.lists.some((l) => l.id === id)) save({ ...catalog, activeId: id });
+      const latest = catalogRef.current;
+      if (latest.lists.some((l) => l.id === id)) save({ ...latest, activeId: id });
     },
     createList: (name: string): string | null => {
+      const latest = catalogRef.current;
       const trimmed = name.trim();
-      if (!trimmed || catalog.lists.some((l) => l.name.toLowerCase() === trimmed.toLowerCase())) return null;
+      if (!trimmed || latest.lists.some((l) => l.name.toLowerCase() === trimmed.toLowerCase())) return null;
       const id = `list-${Date.now().toString(36)}`;
       const created: WatchlistList = { id, name: trimmed, kind: "created", sections: [{ section: "SECTION 1", symbols: [] }] };
-      save({ lists: [...catalog.lists, created], activeId: id });
+      save({ lists: [...latest.lists, created], activeId: id });
       return id;
     },
     copyList: (id: string) => {
-      const src = catalog.lists.find((l) => l.id === id);
+      const latest = catalogRef.current;
+      const src = latest.lists.find((l) => l.id === id);
       if (!src) return;
       const copy: WatchlistList = {
         id: `list-${Date.now().toString(36)}`,
-        name: nextCopyName(catalog, src.name),
+        name: nextCopyName(latest, src.name),
         kind: "created",
         sections: src.sections.map((s) => ({ ...s, symbols: [...s.symbols] })),
       };
-      save({ lists: [...catalog.lists, copy], activeId: copy.id });
+      save({ lists: [...latest.lists, copy], activeId: copy.id });
     },
     renameList: async (id: string, name: string): Promise<boolean> => {
       if (renamingRef.current) return false;
@@ -261,26 +299,31 @@ export function useWatchlist() {
       return true;
     },
     addSection: (id: string) => {
+      const latest = catalogRef.current;
       save({
-        ...catalog,
-        lists: catalog.lists.map((l) =>
+        ...latest,
+        lists: latest.lists.map((l) =>
           l.id === id ? { ...l, sections: [...l.sections, { section: nextSectionName(l), symbols: [] }] } : l,
         ),
       });
     },
     clearList: (id: string) => {
+      const latest = catalogRef.current;
       save({
-        ...catalog,
-        lists: catalog.lists.map((l) =>
+        ...latest,
+        lists: latest.lists.map((l) =>
           l.id === id ? { ...l, sections: [{ section: "SECTION 1", symbols: [] }] } : l,
         ),
       });
     },
     /** Append uploaded symbols the app knows to the active list's last section. Returns how many were added. */
     uploadSymbols: (known: string[]): number => {
-      const fresh = known.filter((s) => !symbols.includes(s));
+      const latest = catalogRef.current;
+      const active = activeList(latest);
+      const existing = new Set(active.sections.flatMap((s) => s.symbols));
+      const fresh = known.filter((s) => !existing.has(s));
       if (fresh.length === 0) return 0;
-      const next = sections.map((s) => ({ ...s, symbols: [...s.symbols] }));
+      const next = active.sections.map((s) => ({ ...s, symbols: [...s.symbols] }));
       if (next.length === 0) next.push({ section: "SECTION 1", symbols: [] });
       next[next.length - 1]!.symbols.push(...fresh);
       saveSections(next);
@@ -346,7 +389,8 @@ export function useWatchlist() {
      * Moving the first symbol up (or the last down) is a no-op.
      */
     moveSymbol: (symbol: string, direction: -1 | 1) => {
-      const current = sections;
+      const latest = catalogRef.current;
+      const current = activeList(latest).sections;
       const sectionIndex = current.findIndex((s) => s.symbols.includes(symbol));
       if (sectionIndex < 0) return;
       const section = current[sectionIndex]!;
@@ -361,7 +405,11 @@ export function useWatchlist() {
   };
 }
 
-/** Decimals that suit a price, when the instrument's tick size is unknown. */
+/** Decimals that suit a price, when the instrument's tick size is unknown.
+ * Symbol-aware callers must use `priceDigitsFor` (`src/lib/price-digits.ts`)
+ * instead — it applies this heuristic only when neither a tick size nor a
+ * recognisable symbol name is known, so a known instrument never falls
+ * back to it. Kept for the magnitude fallback itself (and its test). */
 export function priceDigits(v: number, tickDigits?: number): number {
   // Only a real integer digit count is honoured. A tick SIZE (0.00001)
   // is not a digit count — passing one used to be returned verbatim, and

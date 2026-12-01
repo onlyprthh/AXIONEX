@@ -5,7 +5,8 @@ import { rangeLabelBoxes, renderMeasureTool } from "../lib/chart-plugins/drawing
 import type { ISeriesApi, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
 import { DrawingsPrimitive } from "../lib/chart-plugins/drawing-tools/drawings-primitive";
 import { hitTest } from "../lib/chart-plugins/drawing-tools/hit-test";
-import { toChartTime } from "../lib/chart-time.ts";
+import { createChartClock, registerChartClock, toChartTime } from "../lib/chart-time.ts";
+import { setAxisTimeOptions } from "../lib/chart-plugins/drawing-tools/axis-time.ts";
 import { tickVolumeProfile } from "../market/tickVolume.ts";
 import type { DrawingLine } from "../pages/trading/constants";
 
@@ -448,5 +449,39 @@ describe("volume profile drawing settings", () => {
     expect(texts.some((t) => /×/.test(t))).toBe(true);
     // And the tooltip still says what the ticks are.
     expect(texts).toContain("Tick volume · 3 ticks");
+  });
+});
+
+describe("measure labels use their own pane's clock", () => {
+  it("labels the same UTC bar differently per pane (intraday vs daily clock)", () => {
+    // Two panes on the same UTC bar: one intraday in Asia/Kolkata, one
+    // daily. Before the per-pane routing both labels read the global
+    // shift — whichever pane was last active — so they agreed; now each
+    // pane's label follows its own clock.
+    const T0 = 1_700_000_000; // Tue 14 Nov '23 22:13 UTC
+    const HOUR = 3600;
+    setAxisTimeOptions({ hour12: false, dateFormat: "29 Sep '97", showDayOfWeek: true });
+    const labelFor = (intraday: boolean, zone: string | null, chartTimes: number[]) => {
+      const fakeChart = {
+        timeScale: () => ({ logicalToCoordinate: (i: number) => i * 10 }),
+      };
+      registerChartClock(fakeChart, createChartClock(intraday, zone));
+      const primitive = new MeasurePrimitive();
+      const series = {
+        data: () => chartTimes.map((time) => ({ time })),
+        priceToCoordinate: () => 100,
+        priceFormatter: () => ({ format: (v: number) => String(v) }),
+      };
+      primitive.attached({ chart: fakeChart, series, requestUpdate: vi.fn() } as unknown as SeriesAttachedParameter<Time>);
+      primitive.startMeasuring({ index: 0, price: 100 });
+      primitive.updateAllViews();
+      const views = primitive.timeAxisViews();
+      expect(views).toHaveLength(2);
+      return views[0]!.text();
+    };
+    // Pane A (intraday, Kolkata): its bars sit at chart time T0+5:30.
+    expect(labelFor(true, "Asia/Kolkata", [0, 1, 2].map((i) => T0 + 19800 + i * HOUR))).toBe("Wed 15 Nov '23 03:43");
+    // Pane B (daily, same zone): no shift, so the same UTC bar reads a day earlier.
+    expect(labelFor(false, "Asia/Kolkata", [0, 1, 2].map((i) => T0 + i * HOUR))).toBe("Tue 14 Nov '23 22:13");
   });
 });

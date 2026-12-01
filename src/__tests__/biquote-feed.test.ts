@@ -287,6 +287,22 @@ describe("getStats", () => {
     expect(stats!.last).toBeCloseTo(1.10005, 10);
   });
 
+  it("leaves prevClose undefined with fewer than 2 daily bars instead of borrowing today's open", async () => {
+    // Regression (fix/sweep-correctness): with a single daily bar the
+    // old code used that bar's open as the "previous close", so the
+    // day change read as last − today's open. There is no previous
+    // close yet, so prevClose stays undefined.
+    const fetchImpl = fakeFetch([
+      [/\/api\/EURUSD$/, () => jsonResponse({ ...freshTick("EURUSD", 1.1, 1.1001), last: 0, volume: 0, high: 1.101, low: 1.099, dayDiffPercent: 0.5 })],
+      [/ohlc/, () => jsonResponse({ symbol: "EURUSD", interval: "1d", bars: [dailyBars[0]] })],
+    ]);
+    const p = createBiquoteProvider({ fetchImpl });
+    const stats = await p.getStats("FX:EURUSD");
+    expect(stats).not.toBeNull();
+    expect(stats!.last).toBeCloseTo(1.10005, 10);
+    expect(stats!.prevClose).toBeUndefined();
+  });
+
   it("returns null for an unknown symbol instead of throwing", async () => {
     const fetchImpl = fakeFetch([[/.*/, () => jsonResponse({ message: "nope" }, 404)]]);
     const p = createBiquoteProvider({ fetchImpl });

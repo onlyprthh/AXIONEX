@@ -7,14 +7,6 @@ export function convertTime(t: Time): number {
   return new Date(parts[0]!, parts[1]!, parts[2]!).valueOf();
 }
 
-export function displayTime(time: Time): string {
-  if (typeof time === "string") return time;
-  const date = isBusinessDay(time)
-    ? new Date(time.year, time.month, time.day)
-    : new Date(time * 1000);
-  return date.toLocaleDateString();
-}
-
 export function formattedDateAndTime(timestamp: number | undefined): [string, string] {
   if (!timestamp) return ["", ""];
   const dateObj = new Date(timestamp);

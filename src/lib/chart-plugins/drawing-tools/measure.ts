@@ -11,9 +11,9 @@ import type {
   SeriesType,
   Time,
 } from "lightweight-charts";
-import { fromChartTime, toChartTime } from "../../chart-time.ts";
+import { chartClockFor, type ChartClock } from "../../chart-time.ts";
 import { tvTimeSpan } from "./forecast";
-import { formatAxisTime } from "./drawings-primitive";
+import { formatAxisTime } from "./axis-time";
 
 /**
  * TradingView's Measure (the crosshair's measure, not a drawing: it never
@@ -268,15 +268,21 @@ export class MeasurePrimitive implements ISeriesPrimitive<Time> {
     return this.series?.priceToCoordinate(price) ?? null;
   }
 
+  /** This pane's own clock: a non-active pane's measure labels must not
+   * use whichever pane was last active (the old global shift). */
+  private clock(): ChartClock {
+    return chartClockFor(this.chart);
+  }
+
   /** A bar index's time (UTC seconds), extrapolated past the data on the bar step. */
   timeAt(index: number): number | null {
     const data = this.series?.data() ?? [];
     if (data.length === 0) return null;
     const t = (i: number) => data[i]!.time as number;
-    if (index >= 0 && index < data.length) return fromChartTime(t(index));
+    if (index >= 0 && index < data.length) return this.clock().from(t(index));
     const step = data.length > 1 ? t(data.length - 1) - t(data.length - 2) : 60;
     const base = index < 0 ? t(0) + index * step : t(data.length - 1) + (index - (data.length - 1)) * step;
-    return fromChartTime(base);
+    return this.clock().from(base);
   }
 
   private priceLabel(p: MeasurePoint | null) {
@@ -288,7 +294,7 @@ export class MeasurePrimitive implements ISeriesPrimitive<Time> {
     const t = this.timeAt(p.index);
     const data = this.series?.data() ?? [];
     const step = data.length > 1 ? (data[data.length - 1]!.time as number) - (data[data.length - 2]!.time as number) : 60;
-    return { coord: this.x(p.index), text: t === null ? "" : formatAxisTime(toChartTime(t), step < 86400) };
+    return { coord: this.x(p.index), text: t === null ? "" : formatAxisTime(this.clock().to(t), step < 86400) };
   }
 
   span(axis: "price" | "time"): [number, number] | null {

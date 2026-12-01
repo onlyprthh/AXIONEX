@@ -60,17 +60,24 @@ export function parseSessionSpec(spec: string): Spec {
 }
 
 /** The wall-clock date and minute of an instant in a time zone. */
+const zonedPartsFormatters = new Map<string, Intl.DateTimeFormat>();
 export function zonedParts(ms: number, timeZone: string): { y: number; m: number; d: number; dow: number; minute: number } {
-  const f = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    weekday: "short",
-  });
+  // Cached per zone like zoneOffsetSec's: constructing one per call showed
+  // up inside the zonedToUtc retry loop and the session scans.
+  let f = zonedPartsFormatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      weekday: "short",
+    });
+    zonedPartsFormatters.set(timeZone, f);
+  }
   const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
   const dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday!);
   return { y: Number(p.year), m: Number(p.month), d: Number(p.day), dow, minute: Number(p.hour) * 60 + Number(p.minute) };

@@ -245,8 +245,9 @@ export function createTradingViewProvider(options: TradingViewOptions = {}): Mar
       return {
         symbol: id,
         last: q.lp,
-        change: q.ch ?? 0,
-        changePct: q.chp ?? 0,
+        // No `?? 0`: an omitted ch/chp is an unknown change, rendered "—".
+        change: q.ch,
+        changePct: q.chp,
         open: q.open_price,
         high: q.high_price,
         low: q.low_price,
