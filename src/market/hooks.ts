@@ -31,30 +31,32 @@ const STATS_POLL_MS = 10_000;
  * the initial burst, so the rows' /quotes is not queued behind ~18
  * other sessions. The flag flips on first settle (success or final
  * failure), so a dead feed never blocks the resolves forever.
+ *
+ * Priming is per symbol, not global: a watchlist switch brings symbols
+ * no batch has covered yet, and those stay gated behind the new list's
+ * stats batch even though the first load primed the old list. A global
+ * flag reset in an effect would race the child effects (they run first),
+ * so the gate reads the primed set at render time instead.
  */
 let statsPrimed = false;
+const primedSymbols = new Set<string>();
 const statsPrimedListeners = new Set<() => void>();
-function markStatsPrimed(): void {
-  if (statsPrimed) return;
+function markStatsPrimed(symbols?: readonly string[]): void {
+  for (const s of symbols ?? []) primedSymbols.add(s);
   statsPrimed = true;
   for (const listener of [...statsPrimedListeners]) listener();
 }
-/**
- * Re-arm the first-load stagger: the next stats batch (for a new symbol
- * set, e.g. after switching watchlists) must settle before the deferred
- * resolves/history fire again. Without this the gate stayed primed from
- * the first load and 16 new resolves fired into the relay at once.
- */
+/** Re-arm the first-load stagger (test seam). */
 function resetStatsPrimed(): void {
-  if (!statsPrimed) return;
   statsPrimed = false;
+  primedSymbols.clear();
   for (const listener of [...statsPrimedListeners]) listener();
 }
 /** Test seam: re-arm the first-load stagger. */
 export function resetStatsPrimedForTests(): void {
   resetStatsPrimed();
 }
-export function useStatsPrimed(): boolean {
+export function useStatsPrimed(symbol?: string): boolean {
   return useSyncExternalStore(
     (onChange) => {
       statsPrimedListeners.add(onChange);
@@ -62,8 +64,8 @@ export function useStatsPrimed(): boolean {
         statsPrimedListeners.delete(onChange);
       };
     },
-    () => statsPrimed,
-    () => statsPrimed,
+    () => (symbol ? primedSymbols.has(symbol) : statsPrimed),
+    () => (symbol ? primedSymbols.has(symbol) : statsPrimed),
   );
 }
 
@@ -163,7 +165,7 @@ export function useResolvedSymbol(id: string): {
   error: string | null;
 } {
   const provider = useActiveProvider(id);
-  const primed = useStatsPrimed();
+  const primed = useStatsPrimed(id);
   const { data, isLoading, error } = useQuery({
     queryKey: ["market", "resolve", id, provider],
     queryFn: () => api.resolveSymbol(id),
@@ -246,7 +248,7 @@ export function useSymbolDaily(symbol: string): {
   refetch: () => void;
 } {
   const provider = useActiveProvider(symbol);
-  const primed = useStatsPrimed();
+  const primed = useStatsPrimed(symbol);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["market", "daily", symbol, provider],
     queryFn: () => api.getCandles(symbol, "1d", 1200),
@@ -301,17 +303,8 @@ export function useQuoteStats(symbols: string[]): {
   // serving feed change — a mount-once read kept serving the previous
   // list's (or feed's) cache after a switch.
   const [cached, setCached] = useState(() => readLastKnownStats());
-  const prevKeyRef = useRef(keyJson);
-  const prevModeRef = useRef(feedMode);
   useEffect(() => {
     setCached(readLastKnownStats());
-    if (prevKeyRef.current !== keyJson) {
-      prevKeyRef.current = keyJson;
-      resetStatsPrimed();
-    }
-    // The cache read above is feed-scoped, so a feed flip re-reads it
-    // even when the symbol set is unchanged.
-    prevModeRef.current = feedMode;
   }, [keyJson, feedMode]);
   const statsErrorRef = useRef<string | null>(null);
   const { data, status, isPlaceholderData } = useQuery({
@@ -344,8 +337,8 @@ export function useQuoteStats(symbols: string[]): {
   // reads as "success", and marking primed on it would fire the new
   // resolves before the new batch lands.
   useEffect(() => {
-    if (status !== "pending" && !isPlaceholderData) markStatsPrimed();
-  }, [status, isPlaceholderData]);
+    if (status !== "pending" && !isPlaceholderData) markStatsPrimed(key);
+  }, [status, isPlaceholderData, key]);
 
   // Cache every successful poll so the next cold load has real
   // last-known prices to show while the first poll is pending.
@@ -580,7 +573,7 @@ export function useSymbolSessions(symbol: string): SymbolSessions | null {
   // serving, so no relay request is made at all (null, honestly).
   // Deferred like the resolves: the /symbol fetch is a TradingView
   // session, and the first stats batch goes ahead of it.
-  const primed = useStatsPrimed();
+  const primed = useStatsPrimed(symbol);
   const feedMode = useFeedMode();
   const { data } = useQuery({
     queryKey: ["market", "tv-sessions", symbol],
