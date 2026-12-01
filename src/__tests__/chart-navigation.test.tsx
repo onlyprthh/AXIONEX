@@ -1,4 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChartControlsBar } from "../pages/chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "../pages/chart/LeftToolbar.tsx";
@@ -89,6 +90,64 @@ describe("chart navigation", () => {
       .toBeVisible();
     fireEvent.click(styles.getByRole("button", { name: "Unstar Line" }));
     expect(toolbar.queryByRole("group", { name: "Starred chart styles" })).toBeNull();
+  });
+
+  it("shows undo/redo in the top row in hosted mode, disabled when the stacks are empty", async () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    const noop = () => {};
+    const props: ComponentProps<typeof TopToolbar> = {
+      symbol: "FX:EURUSD",
+      timeframe: "15m",
+      onTimeframe: noop,
+      pinnedIntervals: ["15m"],
+      onTogglePinnedInterval: noop,
+      onRange: noop,
+      onOpenSymbolSearch: noop,
+      onOpenIndicators: noop,
+      activeIndicators: [],
+      onSetIndicators: noop,
+      activePlugins: [],
+      onTogglePlugin: noop,
+      onSetPlugins: noop,
+      onAddAlert: noop,
+      replayOn: false,
+      onToggleReplay: noop,
+      onUndo,
+      onRedo,
+      onOpenSettings: noop,
+      onFullscreen: noop,
+      onSnapshot: noop,
+      onDownloadChartData: noop,
+      tradeOpen: false,
+      onToggleTrade: noop,
+    };
+    let rendered: ReturnType<typeof render>;
+    await act(async () => {
+      rendered = render(<TopToolbar hosted canUndo={false} canRedo={false} {...props} />);
+    });
+    const toolbar = within(screen.getByRole("toolbar", { name: "Chart toolbar" }));
+    // In the row itself — not hidden in the "..." menu — next to Alert/Replay.
+    const undoBtn = toolbar.getByRole("button", { name: "Undo (Ctrl + Z)" });
+    const redoBtn = toolbar.getByRole("button", { name: "Redo (Ctrl + Shift + Z / Ctrl + Y)" });
+    expect(undoBtn).toBeDisabled();
+    expect(redoBtn).toBeDisabled();
+    // The "..." menu keeps its items too, in sync (same disabled state).
+    fireEvent.click(toolbar.getByRole("button", { name: "Chart actions" }));
+    const menu = within(screen.getByRole("menu"));
+    expect(menu.getByRole("button", { name: "Undo" })).toBeDisabled();
+    expect(menu.getByRole("button", { name: "Redo" })).toBeDisabled();
+    fireEvent.click(undoBtn);
+    expect(onUndo).not.toHaveBeenCalled();
+    await act(async () => {
+      rendered.rerender(<TopToolbar hosted canUndo canRedo {...props} />);
+    });
+    expect(toolbar.getByRole("button", { name: "Undo (Ctrl + Z)" })).toBeEnabled();
+    expect(toolbar.getByRole("button", { name: "Redo (Ctrl + Shift + Z / Ctrl + Y)" })).toBeEnabled();
+    fireEvent.click(toolbar.getByRole("button", { name: "Undo (Ctrl + Z)" }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    fireEvent.click(toolbar.getByRole("button", { name: "Redo (Ctrl + Shift + Z / Ctrl + Y)" }));
+    expect(onRedo).toHaveBeenCalledTimes(1);
   });
 
   it("shows only starred drawing tools on the chart and remembers them", () => {

@@ -361,9 +361,12 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     addDrawing,
     updateDrawing,
     removeDrawing,
+    removeDrawings,
     clearDrawings,
     undo: undoDrawing,
     redo: redoDrawing,
+    canUndo: canUndoDrawing,
+    canRedo: canRedoDrawing,
   } = useChartDrawings(selectedSymbol, timeframe);
 
   // ── Trading preferences
@@ -798,9 +801,12 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     addDrawing,
     updateDrawing,
     removeDrawing,
+    removeDrawings,
     clearDrawings,
     undoDrawing,
     redoDrawing,
+    canUndoDrawing,
+    canRedoDrawing,
 
     activeAccountId,
     account,

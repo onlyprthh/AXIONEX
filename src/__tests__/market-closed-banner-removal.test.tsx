@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
@@ -54,20 +54,40 @@ describe("market-closure banner removal", () => {
     const el = container.querySelector(".nexus-quote-health");
     expect(el).not.toBeNull();
     expect(el!.getAttribute("data-health")).toBe("closed");
-    expect(el!.textContent).toContain("Market closed");
+    // Status light only: no visible text, the detail lives in the title.
+    expect(el!.textContent).toBe("");
     expect(el!.getAttribute("title")).toContain("Market closed — last traded bars");
   });
 
   it("shows a fresh quote as recent when there is no closure", () => {
     render(chip({ timestamp: Date.now() }));
-    const el = screen.getByText("Recent quote");
-    expect(el.getAttribute("data-health")).toBe("recent");
+    const el = document.querySelector(".nexus-quote-health");
+    expect(el).not.toBeNull();
+    expect(el!.getAttribute("data-health")).toBe("recent");
+  });
+
+  it("renders no visible text for the recent state but keeps the title detail", () => {
+    const now = Date.now();
+    render(chip({ timestamp: now }));
+    const el = document.querySelector(".nexus-quote-health");
+    expect(el).not.toBeNull();
+    expect(el!.getAttribute("data-health")).toBe("recent");
+    // Just the dot: no text node, no label of any kind.
+    expect(el!.textContent).toBe("");
+    expect(el!.querySelector("i")).not.toBeNull();
+    // The tooltip still carries the full detail: provider, label, age.
+    const title = el!.getAttribute("title") ?? "";
+    expect(title).toContain("deriv");
+    expect(title).toContain("Recent quote");
   });
 
   it("reads replay, not closed, during a replay", () => {
     diagnostics.marketClosed("deriv", "FX:EURUSD", "Market closed — last traded bars");
     render(chip({ replay: true }));
-    const el = screen.getByText("Replay");
-    expect(el.getAttribute("data-health")).toBe("replay");
+    const el = document.querySelector(".nexus-quote-health");
+    expect(el).not.toBeNull();
+    expect(el!.getAttribute("data-health")).toBe("replay");
+    expect(el!.textContent).toBe("");
+    expect(el!.getAttribute("title")).toBe("Historical replay");
   });
 });

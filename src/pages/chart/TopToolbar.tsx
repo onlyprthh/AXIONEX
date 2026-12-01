@@ -183,6 +183,10 @@ export interface TopToolbarProps {
   onToggleReplay: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  /** Whether the drawing undo/redo stacks are non-empty — drives the
+   * toolbar buttons' disabled state (dimmed, never hidden). */
+  canUndo?: boolean;
+  canRedo?: boolean;
   onOpenSettings: () => void;
   onFullscreen: () => void;
   overviewOn?: boolean;
@@ -459,14 +463,16 @@ export function TopToolbar(p: TopToolbarProps) {
 
       <ToolbarSeparator />
 
-      {!p.hosted && <>
-        <HeaderButton title="Undo (Ctrl + Z)" onClick={p.onUndo}>
-          <Undo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
-        </HeaderButton>
-        <HeaderButton title="Redo (Ctrl + Shift + Z / Ctrl + Y)" onClick={p.onRedo}>
-          <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
-        </HeaderButton>
-      </>}
+      {/* Undo/redo sit in the top row next to Alert/Replay in every mode,
+          as on TradingView — including hosted, where they used to hide
+          inside the "..." menu. Disabled (dimmed) when the stack is
+          empty, never hidden. */}
+      <HeaderButton title="Undo (Ctrl + Z)" onClick={p.onUndo} disabled={p.canUndo === false}>
+        <Undo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
+      </HeaderButton>
+      <HeaderButton title="Redo (Ctrl + Shift + Z / Ctrl + Y)" onClick={p.onRedo} disabled={p.canRedo === false}>
+        <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
+      </HeaderButton>
 
       {p.showFeedStatus !== false && <div className="flex min-w-0 flex-1 items-center overflow-hidden">
         <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
@@ -526,8 +532,8 @@ export function TopToolbar(p: TopToolbarProps) {
             hosting, which this app does not offer. */}
         {p.hosted && <>
           <MenuTitle>Drawings</MenuTitle>
-          <MenuItem icon={<Undo2 size={16} />} onClick={() => { close(); p.onUndo(); }}>Undo</MenuItem>
-          <MenuItem icon={<Redo2 size={16} />} onClick={() => { close(); p.onRedo(); }}>Redo</MenuItem>
+          <MenuItem icon={<Undo2 size={16} />} disabled={p.canUndo === false} onClick={() => { close(); p.onUndo(); }}>Undo</MenuItem>
+          <MenuItem icon={<Redo2 size={16} />} disabled={p.canRedo === false} onClick={() => { close(); p.onRedo(); }}>Redo</MenuItem>
           <MenuDivider />
           <MenuTitle>View</MenuTitle>
           {p.onPaneLayout ? PANE_LAYOUTS.map(layout=><MenuItem key={layout.id} icon={<Square size={16}/>} hint={p.paneLayout===layout.id?"Selected":undefined} onClick={()=>{close();p.onPaneLayout?.(layout.id);}}>{layout.label}</MenuItem>) : <MenuItem icon={<Square size={16} />} onClick={() => { close(); toggleOverview(); }}>{overviewLabel}</MenuItem>}

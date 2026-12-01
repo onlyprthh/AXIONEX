@@ -40,6 +40,9 @@ afterEach(async () => {
 
 const d1: DrawingLine = { id: "d1", type: "trendline", price: 100, time: 1000, price2: 101, time2: 2000, color: "#2962ff" } as DrawingLine;
 const d2: DrawingLine = { id: "d2", type: "rectangle", price: 90, time: 1000, price2: 95, time2: 2000, color: "#9c27b0" } as DrawingLine;
+const d3: DrawingLine = { id: "d3", type: "trendline", price: 80, time: 1000, price2: 81, time2: 2000, color: "#2962ff" } as DrawingLine;
+const d4: DrawingLine = { id: "d4", type: "rectangle", price: 70, time: 1000, price2: 75, time2: 2000, color: "#9c27b0" } as DrawingLine;
+const d5: DrawingLine = { id: "d5", type: "trendline", price: 60, time: 1000, price2: 61, time2: 2000, color: "#2962ff" } as DrawingLine;
 
 function mountDrawings(symbol = "FX:EURUSD") {
   return renderHook(({ s }: { s: string }) => useChartDrawings(s, "1h"), { initialProps: { s: symbol } });
@@ -168,6 +171,88 @@ describe("chart drawings history (M1/M3/M4)", () => {
     ]);
     act(() => hook.result.current.undo());
     expect(hook.result.current.drawings).toEqual([d1, d2]);
+    await teardown(hook);
+  });
+
+  it("batch delete is one undo step: deleting 5 restores all 5 on one undo", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    act(() => {
+      hook.result.current.addDrawing(d1);
+      hook.result.current.addDrawing(d2);
+      hook.result.current.addDrawing(d3);
+      hook.result.current.addDrawing(d4);
+      hook.result.current.addDrawing(d5);
+    });
+    expect(hook.result.current.drawings).toEqual([d1, d2, d3, d4, d5]);
+    // One action deletes all five (marquee selection + Delete).
+    act(() => hook.result.current.removeDrawings(["d1", "d2", "d3", "d4", "d5"]));
+    expect(hook.result.current.drawings).toEqual([]);
+    // ONE undo restores all five, with exact prior state and order.
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.drawings).toEqual([d1, d2, d3, d4, d5]);
+    // ONE redo re-deletes all five.
+    act(() => hook.result.current.redo());
+    expect(hook.result.current.drawings).toEqual([]);
+    await teardown(hook);
+  });
+
+  it("single delete stays one undo step", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    act(() => { hook.result.current.addDrawing(d1); hook.result.current.addDrawing(d2); });
+    act(() => hook.result.current.removeDrawing("d1"));
+    expect(hook.result.current.drawings).toEqual([d2]);
+    act(() => hook.result.current.undo());
+    // The restored drawing comes back on top (appended), as undo has
+    // always restored single deletes; its state is exact.
+    expect(hook.result.current.drawings).toEqual([d2, d1]);
+    act(() => hook.result.current.redo());
+    expect(hook.result.current.drawings).toEqual([d2]);
+    await teardown(hook);
+  });
+
+  it("canUndo/canRedo follow the stacks", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    expect(hook.result.current.canUndo).toBe(false);
+    expect(hook.result.current.canRedo).toBe(false);
+    act(() => hook.result.current.addDrawing(d1));
+    expect(hook.result.current.canUndo).toBe(true);
+    expect(hook.result.current.canRedo).toBe(false);
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.canUndo).toBe(false);
+    expect(hook.result.current.canRedo).toBe(true);
+    act(() => hook.result.current.redo());
+    expect(hook.result.current.canUndo).toBe(true);
+    expect(hook.result.current.canRedo).toBe(false);
+    // A new action clears the redo stack.
+    act(() => hook.result.current.removeDrawing("d1"));
+    expect(hook.result.current.canUndo).toBe(true);
+    expect(hook.result.current.canRedo).toBe(false);
+    await teardown(hook);
+  });
+
+  it("mixed sequence restores in the right order: batch delete, single delete, undo, undo", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    act(() => { hook.result.current.addDrawing(d1); hook.result.current.addDrawing(d2); hook.result.current.addDrawing(d3); });
+    act(() => hook.result.current.removeDrawings(["d1", "d2"]));
+    expect(hook.result.current.drawings).toEqual([d3]);
+    act(() => hook.result.current.removeDrawing("d3"));
+    expect(hook.result.current.drawings).toEqual([]);
+    // First undo restores the single delete.
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.drawings).toEqual([d3]);
+    // Second undo restores the whole batch — appended on top, with the
+    // batch's own internal order (d1 before d2) preserved.
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.drawings).toEqual([d3, d1, d2]);
+    // Redo replays in reverse: the batch first, then the single.
+    act(() => hook.result.current.redo());
+    expect(hook.result.current.drawings).toEqual([d3]);
+    act(() => hook.result.current.redo());
+    expect(hook.result.current.drawings).toEqual([]);
     await teardown(hook);
   });
 

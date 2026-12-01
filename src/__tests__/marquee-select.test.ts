@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useChartDrawings } from "../hooks/useChartDrawings.ts";
 import { DrawingToolsManager } from "../lib/chart-plugins/drawing-tools/manager.ts";
 import {
   drawingIntersectsMarquee,
@@ -246,7 +248,7 @@ const px = (x: number, y: number) => ({
   price: 65000 - y * 10,
 });
 
-function buildManager() {
+function buildManager(overrides: { onRemoveMany?: (ids: string[]) => void; onRemove?: (id: string) => void } = {}) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   container.getBoundingClientRect = () =>
@@ -309,6 +311,10 @@ function buildManager() {
       onToolFinished: () => undefined,
       onSelectionChange,
       onRequestSettings,
+      // A host that provides onRemoveMany gets ONE call for the whole
+      // marquee batch; without it the manager falls back to per-id
+      // onRemove (the old behaviour the bag test below must not see).
+      ...overrides,
     },
   });
   manager.setTool("none" as DrawingTool);
@@ -630,5 +636,57 @@ describe("marquee selection in the manager", () => {
     expect(marqueeEl()).toBeNull();
     expect(lastSelection()).toEqual(["t1"]);
     mouse("mouseup", window, 550, 350);
+  });
+
+  it("marquee batch is ONE bag: select 10, Delete, one undo brings all 10 back, one redo removes them again", async () => {
+    // The owner's case: Ctrl+drag the marquee over 10 drawings, hit
+    // Delete — the bag's chain is locked, so one Ctrl+Z must pick up
+    // the whole bag at once, never one pencil at a time.
+    localStorage.clear();
+    const hook = renderHook(() => useChartDrawings("FX:EURUSD", "1h"));
+    await act(async () => {});
+    const bag: DrawingLine[] = Array.from({ length: 10 }, (_, i) => {
+      const x = 60 + (i % 5) * 140;
+      const y = 60 + Math.floor(i / 5) * 220;
+      return {
+        id: `bag-${i}`, type: "trendline", color: "#fff", width: 1, createdTf: "1h",
+        ...px(x, y), time2: px(x + 80, y + 50).time, price2: px(x + 80, y + 50).price,
+      };
+    });
+    const onRemoveMany = vi.fn((ids: string[]) => hook.result.current.removeDrawings(ids));
+    const onRemove = vi.fn((id: string) => hook.result.current.removeDrawing(id));
+    built = buildManager({ onRemoveMany, onRemove });
+    try {
+      act(() => { for (const d of bag) hook.result.current.addDrawing(d); });
+      expect(hook.result.current.drawings).toEqual(bag);
+      built.manager.setDrawings(bag);
+
+      // Ctrl+drag the marquee across the whole pane: all 10 selected.
+      mouse("mousedown", built.container, 50, 50, { ctrlKey: true, buttons: 1 });
+      mouse("mousemove", window, 900, 700, { ctrlKey: true, buttons: 1 });
+      expect(lastSelection().sort()).toEqual(bag.map((d) => d.id).sort());
+      mouse("mouseup", window, 900, 700, { ctrlKey: true });
+      expect(lastSelection().sort()).toEqual(bag.map((d) => d.id).sort());
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+
+      // Delete: exactly ONE batch call — never one per drawing — and the
+      // chart shows none of the bag.
+      act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", cancelable: true })); });
+      expect(onRemoveMany).toHaveBeenCalledTimes(1);
+      expect(onRemoveMany.mock.calls[0]![0].sort()).toEqual(bag.map((d) => d.id).sort());
+      expect(onRemove).not.toHaveBeenCalled();
+      expect(hook.result.current.drawings).toEqual([]);
+
+      // ONE undo brings the whole bag back, exact prior state and order.
+      act(() => hook.result.current.undo());
+      expect(hook.result.current.drawings).toEqual(bag);
+      // ONE redo throws the whole bag away again.
+      act(() => hook.result.current.redo());
+      expect(hook.result.current.drawings).toEqual([]);
+    } finally {
+      hook.unmount();
+      await new Promise((r) => setTimeout(r, 0));
+      localStorage.clear();
+    }
   });
 });

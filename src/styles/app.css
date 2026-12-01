@@ -242,7 +242,7 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-command-launch{display:flex;align-items:center;gap:6px;flex-shrink:0;height:28px;padding:0 7px;border:1px solid var(--nexus-edge);border-radius:5px;color:hsl(var(--muted-foreground));font-size:11px;transition:background .14s,color .14s}
 .nexus-command-launch:hover{color:hsl(var(--foreground));background:hsl(var(--secondary))}
 .nexus-command-launch kbd,.nexus-command-palette kbd{font:inherit;font-size:10px;color:var(--settings-muted,hsl(var(--muted-foreground)));border:1px solid var(--settings-edge,var(--nexus-edge));border-radius:4px;padding:2px 4px;white-space:nowrap}
-.nexus-quote-health{display:flex;align-items:center;gap:5px;flex-shrink:0;white-space:nowrap;font-size:10px;color:hsl(var(--muted-foreground));padding:3px 5px;border-radius:4px}
+.nexus-quote-health{display:flex;align-items:center;flex-shrink:0;padding:3px}
 .nexus-quote-health i{height:6px;width:6px;border-radius:50%;background:#85878b}
 .nexus-quote-health[data-health="recent"] i{background:#6eae9b}
 .nexus-quote-health[data-health="cached"] i{background:#849bb7}

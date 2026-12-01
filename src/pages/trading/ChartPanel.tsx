@@ -341,6 +341,8 @@ export interface ChartPanelProps {
   onAddDrawing: (d: DrawingLine) => void;
   onUpdateDrawing?: (d: DrawingLine, origin?: DrawingLine) => void;
   onRemoveDrawing?: (id: string) => void;
+  /** Delete several drawings at once — one undo step for the whole batch. */
+  onRemoveDrawings?: (ids: string[]) => void;
   /** Called when a drawing completes/cancels so the parent can disarm the tool. */
   onDrawingComplete?: () => void;
   /** Alt+T/H/F/R keyboard shortcut pressed — arm the given tool. */
@@ -1698,6 +1700,7 @@ export function ChartPanel({
   onAddDrawing,
   onUpdateDrawing,
   onRemoveDrawing,
+  onRemoveDrawings,
   onDrawingComplete,
   onDrawingToolSelect,
   onUndoDrawing,
@@ -1999,6 +2002,7 @@ export function ChartPanel({
   const onAddDrawingRef = useRef(onAddDrawing);
   const onUpdateDrawingRef = useRef(onUpdateDrawing);
   const onRemoveDrawingRef = useRef(onRemoveDrawing);
+  const onRemoveDrawingsRef = useRef(onRemoveDrawings);
   const onDrawingCompleteRef = useRef(onDrawingComplete);
   const onDrawingToolSelectRef = useRef(onDrawingToolSelect);
   const onUndoDrawingRef = useRef(onUndoDrawing);
@@ -2124,6 +2128,7 @@ export function ChartPanel({
     onAddDrawingRef.current = onAddDrawing;
     onUpdateDrawingRef.current = onUpdateDrawing;
     onRemoveDrawingRef.current = onRemoveDrawing;
+    onRemoveDrawingsRef.current = onRemoveDrawings;
     onDrawingCompleteRef.current = onDrawingComplete;
     onDrawingToolSelectRef.current = onDrawingToolSelect;
     onUndoDrawingRef.current = onUndoDrawing;
@@ -2881,6 +2886,7 @@ export function ChartPanel({
         onUpdate: (d, origin) => onUpdateDrawingRef.current?.(d, origin),
         onConcurrentEdit: () => toast.warning("Drawing changed", "Another pane or device changed this drawing during the gesture. The newer drawing was preserved; retry the edit."),
         onRemove: (id) => onRemoveDrawingRef.current?.(id),
+        onRemoveMany: (ids) => onRemoveDrawingsRef.current?.(ids),
         onToolFinished: () => onDrawingCompleteRef.current?.(),
         onSelectionChange: (ids) => {
           setSelectedDrawingIds(ids);

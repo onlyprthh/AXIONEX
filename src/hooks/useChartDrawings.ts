@@ -29,6 +29,7 @@ type HistoryOp =
   | { kind: "update"; before: DrawingLine; after: DrawingLine }
   | { kind: "updateMany"; before: DrawingLine[]; after: DrawingLine[] }
   | { kind: "remove"; drawing: DrawingLine }
+  | { kind: "removeMany"; drawings: DrawingLine[] }
   | { kind: "clear"; drawings: DrawingLine[] };
 
 // Bound memory, not the number of drawings or undo actions. Retain at least the newest action.
@@ -247,6 +248,17 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const currentSymbolRef = useRef(symbol);
   const undoStackRef = useRef<HistoryOp[]>([]);
   const redoStackRef = useRef<HistoryOp[]>([]);
+  /**
+   * Whether each history stack is non-empty — state, not a ref read at
+   * render time, so toolbar buttons re-render with the right disabled
+   * state. Refreshed after every stack mutation (see below).
+   */
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const refreshHistoryState = useCallback(() => {
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+  }, []);
   /** Epoch ms of the last `pushHistory` call (coalescing windows). */
   const lastPushRef = useRef<number | null>(null);
   // The current timeframe, for the conflict meta only. Kept in a ref so
@@ -289,13 +301,14 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         localReadyRef.current = false;
       localReadFailedRef.current = false;
         lastPushRef.current = null;
+        refreshHistoryState();
       }
       ownerRef.current = scope;
       setReloadToken((t) => t + 1);
     };
     window.addEventListener("nexus-drawings-migrated", onMigrated);
     return () => window.removeEventListener("nexus-drawings-migrated", onMigrated);
-  }, []);
+  }, [refreshHistoryState]);
 
   // The service owns staged gestures by owner + symbol, including symbols
   // no longer mounted. A failed local commit cannot enter cloud delivery.
@@ -325,9 +338,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const invalidateHistoryForIds = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
     const strip = (op: HistoryOp): HistoryOp | null => {
-      if (op.kind === "clear") {
+      if (op.kind === "clear" || op.kind === "removeMany") {
         const kept = op.drawings.filter((d) => !ids.has(d.id));
-        return kept.length === op.drawings.length ? op : kept.length === 0 ? null : { kind: "clear", drawings: kept };
+        return kept.length === op.drawings.length ? op : kept.length === 0 ? null : { kind: op.kind, drawings: kept };
       }
       if (op.kind === "updateMany") {
         const pairs = op.before.map((b, i) => [b, op.after[i]!] as const).filter(([b]) => !ids.has(b.id));
@@ -338,7 +351,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     };
     undoStackRef.current = undoStackRef.current.map(strip).filter((o): o is HistoryOp => o !== null);
     redoStackRef.current = redoStackRef.current.map(strip).filter((o): o is HistoryOp => o !== null);
-  }, []);
+    refreshHistoryState();
+  }, [refreshHistoryState]);
 
   // Drawings load per symbol and are shared across timeframes (TradingView
   // behavior) — switching TF keeps them in place with no refetch.
@@ -357,6 +371,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       undoStackRef.current = next.undo;
       redoStackRef.current = next.redo;
       currentSymbolRef.current = symbol;
+      refreshHistoryState();
       observedBases.current.clear();
       drawingsRef.current = [];
       localReadyRef.current = false;
@@ -418,7 +433,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     return () => {
       cancelled = true;
     };
-  }, [symbol, reloadToken, invalidateHistoryForIds, rememberBases]);
+  }, [symbol, reloadToken, invalidateHistoryForIds, rememberBases, refreshHistoryState]);
 
   // Same-browser tabs share an owner-scoped drawing cache. Apply only the
   // changed drawing IDs, not a full snapshot that could discard a cloud-only
@@ -616,6 +631,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   },[setDrawings,symbol,timeframe,captureBases]);
 
   const pushHistory = useCallback((op: HistoryOp) => {
+    // Every path below mutates a stack (fold or push); refresh the
+    // toolbar state after the mutation, never before it.
     const now = Date.now();
     const stack = undoStackRef.current;
     const prev = stack[stack.length - 1];
@@ -632,6 +649,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         trimHistory(stack);
         redoStackRef.current = [];
         lastPushRef.current = now;
+        refreshHistoryState();
         return;
       }
       // Different drawings in one synchronous burst (a multi-select drag
@@ -643,6 +661,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
           trimHistory(stack);
           redoStackRef.current = [];
           lastPushRef.current = now;
+          refreshHistoryState();
           return;
         }
         if (prev.kind === "update" && prev.after.id !== op.after.id) {
@@ -650,6 +669,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
           trimHistory(stack);
           redoStackRef.current = [];
           lastPushRef.current = now;
+          refreshHistoryState();
           return;
         }
       }
@@ -658,7 +678,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     trimHistory(stack);
     redoStackRef.current = [];
     lastPushRef.current = now;
-  }, []);
+    refreshHistoryState();
+  }, [refreshHistoryState]);
 
 
   // ── Public mutators (record history) ──
@@ -724,6 +745,25 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     [pushHistory, applyRemove, symbol],
   );
 
+  /**
+   * One undo step for a multi-drawing delete (marquee selection +
+   * Delete, Object Tree multi-delete): the whole batch is a single
+   * `removeMany` entry, so one Ctrl+Z restores ALL of them at once and
+   * one Redo re-deletes them. The stored drawings are the exact prior
+   * objects (in current z-order), so undo restores position, settings
+   * and order. A single-drawing delete keeps using `removeDrawing`.
+   */
+  const removeDrawings = useCallback(
+    (ids: readonly string[]) => {
+      if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
+      const removed = drawingsRef.current.filter((x) => ids.includes(x.id));
+      if (!removed.length) return;
+      pushHistory({ kind: "removeMany", drawings: removed });
+      applyRemoveMany(removed);
+    },
+    [pushHistory, applyRemoveMany, symbol],
+  );
+
   const clearDrawings = useCallback((includeLocked = false) => {
     if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
     const cleared = drawingsRef.current.filter(d => includeLocked || !d.locked);
@@ -740,6 +780,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       else if (op.kind === "update") applyUpdate(op.before);
       else if (op.kind === "updateMany") applyUpdateMany(op.before);
       else if (op.kind === "remove") applyAdd(op.drawing);
+      else if (op.kind === "removeMany") applyAddMany(op.drawings);
       else applyAddMany(op.drawings);
     },
     [applyAdd, applyAddMany, applyUpdate, applyUpdateMany, applyRemove],
@@ -751,6 +792,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       else if (op.kind === "update") applyUpdate(op.after);
       else if (op.kind === "updateMany") applyUpdateMany(op.after);
       else if (op.kind === "remove") applyRemove(op.drawing.id);
+      else if (op.kind === "removeMany") applyRemoveMany(op.drawings);
       else applyRemoveMany(op.drawings);
     },
     [applyAdd, applyUpdate, applyUpdateMany, applyRemove,applyRemoveMany],
@@ -763,7 +805,8 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     if (!op) return;
     revertOp(op);
     redoStackRef.current.push(op);
-  }, [revertOp, symbol]);
+    refreshHistoryState();
+  }, [revertOp, symbol, refreshHistoryState]);
 
   const redo = useCallback(() => {
     if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
@@ -772,7 +815,11 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     if (!op) return;
     replayOp(op);
     undoStackRef.current.push(op);
-  }, [replayOp, symbol]);
+    refreshHistoryState();
+  }, [replayOp, symbol, refreshHistoryState]);
 
-  return { drawings, addDrawing, updateDrawing, updateDrawings, removeDrawing, clearDrawings, undo, redo };
+  // `canUndo`/`canRedo` are state (refreshed by `refreshHistoryState`
+  // after every stack mutation), so toolbar buttons always see them
+  // fresh without reading refs during render.
+  return { drawings, addDrawing, updateDrawing, updateDrawings, removeDrawing, removeDrawings, clearDrawings, undo, redo, canUndo, canRedo };
 }

@@ -24,8 +24,10 @@ export const WorkspaceHealth = memo(function WorkspaceHealth({ symbol, provider,
   const feedState = useSyncExternalStore(subscribe, read);
   const state = classifyQuote({ replay, networkOnline: online, feedState, closed: !!closure, timestamp, delayed, now });
   const detail = state === "closed" ? closure : formatQuoteAge(age);
+  // Status light only — just the dot, no text label. The full detail
+  // (provider, state label, age) survives in the title tooltip.
   return <span className="nexus-quote-health" data-health={state}
     title={replay ? "Historical replay" : [provider ?? "Source pending", labels[state], detail].filter(Boolean).join(" · ")}>
-    <i aria-hidden="true" />{labels[state]}
+    <i aria-hidden="true" />
   </span>;
 });

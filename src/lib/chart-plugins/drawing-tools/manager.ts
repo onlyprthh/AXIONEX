@@ -2573,7 +2573,10 @@ export class DrawingToolsManager {
     this.select([]);
     this.drawings = this.drawings.filter((d) => !ids.includes(d.id));
     this.primitive.setDrawings(this.drawings);
-    for (const id of ids) this.cb.onRemove(id);
+    // One undo step for the whole batch: deleting 5 selected drawings
+    // must come back on a single Ctrl+Z, not five.
+    if (this.cb.onRemoveMany) this.cb.onRemoveMany(ids);
+    else for (const id of ids) this.cb.onRemove(id);
   }
 
   private select(ids: string[]): void {

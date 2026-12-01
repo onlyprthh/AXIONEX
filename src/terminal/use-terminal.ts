@@ -95,9 +95,14 @@ export interface TerminalContextValue {
   addDrawing: (drawing: DrawingLine) => void;
   updateDrawing: (drawing: DrawingLine, origin?: DrawingLine) => void;
   removeDrawing: (id: string) => void;
+  /** Delete several drawings at once — one undo step for the whole batch. */
+  removeDrawings: (ids: readonly string[]) => void;
   clearDrawings: (includeLocked?: boolean) => void;
   undoDrawing: () => void;
   redoDrawing: () => void;
+  /** Whether the drawing undo/redo stacks are non-empty (toolbar state). */
+  canUndoDrawing: boolean;
+  canRedoDrawing: boolean;
 
   // Account and trading
   activeAccountId: string | null;

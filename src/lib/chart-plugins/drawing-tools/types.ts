@@ -133,6 +133,12 @@ export interface DrawingCallbacks {
   /** A concurrent external edit invalidated the gesture's original snapshot. */
   onConcurrentEdit?: () => void;
   onRemove: (id: string) => void;
+  /**
+   * Delete several drawings at once (marquee selection + Delete) — one
+   * undo step for the whole batch. Falls back to per-id `onRemove`
+   * when a host does not provide it.
+   */
+  onRemoveMany?: (ids: string[]) => void;
   /** Fired when a tool finishes (drawing committed or cancelled via Escape). */
   onToolFinished: () => void;
   /** Selection changed (click select, multi-select, deselect, delete). */

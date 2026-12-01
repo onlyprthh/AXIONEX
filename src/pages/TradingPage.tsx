@@ -878,6 +878,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           onToggleReplay={toggleReplay}
           onUndo={t.undoDrawing}
           onRedo={t.redoDrawing}
+          canUndo={t.canUndoDrawing}
+          canRedo={t.canRedoDrawing}
           onOpenSettings={() => setSettingsRequest((n) => n + 1)}
           onFullscreen={fullscreen}
           overviewOn={overviewOn}
