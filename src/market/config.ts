@@ -93,6 +93,14 @@ const LIVE_WATCHLIST: WatchlistSection[] = [
 ];
 
 /**
+ * The full seeded TradingView catalog (same 34 ids as LIVE_WATCHLIST):
+ * the pool Symbol Search draws its empty-state sample from when the feed
+ * has no browse catalogue (the TV relay is search-only). Every id is a
+ * real TradingView symbol the relay can quote — nothing here is invented.
+ */
+export const LIVE_WATCHLIST_SECTIONS: readonly WatchlistSection[] = LIVE_WATCHLIST;
+
+/**
  * The fresh-user default watchlist, in Prtha's order (30 Nov 2026):
  * his 4 core pairs first — EURUSD, GBPUSD, USDJPY, XAUUSD — then a
  * varied handful across forex, crypto, stocks, indices and metals.
