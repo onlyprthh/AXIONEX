@@ -13,7 +13,7 @@ import type {
 } from "lightweight-charts";
 import { fromChartTime, toChartTime } from "../../chart-time.ts";
 import { tvTimeSpan } from "./forecast";
-import { formatAxisTime } from "./drawings-primitive";
+import { formatAxisTime } from "./axis-time";
 
 /**
  * TradingView's Measure (the crosshair's measure, not a drawing: it never
