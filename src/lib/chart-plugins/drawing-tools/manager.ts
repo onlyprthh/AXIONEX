@@ -13,6 +13,7 @@ import { DrawingsPrimitive } from "./drawings-primitive";
 import { clampPositionLevel } from "./position-math";
 import { dist, type Pt, snapAngle } from "./geometry";
 import { hitTest, drawingInteractionCursor, type DrawingInteractionCursor } from "./hit-test";
+import { marqueeSelect, normalizeMarqueeRect } from "./marquee";
 import { type ResolveCtx, timeToX, xToTime } from "./resolve";
 import type { DataPoint, DrawingCallbacks, Hit, ResolvedEntry } from "./types";
 import { uid } from "../../uid.ts";
@@ -236,6 +237,15 @@ export class DrawingToolsManager {
    * move can force a synchronous layout while the page is ticking. */
   private gestureRect: DOMRect | null = null;
   private selectedIds: string[] = [];
+  /**
+   * Ctrl/Cmd+double-click marquee (swarm select): the anchor where the
+   * double-click landed, the live corner following the pointer, and the
+   * blue overlay div (position:fixed, pointer-events:none — it must never
+   * swallow clicks). Null when idle. While active, every drawing the
+   * rectangle touches joins the selection (union, never removed);
+   * releasing Ctrl hides the rectangle but the selection stays.
+   */
+  private marquee: { anchor: Pt; current: Pt; el: HTMLDivElement } | null = null;
 
   /**
    * Inline-text editor open deferred past the double-click window (see
@@ -303,6 +313,8 @@ export class DrawingToolsManager {
     window.addEventListener("touchend", this.handleTouchEnd);
     window.addEventListener("touchcancel", this.handleTouchEnd);
     window.addEventListener("keydown", this.handleKeyDown);
+    window.addEventListener("keyup", this.handleKeyUp);
+    window.addEventListener("blur", this.handleWindowBlur);
     // TradingView's chart takes the touch over completely: without
     // touch-action: none the browser's own gesture pipeline (scroll / pinch)
     // competes with a fast finger stroke and delays touchmove delivery.
@@ -334,6 +346,9 @@ export class DrawingToolsManager {
     window.removeEventListener("touchend", this.handleTouchEnd);
     window.removeEventListener("touchcancel", this.handleTouchEnd);
     window.removeEventListener("keydown", this.handleKeyDown);
+    window.removeEventListener("keyup", this.handleKeyUp);
+    window.removeEventListener("blur", this.handleWindowBlur);
+    this.endMarquee();
     this.container.removeEventListener("mouseleave", this.handleMouseLeave);
     this.offIconAsset();
     try {
@@ -349,6 +364,7 @@ export class DrawingToolsManager {
   setTool(tool: DrawingTool): void {
     if (this.tool === tool) return;
     this.tool = tool;
+    this.endMarquee();
     this.cancelPendingTextEdit();
     this.cancelPlacement();
     this.applyCursor(null);
@@ -660,6 +676,9 @@ export class DrawingToolsManager {
     if (e.button !== 0) return;
     const pos = this.eventPos(e);
     if (!pos) return;
+    // A click while the marquee is open ends it (the selection stays) and
+    // the click then proceeds as a normal click.
+    if (this.marquee) this.endMarquee();
     DrawingToolsManager.focused = this;
     // Capture-phase drawing selection prevents the browser's default focus
     // and the React bubble handler. Focus explicitly before taking over.
@@ -771,6 +790,12 @@ export class DrawingToolsManager {
       this.hoverHit(null);
       return;
     }
+    if (this.marquee) {
+      // No button held: the rectangle follows the pointer while Ctrl is
+      // held, sweeping drawings into the selection.
+      this.updateMarquee(pos);
+      return;
+    }
     if (this.placing) {
       this.scheduleMove(pos, e.shiftKey);
       return;
@@ -855,8 +880,9 @@ export class DrawingToolsManager {
    * double-click editing. Never delete a committed drawing on cancellation. */
   cancelContextGesture(): boolean {
     const armed = this.tool !== "none" || !!this.placing || !!this.multi || !!this.brush || !!this.measure.startPoint();
-    if (!armed && !this.selectedIds.length) return false;
+    if (!armed && !this.selectedIds.length && !this.marquee) return false;
     this.tool = "none";
+    this.endMarquee();
     this.cancelPendingTextEdit();
     this.cancelPlacement();
     this.clearMeasure();
@@ -893,6 +919,16 @@ export class DrawingToolsManager {
     if (Date.now() - this.lastCommitAt < DBLCLICK_AFTER_COMMIT_MS) return;
     const pos = this.eventPos(e);
     if (!pos) return;
+    // Ctrl/Cmd+double-click opens the swarm-select marquee instead of
+    // settings: the blue rectangle follows the pointer while Ctrl is held
+    // and every drawing it covers joins the selection. Stop the event
+    // here so the chart-settings double-click never fires either.
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.startMarquee(pos);
+      return;
+    }
     const hit = hitTest(this.resolveAll(), pos);
     if (!hit) return;
     e.preventDefault();
@@ -1156,6 +1192,13 @@ export class DrawingToolsManager {
 
   private handleEscape(): void {
     this.clearMeasure();
+    // Escape with the marquee open ends it and clears the selection
+    // (same as clicking empty canvas).
+    if (this.marquee) {
+      this.endMarquee();
+      this.select([]);
+      return;
+    }
     // Escape mid-drag cancels the drag (M2): the drawing goes back to its
     // pre-drag anchors, no update is emitted, and the selection is kept.
     // (Esc used to fall through to select([]) and leave the drag live.)
@@ -2219,6 +2262,85 @@ export class DrawingToolsManager {
   }
 
   // ── State helpers ──────────────────────────────────────────────────
+
+  // ── Marquee (swarm select) ─────────────────────────────────────────
+  //
+  // Ctrl/Cmd+double-click opens a blue selection rectangle; while Ctrl is
+  // held the rectangle follows the pointer (no button needed) and every
+  // drawing it covers joins the selection. Releasing Ctrl hides the
+  // rectangle but the selection stays; Delete removes the selected set
+  // through the existing removeSelected() path. Escape or a click ends
+  // the rectangle and clears the selection.
+
+  private startMarquee(anchor: Pt): void {
+    this.endMarquee(); // defensive: never two overlays
+    const el = document.createElement("div");
+    el.setAttribute("data-marquee", "true");
+    el.style.cssText =
+      "position:fixed;pointer-events:none;z-index:60;display:none;" +
+      "background:rgba(41,98,255,0.12);border:1px solid rgba(41,98,255,0.9);";
+    document.body.appendChild(el);
+    this.marquee = { anchor, current: anchor, el };
+    this.renderMarquee();
+  }
+
+  private renderMarquee(): void {
+    const m = this.marquee;
+    if (!m) return;
+    const rect = normalizeMarqueeRect(m.anchor, m.current);
+    const host = this.container.getBoundingClientRect();
+    m.el.style.display = "block";
+    m.el.style.left = `${host.left + rect.left}px`;
+    m.el.style.top = `${host.top + rect.top}px`;
+    m.el.style.width = `${Math.max(0, rect.right - rect.left)}px`;
+    m.el.style.height = `${Math.max(0, rect.bottom - rect.top)}px`;
+  }
+
+  /** Move the marquee's live corner (clamped to the pane) and sweep-select. */
+  private updateMarquee(pos: Pt): void {
+    const m = this.marquee;
+    if (!m) return;
+    const paneWidth = this.chart.timeScale().width();
+    const paneHeight = Math.max(
+      0,
+      this.container.getBoundingClientRect().height - this.chart.timeScale().height(),
+    );
+    m.current = {
+      x: Math.min(Math.max(pos.x, 0), paneWidth),
+      y: Math.min(Math.max(pos.y, 0), paneHeight),
+    };
+    this.renderMarquee();
+    const rect = normalizeMarqueeRect(m.anchor, m.current);
+    if (rect.right === rect.left && rect.bottom === rect.top) return;
+    const hits = marqueeSelect(this.resolveAll(), rect, paneWidth);
+    if (!hits.length) return;
+    // Union only: a drawing the rectangle swept over stays selected even
+    // when the rectangle moves away again.
+    const next = [...this.selectedIds];
+    for (const id of hits) if (!next.includes(id)) next.push(id);
+    this.select(next);
+  }
+
+  /** Hide the rectangle. The selection is untouched — releasing Ctrl must
+   * not deselect (the user then presses Delete on the selection). */
+  private endMarquee(): void {
+    const m = this.marquee;
+    if (!m) return;
+    this.marquee = null;
+    m.el.remove();
+  }
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    if (!this.marquee) return;
+    // Releasing Ctrl/Cmd hides the rectangle; the selection stays.
+    if (e.key === "Control" || e.key === "Meta") this.endMarquee();
+  };
+
+  private handleWindowBlur = (): void => {
+    // Ctrl released outside the window (or focus lost): the rectangle
+    // must not stick around.
+    if (this.marquee) this.endMarquee();
+  };
 
   private removeSelected(): void {
     const ids = this.selectedIds.filter(id => !this.drawings.find(d => d.id === id)?.locked);
