@@ -10,6 +10,7 @@ import { feedStatus } from "../market/feeds/status.ts";
 import { FEED_MANIFESTS, FALLBACK_MANIFESTS, BACKUP_MANIFESTS } from "../market/feeds/manifest.ts";
 import { isBackupEnabled, setBackupEnabled } from "../market/backupFailover.ts";
 import { getBackupActivation } from "../market/backupActivation.ts";
+import { getRelayActivation } from "../market/relayActivation.ts";
 import { getConfiguredProviders } from "../market/config.ts";
 import { countFeedProviders, describeProvider, summarizeSync, HEALTH_DOT, HEALTH_TEXT } from "../lib/diagnostics-presentation.ts";
 
@@ -52,6 +53,20 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
   const activationById = new Map(activation.providers.map((c) => [c.id, c]));
   const failedChecks = activation.providers.filter((c) => c.state === "failed");
   const checkedCount = activation.providers.filter((c) => c.state === "ok" || c.state === "failed").length;
+  // The TV Relay switch-on, read fresh on every 200 ms refresh like the
+  // backup one above: flipping back to TradingView runs the same staged
+  // ceremony (/health, a quote for the current symbol, the live stream).
+  const relayActivation = getRelayActivation();
+  const relayFailedChecks = relayActivation.checks.filter((c) => c.state === "failed");
+  const relayCheckedCount = relayActivation.checks.filter((c) => c.state === "ok" || c.state === "failed").length;
+  const relayFeedText =
+    relayActivation.phase === "activating"
+      ? "Turning on the TV Relay… each connection is checked in turn — relay reachable, a quote for the current symbol, then the live stream. Prices start flowing as the relay connects."
+      : relayActivation.phase === "partial"
+        ? `The TV Relay is the active feed, but ${relayFailedChecks.length} check${relayFailedChecks.length === 1 ? "" : "s"} failed: ${relayFailedChecks.map((c) => c.label).join(", ")}. The feed stays selected — switch to Backup servers if prices stop flowing.`
+        : relayActivation.phase === "active"
+          ? "TV Relay live — the relay answered, a quote arrived for the current symbol, and the live stream is delivering ticks. The backup servers are disconnected — only one feed is live at a time. Switch to Backup servers to use them instead."
+          : "Prices come from the TV Relay (TradingView). The backup servers are disconnected — only one feed is live at a time. Switch to Backup servers to use them instead.";
   const active = providers.find(p=>p.id===currentSource);
   const enabledProviders=providers.filter(p=>enabled.includes(p.id));
   // The summary counts the ACTIVE feed only: in relay mode that is the
@@ -95,12 +110,16 @@ export function MarketMonitor({ onClose, currentSource }: { onClose: () => void;
               : activation.phase === "partial"
                 ? `Backup servers are live, but ${failedChecks.length} provider${failedChecks.length === 1 ? "" : "s"} failed to connect: ${failedChecks.map((c) => c.id).join(", ")}. Their symbols stay blank in backup mode; the rest are serving.`
                 : "Prices are coming from the backup servers (Deriv, Biquote and the crypto venues). The TV relay is disconnected — only one feed is live at a time. Switch back to TradingView to return to it."
-            : "Prices come from the TV Relay (TradingView). The backup servers are disconnected — only one feed is live at a time. Switch to Backup servers to use them instead."}
+            : relayFeedText}
         </p>
-        <p className="mt-2 text-xs">Active feed: <strong>{feedMode === "backup" ? (activation.phase === "activating" ? "Turning on the backup servers…" : "Backup servers") : "TV Relay"}</strong>{feedMode === "backup" ? " — TV Relay disconnected" : ""}</p>
+        <p className="mt-2 text-xs">Active feed: <strong>{feedMode === "backup" ? (activation.phase === "activating" ? "Turning on the backup servers…" : "Backup servers") : relayActivation.phase === "activating" ? "Turning on the TV Relay…" : relayActivation.phase === "partial" ? "TV Relay — check failed" : relayActivation.phase === "active" ? "TV Relay live" : "TV Relay"}</strong>{feedMode === "backup" ? " — TV Relay disconnected" : " — backup servers disconnected"}</p>
         {feedMode === "backup" && activation.phase === "activating" && <p className="mt-1 text-xs text-amber-400">Turning on the backup servers… {checkedCount} of {activation.providers.length} providers checked</p>}
         {feedMode === "backup" && activation.phase === "partial" && <p className="mt-1 text-xs text-amber-400">Backup live — {activation.providers.length - failedChecks.length} of {activation.providers.length} providers connected</p>}
         {feedMode === "backup" && activation.phase === "active" && <p className="mt-1 text-xs text-emerald-400">Backup servers live — all {activation.providers.length} providers connected</p>}
+        {feedMode === "relay" && relayActivation.phase === "activating" && <p className="mt-1 text-xs text-amber-400">Turning on the TV Relay… {relayCheckedCount} of {relayActivation.checks.length} checks done</p>}
+        {feedMode === "relay" && relayActivation.phase === "partial" && <p className="mt-1 text-xs text-amber-400">TV Relay check failed — {relayActivation.checks.length - relayFailedChecks.length} of {relayActivation.checks.length} checks passed</p>}
+        {feedMode === "relay" && relayActivation.phase === "active" && <p className="mt-1 text-xs text-emerald-400">TV Relay live — relay reachable, quote received, stream delivering ticks</p>}
+        {feedMode === "relay" && (relayActivation.phase === "activating" || relayActivation.phase === "partial") && <div className="mt-2 divide-y divide-border rounded-lg border border-border">{relayActivation.checks.map((c) => <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><span className="text-sm font-medium">{c.label}</span><span className={`text-[10px] ${c.state === "failed" ? "text-red-400" : c.state === "ok" ? "text-emerald-400" : c.state === "checking" ? "text-amber-400" : "text-muted-foreground"}`}>Check: {c.state === "checking" ? "Checking…" : c.state === "ok" ? "Connected" : c.state === "failed" ? `Failed — ${c.msg ?? "check failed"}` : "Waiting…"}</span></div>)}</div>}
         <div className="mt-2 divide-y divide-border rounded-lg border border-border">{backupProviders.map(p=>{const check=activationById.get(p.id);const showCheck=feedMode==="backup"&&(activation.phase==="activating"||activation.phase==="partial")&&check;return <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"><div className="flex items-center gap-2"><span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[p.view.tone]}`}/><span className="text-sm font-medium">{p.name}</span>{feedMode==="backup"&&p.id===currentSource&&<span className="rounded border border-border px-1.5 text-[10px] text-muted-foreground">In use</span>}</div><div className="text-right"><div className={`text-xs ${HEALTH_TEXT[p.view.tone]}`} title={p.view.detail}>{p.view.label}</div><div className="mt-1 text-[10px] text-muted-foreground">{p.markets}</div>{showCheck&&<div className={`mt-1 text-[10px] ${check.state==="failed"?"text-red-400":check.state==="ok"?"text-emerald-400":check.state==="checking"?"text-amber-400":"text-muted-foreground"}`}>Check: {check.state==="checking"?"Checking…":check.state==="ok"?"Connected":check.state==="failed"?`Failed — ${check.msg??"check failed"}`:"Waiting…"}</div>}</div></div>;})}</div>
       </section>
       <section className="mt-4 rounded-lg border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Cloud sync</h3><span className={`text-xs ${HEALTH_TEXT[cloudSummary.tone]}`}>{cloudSummary.title}</span></div><p className="mt-1 text-xs text-muted-foreground">{cloud.pendingTotal} waiting · {cloud.conflicts.length} conflicts · {cloud.deadLetters.length} failed saves</p><p className="mt-1 text-xs text-muted-foreground">{cloudSummary.detail}</p></section>

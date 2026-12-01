@@ -22,6 +22,8 @@ import type { DerivTickPage, TickHistoryRequest } from "./tickVolume.ts";
 import { KNOWN_PROVIDERS } from "./config.ts";
 import { getFeedMode, subscribeBackupEnabled, type FeedMode } from "./backupFailover.ts";
 import { resetBackupActivation, runBackupActivation } from "./backupActivation.ts";
+import { resetRelayActivation, runRelayActivation } from "./relayActivation.ts";
+import { TV_RELAY_PROVIDER_ID } from "./feeds/tvRelayAdapter.ts";
 import {
   filterByCategory,
   filterBySource,
@@ -490,11 +492,22 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     // A switch to backup starts the staged switch-on: the monitor shows
     // "Turning on the backup servers…" and brings the providers up one by
     // one, checking each connection (see src/market/backupActivation.ts).
-    // A switch back to the relay resets it. The flip itself is announced
-    // to the UI by the feed-mode listeners and the strip's Backup servers
-    // chip.
-    if (next === "backup") runBackupActivation(providers.filter((p) => backupIds.has(p.id)));
-    else resetBackupActivation();
+    // A switch back to the relay runs the mirror ceremony for the relay
+    // (see src/market/relayActivation.ts): /health, a quote for the
+    // current symbol, then the first live tick. The flip itself is
+    // announced to the UI by the feed-mode listeners and the strip's feed
+    // chip. Flipping away aborts the other side's run.
+    if (next === "backup") {
+      resetRelayActivation();
+      runBackupActivation(providers.filter((p) => backupIds.has(p.id)));
+    } else {
+      resetBackupActivation();
+      const relay = providers.find((p) => p.id === TV_RELAY_PROVIDER_ID);
+      const quoteSymbol = interest.find((id) => relay?.canHandle(id));
+      runRelayActivation(relay, quoteSymbol, () =>
+        interest.some((id) => providerFor(id)?.id === TV_RELAY_PROVIDER_ID && hasFreshQuote(id)),
+      );
+    }
     notify(providerListeners);
     for (const fn of [...modeListeners]) {
       try { fn(next); } catch (err) { console.error("[market] feed-mode listener threw", err); }
