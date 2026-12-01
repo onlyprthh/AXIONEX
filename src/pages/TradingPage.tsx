@@ -1145,7 +1145,6 @@ function PaperTradingBar({ onOpen }: { onOpen: () => void }) {
   return (
     <div className="flex h-[40px] shrink-0 items-center rounded-t-[4px] bg-card pl-3 pr-2 text-[14px]">
       <button type="button" onClick={onOpen} className="flex h-[32px] items-center gap-2 rounded px-2 hover:bg-secondary">
-        <span className="flex h-[18px] w-[22px] items-center justify-center rounded-[3px] bg-tv-active text-[9px] font-bold text-tv-active-foreground">TV</span>
         Paper Trading
         <ChevronDown className="h-4 w-4" strokeWidth={1.5} />
       </button>

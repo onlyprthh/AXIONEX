@@ -78,11 +78,7 @@ export function PaperTradingPanel({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-[40px] shrink-0 items-end bg-background">
         <div className="flex h-[38px] items-center gap-2 rounded-t-[6px] bg-card pl-4 pr-3 text-[14px]">
-          <span className="flex h-[18px] w-[22px] items-center justify-center rounded-[3px] bg-tv-active text-[9px] font-bold text-tv-active-foreground">TV</span>
-          <span className="relative">
-            Paper Trading
-            <span className="absolute -left-[22px] -top-[3px] h-[6px] w-[6px] rounded-full bg-[#089981]" />
-          </span>
+          <span>Paper Trading</span>
           <ChevronDown className="h-4 w-4" strokeWidth={1.5} />
         </div>
         <div className="flex-1" />
