@@ -197,7 +197,7 @@ export function useWatchlist() {
     const onLocal = (ev: Event) => {
       if (ev.type === "storage") {
         const key = (ev as StorageEvent).key;
-        if (key !== null && key !== CATALOG_KEY && key !== WATCHLIST_KEY) return;
+        if (typeof key === "string" && key !== CATALOG_KEY && key !== WATCHLIST_KEY) return;
       }
       if (renamingRef.current || syncTimerRef.current || syncInFlight.current) return;
       const next = readCatalog();
