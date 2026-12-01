@@ -976,6 +976,28 @@ describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
     );
   });
 
+  it("shows 'Labels on price scale' on the Inputs tab, default on, and it patches the drawing", async () => {
+    // Live check 1 Dec 2026: the toggle sat at the bottom of the long
+    // Style list and was never found — the dialog opens on Inputs, so
+    // the toggle lives there now (schema tab + ProfileInputs).
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(frvp);
+    const toggle = screen.getByLabelText("Labels on price scale") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    await user.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ profileShowPriceScaleLabels: false }),
+    );
+  });
+
+  it("does not duplicate 'Labels on price scale' on the Style tab", async () => {
+    const user = userEvent.setup();
+    renderDialog(frvp);
+    await user.click(screen.getByRole("tab", { name: "Style" }));
+    expect(screen.queryByLabelText("Labels on price scale")).toBeNull();
+  });
+
   it("names the anchored profile in full", () => {
     renderDialog({ ...frvp, type: "avp" });
     expect(screen.getByRole("dialog", { name: "Anchored volume profile settings" })).toBeInTheDocument();

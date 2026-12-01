@@ -172,9 +172,25 @@ export interface TechnicalSummary {
   signals: TechnicalSignal[];
 }
 
-function ema(values: number[], period: number): number[] {
+// ── TradingView's own Technicals breakdown (26 signals) ───────────────────
+// Source: TradingView's "Technical Ratings" indicator
+// (tradingview.com/script/Jdw7wW2g-Technical-Ratings/) and the live
+// Technicals pages — 11 oscillators + 15 moving averages. Every vote rule
+// below is the one that indicator uses (go-tradingview-ta documents the
+// same rules); the two live pages checked (OTC:CBYDF, NYSE:SGHC) agree
+// with the rating formula: per-group score = (buy − sell) / (buy + sell
+// + neutral), summary = 0.5 × oscillator score + 0.5 × MA score,
+// thresholds >0.5 Strong buy, >0.1 Buy, [−0.1, 0.1] Neutral, <−0.1 Sell,
+// <−0.5 Strong sell. A signal that cannot be computed from the bars is
+// skipped (na) and never counted — like TV's array.avg ignoring na.
+// The two rules that could not be pinned exactly from the public pages
+// are marked below: Stochastic RSI Fast (crossover rule, matching TV's
+// Stoch/ADX/AO pattern) and Bull Bear Power (both-signs rule).
+
+/** EMA series, seeded with the first value (like the old ema helper). */
+function emaSeries(values: number[], period: number): (number | null)[] {
   const k = 2 / (period + 1);
-  const out: number[] = [];
+  const out: (number | null)[] = [];
   let prev: number | null = null;
   for (const v of values) {
     prev = prev == null ? v : v * k + prev * (1 - k);
@@ -189,85 +205,514 @@ function sma(values: number[], period: number): number | null {
   return slice.reduce((a, b) => a + b, 0) / period;
 }
 
-function rsi(closes: number[], period = 14): number | null {
-  if (closes.length < period + 1) return null;
+/** SMA of a series that may contain nulls — null if any window value is null. */
+function smaOfNullable(series: readonly (number | null)[], period: number): (number | null)[] {
+  const out: (number | null)[] = [];
+  for (let i = 0; i < series.length; i++) {
+    const w = series.slice(Math.max(0, i - period + 1), i + 1);
+    out.push(w.length < period || w.some((v) => v == null) ? null : w.reduce<number>((a, b) => a + b!, 0) / period);
+  }
+  return out;
+}
+
+function wmaSeries(values: number[], period: number): (number | null)[] {
+  const wsum = (period * (period + 1)) / 2;
+  const out: (number | null)[] = [];
+  for (let i = 0; i < values.length; i++) {
+    if (i < period - 1) {
+      out.push(null);
+      continue;
+    }
+    let sum = 0;
+    for (let j = 0; j < period; j++) sum += values[i - period + 1 + j]! * (j + 1);
+    out.push(sum / wsum);
+  }
+  return out;
+}
+
+function wmaOfNullable(series: readonly (number | null)[], period: number): (number | null)[] {
+  const wsum = (period * (period + 1)) / 2;
+  const out: (number | null)[] = [];
+  for (let i = 0; i < series.length; i++) {
+    const w = series.slice(Math.max(0, i - period + 1), i + 1);
+    if (w.length < period || w.some((v) => v == null)) {
+      out.push(null);
+      continue;
+    }
+    let sum = 0;
+    for (let j = 0; j < period; j++) sum += w[j]! * (j + 1);
+    out.push(sum / wsum);
+  }
+  return out;
+}
+
+/** Wilder's RSI series (TV's RSI is Wilder-smoothed, not a simple average). */
+function rsiSeries(closes: number[], period = 14): (number | null)[] {
+  const out: (number | null)[] = new Array(closes.length).fill(null);
+  if (closes.length < period + 1) return out;
   let gain = 0;
   let loss = 0;
-  for (let i = closes.length - period; i < closes.length; i++) {
+  for (let i = 1; i <= period; i++) {
     const d = closes[i]! - closes[i - 1]!;
     if (d > 0) gain += d;
     else loss -= d;
   }
-  const rs = loss === 0 ? Infinity : gain / loss;
-  return 100 - 100 / (1 + rs);
+  let avgGain = gain / period;
+  let avgLoss = loss / period;
+  const val = () => (avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss));
+  out[period] = val();
+  for (let i = period + 1; i < closes.length; i++) {
+    const d = closes[i]! - closes[i - 1]!;
+    avgGain = (avgGain * (period - 1) + Math.max(d, 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + Math.max(-d, 0)) / period;
+    out[i] = val();
+  }
+  return out;
+}
+
+function stochSeries(
+  highs: number[],
+  lows: number[],
+  closes: number[],
+  kPeriod = 14,
+  dPeriod = 3,
+): { k: (number | null)[]; d: (number | null)[] } {
+  const k: (number | null)[] = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (i < kPeriod - 1) {
+      k.push(null);
+      continue;
+    }
+    const hh = Math.max(...highs.slice(i - kPeriod + 1, i + 1));
+    const ll = Math.min(...lows.slice(i - kPeriod + 1, i + 1));
+    k.push(hh === ll ? null : (100 * (closes[i]! - ll)) / (hh - ll));
+  }
+  return { k, d: smaOfNullable(k, dPeriod) };
+}
+
+function cciSeries(highs: number[], lows: number[], closes: number[], period = 20): (number | null)[] {
+  const tp = closes.map((c, i) => (highs[i]! + lows[i]! + c) / 3);
+  return tp.map((_, i) => {
+    if (i < period - 1) return null;
+    const w = tp.slice(i - period + 1, i + 1);
+    const mean = w.reduce((a, b) => a + b, 0) / period;
+    const md = w.reduce((a, b) => a + Math.abs(b - mean), 0) / period;
+    return md === 0 ? null : (tp[i]! - mean) / (0.015 * md);
+  });
+}
+
+/** Wilder's RMA (used by ADX): seeded with the SMA of the first `period` values. */
+function rmaSeries(values: readonly (number | null)[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  let prev: number | null = null;
+  let seen = 0;
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (v == null) continue;
+    if (prev == null) {
+      sum += v;
+      seen++;
+      if (seen === period) {
+        prev = sum / period;
+        out[i] = prev;
+      }
+      continue;
+    }
+    prev = prev + (v - prev) / period;
+    out[i] = prev;
+  }
+  return out;
+}
+
+function adxSeries(
+  highs: number[],
+  lows: number[],
+  closes: number[],
+  period = 14,
+): { adx: (number | null)[]; plusDi: (number | null)[]; minusDi: (number | null)[] } {
+  const n = closes.length;
+  const tr: number[] = [];
+  const plusDm: number[] = [];
+  const minusDm: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (i === 0) {
+      tr.push(highs[0]! - lows[0]!);
+      plusDm.push(0);
+      minusDm.push(0);
+      continue;
+    }
+    const up = highs[i]! - highs[i - 1]!;
+    const down = lows[i - 1]! - lows[i]!;
+    tr.push(
+      Math.max(highs[i]! - lows[i]!, Math.abs(highs[i]! - closes[i - 1]!), Math.abs(lows[i]! - closes[i - 1]!)),
+    );
+    plusDm.push(up > down && up > 0 ? up : 0);
+    minusDm.push(down > up && down > 0 ? down : 0);
+  }
+  const trS = rmaSeries(tr, period);
+  const plusS = rmaSeries(plusDm, period);
+  const minusS = rmaSeries(minusDm, period);
+  const plusDi: (number | null)[] = trS.map((t, i) => (t == null || t === 0 ? null : (100 * plusS[i]!) / t));
+  const minusDi: (number | null)[] = trS.map((t, i) => (t == null || t === 0 ? null : (100 * minusS[i]!) / t));
+  const dx: (number | null)[] = plusDi.map((p, i) => {
+    const m = minusDi[i];
+    if (p == null || m == null || p + m === 0) return null;
+    return (100 * Math.abs(p - m)) / (p + m);
+  });
+  return { adx: rmaSeries(dx, period), plusDi, minusDi };
+}
+
+function smaSeriesOf(values: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = [];
+  for (let i = 0; i < values.length; i++) {
+    if (i < period - 1) {
+      out.push(null);
+      continue;
+    }
+    let sum = 0;
+    for (let j = 0; j < period; j++) sum += values[i - j]!;
+    out.push(sum / period);
+  }
+  return out;
+}
+
+function aoSeries(highs: number[], lows: number[]): (number | null)[] {
+  const med = highs.map((h, i) => (h + lows[i]!) / 2);
+  const s5 = smaSeriesOf(med, 5);
+  const s34 = smaSeriesOf(med, 34);
+  return med.map((_, i) => (s5[i] == null || s34[i] == null ? null : s5[i]! - s34[i]!));
+}
+
+function momentumSeries(closes: number[], period = 10): (number | null)[] {
+  return closes.map((c, i) => (i < period ? null : c - closes[i - period]!));
+}
+
+function macdSeries(closes: number[]): { macd: (number | null)[]; signal: (number | null)[] } {
+  const e12 = emaSeries(closes, 12);
+  const e26 = emaSeries(closes, 26);
+  const macd: (number | null)[] = e12.map((v, i) => (v == null || e26[i] == null ? null : v - e26[i]!));
+  const signal = emaSeries(macd.map((v) => v ?? 0), 9);
+  return { macd, signal };
+}
+
+function stochRsiSeries(closes: number[]): { k: (number | null)[]; d: (number | null)[] } {
+  const rsi = rsiSeries(closes, 14);
+  const k: (number | null)[] = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (i < 13) {
+      k.push(null);
+      continue;
+    }
+    const w = rsi.slice(i - 13, i + 1);
+    if (w.some((v) => v == null)) {
+      k.push(null);
+      continue;
+    }
+    const nums = w as number[];
+    const mn = Math.min(...nums);
+    const mx = Math.max(...nums);
+    k.push(mx === mn ? null : (100 * (rsi[i]! - mn)) / (mx - mn));
+  }
+  return { k, d: smaOfNullable(k, 3) };
+}
+
+function williamsSeries(highs: number[], lows: number[], closes: number[], period = 14): (number | null)[] {
+  return closes.map((c, i) => {
+    if (i < period - 1) return null;
+    const hh = Math.max(...highs.slice(i - period + 1, i + 1));
+    const ll = Math.min(...lows.slice(i - period + 1, i + 1));
+    return hh === ll ? null : (-100 * (hh - c)) / (hh - ll);
+  });
+}
+
+function bullBearSeries(
+  highs: number[],
+  lows: number[],
+  closes: number[],
+): { bull: (number | null)[]; bear: (number | null)[] } {
+  const e13 = emaSeries(closes, 13);
+  return {
+    bull: highs.map((h, i) => (e13[i] == null ? null : h - e13[i]!)),
+    bear: lows.map((l, i) => (e13[i] == null ? null : l - e13[i]!)),
+  };
+}
+
+function uoSeries(highs: number[], lows: number[], closes: number[]): (number | null)[] {
+  const bp: number[] = [];
+  const tr: number[] = [];
+  for (let i = 0; i < closes.length; i++) {
+    bp.push(closes[i]! - lows[i]!);
+    tr.push(
+      i === 0
+        ? highs[0]! - lows[0]!
+        : Math.max(highs[i]! - lows[i]!, Math.abs(highs[i]! - closes[i - 1]!), Math.abs(lows[i]! - closes[i - 1]!)),
+    );
+  }
+  const avg = (values: number[], period: number, i: number): number | null => {
+    if (i < period - 1) return null;
+    let s = 0;
+    for (let j = 0; j < period; j++) s += values[i - j]!;
+    return s / period;
+  };
+  return closes.map((_, i) => {
+    if (i < 27) return null;
+    const a7 = avg(bp, 7, i)! / avg(tr, 7, i)!;
+    const a14 = avg(bp, 14, i)! / avg(tr, 14, i)!;
+    const a28 = avg(bp, 28, i)! / avg(tr, 28, i)!;
+    return (100 * (4 * a7 + 2 * a14 + a28)) / 7;
+  });
+}
+
+function ichimokuBase(highs: number[], lows: number[], period = 26): number | null {
+  if (highs.length < period) return null;
+  return (Math.max(...highs.slice(-period)) + Math.min(...lows.slice(-period))) / 2;
+}
+
+function vwma(closes: number[], volumes: readonly (number | null)[], period = 20): number | null {
+  if (closes.length < period) return null;
+  let pv = 0;
+  let v = 0;
+  for (let i = closes.length - period; i < closes.length; i++) {
+    const vol = volumes[i];
+    if (vol == null || !Number.isFinite(vol)) return null;
+    pv += closes[i]! * vol;
+    v += vol;
+  }
+  return v === 0 ? null : pv / v;
+}
+
+function hullMA(closes: number[], period = 9): number | null {
+  const half = Math.trunc(period / 2);
+  const wHalf = wmaSeries(closes, half);
+  const wFull = wmaSeries(closes, period);
+  const raw: (number | null)[] = closes.map((_, i) =>
+    wHalf[i] == null || wFull[i] == null ? null : 2 * wHalf[i]! - wFull[i]!,
+  );
+  const hull = wmaOfNullable(raw, Math.trunc(Math.sqrt(period)));
+  return hull[hull.length - 1] ?? null;
+}
+
+/** Last two non-null values of a series: [previous, last]. */
+function lastTwo(series: readonly (number | null)[]): [number | null, number | null] {
+  let last: number | null = null;
+  let prev: number | null = null;
+  for (const v of series) {
+    if (v == null) continue;
+    prev = last;
+    last = v;
+  }
+  return [prev, last];
 }
 
 const sig = (n: number): string => Number(n.toPrecision(4)).toString();
 
 /**
- * Technicals summary from real daily bars — the same oscillators and
- * moving averages TradingView's Technicals gauge counts (RSI, MACD,
- * Stochastic, SMA 10/20/50/100/200), voted buy/sell/neutral and rolled
- * into TradingView's five-step rating. Null when the history is too
- * short to vote (under 35 closes) — the panel shows an honest empty
- * state instead of a guessed rating.
+ * Technicals summary from real daily bars — TradingView's full 26-signal
+ * breakdown (11 oscillators + 15 moving averages), voted with TV's own
+ * rules and rolled into TV's five-step rating via the group-weighted
+ * formula (0.5 × oscillator score + 0.5 × MA score). Null when the
+ * history is too short to vote (under 35 closes) — the panel shows an
+ * honest empty state instead of a guessed rating.
+ *
+ * The trailing bar is dropped when its 24h period has not ended yet:
+ * the relay returns the still-forming current daily bar as the last
+ * bar, and its close/high/low move with live price, so the votes it
+ * drives are unstable — on 1 Dec 2026 the live card read "Sell"
+ * (oscillators 3 buy · 3 sell · 5 neutral) and the same computation
+ * re-run 5 minutes later read 4 buy · 3 sell · 4 neutral, while the
+ * forming bar's volume was 876 against ~100–140k for a full day.
+ * TradingView's daily Technicals are computed from completed daily
+ * bars: dropping the forming bar reproduces TV's "Strong sell" rating
+ * on the same live bars. The oscillator SPLIT is symbol-dependent —
+ * the card computes from the app's own symbol id (FX:EURUSD), whose
+ * daily OHLC differ slightly from the OANDA:EURUSD variant the first
+ * re-run used (1 buy · 3 sell · 7 neutral there). On FX:EURUSD bars
+ * the same computation reads 1 buy · 4 sell · 6 neutral: the only
+ * differing vote is Awesome Oscillator, a knife-edge local-peak test
+ * (OANDA aoLast −0.0164361 vs ao1 −0.0164429 → neutral; FX aoLast
+ * −0.0164333 vs ao1 −0.0164168 → sell — a ~1e-5 difference in the
+ * median-price SMAs). The rating — what TradingView shows — is
+ * "Strong sell" either way.
  */
-export function technicalSummary(bars: readonly DailyBarLike[]): TechnicalSummary | null {
+export function technicalSummary(bars: readonly DailyBarLike[], nowMs = Date.now()): TechnicalSummary | null {
   const sorted = sortedBars(bars);
-  const closes = sorted.map((b) => b.close).filter((c): c is number => c != null && Number.isFinite(c));
+  // Aligned OHLCV — a bar only counts when open/high/low/close are all
+  // finite, so every signal reads the same bars (the relay returns full
+  // OHLCV; a bar missing a leg is dropped, never patched with a guess).
+  const aligned = sorted.filter((b) =>
+    [b.open, b.high, b.low, b.close].every((v) => v != null && Number.isFinite(v)),
+  );
+  // Drop the still-forming current daily bar (see above): its period
+  // ends at bar time + 24h, and until then it is live price, not a
+  // completed daily close. A bar stamped exactly at a period boundary
+  // (time + 24h === now) is complete and kept.
+  const complete = aligned.length > 0 && aligned[aligned.length - 1]!.time + DAY_MS > nowMs
+    ? aligned.slice(0, -1)
+    : aligned;
+  const closes = complete.map((b) => b.close!);
   if (closes.length < 35) return null;
+  const highs = complete.map((b) => b.high!);
+  const lows = complete.map((b) => b.low!);
+  const volumes = complete.map((b) => b.volume ?? null);
   const last = closes[closes.length - 1]!;
   const signals: TechnicalSignal[] = [];
   const osc = { buy: 0, sell: 0, neutral: 0 };
   const ma = { buy: 0, sell: 0, neutral: 0 };
-  const vote = (bucket: typeof osc, s: TechnicalVote) => {
-    bucket[s]++;
+  const add = (bucket: typeof osc, name: string, display: string, signal: TechnicalVote): void => {
+    signals.push({ name, display, signal });
+    bucket[signal]++;
   };
 
-  const rsiValue = rsi(closes);
-  if (rsiValue != null) {
-    const s: TechnicalVote = rsiValue < 30 ? "buy" : rsiValue > 70 ? "sell" : "neutral";
-    signals.push({ name: "RSI (14)", display: rsiValue.toFixed(1), signal: s });
-    vote(osc, s);
-  }
-  const ema12 = ema(closes, 12);
-  const ema26 = ema(closes, 26);
-  const macdLine = ema12.map((v, i) => v - ema26[i]!);
-  const signalLine = ema(macdLine.slice(26), 9);
-  const macd = macdLine[macdLine.length - 1]!;
-  const macdSignal = signalLine[signalLine.length - 1]!;
-  const macdVote: TechnicalVote = macd > macdSignal ? "buy" : macd < macdSignal ? "sell" : "neutral";
-  signals.push({ name: "MACD (12, 26, 9)", display: sig(macd), signal: macdVote });
-  vote(osc, macdVote);
-
-  const highs = sorted.map((b) => b.high).filter((v): v is number => v != null && Number.isFinite(v));
-  const lows = sorted.map((b) => b.low).filter((v): v is number => v != null && Number.isFinite(v));
-  if (highs.length >= 16 && lows.length >= 16 && highs.length === closes.length && lows.length === closes.length) {
-    const windowHigh = Math.max(...highs.slice(-14));
-    const windowLow = Math.min(...lows.slice(-14));
-    const span = windowHigh - windowLow;
-    if (span > 0) {
-      const stoch = ((last - windowLow) / span) * 100;
-      const s: TechnicalVote = stoch < 20 ? "buy" : stoch > 80 ? "sell" : "neutral";
-      signals.push({ name: "Stochastic %K (14)", display: stoch.toFixed(1), signal: s });
-      vote(osc, s);
-    }
+  // ── Oscillators (11) ──────────────────────────────────────────────────
+  const rsi = rsiSeries(closes, 14);
+  const [rsi1, rsiLast] = lastTwo(rsi);
+  if (rsiLast != null) {
+    const s: TechnicalVote =
+      rsiLast < 30 && rsi1 != null && rsi1 < rsiLast
+        ? "buy"
+        : rsiLast > 70 && rsi1 != null && rsi1 > rsiLast
+          ? "sell"
+          : "neutral";
+    add(osc, "RSI (14)", rsiLast.toFixed(1), s);
   }
 
-  for (const period of [10, 20, 50, 100, 200]) {
-    const avg = sma(closes, period);
-    if (avg == null) continue;
-    const s: TechnicalVote = last > avg ? "buy" : last < avg ? "sell" : "neutral";
-    signals.push({ name: `SMA (${period})`, display: sig(avg), signal: s });
-    vote(ma, s);
+  const stoch = stochSeries(highs, lows, closes, 14, 3);
+  const [k1, k] = lastTwo(stoch.k);
+  const [d1, d] = lastTwo(stoch.d);
+  if (k != null && d != null) {
+    const s: TechnicalVote =
+      k < 20 && d < 20 && k > d && k1 != null && d1 != null && k1 < d1
+        ? "buy"
+        : k > 80 && d > 80 && k < d && k1 != null && d1 != null && k1 > d1
+          ? "sell"
+          : "neutral";
+    add(osc, "Stochastic %K (14, 3, 3)", k.toFixed(1), s);
   }
+
+  const cci = cciSeries(highs, lows, closes, 20);
+  const [cci1, cciLast] = lastTwo(cci);
+  if (cciLast != null) {
+    const s: TechnicalVote =
+      cciLast < -100 && cci1 != null && cciLast > cci1
+        ? "buy"
+        : cciLast > 100 && cci1 != null && cciLast < cci1
+          ? "sell"
+          : "neutral";
+    add(osc, "Commodity Channel Index (20)", sig(cciLast), s);
+  }
+
+  const adx = adxSeries(highs, lows, closes, 14);
+  const [, adxLast] = lastTwo(adx.adx);
+  const [plusDi1, plusDi] = lastTwo(adx.plusDi);
+  const [minusDi1, minusDi] = lastTwo(adx.minusDi);
+  if (adxLast != null && plusDi != null && minusDi != null) {
+    const s: TechnicalVote =
+      adxLast > 20 && plusDi1 != null && minusDi1 != null && plusDi1 < minusDi1 && plusDi > minusDi
+        ? "buy"
+        : adxLast > 20 && plusDi1 != null && minusDi1 != null && plusDi1 > minusDi1 && plusDi < minusDi
+          ? "sell"
+          : "neutral";
+    add(osc, "Average Directional Index (14)", adxLast.toFixed(1), s);
+  }
+
+  const ao = aoSeries(highs, lows);
+  const aoVals = ao.filter((v): v is number => v != null);
+  const aoLast = aoVals[aoVals.length - 1];
+  const ao1 = aoVals[aoVals.length - 2];
+  const ao2 = aoVals[aoVals.length - 3];
+  if (aoLast != null) {
+    const s: TechnicalVote =
+      (aoLast > 0 && ao1 != null && ao1 < 0) ||
+      (aoLast > 0 && ao1 != null && ao2 != null && ao1 > 0 && aoLast > ao1 && ao2 > ao1)
+        ? "buy"
+        : (aoLast < 0 && ao1 != null && ao1 > 0) ||
+            (aoLast < 0 && ao1 != null && ao2 != null && ao1 < 0 && aoLast < ao1 && ao2 < ao1)
+          ? "sell"
+          : "neutral";
+    add(osc, "Awesome Oscillator", sig(aoLast), s);
+  }
+
+  const mom = momentumSeries(closes, 10);
+  const [mom1, momLast] = lastTwo(mom);
+  if (momLast != null) {
+    const s: TechnicalVote =
+      mom1 != null && momLast > mom1 ? "buy" : mom1 != null && momLast < mom1 ? "sell" : "neutral";
+    add(osc, "Momentum (10)", sig(momLast), s);
+  }
+
+  const macd = macdSeries(closes);
+  const [, macdLast] = lastTwo(macd.macd);
+  const [, macdSig] = lastTwo(macd.signal);
+  if (macdLast != null && macdSig != null) {
+    const s: TechnicalVote = macdLast > macdSig ? "buy" : macdLast < macdSig ? "sell" : "neutral";
+    add(osc, "MACD Level (12, 26)", sig(macdLast), s);
+  }
+
+  const stochRsi = stochRsiSeries(closes);
+  const [srk1, srk] = lastTwo(stochRsi.k);
+  const [srd1, srd] = lastTwo(stochRsi.d);
+  if (srk != null && srd != null) {
+    // Crossover rule (not a threshold — both live TV pages show Neutral
+    // at high K with no crossover); matches TV's Stoch/ADX/AO pattern.
+    const s: TechnicalVote =
+      srk1 != null && srd1 != null && srk > srd && srk1 < srd1
+        ? "buy"
+        : srk1 != null && srd1 != null && srk < srd && srk1 > srd1
+          ? "sell"
+          : "neutral";
+    add(osc, "Stochastic RSI Fast (3, 3, 14, 14)", srk.toFixed(1), s);
+  }
+
+  const wr = williamsSeries(highs, lows, closes, 14);
+  const [, wrLast] = lastTwo(wr);
+  if (wrLast != null) {
+    const s: TechnicalVote = wrLast < -80 ? "buy" : wrLast > -20 ? "sell" : "neutral";
+    add(osc, "Williams Percent Range (14)", wrLast.toFixed(1), s);
+  }
+
+  const bb = bullBearSeries(highs, lows, closes);
+  const [, bull] = lastTwo(bb.bull);
+  const [, bear] = lastTwo(bb.bear);
+  if (bull != null && bear != null) {
+    // Both-signs rule (TV's one unexplained case: NYSE:SGHC shows Sell
+    // at 0.03 — a single signal that cannot flip a rating when the MA
+    // group is unanimous; see the fix report).
+    const s: TechnicalVote = bull > 0 && bear > 0 ? "buy" : bull < 0 && bear < 0 ? "sell" : "neutral";
+    add(osc, "Bull Bear Power", sig(bull + bear), s);
+  }
+
+  const uo = uoSeries(highs, lows, closes);
+  const [, uoLast] = lastTwo(uo);
+  if (uoLast != null) {
+    const s: TechnicalVote = uoLast < 30 ? "buy" : uoLast > 70 ? "sell" : "neutral";
+    add(osc, "Ultimate Oscillator (7, 14, 28)", uoLast.toFixed(1), s);
+  }
+
+  // ── Moving averages (15) ──────────────────────────────────────────────
+  const maVote = (value: number | null, name: string): void => {
+    if (value == null) return;
+    const s: TechnicalVote = value < last ? "buy" : value > last ? "sell" : "neutral";
+    add(ma, name, sig(value), s);
+  };
+  for (const period of [10, 20, 30, 50, 100, 200]) {
+    const e = emaSeries(closes, period);
+    maVote(e[e.length - 1] ?? null, `Exponential Moving Average (${period})`);
+    maVote(sma(closes, period), `Simple Moving Average (${period})`);
+  }
+  maVote(ichimokuBase(highs, lows, 26), "Ichimoku Base Line (9, 26, 52, 26)");
+  maVote(vwma(closes, volumes, 20), "Volume Weighted Moving Average (20)");
+  maVote(hullMA(closes, 9), "Hull Moving Average (9)");
 
   const total = osc.buy + osc.sell + osc.neutral + ma.buy + ma.sell + ma.neutral;
   if (total === 0 || signals.length === 0) return null;
-  const buys = osc.buy + ma.buy;
-  const sells = osc.sell + ma.sell;
-  const score = (buys - sells) / total;
+  // TradingView's rating: per-group score, then the 50/50 summary.
+  const oscTotal = osc.buy + osc.sell + osc.neutral;
+  const maTotal = ma.buy + ma.sell + ma.neutral;
+  const oscScore = oscTotal === 0 ? 0 : (osc.buy - osc.sell) / oscTotal;
+  const maScore = maTotal === 0 ? 0 : (ma.buy - ma.sell) / maTotal;
+  const score = (oscScore + maScore) / 2;
   const rating: TechnicalRating =
-    score >= 0.6 ? "Strong buy" : score >= 0.2 ? "Buy" : score <= -0.6 ? "Strong sell" : score <= -0.2 ? "Sell" : "Neutral";
+    score > 0.5 ? "Strong buy" : score > 0.1 ? "Buy" : score < -0.5 ? "Strong sell" : score < -0.1 ? "Sell" : "Neutral";
   return { rating, oscillators: osc, movingAverages: ma, signals };
 }

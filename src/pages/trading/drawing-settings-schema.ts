@@ -344,6 +344,12 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#37a6ef", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.06, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
+      // "Labels on price scale" lives on the INPUTS tab, not Style: it was
+      // the last row of the long Style list, so opening the FRVP settings
+      // never showed it (live check 1 Dec 2026 found only Rows + Value
+      // area) even though the bundle contained it. The toggle gates the
+      // POC/VAH/VAL axis labels (drawings-primitive _rebuildAxisViews).
+      { key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "inputs", default: true, consumes: "drawings-primitive.ts:_rebuildAxisViews" },
     ],
     {
       title: () => "Fixed range volume profile",
@@ -390,7 +396,8 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#37a6ef", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.06, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "style", default: true, consumes: "drawings-primitive.ts:_rebuildAxisViews" },
+      // Same Inputs-tab placement as FRVP (shared dialog; see above).
+      { key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "inputs", default: true, consumes: "drawings-primitive.ts:_rebuildAxisViews" },
     ],
     {
       title: () => "Anchored volume profile",

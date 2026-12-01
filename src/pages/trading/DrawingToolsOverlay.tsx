@@ -674,6 +674,12 @@ function ProfileInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
     {/* TV's AVP help page lists no Extend Right input (an anchored profile
         always grows to the last bar) — the toggle is FRVP-only. */}
     {drawing.type !== "avp" && <ToggleRow label="Extend right" checked={drawing.profileExtendRight ?? false} onChange={(profileExtendRight) => patch({ profileExtendRight })} />}
+    {/* "Labels on price scale" sits here on Inputs — the tab the dialog
+        opens on — not buried at the bottom of Style (live check 1 Dec
+        2026: the dialog showed only Rows + Value area and the toggle
+        was never found). Default on; it gates the POC/VAH/VAL axis
+        labels for both FRVP and AVP. */}
+    <ToggleRow label="Labels on price scale" checked={drawing.profileShowPriceScaleLabels !== false} onChange={(profileShowPriceScaleLabels) => patch({ profileShowPriceScaleLabels })} />
   </div>;
 }
 
@@ -1012,7 +1018,6 @@ function LineStyleSection({
         <SettingsRow label="Developing VA line style"><LineStyleButtons current={drawing.profileDevelopingVaLineStyle ?? "solid"} onPick={(profileDevelopingVaLineStyle) => patch({ profileDevelopingVaLineStyle })} /></SettingsRow>
         <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#37a6ef"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
         <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.06} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.06) * 100)}%</span></div></SettingsRow>
-        {drawing.type === "avp" && <ToggleRow label="Labels on price scale" checked={drawing.profileShowPriceScaleLabels !== false} onChange={(profileShowPriceScaleLabels) => patch({ profileShowPriceScaleLabels })} />}
       </>
     );
   }

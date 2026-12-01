@@ -461,7 +461,7 @@ describe("per-tool defaults and templates", () => {
     // Extend Right. TV Style order: Volume Profile, Values, Width,
     // Placement, Up/Down, Value area up/down, VAH, VAL, POC, Histogram Box.
     expect(byTab("inputs")).toEqual([
-      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileExtendRight",
+      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileExtendRight", "profileShowPriceScaleLabels",
     ]);
     expect(byTab("style")).toEqual([
       "profileShowHistogram", "profileShowValues", "profileValuesColor", "profileWidth", "profilePlacement",
@@ -478,6 +478,7 @@ describe("per-tool defaults and templates", () => {
     expect(schemaDefaultsFor("frvp")).toMatchObject({
       profileRows: 24, profileValueArea: 70, profileVolumeMode: "upDown", profileExtendRight: false,
       profileShowValues: true, profileShowHistogram: true, profileShowVah: true, profileShowVal: true, profileShowPoc: true,
+      profileShowPriceScaleLabels: true,
     });
     // The anchored profile shares the dialog; only the title differs.
     expect(getToolSchema("avp").tabs).toEqual(s.tabs);

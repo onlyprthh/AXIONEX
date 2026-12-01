@@ -9,6 +9,7 @@ import { CHART_COLORS, mergeChartColors } from "./constants.ts";
 import { getPipDigits } from "./utils.ts";
 import type { ChartPreferences } from "../../hooks/useChartPreferences.ts";
 import { panPanePrice, type PaneRange } from "../../lib/chart-panes.ts";
+import { removeChartSafe } from "./price-lines.ts";
 import { zoneOffsetSec } from "../../lib/chart-time.ts";
 import { isIntraday } from "../../market/timeframes.ts";
 import { syncSeries } from "../../lib/series-sync.ts";
@@ -128,12 +129,18 @@ export function MarketOverviewPane({ symbol, timeframe, dark, prefs, paneNumber,
     };
     instance.timeScale().subscribeVisibleTimeRangeChange(save);
     return () => {
-      instance.timeScale().unsubscribeVisibleTimeRangeChange(save);
+      try {
+        instance.timeScale().unsubscribeVisibleTimeRangeChange(save);
+      } catch {
+        /* instance already disposed */
+      }
       host.removeEventListener("mousedown",down);window.removeEventListener("mousemove",move);window.removeEventListener("mouseup",up);window.removeEventListener("blur",up);host.removeEventListener("dblclick",reset);host.removeEventListener("wheel",axisWheel,true);
       series.current = null;
       chart.current = null;
       last.current = null;
-      instance.remove();
+      // lightweight-charts' remove() is not idempotent — a second remove
+      // on the same instance throws "Object is disposed".
+      removeChartSafe(instance);
     };
   }, [symbol, timeframe, precision, clock]);
 

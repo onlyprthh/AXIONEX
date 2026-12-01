@@ -55,7 +55,6 @@ import { SessionHighlighting } from "../../lib/chart-plugins/session-highlightin
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
 import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
 import { MEASURE_TOOLS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
-import { VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import { cn } from "../../lib/utils.ts";
 import { api } from "../../services/api.ts";
 import { recordAlertFired } from "../../services/persistence.ts";
@@ -73,6 +72,7 @@ import {
   type Timeframe,
 } from "./constants.ts";
 import type { ChartSettingsSection } from "./ChartSettingsDialog.tsx";
+import { createPriceLineSafe, removeChartSafe, removePriceLineSafe } from "./price-lines.ts";
 // Lazy: the right-click menu only mounts on a right-click, so it stays out
 // of the first-load bundle (chunk-size budget).
 const ChartContextMenu = lazy(() => import("./ChartContextMenu.tsx").then((m) => ({ default: m.ChartContextMenu })));
@@ -785,16 +785,6 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   ctx.setLegend((prevLegend) => candleToLegend(bar, isContinuation ? (prevLegend?.v ?? null) : null));
 }
 
-function removePriceLineSafe(ref: Ref<IPriceLine | null>, series: ISeriesApi<"Candlestick">): void {
-  if (!ref.current) return;
-  try {
-    series.removePriceLine(ref.current);
-  } catch {
-    /* ignore */
-  }
-  ref.current = null;
-}
-
 // Move an existing price line in place (applyOptions) or create it — avoids the
 // remove+create churn that flickers the chart at tick rate.
 function upsertPriceLine(
@@ -815,7 +805,7 @@ function upsertPriceLine(
       ref.current = null;
     }
   }
-  ref.current = series.createPriceLine(opts);
+  ref.current = createPriceLineSafe(series, opts);
 }
 
 function applyBidAskLines(
@@ -1046,7 +1036,7 @@ function addSlTpLine(
   colors: ChartColors,
 ): void {
   const isTp = field === "takeProfit";
-  const line = series.createPriceLine({
+  const line = createPriceLineSafe(series, {
     price,
     color: isTp ? colors.tpLine : colors.slLine,
     lineWidth: 2,
@@ -1054,6 +1044,7 @@ function addSlTpLine(
     axisLabelVisible: true,
     title: `${isTp ? "TP" : "SL"}  ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`,
   });
+  if (!line) return;
   out.push(line);
   map.set(`${pos.id}:${isTp ? "tp" : "sl"}`, {
     line,
@@ -1074,16 +1065,15 @@ function addPositionOverlay(
   map: SlTpMap,
 ): void {
   if (pos.symbolName !== opts.symbol || !Number.isFinite(pos.entryPrice)) return;
-  out.push(
-    series.createPriceLine({
-      price: pos.entryPrice,
-      color: pos.side === "LONG" ? opts.colors.up : opts.colors.down,
-      lineWidth: 1,
-      lineStyle: LineStyle.Dotted,
-      axisLabelVisible: true,
-      title: `${pos.side === "LONG" ? "buy" : "sell"} ${pos.quantity.toFixed(2)}`,
-    }),
-  );
+  const entryLine = createPriceLineSafe(series, {
+    price: pos.entryPrice,
+    color: pos.side === "LONG" ? opts.colors.up : opts.colors.down,
+    lineWidth: 1,
+    lineStyle: LineStyle.Dotted,
+    axisLabelVisible: true,
+    title: `${pos.side === "LONG" ? "buy" : "sell"} ${pos.quantity.toFixed(2)}`,
+  });
+  if (entryLine) out.push(entryLine);
   const direction = pos.side === "LONG" ? 1 : -1;
   const pnlAt = (target: number) =>
     parseFloat(
@@ -1120,16 +1110,15 @@ function addOrderOverlay(
   ) {
     return;
   }
-  out.push(
-    series.createPriceLine({
-      price: ord.price as number,
-      color: orderColor,
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: `[P] ${ord.side} ${ord.type} ${ord.quantity}`,
-    }),
-  );
+  const line = createPriceLineSafe(series, {
+    price: ord.price as number,
+    color: orderColor,
+    lineWidth: 1,
+    lineStyle: LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: `[P] ${ord.side} ${ord.type} ${ord.quantity}`,
+  });
+  if (line) out.push(line);
 }
 
 // ── Chart interaction handlers ───────────────────────────────────────────────
@@ -1870,7 +1859,7 @@ export function ChartPanel({
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<string[]>([]);
   const [showDrawingSettings, setShowDrawingSettings] = useState(false);
   const [indicatorEditor, setIndicatorEditor] = useState<
-    { kind: "indicator"; type: IndicatorType } | { kind: "profile"; id: string } | { kind: "volume" } | null
+    { kind: "indicator"; type: IndicatorType } | { kind: "volume" } | null
   >(null);
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
@@ -3146,7 +3135,9 @@ export function ChartPanel({
       setSelectedDrawingIds([]);
       setShowDrawingSettings(false);
       onChartApiRef.current?.(null);
-      chart.remove();
+      // lightweight-charts' remove() is not idempotent — a second remove
+      // on the same instance throws "Object is disposed".
+      removeChartSafe(chart);
       // Clear per-chart state so it doesn't bleed into the recreated chart
       // (theme toggle also destroys/recreates the chart instance).
       lastCandleRef.current = null;
@@ -3880,7 +3871,8 @@ export function ChartPanel({
       if (raw == null || raw.trim() === "") return;
       const price = Number(raw);
       if (!Number.isFinite(price) || price <= 0) return;
-      const line = series.createPriceLine({price, color:field === "takeProfit" ? colors.tpLine : colors.slLine, lineWidth:2,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:field === "takeProfit" ? "Draft TP" : "Draft SL"});
+      const line = createPriceLineSafe(series, {price, color:field === "takeProfit" ? colors.tpLine : colors.slLine, lineWidth:2,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:field === "takeProfit" ? "Draft TP" : "Draft SL"});
+      if (!line) return;
       map.set(field,{line,price,positionId:DRAFT_POSITION_ID,field,side:"LONG",entryPrice:price,quantity:0});
     };
     add("takeProfit", draftExits.takeProfit); add("stopLoss", draftExits.stopLoss);
@@ -3931,9 +3923,6 @@ export function ChartPanel({
     ? indicators.find(({ type }) => type === indicatorEditor.type)
     : undefined;
   const editedConfig = INDICATOR_REGISTRY.find(({ type }) => type === editedIndicator?.type);
-  const editedProfile = indicatorEditor?.kind === "profile"
-    ? profiles.find(({ id }) => id === indicatorEditor.id)
-    : undefined;
 
   return (
     <div className="relative w-full h-full">
@@ -4005,7 +3994,20 @@ export function ChartPanel({
             showBackground={chartPrefs.showIndicatorBackground}
             backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
             onToggle={() => onUpdateDrawing({ ...profile, hidden: !profile.hidden })}
-            onSettings={() => setIndicatorEditor({ kind: "profile", id: profile.id })}
+            // A volume profile is a DRAWING, not an indicator: its gear
+            // must open the same full drawing-settings dialog as the
+            // toolbar Settings button (and the canvas double-click
+            // onRequestSettings path) — select it, then open settings.
+            // It used to open the indicator param editor instead
+            // (setIndicatorEditor kind "profile"), a number-only form
+            // that can only show Rows + Value area, so the "Labels on
+            // price scale" toggle was unreachable from the legend gear
+            // even though it exists on the full dialog's Inputs tab.
+            onSettings={() => {
+              setSelectedDrawingIds([profile.id]);
+              setTextEdit(null);
+              setShowDrawingSettings(true);
+            }}
             onRemove={() => onRemoveDrawing(profile.id)}
           />
         ))}
@@ -4048,20 +4050,6 @@ export function ChartPanel({
           label={editedConfig.label}
           values={{ ...editedConfig.defaultParams, ...editedIndicator.settings.params }}
           onSave={(params) => onUpdateIndicator(editedIndicator.type, { params })}
-          onClose={() => setIndicatorEditor(null)}
-        />
-      )}
-      {editedProfile && (
-        <ChartIndicatorSettings
-          key={editedProfile.id}
-          label={MEASURE_TOOLS[editedProfile.type].name}
-          values={{
-            rows: editedProfile.profileRows ?? VOLUME_PROFILE_DEFAULTS.rows,
-            valueArea: editedProfile.profileValueArea ?? VOLUME_PROFILE_DEFAULTS.valueArea,
-          }}
-          onSave={({ rows, valueArea }) => {
-            onUpdateDrawing?.({ ...editedProfile, profileRows: rows, profileValueArea: valueArea });
-          }}
           onClose={() => setIndicatorEditor(null)}
         />
       )}

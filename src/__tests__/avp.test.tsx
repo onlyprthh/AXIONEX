@@ -106,9 +106,11 @@ describe("avp schema (avp recon 10)", () => {
     // TV's AVP help page: Inputs are only Rows Layout / Row Size, Volume,
     // Value Area Volume. An anchored profile always grows to the last bar,
     // so Extend Right was a dead control here (resolveDrawing ignores it
-    // for anchored profiles); FRVP keeps it.
+    // for anchored profiles); FRVP keeps it. "Labels on price scale" is
+    // the one app addition on Inputs — it was buried at the bottom of
+    // Style and never found (live check 1 Dec 2026).
     expect(byTab("inputs")).toEqual([
-      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea",
+      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileShowPriceScaleLabels",
     ]);
     expect(byTab("inputs")).not.toContain("profileExtendRight");
     expect(getToolSchema("frvp").fields.map((f) => f.key)).toContain("profileExtendRight");
