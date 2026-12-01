@@ -12,7 +12,7 @@ import {
 import { useTradeSound } from "../hooks/useTradeSound.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/indicators.ts";
-import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api/journal.ts";
+import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api.ts";
 import { api } from "../services/api.ts";
 import { loadIndicatorSettings, saveIndicatorSettings } from "../services/persistence.ts";
 import { prefsScope, recordWritten } from "../services/revisions.ts";

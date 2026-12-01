@@ -1137,7 +1137,7 @@ export interface JournalRow extends SyncRowBase {
   idempotency_key: string | null;
 }
 
-/** The app's JournalEntry shape (see services/api/journal.ts). */
+/** The app's JournalEntry shape (see services/api.ts). */
 export interface JournalEntryShape {
   id: string;
   accountId: string;

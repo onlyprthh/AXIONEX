@@ -1,7 +1,7 @@
 import type { HistoryShortfall, Quote } from "../adapter/types.ts";
 import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/indicators.ts";
-import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api/journal.ts";
+import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api.ts";
 import type {
   useCandles,
   useJournalEntries,

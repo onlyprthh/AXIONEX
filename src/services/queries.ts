@@ -2,8 +2,8 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 import { useEffect, useState } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { api } from "./api";
-import type { JournalEntriesResponse } from "./api/journal";
-import type { MarketDataCandlesPayload } from "./api/market-data";
+import type { JournalEntriesResponse } from "./api";
+import type { MarketDataCandlesPayload } from "./api";
 import type {
   Candle,
   ClosedPosition,

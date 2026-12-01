@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../services/api.ts";
-import type { MarketDataCandlesPayload } from "../services/api/market-data.ts";
+import type { MarketDataCandlesPayload } from "../services/api.ts";
 import { queryKeys, useChartHistory } from "../services/queries.ts";
 
 const payload = (close: number): MarketDataCandlesPayload => ({

@@ -1,7 +1,7 @@
 import type { IPriceLine, ISeriesApi } from "lightweight-charts";
 import { LineStyle } from "lightweight-charts";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import type { AccountMetricsResponse } from "../../services/api/auth.ts";
+import type { AccountMetricsResponse } from "../../services/api.ts";
 import { useAccountMetrics } from "../../services/queries.ts";
 import type { Position } from "../../services/schemas.ts";
 
