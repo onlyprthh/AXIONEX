@@ -516,6 +516,21 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion>.axionex-panel-inner{width:100%}
   .nexus-inspector[data-mobile-open="true"] .nexus-inspector-panel{height:100%}
 }
+/* Between md and lg the fixed 318px order panel would squeeze the chart to
+   a ~150-250px strip: it becomes a fixed right drawer instead, mirroring
+   the inspector's bottom sheet below md, so the chart keeps full width.
+   The hosted wrapper (PanelMotion) and the surface (PanelMotion renders
+   it directly when not hosted) share the geometry; the shadow/border live
+   on the surface only so they are not painted twice. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .nexus-shell .axionex-panel-motion.axionex-order-motion {
+    position: fixed; top: 42px; right: 0; bottom: 0; z-index: 40; width: 318px;
+  }
+  .nexus-order-surface {
+    position: fixed; top: 42px; right: 0; bottom: 0; z-index: 40; width: 318px; height: auto;
+    border-left: 1px solid var(--nexus-edge); box-shadow: -12px 0 40px #0005;
+  }
+}
 /* The mobile commands button (command palette entry point, the mobile
    route to the watchlist/inspector) is hidden on wide screens and shown
    on narrow ones, in dev and hosted alike. */
