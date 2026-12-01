@@ -306,7 +306,7 @@ export function useQuoteStats(symbols: string[]): {
   useEffect(() => {
     setCached(readLastKnownStats());
   }, [keyJson, feedMode]);
-  const statsErrorRef = useRef<string | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const { data, status, isPlaceholderData } = useQuery({
     // The feed mode is part of the key: relay and backup stats are never
     // interchangeable, and flipping feeds must not reuse the other feed's
@@ -322,7 +322,7 @@ export function useQuoteStats(symbols: string[]): {
           firstError = r.reason instanceof Error ? r.reason.message : String(r.reason);
         }
       });
-      statsErrorRef.current = firstError;
+      setStatsError(firstError);
       return out;
     },
     enabled: key.length > 0,
@@ -378,11 +378,11 @@ export function useQuoteStats(symbols: string[]): {
       const tick = ticks[s];
       // A stored tick can be arbitrarily old after a disconnect — never
       // merge one older than 60 s (same line as the health chip).
-      // eslint-disable-next-line react-hooks/purity -- freshness is render-time data: the tick's age is evaluated when the stats are read, exactly like the health chip.
       const tickFresh =
         !!tick &&
         tick.bid > 0 &&
         (!tick.source || tick.source === base.provider) &&
+        // eslint-disable-next-line react-hooks/purity -- freshness is render-time data: the tick's age is evaluated when the stats are read, exactly like the health chip.
         Date.now() - (tick.timestamp < 1e12 ? tick.timestamp * 1000 : tick.timestamp) <= 60_000;
       if (!tickFresh) {
         // Cached stats are returned verbatim (no tick merge): a ticking
@@ -419,7 +419,7 @@ export function useQuoteStats(symbols: string[]): {
     }
     return { merged: out, lastKnown: stale };
   }, [key, data, ticks, usableCache]);
-  return { stats: merged, lastKnown, error: statsErrorRef.current };
+  return { stats: merged, lastKnown, error: statsError };
 }
 
 // Interest from every mounted component, unioned, so a watchlist and a chart

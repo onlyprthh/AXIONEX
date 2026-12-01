@@ -161,14 +161,16 @@ export function WatchlistPage({
     if (appliedSplitRef.current === n) return;
     appliedSplitRef.current = n;
     setDetailsSplit(clampSplitPx(n));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- clampSplitPx reads layout at call time; listing it would re-run this on every render and fight drags.
+    // clampSplitPx reads layout at call time; listing it would re-run this on every render and fight drags.
   }, [prefs.detailSplit]);
   // Narrow-sidebar flag: below ~300px the flag icon is hidden so it
   // cannot overlap the price — the symbol truncates instead.
   const [sidebarWidth, setSidebarWidth] = useState(0);
   useEffect(() => {
     const el = sidebarRef.current;
-    if (!el) return;
+    // jsdom (tests) has no ResizeObserver: the width stays unknown and
+    // the flag stays visible, exactly as before this change.
+    if (!el || typeof ResizeObserver === "undefined") return;
     const update = () => setSidebarWidth(el.getBoundingClientRect().width);
     update();
     const ro = new ResizeObserver(update);
@@ -176,7 +178,6 @@ export function WatchlistPage({
     return () => ro.disconnect();
     // Re-observe when the panel (re)mounts — the early return below can
     // leave sidebarRef unattached on the first pass.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watchlist.activeList]);
   const compactSidebar = sidebarWidth > 0 && sidebarWidth < 300;
   const beginSplitDrag = (e: React.PointerEvent) => {
