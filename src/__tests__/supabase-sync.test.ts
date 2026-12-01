@@ -12,6 +12,7 @@ import {
   supabaseRows,
 } from "../services/supabase.ts";
 import { getTableAck } from "../services/syncDiagnostics.ts";
+import { currentRevision, prefsScope } from "../services/revisions.ts";
 import { installLocksMock, removeLocksMock } from "./locks-mock.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
@@ -382,5 +383,150 @@ describe("per-entry outbox (Issue #19)", () => {
     expect(b).toBe(true);
     expect(getTableAck("drawings").acks).toBe(1);
     expect(getTableAck("watchlist_favorites").acks).toBe(1);
+  });
+});
+
+describe("stale-revision heal (chart_preferences 409)", () => {
+  function signIn() {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
+  }
+
+  /** A stateful relay stand-in: the server accepts only revisions above
+   * its current one (the nexus_guard_sync_revision trigger) and reports
+   * its current revision on reads. */
+  function serverMock(serverPrefs: Record<string, unknown>, initialRevision: number) {
+    let serverRev = initialRevision;
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === "GET") {
+        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "", prefs: serverPrefs, revision: serverRev, deleted_at: null }] };
+      }
+      const body = JSON.parse(String(init.body ?? "{}")) as { revision?: unknown };
+      if (typeof body.revision === "number" && body.revision > serverRev) {
+        serverRev = body.revision;
+        return { ok: true, json: async () => [] };
+      }
+      return { ok: false, status: 409, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, getServerRev: () => serverRev };
+  }
+
+  it("a prefs write stamped below the server revision heals and applies instead of dead-lettering", async () => {
+    signIn();
+    const { fetchMock } = serverMock({ theme: "light" }, 187);
+    // The local counter fell behind (server 187); this write stamps 180.
+    expect(supabasePrefs.saveSync("", { theme: "dark" }, 180)).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(1);
+    await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
+    expect(listDeadLetters()).toHaveLength(0);
+    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
+    const gets = fetchMock.mock.calls.filter((c) => c[1].method === "GET");
+    // First POST 409s (stale stamp), the heal re-reads the server
+    // revision, then the same content retries with a fresh stamp.
+    expect(posts.map((c) => JSON.parse(c[1].body as string).revision)).toEqual([180, 188]);
+    expect(gets).toHaveLength(2); // verifyAlreadyApplied + heal re-read
+    const healedBody = JSON.parse(posts[1]![1].body as string);
+    expect(healedBody.prefs).toEqual({ theme: "dark" }); // content preserved
+    expect(healedBody.symbol).toBe("");
+    // The local counter is corrected to the server revision + 1.
+    expect(currentRevision(prefsScope(""))).toBe(188);
+  });
+
+  it("a stale head entry does not block the queue behind it", async () => {
+    signIn();
+    const { fetchMock } = serverMock({ theme: "light" }, 187);
+    expect(supabasePrefs.saveSync("", { theme: "dark" }, 180)).toBe(true);
+    expect(supabasePrefs.saveSync("", { theme: "dark", timeframe: "1h" }, 189)).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(2);
+    await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
+    expect(listDeadLetters()).toHaveLength(0);
+    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
+    // Head heals 180 → 190 and applies; the entry behind it was stamped
+    // 189, so it 409s against the moved server and heals 189 → 191.
+    // Both drain in the same pass instead of burning five failures each.
+    expect(posts.map((c) => JSON.parse(c[1].body as string).revision)).toEqual([180, 190, 189, 191]);
+    expect(JSON.parse(posts[1]![1].body as string).prefs).toEqual({ theme: "dark" });
+    expect(JSON.parse(posts[3]![1].body as string).prefs).toEqual({ theme: "dark", timeframe: "1h" });
+    expect(currentRevision(prefsScope(""))).toBe(191);
+  });
+
+  it("a 409 whose stamp is already ahead of the server is not healed", async () => {
+    signIn();
+    // A 409 from a cause other than the revision trigger (the trigger
+    // itself would have accepted revision 10 over server revision 5).
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === "GET") {
+        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "", prefs: { theme: "light" }, revision: 5, deleted_at: null }] };
+      }
+      return { ok: false, status: 409, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await supabasePrefs.save("", { theme: "dark" }, 10)).toBe(false);
+    for (let i = 0; i < 12 && listDeadLetters().length < 1; i++) {
+      await retrySupabaseWrites();
+    }
+    expect(listDeadLetters()).toHaveLength(1);
+    expect(pendingSupabaseWrites()).toBe(0);
+    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
+    expect(posts.length).toBeGreaterThanOrEqual(5);
+    expect(posts.every((c) => JSON.parse(c[1].body as string).revision === 10)).toBe(true);
+  });
+});
+
+describe("stale-revision heal (drawings 409)", () => {
+  function signIn() {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
+  }
+
+  it("a stale drawing edit heals and applies, preserving the drawing", async () => {
+    signIn();
+    let serverRev = 9;
+    const serverDrawing = { id: "d1", type: "trendline", points: [[0, 0]] };
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === "GET") {
+        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d1", drawing: serverDrawing, revision: serverRev, deleted_at: null }] };
+      }
+      const rows = JSON.parse(String(init.body ?? "[]")) as Array<{ revision?: unknown }>;
+      const rev = rows[0]?.revision;
+      if (typeof rev === "number" && rev > serverRev) {
+        serverRev = rev;
+        return { ok: true, json: async () => [] };
+      }
+      return { ok: false, status: 409, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const queued = { id: "d1", type: "trendline", points: [[0, 0], [1, 1]] };
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: queued, revision: 3 }] as never)).toBe(true);
+    await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
+    expect(listDeadLetters()).toHaveLength(0);
+    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
+    expect(posts.map((c) => JSON.parse(c[1].body as string)[0].revision)).toEqual([3, 10]);
+    expect(JSON.parse(posts[1]![1].body as string)[0].drawing).toEqual(queued);
+  });
+
+  it("a live edit is never re-stamped over a remote tombstone (delete-wins)", async () => {
+    signIn();
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === "GET") {
+        // The drawing was deleted elsewhere (tombstoned at revision 9).
+        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d1", drawing: { id: "d1" }, revision: 9, deleted_at: "2026-12-01T00:00:00.000Z" }] };
+      }
+      return { ok: false, status: 409, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    // A stale live edit (revision 3) for the deleted drawing.
+    expect(await supabaseDrawings.upsert("BTCUSD", "15m", { id: "d1", type: "trendline" } as never, 3)).toBe(false);
+    for (let i = 0; i < 12 && listDeadLetters().length < 1; i++) {
+      await retrySupabaseWrites();
+    }
+    expect(listDeadLetters()).toHaveLength(1);
+    expect(pendingSupabaseWrites()).toBe(0);
+    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
+    expect(posts.length).toBeGreaterThanOrEqual(5);
+    expect(posts.every((c) => JSON.parse(c[1].body as string)[0].revision === 3)).toBe(true);
   });
 });

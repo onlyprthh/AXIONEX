@@ -1,5 +1,5 @@
 import { drawingBatches } from "../lib/drawing-batches.ts";
-import { drawingScope, prefsScope, recordRevisionBatch } from "./revisions.ts";
+import { bumpRevision, drawingScope, observeRevision, prefsScope, recordRevisionBatch } from "./revisions.ts";
 /**
  * Supabase client for chart autosave (drawings + chart preferences) and the
  * Nexus sync engine (Phase 4).
@@ -985,6 +985,76 @@ async function verifyAlreadyApplied(userId: string, op: PendingWrite, table: Syn
   }
 }
 
+/**
+ * Heal a 409 caused by a stale revision stamp instead of retrying the
+ * frozen body until it dead-letters.
+ *
+ * How the local counter falls behind the server: every writer stamps
+ * from its own browser's localStorage counter (`prefs:` / `drawing:…`
+ * in `nexus:revisions:v1`). A second writer — another tab, another
+ * browser profile, or a live-check session — advances the server row
+ * without this browser's counter learning it, and the load-time
+ * correction (`observeRevision` in useSupabasePrefsSync) is deferred
+ * while `hasPending` is true, i.e. exactly while the stale entry sits
+ * in the outbox. The entry's body is immutable, so every retry re-sends
+ * the same stale revision and the trigger (`nexus_guard_sync_revision`)
+ * 409s it again; the drain stops at the first failing entry, so one
+ * stale head blocks the whole queue behind it.
+ *
+ * The heal re-reads the server row, corrects the local counter to the
+ * server revision, re-stamps the entry one past it, and retries — the
+ * content is preserved exactly, only the stamp changes. It never
+ * overwrites local with cloud or vice versa: the queued content is this
+ * owner's latest local state and the non-atomic path is last-writer-wins
+ * by design. One guard: a live drawing edit is never re-stamped over a
+ * remote tombstone (delete-wins); chart preferences have no delete flow
+ * — the app keeps the local copy when the cloud row is tombstoned — so
+ * prefs always heal.
+ *
+ * Returns the re-stamped entry (failures reset) plus the old/new
+ * revision for the repair record, or null when the 409 is not a stale
+ * stamp (row missing, stamp already ahead, or a guarded resurrection).
+ */
+async function healStaleRevisionEntry(userId: string, op: PendingWrite, table: SyncTable | null): Promise<{ entry: PendingWrite; oldRevision: number; newRevision: number } | null> {
+  if (op.method !== "POST" || op.path === ATOMIC_MUTATION_PATH || (table !== "drawings" && table !== "chart_preferences")) return null;
+  try {
+    const parsed: unknown = JSON.parse(op.body ?? "null");
+    const rows = (Array.isArray(parsed) ? parsed : [parsed]) as Array<Record<string, unknown>>;
+    // Multi-row drawing batches are split first (splitRejectedDrawingBatch);
+    // a heal only ever re-stamps one row, so its scope is unambiguous.
+    if (rows.length !== 1) return null;
+    const row = rows[0]!;
+    if (!row || row.user_id !== userId || typeof row.symbol !== "string" || typeof row.revision !== "number" || !Number.isFinite(row.revision) || row.revision <= 0) return null;
+    if (table === "drawings" && typeof row.drawing_id !== "string") return null;
+    const symbol = row.symbol as string;
+    const columns = table === "drawings" ? "user_id,symbol,timeframe,drawing_id,drawing,revision,deleted_at" : "user_id,symbol,prefs,revision,deleted_at";
+    const result = await postgrest<Array<Record<string, unknown>>>(
+      `/${table}?user_id=eq.${encodeURIComponent(userId)}&symbol=eq.${encodeURIComponent(symbol)}&select=${columns}`, { method: "GET" },
+    );
+    if (!result.ok || syncUserId() !== userId || !Array.isArray(result.data)) return null;
+    const remote = result.data.find(r => r && r.user_id === userId && r.symbol === symbol && (table !== "drawings" || r.drawing_id === row.drawing_id));
+    if (!remote || typeof remote.revision !== "number" || !Number.isFinite(remote.revision)) return null;
+    // The stamp was already ahead of the server: the trigger would have
+    // accepted it, so this 409 came from elsewhere — do not re-stamp.
+    if (remote.revision < (row.revision as number)) return null;
+    // Delete-wins for drawings: a live edit must not resurrect a drawing
+    // deleted elsewhere. (Prefs have no delete flow; the app keeps the
+    // local copy when the cloud row is tombstoned, so prefs always heal.)
+    if (table === "drawings" && typeof remote.deleted_at === "string" && remote.deleted_at && !row.deleted_at) return null;
+    const scope = table === "drawings" ? drawingScope(symbol, row.drawing_id as string) : prefsScope(symbol);
+    const oldRevision = row.revision as number;
+    // Correct the counter to the server revision first, then stamp one
+    // past the highest known revision — never the frozen stale value.
+    observeRevision(scope, remote.revision);
+    const newRevision = bumpRevision(scope);
+    const healedRow = { ...row, revision: newRevision };
+    const healedBody = JSON.stringify(Array.isArray(parsed) ? [healedRow] : healedRow);
+    return { entry: { ...op, body: healedBody, failures: 0 }, oldRevision, newRevision };
+  } catch {
+    return null;
+  }
+}
+
 function splitRejectedDrawingBatch(userId:string,op:PendingWrite):boolean {
   if(op.method!=="POST"||tableOfPath(op.path)!=="drawings"||op.prefer?.includes("ignore-duplicates"))return false;
   try{
@@ -1010,6 +1080,11 @@ async function drainOutbox(userId: string): Promise<boolean> {
   // otherwise report "Saved to cloud" and mark the row synced while the
   // cloud still holds the old state.
   let deadLettered = false;
+  // Entries already healed once this pass (healStaleRevisionEntry): a
+  // second 409 for the same entry means the server moved again mid-pass,
+  // and the backoff retry heals it then — one heal per entry per pass
+  // bounds the re-stamp loop.
+  const healedThisPass = new Set<string>();
   while (syncUserId() === userId) {
     if (!migrateLegacyOutbox(userId)) {
       notifyDrainResult(false, "legacy outbox could not be migrated — inspect recovery in the sync panel");
@@ -1096,6 +1171,23 @@ async function drainOutbox(userId: string): Promise<boolean> {
     if (!result.ok && !alreadyApplied) {
       const status = result.status;
       if((status===409 || status===413) && splitRejectedDrawingBatch(userId,op))continue;
+      // A 409 from a stale revision stamp heals inline: re-read the
+      // server revision, correct the local counter, re-stamp the entry
+      // and retry in this same pass — instead of re-sending the frozen
+      // body until it dead-letters and head-blocks the queue behind it.
+      if (status === 409 && !atomic && !healedThisPass.has(op.id)) {
+        const healed = await healStaleRevisionEntry(userId, op, table);
+        if (syncUserId() !== userId) return false;
+        if (healed) {
+          healedThisPass.add(op.id);
+          if (!persistOutboxEntry(userId, healed.entry) || !recordOutboxRevision(table, healed.entry, false)) {
+            notifyDrainResult(false, "stale revision could not be re-stamped");
+            return false;
+          }
+          if (table) recordOutboxRepair(userId, table, op.path, `re-stamped stale revision ${healed.oldRevision} → ${healed.newRevision} (server was ahead); content unchanged`);
+          continue;
+        }
+      }
       for (const affected of tables) updateLedger(userId, affected, { lastError: `sync failed (HTTP ${status || "offline"})`, lastErrorAt: nowIso(), errors: ((readTableAck(userId, affected)?.errors ?? 0) + 1) });
       if (atomic && status === 409) {
         dispatchSyncStatus("conflict", "Atomic transaction has a stale base; original transaction retained");
