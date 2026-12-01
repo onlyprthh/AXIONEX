@@ -36,7 +36,16 @@ export const diagnostics = {
   tick(id: string, symbol: string, eventAt: number, accepted: boolean, reason?: string) {
     const m = metric(id);
     m.received++;
-    if (!accepted) { m.rejected++; m.lastError = reason; return; }
+    if (!accepted) {
+      m.rejected++;
+      // A duplicate/out-of-order tick is routine dedup, not a provider
+      // failure — the relay legitimately re-emits the forming bar and the
+      // /quotes poll can lag behind the stream. Count it, but never let it
+      // become lastError: otherwise the monitor shows "Check failed" with
+      // this detail while prices are ticking fine.
+      if (reason !== "duplicate or out-of-order tick") m.lastError = reason;
+      return;
+    }
     m.accepted++; m.lastTickAt = Date.now();
     instruments.delete(symbol);
     instruments.set(symbol, { provider: id, receivedAt: m.lastTickAt, eventAt });
