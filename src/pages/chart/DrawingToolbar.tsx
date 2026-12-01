@@ -95,7 +95,7 @@ export function DrawingToolbar({
       style={{ right: 16 - offset.x, top: 11 + offset.y }}
     >
       <span
-        title="Drag the toolbar"
+        title="Drag the toolbar; double-click to reset"
         className="flex h-[32px] w-[14px] cursor-grab items-center justify-center text-muted-foreground"
         onPointerDown={(e) => {
           drag.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
@@ -103,9 +103,28 @@ export function DrawingToolbar({
         }}
         onPointerMove={(e) => {
           const d = drag.current;
-          if (d) setOffset({ x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y });
+          if (!d) return;
+          const raw = { x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y };
+          // Clamp to the pane, like useDragOffset does for dialogs: the
+          // toolbar is placed by right/top, so x in [16 - (paneW - barW),
+          // 16] and y in [-11, paneH - barH - 11] keep it on screen.
+          const bar = e.currentTarget.closest<HTMLElement>('[role="toolbar"]');
+          const pane = bar?.offsetParent as HTMLElement | null;
+          if (!bar || !pane) {
+            setOffset(raw);
+            return;
+          }
+          const minX = 16 - (pane.clientWidth - bar.offsetWidth);
+          const maxX = 16;
+          const minY = -11;
+          const maxY = Math.max(minY, pane.clientHeight - bar.offsetHeight - 11);
+          setOffset({
+            x: minX <= maxX ? Math.max(minX, Math.min(maxX, raw.x)) : 0,
+            y: Math.max(minY, Math.min(maxY, raw.y)),
+          });
         }}
         onPointerUp={() => (drag.current = null)}
+        onDoubleClick={() => setOffset({ x: 0, y: 0 })}
       >
         <svg viewBox="0 0 6 16" className="h-4 w-1.5" fill="currentColor" aria-hidden="true">
           {[2, 6, 10, 14].flatMap((y) => [<circle key={`a${y}`} cx="1.5" cy={y} r="1" />, <circle key={`b${y}`} cx="4.5" cy={y} r="1" />])}

@@ -643,7 +643,9 @@ export function LeftToolbar(p: LeftToolbarProps) {
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
   return (
-    <div role="toolbar" aria-label="Drawing tools" aria-orientation="vertical" className="flex h-full w-[52px] flex-col items-center overflow-visible py-1.5">
+    // The flyout menus are position:fixed (see Popover), so they escape
+    // this container: vertical overflow may scroll without clipping them.
+    <div role="toolbar" aria-label="Drawing tools" aria-orientation="vertical" className="flex h-full w-[52px] flex-col items-center overflow-y-auto no-scrollbar py-1.5">
       {GROUPS.flatMap((g) => {
         if (g.id === "cursors") {
           const cursor = CURSOR_TOOLS.find((c) => c.mode === p.cursorMode) ?? CURSOR_TOOLS[0]!;
