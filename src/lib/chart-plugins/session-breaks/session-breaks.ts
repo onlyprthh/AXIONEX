@@ -32,11 +32,12 @@ export type { SessionStartRule };
  *   session math, and break times are converted forward with `.to()` for
  *   the time scale. The previous version keyed bars by their chart-shifted
  *   times, which put FX breaks at chart-timezone midnight instead of
- *   00:00 UTC.
+ *   17:00 New York.
  * - One primitive manages ALL separators (batched canvas rendering, like
  *   the official vertical-line plugin's architecture but a single primitive
- *   instead of one per line). Historical breaks sit on the first bar of
- *   each session; future breaks are projected from the session calendar
+ *   instead of one per line). Historical breaks sit at the session start
+ *   (fractional logical index — exact on aligned intervals, mid-bar on
+ *   coarse ones); future breaks are projected from the session calendar
  *   and placed by fractional logical index — no fake candles are created.
  * - Weekday labels ("Monday", …) are drawn at the bottom of the pane,
  *   centred on each day's bars, like the owner's reference image.
@@ -95,7 +96,14 @@ export interface SessionBreak {
   kind: "daily" | "weekly";
   /** Projected beyond the last bar — no bar exists at this time. */
   future: boolean;
-  /** Fractional logical index (future breaks only). */
+  /**
+   * Fractional logical index of the session start, time-proportional
+   * between the two adjacent bars (clamped to that bar span). Set for
+   * every break: historical breaks use it when the session start falls
+   * inside a bar (coarse intraday intervals), so the line sits at the
+   * true session start on every timeframe instead of on the first bar
+   * of the new session; future breaks are placed by it.
+   */
   logical?: number;
 }
 
@@ -291,14 +299,16 @@ export class SessionBreaks extends PluginBase {
     const timeScale = this.chart.timeScale();
     const out: PositionedBreak[] = [];
     for (const b of this._breaks) {
+      // Prefer the fractional logical index: it places the line at the
+      // true session start even when that instant falls inside a bar
+      // (coarse intraday intervals). Fall back to the time scale's own
+      // mapping when it knows the time (the future-whitespace series
+      // covers projected bar times).
       let x: number | null = null;
-      if (!b.future) {
-        x = timeScale.timeToCoordinate(b.chartTime as Time);
-      } else if (b.logical !== undefined) {
-        // Projected beyond the data: place by fractional logical index.
-        // Fall back to the time scale's own mapping when it knows the time
-        // (the future-whitespace series covers projected bar times).
+      if (b.logical !== undefined) {
         x = timeScale.logicalToCoordinate(b.logical as Logical) ?? timeScale.timeToCoordinate(b.chartTime as Time);
+      } else {
+        x = timeScale.timeToCoordinate(b.chartTime as Time);
       }
       if (x !== null) out.push({ x, kind: b.kind });
     }
@@ -330,6 +340,20 @@ export class SessionBreaks extends PluginBase {
     return chartClockFor(this.series);
   }
 
+  /**
+   * Fractional logical index of a session start between two adjacent bars:
+   * the previous bar's index plus the time-proportional fraction of the
+   * span to the new session's first bar. Clamped to that span — missing
+   * bars at the boundary fall back to the first bar of the new session.
+   * For intervals whose bars align with the session start the fraction
+   * is 1, so the break sits exactly on the first bar.
+   */
+  private _breakLogical(prevIndex: number, prevUtc: number, barUtc: number, startUtc: number): number {
+    const span = barUtc - prevUtc;
+    const frac = span > 0 ? Math.max(0, Math.min(1, (startUtc - prevUtc) / span)) : 1;
+    return prevIndex + frac;
+  }
+
   private _recomputeAll(): void {
     const data = this.series.data();
     const clock = this._clock();
@@ -349,21 +373,25 @@ export class SessionBreaks extends PluginBase {
       const key = sessionKey(utc, rule);
       const weekStart = weekStartUtc(utc, rule);
       if (prevSessionKey !== null && key !== prevSessionKey) {
-        // New session: the break sits on this bar; close the previous day's label range.
+        // New session: the break sits at the session start (fractional
+        // logical index — exact on aligned intervals, time-proportional
+        // inside a coarse bar); close the previous day's label range.
+        const startUtc = sessionStartUtc(utc, rule);
+        const logical = this._breakLogical(i - 1, clock.from(data[i - 1]!.time as number), utc, startUtc);
         if (this._options.showDaily) {
-          this._pushBreak(breaks, chartTime, sessionStartUtc(utc, rule), "daily", false);
+          this._pushBreak(breaks, chartTime, startUtc, "daily", false, logical);
         }
         dayRanges.push({ text: rangeText, firstTime: rangeStart, lastTime: data[i - 1]!.time as number });
         rangeStart = chartTime;
         rangeText = weekdayName(utc, rule);
+        if (prevWeekStart !== null && weekStart !== prevWeekStart && this._options.showWeekly) {
+          // Weekly break at the same bar; a Monday daily break at the same
+          // instant is dropped in favour of the weekly line.
+          this._pushBreak(breaks, chartTime, weekStart, "weekly", false, logical);
+        }
       } else if (prevSessionKey === null) {
         rangeStart = chartTime;
         rangeText = weekdayName(utc, rule);
-      }
-      if (prevWeekStart !== null && weekStart !== prevWeekStart && this._options.showWeekly) {
-        // Weekly break at the same bar; a Monday daily break at the same
-        // instant is dropped in favour of the weekly line.
-        this._pushBreak(breaks, chartTime, weekStart, "weekly", false);
       }
       prevSessionKey = key;
       prevWeekStart = weekStart;
@@ -449,12 +477,17 @@ export class SessionBreaks extends PluginBase {
     const key = sessionKey(utc, rule);
     const weekStart = weekStartUtc(utc, rule);
     if (this._lastSessionKey !== null && key !== this._lastSessionKey) {
+      const startUtc = sessionStartUtc(utc, rule);
+      const logical = this._breakLogical(data.length - 2, this._lastBarUtc, utc, startUtc);
       if (this._options.showDaily) {
-        this._pushBreak(this._breaks, chartTime, sessionStartUtc(utc, rule), "daily", false);
+        this._pushBreak(this._breaks, chartTime, startUtc, "daily", false, logical);
       }
       const prev = this._dayRanges[this._dayRanges.length - 1];
       if (prev) prev.lastTime = this._lastBarChartTime;
       this._dayRanges.push({ text: weekdayName(utc, rule), firstTime: chartTime, lastTime: chartTime });
+      if (this._lastWeekKey !== null && weekStart !== this._lastWeekKey && this._options.showWeekly) {
+        this._pushBreak(this._breaks, chartTime, weekStart, "weekly", false, logical);
+      }
     } else {
       const range = this._dayRanges[this._dayRanges.length - 1];
       if (range) range.lastTime = chartTime;

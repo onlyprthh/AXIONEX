@@ -788,6 +788,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             indicators={t.activeIndicators}
             showVolume={t.chartPrefs.showVolume}
             onRemoveIndicator={t.removeIndicator}
+            showSessionBreaks={t.chartPrefs.sessionBreaks}
+            onRemoveSessionBreaks={() => updateChartPreferences({ sessionBreaks: false })}
             drawings={t.drawings}
             onUpdateDrawing={t.updateDrawing}
             onRemoveDrawing={t.removeDrawing}

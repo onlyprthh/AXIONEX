@@ -109,6 +109,9 @@ export function ObjectTreePage(props: {
   showVolume: boolean;
   indicators: IndicatorType[];
   onRemoveIndicator: (t: IndicatorType) => void;
+  /** Session breaks is a listed indicator: shown when it is on the chart. */
+  showSessionBreaks?: boolean;
+  onRemoveSessionBreaks?: () => void;
   drawings: DrawingLine[];
   onUpdateDrawing: (d: DrawingLine) => void;
   onRemoveDrawing: (id: string) => void;
@@ -149,6 +152,8 @@ function Tree({
   showVolume,
   indicators,
   onRemoveIndicator,
+  showSessionBreaks,
+  onRemoveSessionBreaks,
   drawings,
   onUpdateDrawing,
   onRemoveDrawing,
@@ -229,6 +234,9 @@ function Tree({
       <div className="tv-scroll min-h-0 flex-1 py-2">
         <Row icon={<ChartCandlestick className="h-[18px] w-[18px]" strokeWidth={1.25} />} label={title} bold />
         {showVolume && <Row icon={<Spline className="h-[18px] w-[18px]" strokeWidth={1.25} />} label="Vol" />}
+        {showSessionBreaks && onRemoveSessionBreaks && (
+          <Row icon={<Spline className="h-[18px] w-[18px]" strokeWidth={1.25} />} label="Session breaks" onRemove={onRemoveSessionBreaks} />
+        )}
         {indicators.map((t) => (
           <Row
             key={t}
