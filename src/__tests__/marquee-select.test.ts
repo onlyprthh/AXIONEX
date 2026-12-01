@@ -236,9 +236,13 @@ const bars = Array.from({ length: 100 }, (_, i) => ({
   close: 65050,
 }));
 
-/** Pixels (x, y) → drawing anchors, inverting the mocks below. */
+/** Pixels (x, y) → drawing anchors, inverting the mocks below. Stored
+ * times are UTC: pixel x sits at UTC T0 + x*60 (the mock's coordinateToTime
+ * is toChartTime of that value), so no fromChartTime conversion applies
+ * here — applying one would shift every anchor by the viewer's UTC offset
+ * outside UTC zones. */
 const px = (x: number, y: number) => ({
-  time: fromChartTime(T0 + x * 60),
+  time: T0 + x * 60,
   price: 65000 - y * 10,
 });
 

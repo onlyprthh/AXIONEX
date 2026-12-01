@@ -155,9 +155,12 @@ export interface SeasonalYear {
   for (const bar of bars.map(toMsBar)) {
     if (bar.close == null || !Number.isFinite(bar.close)) continue;
     const date = new Date(bar.time);
-    const year = date.getFullYear();
-    const startOfYear = new Date(year, 0, 1).getTime();
-    const startOfNext = new Date(year + 1, 0, 1).getTime();
+    // UTC year boundaries: daily bars are UTC dates, so a local-time
+    // year start would shift every point by the viewer's UTC offset
+    // (e.g. +5:30 in IST moves Jan 1 to x ≈ +0.0006 instead of 0).
+    const year = date.getUTCFullYear();
+    const startOfYear = Date.UTC(year, 0, 1);
+    const startOfNext = Date.UTC(year + 1, 0, 1);
     const x = (bar.time - startOfYear) / (startOfNext - startOfYear);
     const points = byYear.get(year) ?? [];
     points.push({ x, y: bar.close });
