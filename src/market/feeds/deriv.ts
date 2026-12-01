@@ -852,7 +852,12 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
         const epoch = Number(tick?.epoch);
         const asOfMs = !snapshot && Number.isFinite(epoch) && epoch > 0 ? epoch * 1000 : undefined;
         if (!Number.isFinite(last) || last <= 0) return null;
-        const prevClose = daily.length > 1 ? daily[daily.length - 2]!.close : daily[0]?.open;
+        // With fewer than 2 daily bars there is no previous close:
+        // today's open is not a previous close, so prevClose stays
+        // undefined instead of borrowing days[0].open. (change keeps
+        // the 0 fallback the other providers use until QuoteStats can
+        // carry an absent change — see the sweep report.)
+        const prevClose = daily.length > 1 ? daily[daily.length - 2]!.close : undefined;
         const change = prevClose != null ? last - prevClose : 0;
         return {
           symbol: `DERIV:${symbol}`,

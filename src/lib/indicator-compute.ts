@@ -48,7 +48,11 @@ export function computeIndicators(candles: CandleData[], indicators: ActiveIndic
 export interface IndicatorJob { candles: CandleData[]; indicators: ActiveIndicator[] }
 
 /** Daily VWAP in the chart's displayed time basis. This is not an exchange
- * calendar: session-specific anchoring requires venue-provided session data. */
+ * calendar: session-specific anchoring requires venue-provided session data.
+ * Days are keyed by UTC (Math.floor(time / 86400)) — NOT re-anchored to
+ * the venue's session (e.g. a US equity session starting 13:30 UTC), so
+ * a "day" here is a UTC calendar day; do not re-anchor without session
+ * data from the venue. */
 export function dailyVwap(candles: CandleData[]): IndicatorPoint[] {
   const points: IndicatorPoint[] = [];
   let day = -Infinity, sum = 0, volume = 0, incomplete = false;

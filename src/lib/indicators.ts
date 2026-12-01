@@ -266,8 +266,11 @@ export function stochastic(candles: CandleData[], kPeriod = 14, dPeriod = 3): St
       if (candles[j]!.low < lowest) lowest = candles[j]!.low;
     }
     const range = highest - lowest;
-    const kVal = range === 0 ? 50 : ((candles[i]!.close - lowest) / range) * 100;
-    kLine.push({ time: candles[i]!.time, value: kVal });
+    // A flat window has no range to measure against: skip the bar
+    // (na) instead of inventing 50, a mid-range reading the market
+    // never produced. %D is the SMA of the surviving %K points.
+    if (range === 0) continue;
+    kLine.push({ time: candles[i]!.time, value: ((candles[i]!.close - lowest) / range) * 100 });
   }
 
   // %D = SMA of %K
