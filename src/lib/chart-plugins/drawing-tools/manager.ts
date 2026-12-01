@@ -1,4 +1,11 @@
-import type { IChartApi, ISeriesApi, Logical, SeriesType } from "lightweight-charts";
+import type {
+  HandleScaleOptions,
+  HandleScrollOptions,
+  IChartApi,
+  ISeriesApi,
+  Logical,
+  SeriesType,
+} from "lightweight-charts";
 import {
   DEFAULT_FILL_OPACITY,
   DEFAULT_DRAWING_STROKE,
@@ -248,6 +255,20 @@ export class DrawingToolsManager {
   private marquee: { anchor: Pt; current: Pt; el: HTMLDivElement } | null = null;
 
   /**
+   * Ctrl/Cmd pan lock: while Ctrl/Cmd is held the chart must not move.
+   * lightweight-charts pans on drag and zooms on the wheel, and it reads
+   * handleScroll / handleScale fresh on every mouse event, so flipping
+   * those options locks the view for exactly the duration of the key
+   * hold. The stashed values are the chart's own current options, so
+   * release restores them exactly (nothing hardcoded). Null when the
+   * chart is free to pan. The lock is tied to the key, not the marquee:
+   * releasing Ctrl ends the lock, but ending the marquee (click, Escape)
+   * while Ctrl is still held does not — TradingView's Ctrl+drag never
+   * pans, marquee or not.
+   */
+  private ctrlPanLock: { handleScroll: HandleScrollOptions; handleScale: HandleScaleOptions } | null = null;
+
+  /**
    * Inline-text editor open deferred past the double-click window (see
    * handleMouseDown): opening the editor on mousedown mounts a textarea
    * over the label, and the second click of a double-click would land on
@@ -349,6 +370,7 @@ export class DrawingToolsManager {
     window.removeEventListener("keyup", this.handleKeyUp);
     window.removeEventListener("blur", this.handleWindowBlur);
     this.endMarquee();
+    this.releaseCtrlPanLock();
     this.container.removeEventListener("mouseleave", this.handleMouseLeave);
     this.offIconAsset();
     try {
@@ -676,6 +698,10 @@ export class DrawingToolsManager {
     if (e.button !== 0) return;
     const pos = this.eventPos(e);
     if (!pos) return;
+    // Ctrl/Cmd held on mousedown: lock the chart before any drag can
+    // start (covers a keydown the window never saw, e.g. Ctrl pressed
+    // before this pane took focus).
+    if (e.ctrlKey || e.metaKey) this.engageCtrlPanLock();
     // A click while the marquee is open ends it (the selection stays) and
     // the click then proceeds as a normal click.
     if (this.marquee) this.endMarquee();
@@ -926,6 +952,7 @@ export class DrawingToolsManager {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
+      this.engageCtrlPanLock();
       this.startMarquee(pos);
       return;
     }
@@ -1059,6 +1086,9 @@ export class DrawingToolsManager {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (e.defaultPrevented || DrawingToolsManager.focused !== this || isTextInputTarget(e.target)) return;
+    // Holding Ctrl/Cmd locks the chart: no pan or zoom while it is held,
+    // whether or not a marquee is open (TradingView: Ctrl+drag never pans).
+    if (e.key === "Control" || e.key === "Meta" || e.ctrlKey || e.metaKey) this.engageCtrlPanLock();
     if (this.handleHistoryShortcut(e) || this.handleToolShortcut(e)) return;
     if (this.handleClipboardShortcut(e) || this.handleArrowNudge(e)) return;
     if (e.key === "Escape") {
@@ -2272,6 +2302,88 @@ export class DrawingToolsManager {
   // through the existing removeSelected() path. Escape or a click ends
   // the rectangle and clears the selection.
 
+  /** Lock the chart against pan/zoom while Ctrl/Cmd is held. Idempotent;
+   * a chart stand-in without applyOptions (tests) is left alone. */
+  private engageCtrlPanLock(): void {
+    if (this.ctrlPanLock) return;
+    if (typeof this.chart.applyOptions !== "function") return;
+    const opts = this.chart.options();
+    // ChartOptions allows the boolean disable form (handleScroll: false,
+    // axisPressedMouseMove: false); normalise every such value to the
+    // equivalent object so the stash and the restore are always full
+    // option objects. A partial stand-in without these options (tests)
+    // falls back to the library defaults.
+    const axis = (
+      v: { time: boolean; price: boolean } | boolean | undefined,
+      fallback: boolean,
+    ): { time: boolean; price: boolean } =>
+      v && typeof v === "object"
+        ? { time: v.time, price: v.price }
+        : { time: typeof v === "boolean" ? v : fallback, price: typeof v === "boolean" ? v : fallback };
+    const rawScroll = opts.handleScroll as HandleScrollOptions | boolean | undefined;
+    const handleScroll: HandleScrollOptions =
+      rawScroll && typeof rawScroll === "object"
+        ? {
+            mouseWheel: rawScroll.mouseWheel,
+            pressedMouseMove: rawScroll.pressedMouseMove,
+            horzTouchDrag: rawScroll.horzTouchDrag,
+            vertTouchDrag: rawScroll.vertTouchDrag,
+          }
+        : rawScroll === false
+          ? { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false }
+          : { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true };
+    const rawScale = opts.handleScale as HandleScaleOptions | boolean | undefined;
+    const handleScale: HandleScaleOptions =
+      rawScale && typeof rawScale === "object"
+        ? {
+            mouseWheel: rawScale.mouseWheel,
+            pinch: rawScale.pinch,
+            axisPressedMouseMove: axis(rawScale.axisPressedMouseMove, true),
+            axisDoubleClickReset: axis(rawScale.axisDoubleClickReset, true),
+          }
+        : rawScale === false
+          ? {
+              mouseWheel: false,
+              pinch: false,
+              axisPressedMouseMove: { time: false, price: false },
+              axisDoubleClickReset: { time: false, price: false },
+            }
+          : {
+              mouseWheel: true,
+              pinch: true,
+              axisPressedMouseMove: { time: true, price: true },
+              axisDoubleClickReset: { time: true, price: true },
+            };
+    this.ctrlPanLock = {
+      handleScroll: { ...handleScroll },
+      handleScale: {
+        mouseWheel: handleScale.mouseWheel,
+        pinch: handleScale.pinch,
+        axisPressedMouseMove: axis(handleScale.axisPressedMouseMove, true),
+        axisDoubleClickReset: axis(handleScale.axisDoubleClickReset, true),
+      },
+    };
+    // Full objects, not just the flipped keys: applyOptions merges, but
+    // the lock must survive either merge behaviour.
+    this.chart.applyOptions({
+      handleScroll: { ...handleScroll, mouseWheel: false, pressedMouseMove: false },
+      handleScale: {
+        ...handleScale,
+        mouseWheel: false,
+        axisPressedMouseMove: { time: false, price: false },
+      },
+    });
+  }
+
+  /** Restore the chart's own pan/zoom options once Ctrl/Cmd is released. */
+  private releaseCtrlPanLock(): void {
+    const lock = this.ctrlPanLock;
+    if (!lock) return;
+    this.ctrlPanLock = null;
+    if (typeof this.chart.applyOptions !== "function") return;
+    this.chart.applyOptions({ handleScroll: lock.handleScroll, handleScale: lock.handleScale });
+  }
+
   private startMarquee(anchor: Pt): void {
     this.endMarquee(); // defensive: never two overlays
     const el = document.createElement("div");
@@ -2331,12 +2443,22 @@ export class DrawingToolsManager {
   }
 
   private handleKeyUp = (e: KeyboardEvent): void => {
+    // Releasing Ctrl/Cmd unlocks the chart — unless the other modifier
+    // is still held. Ending the marquee does not unlock it: a click or
+    // Escape can end the rectangle while Ctrl is still held, and the
+    // chart must stay locked until the key itself is released.
+    if ((e.key === "Control" && !e.metaKey) || (e.key === "Meta" && !e.ctrlKey)) {
+      this.releaseCtrlPanLock();
+    }
     if (!this.marquee) return;
     // Releasing Ctrl/Cmd hides the rectangle; the selection stays.
     if (e.key === "Control" || e.key === "Meta") this.endMarquee();
   };
 
   private handleWindowBlur = (): void => {
+    // A missed keyup (Ctrl released outside the window, focus lost)
+    // must not leave the chart frozen: unlock with the marquee.
+    this.releaseCtrlPanLock();
     // Ctrl released outside the window (or focus lost): the rectangle
     // must not stick around.
     if (this.marquee) this.endMarquee();

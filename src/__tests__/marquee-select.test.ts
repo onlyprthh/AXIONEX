@@ -257,10 +257,23 @@ function buildManager() {
     subscribeVisibleLogicalRangeChange: () => undefined,
     unsubscribeVisibleLogicalRangeChange: () => undefined,
   };
+  const chartOptions = {
+    layout: { background: { type: "solid", color: "#101113" } },
+    crosshair: { mode: 0 },
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+    handleScale: {
+      mouseWheel: true,
+      pinch: true,
+      axisPressedMouseMove: { time: true, price: true },
+      axisDoubleClickReset: { time: false, price: true },
+    },
+  };
+  const applyOptions = vi.fn((_o: unknown) => undefined);
   const chart = {
     timeScale: () => timeScale,
     paneSize: () => ({ width: 800, height: 600 }),
-    options: () => ({ layout: { background: { type: "solid", color: "#101113" } }, crosshair: { mode: 0 } }),
+    options: () => chartOptions,
+    applyOptions,
   };
   const series = {
     data: () => bars,
@@ -294,7 +307,7 @@ function buildManager() {
     },
   });
   manager.setTool("none" as DrawingTool);
-  return { manager, container, onAdd, onUpdate, onRemove, onSelectionChange, onRequestSettings };
+  return { manager, container, chart, applyOptions, onAdd, onUpdate, onRemove, onSelectionChange, onRequestSettings };
 }
 
 function mouse(type: string, target: EventTarget, x: number, y: number, opts: MouseEventInit = {}) {
@@ -344,12 +357,45 @@ describe("marquee selection in the manager", () => {
     return calls.length ? calls[calls.length - 1]![0] : [];
   };
 
+  /** applyOptions calls that flip the chart's pan/zoom handling (not crosshair). */
+  const panLockCalls = () =>
+    built!.applyOptions.mock.calls
+      .map((c) => c[0] as { handleScroll?: unknown; handleScale?: unknown })
+      .filter((o) => o.handleScroll !== undefined);
+
+  /** What the manager applies while Ctrl is held (drag-pan, wheel scroll/
+   * zoom and axis-drag scale off; touch drags untouched). */
+  const PAN_LOCKED = {
+    handleScroll: { mouseWheel: false, pressedMouseMove: false, horzTouchDrag: true, vertTouchDrag: true },
+    handleScale: {
+      mouseWheel: false,
+      pinch: true,
+      axisPressedMouseMove: { time: false, price: false },
+      axisDoubleClickReset: { time: false, price: true },
+    },
+  };
+  /** The chart's own options, restored exactly when Ctrl is released. */
+  const PAN_RESTORED = {
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+    handleScale: {
+      mouseWheel: true,
+      pinch: true,
+      axisPressedMouseMove: { time: true, price: true },
+      axisDoubleClickReset: { time: false, price: true },
+    },
+  };
+
   it("Ctrl+double-click opens the marquee, sweeping selects covered drawings, releasing Ctrl keeps the selection, Delete removes exactly the selected set", () => {
     built = buildManager();
     built.manager.setDrawings([trend1, rect1, trendFar]);
 
     ctrlDoubleClick(built, 50, 50);
     expect(document.querySelector("[data-marquee]")).not.toBeNull();
+
+    // Holding Ctrl locks the chart before the sweep starts: no drag-pan,
+    // no wheel zoom/scale while the key is held (the reported bug was
+    // the chart moving under the marquee sweep).
+    expect(panLockCalls()).toEqual([PAN_LOCKED]);
 
     // Sweep to (350,250): covers the trendline only.
     mouse("mousemove", window, 350, 250);
@@ -363,10 +409,12 @@ describe("marquee selection in the manager", () => {
     mouse("mousemove", window, 200, 150);
     expect(lastSelection()).toEqual(["t1", "r1"]);
 
-    // Release Ctrl: the rectangle disappears, the selection stays.
+    // Release Ctrl: the rectangle disappears, the selection stays, and
+    // the chart's own pan/zoom options are restored exactly.
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
     expect(document.querySelector("[data-marquee]")).toBeNull();
     expect(lastSelection()).toEqual(["t1", "r1"]);
+    expect(panLockCalls()).toEqual([PAN_LOCKED, PAN_RESTORED]);
 
     // Delete removes exactly the selected set — nothing unselected.
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", cancelable: true }));
@@ -394,6 +442,46 @@ describe("marquee selection in the manager", () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
     expect(document.querySelector("[data-marquee]")).toBeNull();
     expect(lastSelection()).toEqual([]);
+  });
+
+  it("holding Ctrl locks chart panning and releasing Ctrl restores it, even with no marquee", () => {
+    built = buildManager();
+    built.manager.setDrawings([trend1, rect1, trendFar]);
+
+    // Focus the pane first (a real Ctrl press lands on the focused manager).
+    mouse("mousedown", built.container, 700, 50);
+    mouse("mouseup", window, 700, 50);
+    expect(panLockCalls()).toEqual([]);
+
+    // Ctrl down: drag-pan, wheel scroll/zoom and axis-drag scale go off.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control" }));
+    expect(panLockCalls()).toEqual([PAN_LOCKED]);
+
+    // Repeating the keydown (key repeat) must not re-lock or re-stash.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control" }));
+    expect(panLockCalls()).toEqual([PAN_LOCKED]);
+
+    // Escape while Ctrl is still held must NOT unlock the chart:
+    // Ctrl+drag never pans, marquee or not.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(panLockCalls()).toEqual([PAN_LOCKED]);
+
+    // Ctrl up: the chart's own options come back exactly.
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+    expect(panLockCalls()).toEqual([PAN_LOCKED, PAN_RESTORED]);
+  });
+
+  it("losing window focus while Ctrl is held releases the pan lock", () => {
+    built = buildManager();
+    mouse("mousedown", built.container, 700, 50);
+    mouse("mouseup", window, 700, 50);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Control" }));
+    expect(panLockCalls()).toEqual([PAN_LOCKED]);
+
+    // A missed keyup (Ctrl released outside the window) must not leave
+    // the chart frozen.
+    window.dispatchEvent(new Event("blur"));
+    expect(panLockCalls()).toEqual([PAN_LOCKED, PAN_RESTORED]);
   });
 
   it("clicking empty canvas clears the selection", () => {
