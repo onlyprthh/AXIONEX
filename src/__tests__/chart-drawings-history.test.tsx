@@ -4,8 +4,11 @@ import { useChartDrawings, mergeRemoteDrawings } from "../hooks/useChartDrawings
 import { api } from "../services/api.ts";
 import { getStyleDefaults, rememberDrawingStyle } from "../pages/trading/drawingStyles.ts";
 import { getChartPreferencesFromStorage } from "../hooks/useChartPreferences.ts";
-import { getConflicts, resolveConflict } from "../services/persistence.ts";
-import { drawingScope, getWritten, recordPending, recordWritten } from "../services/revisions.ts";
+import { restorePreservedEntry } from "../services/persistence.ts";
+import { listPreserved } from "../services/sync/preserved.ts";
+import { buildOp, persistJournalOp } from "../services/sync/journal.ts";
+import { pendingOpsForScope } from "../services/supabase.ts";
+import { drawingScope, recordWritten } from "../services/revisions.ts";
 import { installLocksMock } from "./locks-mock.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
@@ -206,16 +209,16 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
     const { merged, conflicts } = mergeRemoteDrawings([{ ...d1, color: "#ff0000" }], [cloudBlue], "FX:EURUSD", "1h");
     expect(conflicts).toBe(1);
     expect(merged).toEqual([{ ...d1, color: "#0000ff" }]);
-    const saved = getConflicts().find((c) => c.table === "drawings" && c.key === "d1");
-    expect(saved?.local).toEqual({ ...d1, color: "#ff0000" });
-    expect(saved?.remote).toEqual({ ...d1, color: "#0000ff" });
+    const saved = listPreserved().find((e) => e.table === "drawings" && e.row_key === "drawing:FX:EURUSD:d1");
+    expect(saved?.local_content).toEqual({ ...d1, color: "#ff0000" });
+    expect(saved?.remote_content).toEqual({ ...d1, color: "#0000ff" });
   });
 
   it("no baseline + identical content is not a conflict", () => {
     const { merged, conflicts } = mergeRemoteDrawings([d1], [{ ...cloudBlue, drawing: d1 }], "FX:EURUSD", "1h");
     expect(conflicts).toBe(0);
     expect(merged).toEqual([d1]);
-    expect(getConflicts()).toEqual([]);
+    expect(listPreserved()).toEqual([]);
   });
 
   it("keeps a local edit when the cloud still holds the acknowledged revision and content", () => {
@@ -224,7 +227,7 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
     const result = mergeRemoteDrawings([edited], [{ ...cloudBlue, drawing: d1 }], "FX:EURUSD", "1h");
     expect(result.merged).toEqual([edited]);
     expect(result.conflicts).toBe(0);
-    expect(getConflicts()).toEqual([]);
+    expect(listPreserved()).toEqual([]);
   });
 
   it("written baseline: unchanged local takes the cloud, no conflict", () => {
@@ -247,34 +250,33 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
     expect(result.merged).toEqual([edited]);
     expect(result.conflicts).toBe(0);
   });
-  it("pending baseline beats written: an unacked local edit is a local change", () => {
+  it("pending journal op beats written: an unacked local edit is a local change", () => {
+    signIn();
     recordWritten(scope, 5, d1);
-    // Local edited AGAIN after the pending write: local differs from the
-    // pending baseline, cloud moved past it — a genuine conflict.
-    recordPending(scope, 6, { ...d1, color: "#ff0000" });
+    // A queued op for the scope: the local edit is unacknowledged.
+    const op = buildOp(
+      "drawings",
+      { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: { ...d1, color: "#ff0000" }, deleted_at: null },
+      { ...d1, color: "#ff0000" },
+      "upsert",
+    );
+    expect(op).not.toBeNull();
+    expect(persistJournalOp("user-123", op!)).toBe(true);
+    expect(pendingOpsForScope(scope)).toHaveLength(1);
+    // Local edited AGAIN after the pending write: the server row is
+    // shown, but the queued op is NOT archived or counted here — the
+    // server archives the loser on drain and mirrors it from the receipt.
     const { merged, conflicts } = mergeRemoteDrawings(
       [{ ...d1, color: "#00ff00" }],
       [{ ...cloudBlue, revision: 7 }],
       "FX:EURUSD",
       "1h",
     );
-    expect(conflicts).toBe(1);
+    expect(conflicts).toBe(0);
     expect(merged).toEqual([{ ...d1, color: "#0000ff" }]);
-    // Identical-to-pending is not identical-to-acknowledged. Preserve
-    // a competing cloud edit as a conflict.
-    localStorage.clear();
-    recordPending(scope, 6, { ...d1, color: "#ff0000" });
-    const clean = mergeRemoteDrawings(
-      [{ ...d1, color: "#ff0000" }],
-      [{ ...cloudBlue, revision: 7 }],
-      "FX:EURUSD",
-      "1h",
-    );
-    expect(clean.conflicts).toBe(1);
-    expect(clean.merged).toEqual([{ ...d1, color: "#0000ff" }]);
+    expect(listPreserved()).toEqual([]);
+    expect(pendingOpsForScope(scope)).toHaveLength(1);
     // A pending write under the cloud revision is stale cloud: keep local.
-    localStorage.clear();
-    recordPending(scope, 6, { ...d1, color: "#ff0000" });
     const kept = mergeRemoteDrawings(
       [{ ...d1, color: "#ff0000" }],
       [{ ...cloudBlue, revision: 4 }],
@@ -328,7 +330,7 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
     await api.chartDrawings.save("FX:EURUSD", "1h", { ...d1, color: "#ff0000" });
     const hook = mountDrawings();
     await waitFor(() => expect(hook.result.current.drawings).toEqual([green]));
-    expect(getConflicts()).toHaveLength(1); // H4: local red vs cloud green
+    expect(listPreserved()).toHaveLength(1); // H4: local red vs cloud green
     // Edit locally, then a newer cloud version arrives via the poll event.
     const blue = { ...d1, color: "#0000ff" };
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
@@ -349,7 +351,7 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
     await teardown(hook);
   });
 
-  it("L7: 'Keep mine' shows the preserved local version", async () => {
+  it("L7: 'Restore as copy' brings the preserved local version back as a second drawing", async () => {
     installLocksMock();
     signIn();
     const blue = { ...d1, color: "#0000ff" };
@@ -364,22 +366,22 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
     await api.chartDrawings.save("FX:EURUSD", "1h", red);
     const hook = mountDrawings();
     await waitFor(() => expect(hook.result.current.drawings).toEqual([blue]));
-    expect(getConflicts()).toHaveLength(1);
-    // The cloud now holds the local version (the "mine" upsert drained).
-    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (init?.method === "GET" && url.includes("/drawings?")) {
-        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: red, revision: 8, deleted_at: null }] };
-      }
-      return { ok: true, json: async () => [] };
-    });
-    let resolved = false;
+    const preserved = listPreserved();
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]!.local_content).toEqual(red);
+    // Restore as copy: the red version returns as a NEW drawing (fresh
+    // id) alongside the live blue one — no whole-row either/or choice.
+    let restored = false;
     await act(async () => {
-      resolved = await resolveConflict("drawings", "d1", "mine");
+      restored = await restorePreservedEntry(preserved[0]!.id);
     });
-    expect(resolved).toBe(true);
-    expect(getConflicts()).toEqual([]);
-    expect(hook.result.current.drawings).toEqual([red]);
-    expect(getWritten(drawingScope("FX:EURUSD", "d1"))?.hash).toBe(JSON.stringify(red));
+    expect(restored).toBe(true);
+    await waitFor(() => expect(hook.result.current.drawings).toHaveLength(2));
+    expect(hook.result.current.drawings.map((d) => d.color).sort()).toEqual(["#0000ff", "#ff0000"]);
+    const ids = new Set(hook.result.current.drawings.map((d) => d.id));
+    expect(ids.has("d1")).toBe(true);
+    expect(ids.size).toBe(2);
+    expect(listPreserved()[0]!.status).toBe("restored");
     await teardown(hook);
   });
 });

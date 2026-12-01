@@ -869,7 +869,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <div className="nexus-command-end">
             <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
             <div className="nexus-command-feeds"><FeedStatusStrip compact currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
-            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "conflict" ? "Conflict" : "Sync issue"}</button>
+            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}</button>
             <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
           </div>
         )}

@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
-  listDeadLetters,
   pendingSupabaseWrites,
+  pendingOpsForScope,
   resetRetryState,
   retrySupabaseWrites,
   supabaseDrawings,
 } from "../services/supabase.ts";
-import { bumpRevision, currentRevision, drawingScope, getPending, getWritten, recordPending, recordWritten, clearPending } from "../services/revisions.ts";
-import { getConflicts, recordConflict, reconcileConfirmedConflict, resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
+import { drawingScope, getBaselineRevision, getWritten, recordWritten } from "../services/revisions.ts";
+import { resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
+import { listPreserved, listPreservedPending, recordPreserved, dismissPreserved, markPreservedRestored } from "../services/sync/preserved.ts";
+import { getSyncDiagnostics } from "../services/syncDiagnostics.ts";
 import { mergePreferenceSnapshots, preferenceEditBase, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
 import { legacyFavoritePatch, storedFavorites, hasStoredPreferenceDifference } from "../hooks/useChartPreferences.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
@@ -17,6 +19,7 @@ import type { DrawingLine } from "../pages/trading/constants.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import * as sync from "../services/supabase.ts";
 import { flushWorkspace } from "../lib/workspace-flush.ts";
+import { FakeSyncServer } from "./sync-v2-fake-server.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
@@ -51,116 +54,106 @@ describe("drain-ack baselines (M6-sync)", () => {
   it("a DB-acked write stamps the written baseline; a failed write stamps nothing", async () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
-    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(true);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(true);
     expect(getWritten(SCOPE)).toMatchObject({ revision: 1, hash: JSON.stringify(d1) });
-    expect(getPending(SCOPE)).toBeNull();
+    expect(pendingOpsForScope(SCOPE)).toEqual([]);
     expect(pendingSupabaseWrites()).toBe(0);
   });
 
   it("retains a database-accepted operation until its local acknowledgement is durable", async () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     const set = localStorage.setItem.bind(localStorage);
     const write = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
-      if (key.endsWith("nexus:revisions:written:v1")) throw new DOMException("Fixture quota exhausted", "QuotaExceededError");
+      if (key.endsWith("nexus:sync:base:v1:drawing:FX:EURUSD:d1")) throw new DOMException("Fixture quota exhausted", "QuotaExceededError");
       set(key, value);
     });
-    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(false);
     expect(pendingSupabaseWrites()).toBe(1);
     expect(getWritten(SCOPE)).toBeNull();
-    expect(getPending(SCOPE)?.revision).toBe(1);
+    expect(pendingOpsForScope(SCOPE)).toHaveLength(1);
 
     write.mockRestore();
     expect(await retrySupabaseWrites()).toBe(true);
     expect(getWritten(SCOPE)?.revision).toBe(1);
-    expect(getPending(SCOPE)).toBeNull();
+    expect(pendingOpsForScope(SCOPE)).toEqual([]);
     expect(pendingSupabaseWrites()).toBe(0);
   });
 
   it("a failed write leaves no written baseline; the retry loop's ack stamps it", async () => {
     installLocksMock();
     signIn();
-    let fail = true;
-    vi.stubGlobal("fetch", vi.fn(async () =>
-      (fail
-        ? { ok: false, status: 500, json: async () => ({}) }
-        : { ok: true, status: 200, json: async () => [] }),
-    ));
-    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
+    const server = new FakeSyncServer();
+    server.fail(500);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(false);
     expect(getWritten(SCOPE)).toBeNull();
     expect(pendingSupabaseWrites()).toBe(1);
-    fail = false;
+    server.heal();
     expect(await retrySupabaseWrites()).toBe(true);
     expect(getWritten(SCOPE)).toMatchObject({ revision: 1, hash: JSON.stringify(d1) });
-    expect(getPending(SCOPE)).toBeNull();
+    expect(pendingOpsForScope(SCOPE)).toEqual([]);
     expect(pendingSupabaseWrites()).toBe(0);
   });
 });
 
-describe("409 reconciliation without lost updates (M9)", () => {
-  function fetch409(getRows: () => unknown[]) {
-    return vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "GET") return { ok: true, json: async () => getRows() };
-      return { ok: false, status: 409, json: async () => ({}) };
-    });
-  }
-
-  it("cloud already holds the queued content: the entry is acked, never dead-lettered", async () => {
+describe("stale-base merge without lost updates (M9)", () => {
+  it("cloud already holds the queued content: the entry is acked, never dropped", async () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", fetch409(() => [{ user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: d1, revision: 7, deleted_at: null }]));
-    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(true);
-    expect(listDeadLetters()).toEqual([]);
+    const server = new FakeSyncServer();
+    server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: d1 }, 7, { ms: 1000, counter: 0, node: "seed" });
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(true);
     expect(pendingSupabaseWrites()).toBe(0);
     expect(getWritten(SCOPE)).toMatchObject({ revision: 7, hash: JSON.stringify(d1) });
-    expect(currentRevision(SCOPE)).toBe(7);
+    expect(getBaselineRevision(SCOPE)).toBe(7);
+    expect(listPreserved()).toEqual([]);
   });
 
   it("acknowledges an already-applied tombstone without retrying or resurrecting it", async () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", fetch409(() => [{ user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: d1, revision: 7, deleted_at: "2026-11-29T00:00:00Z" }]));
-    expect(await supabaseDrawings.remove("FX:EURUSD", "d1", 3, d1, "1h")).toBe(true);
+    const server = new FakeSyncServer();
+    server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: d1, deleted_at: "2026-11-29T00:00:00Z" }, 7, { ms: 1000, counter: 0, node: "seed" });
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabaseDrawings.remove("FX:EURUSD", "d1", d1, "1h")).toBe(true);
     expect(pendingSupabaseWrites()).toBe(0);
-    expect(getPending(SCOPE)).toBeNull();
-    expect(currentRevision(SCOPE)).toBe(7);
-    expect(listDeadLetters()).toEqual([]);
+    expect(getBaselineRevision(SCOPE)).toBe(7);
+    expect(listPreserved()).toEqual([]);
   });
 
-  it("cloud holds different content: do not silently overwrite it", async () => {
+  it("cloud holds different content: the newer-HLC cloud version wins and the local edit is preserved, not overwritten", async () => {
     installLocksMock();
     signIn();
-    const rev = bumpRevision(SCOPE);
-    const posts: Array<Record<string, unknown>> = [];
-    let calls = 0;
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "GET") {
-        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: { ...d1, color: "#0000ff" }, revision: 9, deleted_at: null }] };
-      }
-      calls += 1;
-      posts.push(JSON.parse(init?.body as string)[0] as Record<string, unknown>);
-      if (calls === 1) return { ok: false, status: 409, json: async () => ({}) };
-      return { ok: true, status: 200, json: async () => [] };
-    }));
-    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, rev)).toBe(false);
-    expect(calls).toBe(1);
-    expect(posts[0]?.revision).toBe(rev);
-    expect(currentRevision(SCOPE)).toBe(rev);
-    expect(listDeadLetters()).toEqual([]);
-    expect(pendingSupabaseWrites()).toBe(1);
-    expect(getWritten(SCOPE)).toBeNull();
-    expect(getPending(SCOPE)?.revision).toBe(rev);
+    const server = new FakeSyncServer();
+    const remote = { ...d1, color: "#0000ff" };
+    server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: remote }, 9, { ms: Date.now() + 60000, counter: 0, node: "other" });
+    vi.stubGlobal("fetch", server.handle);
+    // The op acks as archived-loser: the cloud row is NOT overwritten.
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    expect(server.getRow("drawings", "drawing:FX:EURUSD:d1")?.row.drawing).toEqual(remote);
+    expect(getWritten(SCOPE)).toMatchObject({ revision: 9, hash: JSON.stringify(remote) });
+    const preserved = listPreserved();
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]).toMatchObject({ table: "drawings", reason: "same-row-both-edited", local_content: d1 });
   });
 
-  it("a conflicting 409 retains its unacknowledged mutation for recovery", async () => {
+  it("an attention 409 keeps the op queued for review, never dropped", async () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", fetch409(() => [{ drawing_id: "d1", drawing: { ...d1, color: "#0000ff" }, revision: 9, deleted_at: null }]));
-    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1, 1)).toBe(false);
-    expect(listDeadLetters()).toEqual([]);
+    const server = new FakeSyncServer();
+    server.fail(409);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(false);
     expect(pendingSupabaseWrites()).toBe(1);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    expect(listPreserved()).toEqual([]);
   });
 });
 
@@ -168,10 +161,12 @@ describe("outbox capacity and loss prevention (M8)", () => {
   it("accepts a large offline queue and preserves all prior entries on real quota refusal", () => {
     installLocksMock();
     signIn();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
     for (let i = 0; i < 300; i++) {
       const drawing = { ...d1, id: `d${i}` };
-      expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing, revision: 1 }])).toBe(true);
+      expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing }])).toBe(true);
     }
     expect(pendingSupabaseWrites()).toBe(300);
     const snapshot = () => safeStorage.keys().filter(key => key.includes(":entry:")).sort()
@@ -183,79 +178,92 @@ describe("outbox capacity and loss prevention (M8)", () => {
       if (key.includes(":entry:")) throw new DOMException("Storage full", "QuotaExceededError");
       set(key, value);
     });
-    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: { ...d1, id: "d0", price: 999 }, revision: 2 }])).toBe(false);
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: { ...d1, id: "d0", price: 999 } }])).toBe(false);
     expect(pendingSupabaseWrites()).toBe(300);
     expect(snapshot()).toEqual(before);
   });
 
-  it("splits a server-rejected 413 drawing batch without dropping either drawing", async () => {
+  it("a server-rejected 413 for one op drops neither drawing", async () => {
     installLocksMock();
     signIn();
-    const delivered: string[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-      const rows = JSON.parse(String(init.body)) as { drawing_id: string }[];
-      if (rows.length > 1) return { ok: false, status: 413 };
-      delivered.push(rows[0]!.drawing_id);
-      return { ok: true, status: 200, json: async () => [] };
-    }));
+    const server = new FakeSyncServer();
+    let calls = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.includes("/rpc/axionex_commit_mutations_v2") && (init?.method ?? "GET") === "POST") {
+        calls++;
+        if (calls === 1) return { ok: false, status: 413, json: async () => ({}) };
+      }
+      return server.handle(url, init);
+    });
+    // The drain returns false while the 413 op remains — but d2 acks.
     expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [
-      { drawing: d1, revision: 1 }, { drawing: { ...d1, id: "d2" }, revision: 1 },
-    ])).toBe(true);
-    expect(delivered).toEqual(["d1", "d2"]);
-    expect(pendingSupabaseWrites()).toBe(0);
+      { drawing: d1 }, { drawing: { ...d1, id: "d2" } },
+    ])).toBe(false);
+    expect(server.getRow("drawings", "drawing:FX:EURUSD:d2")).not.toBeNull();
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    expect(listPreserved()).toEqual([]);
   });
 });
 
-describe("conflict registry (L11)", () => {
-  it("resets historical diagnostics once without removing revision baselines, pending writes or competing edit backups", () => {
+describe("preserved archive (L11)", () => {
+  it("resetting diagnostics keeps baselines, pending writes and preserved entries", async () => {
+    installLocksMock();
     signIn();
-    recordConflict("drawings", "d1", d1, {...d1,color:"red"}, 1, 2, {symbol:"FX:EURUSD"});
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    recordPreserved({
+      id: "conflict-1", table: "drawings", row_key: "drawing:FX:EURUSD:d1", field_key: null,
+      local_content: d1, remote_content: { ...d1, color: "red" }, base_content: d1,
+      local_revision: 1, remote_revision: 2, reason: "same-row-both-edited",
+      created_at: new Date().toISOString(),
+    });
     recordWritten(SCOPE, 2, d1);
-    recordPending(SCOPE, 3, d1);
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: { ...d1, color: "green" } }])).toBe(true);
     expect(resetDiagnosticHistory(true)).toBe(true);
     expect(getDiagnosticResetAt()).toBeTruthy();
-    expect(getConflicts()).toEqual([]);
+    expect(listPreserved()).toHaveLength(1);
     expect(getWritten(SCOPE)?.revision).toBe(2);
-    expect(getPending(SCOPE)?.revision).toBe(3);
-    const archiveKey = safeStorage.keys().find(k=>k.includes("nexus:sync:conflict-recovery:v1:"));
-    expect(archiveKey).toBeTruthy();
-    expect(JSON.parse(localStorage.getItem(archiveKey!)!)[0].local).toEqual(d1);
-    recordConflict("drawings", "d1", d1, {...d1,color:"green"}, 3, 4, {symbol:"FX:EURUSD"});
-    expect(resetDiagnosticHistory(true)).toBe(true);
-    expect(getConflicts()).toHaveLength(1);
+    expect(pendingSupabaseWrites()).toBe(1);
     signIn("other-user");
     expect(getDiagnosticResetAt()).toBeNull();
   });
 
-  it("clears a conflict only when live readback matches the preserved local version", () => {
+  it("dismissing a preserved entry keeps the archive; restoring marks it restored", () => {
     signIn();
-    const remote = { ...d1, color: "blue" };
-    recordConflict("drawings", "d1", d1, remote, 1, 2, { symbol: "FX:EURUSD" });
-    expect(reconcileConfirmedConflict("drawings", "d1", remote, 2, "FX:EURUSD")).toBe(false);
-    expect(reconcileConfirmedConflict("drawings", "d1", d1, 1, "FX:EURUSD")).toBe(false);
-    expect(reconcileConfirmedConflict("drawings", "d1", d1, 3, "FX:GBPUSD")).toBe(false);
-    recordPending(SCOPE, 4, d1);
-    expect(reconcileConfirmedConflict("drawings", "d1", d1, 3, "FX:EURUSD")).toBe(false);
-    clearPending(SCOPE, 4);
-    expect(reconcileConfirmedConflict("drawings", "d1", d1, 3, "FX:EURUSD")).toBe(true);
-    expect(getConflicts()).toEqual([]);
+    recordPreserved({
+      id: "p1", table: "drawings", row_key: "drawing:FX:EURUSD:d1", field_key: null,
+      local_content: d1, remote_content: { ...d1, color: "red" }, base_content: d1,
+      local_revision: 1, remote_revision: 2, reason: "same-row-both-edited",
+      created_at: new Date().toISOString(),
+    });
+    recordPreserved({
+      id: "p2", table: "chart_preferences", row_key: "prefs:", field_key: "cursorMode",
+      local_content: "dot", remote_content: "arrow", base_content: "cross",
+      local_revision: 1, remote_revision: 2, reason: "same-prefs-key-both-edited",
+      created_at: new Date().toISOString(),
+    });
+    expect(listPreservedPending()).toHaveLength(2);
+    expect(dismissPreserved("p1")).toBe(true);
+    expect(listPreserved()).toHaveLength(2); // Dismiss never deletes the archive.
+    expect(listPreservedPending()).toHaveLength(1);
+    expect(markPreservedRestored("p2")).toBe(true);
+    expect(listPreservedPending()).toHaveLength(0);
+    expect(listPreserved().find((e) => e.id === "p2")?.status).toBe("restored");
   });
 
-  it("ignores an older delayed cloud conflict without losing the preserved local copy", () => {
-    recordConflict("drawings", "d1", { id: "d1", color: "red" }, { id: "d1", color: "blue" }, 1, 9);
-    recordConflict("drawings", "d1", { id: "d1", color: "green" }, { id: "d1", color: "yellow" }, 2, 8);
-    expect(getConflicts()).toHaveLength(1);
-    expect(getConflicts()[0]).toMatchObject({ local: { color: "red" }, remote: { color: "blue" }, remoteRevision: 9 });
-  });
-
-  it("re-recording a conflict keeps the earliest preserved local and refreshes the remote", () => {
-    recordConflict("drawings", "d1", { id: "d1", color: "red" }, { id: "d1", color: "blue" }, 1, 2, { symbol: "FX:EURUSD" });
-    recordConflict("drawings", "d1", { id: "d1", color: "green" }, { id: "d1", color: "yellow" }, 1, 3, { symbol: "FX:EURUSD" });
-    const conflicts = getConflicts().filter((c) => c.table === "drawings" && c.key === "d1");
-    expect(conflicts).toHaveLength(1);
-    expect(conflicts[0]?.local).toEqual({ id: "d1", color: "red" });
-    expect(conflicts[0]?.remote).toEqual({ id: "d1", color: "yellow" });
-    expect(conflicts[0]?.remoteRevision).toBe(3);
+  it("recording the same archive id twice does not duplicate it", () => {
+    signIn();
+    const entry = {
+      id: "dup-1", table: "drawings", row_key: "drawing:FX:EURUSD:d1", field_key: null,
+      local_content: d1, remote_content: { ...d1, color: "red" }, base_content: d1,
+      local_revision: 1, remote_revision: 2, reason: "same-row-both-edited",
+      created_at: new Date().toISOString(),
+    };
+    expect(recordPreserved(entry)).toBe(true);
+    expect(recordPreserved(entry)).toBe(false);
+    expect(listPreserved()).toHaveLength(1);
   });
 });
 
@@ -287,7 +295,7 @@ describe("prefs restore retry (L6)", () => {
     await waitFor(() => expect(loadCalls).toBe(2), { timeout: 5000 });
     await waitFor(() => expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(false), { timeout: 5000 });
     expect(getChartPreferencesFromStorage().cursorMode).toBe("dot");
-    expect(getConflicts()).toEqual([]);
+    expect(listPreserved()).toEqual([]);
     hook.unmount();
   });
 });
@@ -295,16 +303,22 @@ describe("prefs restore retry (L6)", () => {
 
 describe("revision isolation", () => {
   it("an older acknowledgement cannot erase a newer pending edit or downgrade the acknowledged revision", () => {
+    installLocksMock();
     signIn();
-    recordPending(SCOPE, 3, { ...d1, color: "red" });
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
     recordWritten(SCOPE, 2, d1);
-    clearPending(SCOPE, 2);
-    expect(getPending(SCOPE)?.revision).toBe(3);
     recordWritten(SCOPE, 1, d1);
     expect(getWritten(SCOPE)?.revision).toBe(2);
+    // A newer pending edit survives an older ack.
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: { ...d1, color: "red" } }])).toBe(true);
+    recordWritten(SCOPE, 1, d1);
+    expect(getWritten(SCOPE)?.revision).toBe(2);
+    expect(pendingSupabaseWrites()).toBe(1);
     signIn("other-user");
-    expect(getPending(SCOPE)).toBeNull();
     expect(getWritten(SCOPE)).toBeNull();
+    expect(pendingSupabaseWrites()).toBe(0);
   });
 });
 

@@ -3,7 +3,6 @@ import {
   canSyncToSupabase,
   getSupabaseUserId,
   isSupabaseConfigured,
-  listDeadLetters,
   outboxKeyFor,
   pendingSupabaseWrites,
   retrySupabaseWrites,
@@ -11,15 +10,24 @@ import {
   supabasePrefs,
   supabaseRows,
 } from "../services/supabase.ts";
-import { getTableAck } from "../services/syncDiagnostics.ts";
-import { currentRevision, prefsScope } from "../services/revisions.ts";
+import { getTableAck, getSyncDiagnostics } from "../services/syncDiagnostics.ts";
+import { getBaselineRevision, prefsScope } from "../services/revisions.ts";
+import { listPreserved } from "../services/sync/preserved.ts";
+import { runSyncV2Cutover } from "../services/sync/cutover.ts";
 import { installLocksMock, removeLocksMock } from "./locks-mock.ts";
+import { FakeSyncServer } from "./sync-v2-fake-server.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
 function fakeJwt(sub: string): string {
   const payload = btoa(JSON.stringify({ sub })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `header.${payload}.signature`;
+}
+
+function signIn(user = "user-123"): void {
+  vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
+  vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+  localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(user) }));
 }
 
 afterEach(() => {
@@ -117,35 +125,47 @@ describe("supabase autosave client", () => {
 
 describe("Supabase ordered writes", () => {
   it("does not let a late upsert recreate a deleted drawing", async () => {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
+    signIn();
+    const server = new FakeSyncServer();
     let release!: (value: unknown) => void;
     const first = new Promise((resolve) => { release = resolve; });
-    const fetchMock = vi.fn().mockReturnValueOnce(first).mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    let held = true;
+    let calls = 0;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls++;
+      if (held) {
+        held = false;
+        await first;
+      }
+      return server.handle(url, init);
+    });
     const write = supabaseDrawings.upsert("FX:EURUSD", "1h", { id: "d1" } as never);
-    const remove = supabaseDrawings.remove("FX:EURUSD", "d1", 2);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const remove = supabaseDrawings.remove("FX:EURUSD", "d1");
+    await vi.waitFor(() => expect(calls).toBe(1));
     release({ ok: true, json: async () => [] });
     expect(await write).toBe(true);
     expect(await remove).toBe(true);
-    expect(fetchMock.mock.calls.map((call) => call[1].method)).toEqual(["POST", "POST"]);
-    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)[0].deleted_at).toBeTruthy();
+    expect(server.rpcBodies).toHaveLength(2);
+    expect(server.rpcBodies[0]!.p_operations[0]!.kind).toBe("upsert");
+    expect(server.rpcBodies[1]!.p_operations[0]!.kind).toBe("tombstone");
+    expect(server.rpcBodies[1]!.p_operations[0]!.row.deleted_at).toBeTruthy();
+    // The tombstone is what the server holds — the drawing is gone.
+    expect(server.getRow("drawings", "drawing:FX:EURUSD:d1")!.row.deleted_at).toBeTruthy();
   });
-  it("writes a batch with one authenticated database request", async () => {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
 
-    expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [{ drawing: { id: "d1" }, revision: 1 }, { drawing: { id: "d2" }, revision: 2 }] as never)).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual([
-      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d1", revision: 1, deleted_at: null }),
-      expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d2", revision: 2, deleted_at: null }),
-    ]);
+  it("writes a batch as one RPC call per op, each carrying its own row", async () => {
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+
+    expect(await supabaseDrawings.upsertMany("FX:EURUSD", "1h", [{ drawing: { id: "d1" } }, { drawing: { id: "d2" } }] as never)).toBe(true);
+    // Sync v2 sends one op per RPC call (per-row order, idempotent).
+    expect(server.rpcBodies).toHaveLength(2);
+    const rows = server.rpcBodies.map((b) => b.p_operations[0]!.row as Record<string, unknown>);
+    expect(rows[0]).toEqual(expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d1", deleted_at: null }));
+    expect(rows[1]).toEqual(expect.objectContaining({ user_id: "user-123", symbol: "FX:EURUSD", drawing_id: "d2", deleted_at: null }));
+    // The client never stamps a revision — the server assigns it.
+    for (const row of rows) expect(row.revision).toBeUndefined();
   });
 
   it("drops queued work if the account changes", async () => {
@@ -164,112 +184,107 @@ describe("Supabase ordered writes", () => {
 
 describe("durable sync recovery", () => {
   it("retains failed writes and retries them in order before later deletes", async () => {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("recover-user") }));
-    const fetchMock = vi.fn().mockResolvedValueOnce({ok:false,status:503}).mockResolvedValue({ok:true,json:async()=>[]});
-    vi.stubGlobal("fetch", fetchMock);
+    signIn("recover-user");
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
     expect(await supabaseDrawings.upsert("FX:EURUSD","1h",{id:"d1"} as never)).toBe(false);
     expect(pendingSupabaseWrites()).toBe(1);
-    expect(await supabaseDrawings.remove("FX:EURUSD","d1", 2)).toBe(true);
-    expect(fetchMock.mock.calls.map(c=>c[1].method)).toEqual(["POST","POST","POST"]);
+    server.rpcBodies.length = 0; // drop the failed attempt
+    server.heal();
+    expect(await supabaseDrawings.remove("FX:EURUSD","d1")).toBe(true);
+    expect(server.rpcBodies).toHaveLength(2);
+    expect(server.rpcBodies[0]!.p_operations[0]!.kind).toBe("upsert");
+    expect(server.rpcBodies[1]!.p_operations[0]!.kind).toBe("tombstone");
     expect(pendingSupabaseWrites()).toBe(0);
   });
+
   it("retries only the signed-in account's journal", async () => {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+    signIn("first-user");
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    await supabaseDrawings.remove("FX:EURUSD","d1");
     const key="sb-" + REF + "-auth-token";
-    localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("first-user")}));
-    const fetchMock=vi.fn().mockResolvedValueOnce({ok:false,status:503}).mockResolvedValue({ok:true,json:async()=>[]});
-    vi.stubGlobal("fetch",fetchMock);
-    await supabaseDrawings.remove("FX:EURUSD","d1", 2);
     localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("second-user")}));
     expect(pendingSupabaseWrites()).toBe(0);
     expect(await retrySupabaseWrites()).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(server.rpcBodies).toHaveLength(1);
     localStorage.setItem(key, JSON.stringify({access_token:fakeJwt("first-user")}));
+    server.heal();
     expect(await retrySupabaseWrites()).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(server.rpcBodies).toHaveLength(2);
   });
 });
 
 describe("synchronous unload enqueue (G4)", () => {
-  function signIn() {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
-  }
-
   it("persists a drawing write synchronously, before any fetch runs", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     // The call returns a plain boolean, not a promise: nothing async has
     // run yet, so this is safe on pagehide/beforeunload, where the async
     // queueWrite can be discarded before its lock callback runs.
-    const queued = supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" }, revision: 1 }] as never);
+    const queued = supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" } }] as never);
     expect(queued).toBe(true);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(server.calls).toHaveLength(0);
     expect(pendingSupabaseWrites()).toBe(1);
     // Per-entry keys (Issue #19): each entry lives under its own key.
     const prefix = outboxKeyFor("user-123") + ":entry:";
-    const rows: Array<{ path: string; method: string; body?: string }> = [];
+    const rows: Array<{ table: string; row_key: string; kind: string; row: Record<string, unknown> }> = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)!;
-      if (key.startsWith(prefix)) rows.push(JSON.parse(localStorage.getItem(key)!) as { path: string; method: string; body?: string });
+      if (key.startsWith(prefix)) rows.push(JSON.parse(localStorage.getItem(key)!) as { table: string; row_key: string; kind: string; row: Record<string, unknown> });
     }
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.path).toBe("/drawings?on_conflict=user_id,symbol,drawing_id");
-    expect(rows[0]!.method).toBe("POST");
-    expect(JSON.parse(rows[0]!.body ?? "[]")[0]).toEqual(
-      expect.objectContaining({ user_id: "user-123", symbol: "BTCUSD", drawing_id: "d1", revision: 1, deleted_at: null }),
+    expect(rows[0]!.table).toBe("drawings");
+    expect(rows[0]!.row_key).toBe("drawing:BTCUSD:d1");
+    expect(rows[0]!.kind).toBe("upsert");
+    expect(rows[0]!.row).toEqual(
+      expect.objectContaining({ user_id: "user-123", symbol: "BTCUSD", drawing_id: "d1", deleted_at: null }),
     );
+    expect(rows[0]!.row.revision).toBeUndefined();
     // A second sync enqueue appends instead of clobbering the first.
-    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d2" }, revision: 1 }] as never)).toBe(true);
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d2" } }] as never)).toBe(true);
     expect(pendingSupabaseWrites()).toBe(2);
     // Let the best-effort drain finish so its fetch calls cannot leak
     // into the next test's stubbed fetch.
     await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(server.rpcBodies).toHaveLength(2);
   });
 
   it("persists a prefs write synchronously and drains it best-effort", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
-    expect(supabasePrefs.saveSync("", { colorByPreviousClose: true }, 2)).toBe(true);
-    expect(fetchMock).not.toHaveBeenCalled();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    expect(supabasePrefs.saveSync("", { colorByPreviousClose: true })).toBe(true);
+    expect(server.calls).toHaveLength(0);
     expect(pendingSupabaseWrites()).toBe(1);
     await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]![0]).toContain("/chart_preferences?on_conflict=user_id,symbol");
+    expect(server.rpcBodies).toHaveLength(1);
+    expect(server.calls[0]!.url).toContain("/rpc/axionex_commit_mutations_v2");
+    expect(server.rpcBodies[0]!.p_operations[0]!.table).toBe("chart_preferences");
   });
 
   it("is a no-op without a signed-in owner", () => {
     vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" }, revision: 1 }] as never)).toBe(false);
-    expect(supabasePrefs.saveSync("", {}, 1)).toBe(false);
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" } }] as never)).toBe(false);
+    expect(supabasePrefs.saveSync("", {})).toBe(false);
     expect(pendingSupabaseWrites()).toBe(0);
   });
 });
 
 describe("per-entry outbox (Issue #19)", () => {
-  function signIn() {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
-  }
-
   it("two interleaved sync enqueues never lose an entry (single setItem per append)", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     const setItem = vi.spyOn(window.localStorage, "setItem");
     const getItem = vi.spyOn(window.localStorage, "getItem");
     const prefix = outboxKeyFor("user-123") + ":entry:";
-    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" }, revision: 1 }] as never)).toBe(true);
-    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d2" }, revision: 1 }] as never)).toBe(true);
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" } }] as never)).toBe(true);
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d2" } }] as never)).toBe(true);
     // Append is a single setItem per entry, on distinct keys, with no
     // read of the outbox values — so two tabs flushing at the same
     // instant cannot clobber each other (the old read-modify-write).
@@ -280,20 +295,19 @@ describe("per-entry outbox (Issue #19)", () => {
     expect(entryGets).toHaveLength(0);
     expect(pendingSupabaseWrites()).toBe(2);
     await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(server.rpcBodies).toHaveLength(2);
   });
 
   it("a sync-enqueued write drained by a fresh page still records ack latency", async () => {
     signIn();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => [] })
-      .mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
-    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" }, revision: 1 }] as never)).toBe(true);
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" } }] as never)).toBe(true);
     // The best-effort drain fails (503) and the entry stays queued.
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(server.rpcBodies.length).toBe(1));
     expect(pendingSupabaseWrites()).toBe(1);
+    server.heal();
     // Simulate the reload: fresh module state, same localStorage.
     vi.resetModules();
     const fresh = await import("../services/supabase.ts");
@@ -308,76 +322,91 @@ describe("per-entry outbox (Issue #19)", () => {
 
   it("two drains racing the same entry post it once (drain lock), and duplicate POSTs are identical when locks are absent", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     const restoreLocks = installLocksMock();
-    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" }, revision: 1 }] as never)).toBe(true);
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d1" } }] as never)).toBe(true);
     // Two concurrent drains: the drain lock serialises them, so the
     // entry is POSTed once (the second drain finds an empty outbox).
     await Promise.all([retrySupabaseWrites(), retrySupabaseWrites()]);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(server.rpcBodies).toHaveLength(1);
     expect(pendingSupabaseWrites()).toBe(0);
     restoreLocks();
     // The locks-mock restore unstubs ALL globals, including the fetch
     // stub — put it back before the second half.
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", server.handle);
 
     // No Web Locks: two separate module instances (two tabs) can both
     // read the same head and POST it — but the bodies must be identical
-    // (idempotent merge-duplicates upsert), never a loss or resurrection.
+    // (same operation id, same op), never a loss or resurrection.
     // The second tab is the statically imported module: it is a distinct
     // instance (own writeTails) from the fresh dynamic import below.
     removeLocksMock();
     vi.resetModules();
     const tabA = await import("../services/supabase.ts");
-    fetchMock.mockClear();
-    expect(tabA.supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d2" }, revision: 1 }] as never)).toBe(true);
+    server.rpcBodies.length = 0;
+    expect(tabA.supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: { id: "d2" } }] as never)).toBe(true);
     await Promise.all([tabA.retrySupabaseWrites(), retrySupabaseWrites()]);
-    const bodies = fetchMock.mock.calls.map((c) => c[1].body as string);
+    const bodies = server.rpcBodies.map((b) => JSON.stringify(b));
     expect(bodies.length).toBeGreaterThanOrEqual(1);
     expect(new Set(bodies).size).toBe(1);
     expect(pendingSupabaseWrites()).toBe(0);
   });
 
-  it("legacy single-array outbox migrates exactly once and is never double-counted", async () => {
+  it("a legacy single-array outbox migrates exactly once via cutover and is never double-counted", async () => {
     signIn();
     const legacy = [
-      { id: "e1", path: "/drawings?on_conflict=user_id,symbol,drawing_id", method: "POST", body: "[]" },
-      { id: "e2", path: "/drawings?on_conflict=user_id,symbol,drawing_id", method: "POST", body: "[]" },
+      { id: "e1", path: "/drawings?on_conflict=user_id,symbol,drawing_id", method: "POST", body: JSON.stringify([{ user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d1", drawing: { id: "d1" }, deleted_at: null }]) },
+      { id: "e2", path: "/drawings?on_conflict=user_id,symbol,drawing_id", method: "POST", body: JSON.stringify([{ user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d2", drawing: { id: "d2" }, deleted_at: null }]) },
     ];
     localStorage.setItem(outboxKeyFor("user-123"), JSON.stringify(legacy));
-    expect(pendingSupabaseWrites()).toBe(2);
+    // The v2 drain never counts legacy entries — the cutover migrates them.
+    expect(pendingSupabaseWrites()).toBe(0);
     expect(localStorage.getItem(outboxKeyFor("user-123"))).toBe(JSON.stringify(legacy));
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
-    await Promise.all([retrySupabaseWrites(), retrySupabaseWrites()]);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    await runSyncV2Cutover();
     expect(localStorage.getItem(outboxKeyFor("user-123"))).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(pendingSupabaseWrites()).toBe(2);
+    await Promise.all([retrySupabaseWrites(), retrySupabaseWrites()]);
+    expect(server.rpcBodies).toHaveLength(2);
+    expect(pendingSupabaseWrites()).toBe(0);
+    // Migrating again is a no-op: the legacy key is gone.
+    await runSyncV2Cutover();
     expect(pendingSupabaseWrites()).toBe(0);
   });
 
-  it("concurrent dead-lettering of two entries loses neither", async () => {
+  it("concurrent attention failures lose neither entry (never dead-lettered)", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    server.fail(400);
+    vi.stubGlobal("fetch", server.handle);
     await supabaseDrawings.upsert("BTCUSD", "15m", { id: "d1" } as never);
     await supabaseDrawings.upsert("BTCUSD", "15m", { id: "d2" } as never);
-    // Each drain attempt advances one entry's failure count; after five
-    // permanent failures an entry is dead-lettered and the queue moves on.
-    for (let i = 0; i < 12 && listDeadLetters().length < 2; i++) {
+    // Each drain attempt marks the head attention and moves on; nothing
+    // is ever moved aside. After many retries both entries are still queued.
+    for (let i = 0; i < 12; i++) {
       await retrySupabaseWrites();
     }
-    expect(listDeadLetters()).toHaveLength(2);
-    expect(pendingSupabaseWrites()).toBe(0);
+    expect(pendingSupabaseWrites()).toBe(2);
+    expect(getSyncDiagnostics().attentionTotal).toBe(2);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    // The queue still advances past the attention ops: a later good
+    // write drains once the server heals. (The drain overall returns
+    // false while the attention ops remain — the d3 ack is what matters.)
+    server.heal();
+    await supabaseDrawings.upsert("BTCUSD", "15m", { id: "d3" } as never);
+    expect(server.getRow("drawings", "drawing:BTCUSD:d3")).not.toBeNull();
+    expect(pendingSupabaseWrites()).toBe(2);
   });
 
   it("ack-ledger updates for two tables do not clobber each other", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     const [a, b] = await Promise.all([
       supabaseDrawings.upsert("BTCUSD", "15m", { id: "d1" } as never),
-      supabaseRows.upsert("watchlist_favorites", [{ name: "f1" }], "user_id,name"),
+      supabaseRows.upsert("watchlist_favorites", [{ user_id: "user-123", symbol: "f1", sort_order: 0 }], "user_id,symbol"),
     ]);
     expect(a).toBe(true);
     expect(b).toBe(true);
@@ -386,147 +415,92 @@ describe("per-entry outbox (Issue #19)", () => {
   });
 });
 
-describe("stale-revision heal (chart_preferences 409)", () => {
-  function signIn() {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
+describe("stale base merges (chart_preferences, sync v2)", () => {
+  /** A stateful fake server: prefs live at some revision on another device. */
+  function seedServerPrefs(server: FakeSyncServer, prefs: Record<string, unknown>, revision: number): void {
+    server.seed("chart_preferences", { user_id: "user-123", symbol: "", prefs, revision, deleted_at: null }, revision, { ms: 1000, counter: 0, node: "other" });
   }
 
-  /** A stateful relay stand-in: the server accepts only revisions above
-   * its current one (the nexus_guard_sync_revision trigger) and reports
-   * its current revision on reads. */
-  function serverMock(serverPrefs: Record<string, unknown>, initialRevision: number) {
-    let serverRev = initialRevision;
-    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-      if (init.method === "GET") {
-        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "", prefs: serverPrefs, revision: serverRev, deleted_at: null }] };
-      }
-      const body = JSON.parse(String(init.body ?? "{}")) as { revision?: unknown };
-      if (typeof body.revision === "number" && body.revision > serverRev) {
-        serverRev = body.revision;
-        return { ok: true, json: async () => [] };
-      }
-      return { ok: false, status: 409, json: async () => ({}) };
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    return { fetchMock, getServerRev: () => serverRev };
-  }
-
-  it("a prefs write stamped below the server revision heals and applies instead of dead-lettering", async () => {
+  it("a prefs write with a stale base merges instead of 409ing", async () => {
     signIn();
-    const { fetchMock } = serverMock({ theme: "light" }, 187);
-    // The local counter fell behind (server 187); this write stamps 180.
-    expect(supabasePrefs.saveSync("", { theme: "dark" }, 180)).toBe(true);
+    const server = new FakeSyncServer();
+    seedServerPrefs(server, { theme: "light" }, 187);
+    vi.stubGlobal("fetch", server.handle);
+    // The local client never saw revision 187 — its op carries base 0.
+    // The server merges per key instead of rejecting it.
+    expect(supabasePrefs.saveSync("", { theme: "dark" })).toBe(true);
     expect(pendingSupabaseWrites()).toBe(1);
     await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
-    expect(listDeadLetters()).toHaveLength(0);
-    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
-    const gets = fetchMock.mock.calls.filter((c) => c[1].method === "GET");
-    // First POST 409s (stale stamp), the heal re-reads the server
-    // revision, then the same content retries with a fresh stamp.
-    expect(posts.map((c) => JSON.parse(c[1].body as string).revision)).toEqual([180, 188]);
-    expect(gets).toHaveLength(2); // verifyAlreadyApplied + heal re-read
-    const healedBody = JSON.parse(posts[1]![1].body as string);
-    expect(healedBody.prefs).toEqual({ theme: "dark" }); // content preserved
-    expect(healedBody.symbol).toBe("");
-    // The local counter is corrected to the server revision + 1.
-    expect(currentRevision(prefsScope(""))).toBe(188);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    const row = server.getRow("chart_preferences", "prefs:")!;
+    expect(row.revision).toBe(188);
+    expect(row.row.prefs).toEqual({ theme: "dark" });
+    // The local baseline follows the merged row.
+    expect(getBaselineRevision(prefsScope(""))).toBe(188);
   });
 
   it("a stale head entry does not block the queue behind it", async () => {
     signIn();
-    const { fetchMock } = serverMock({ theme: "light" }, 187);
-    expect(supabasePrefs.saveSync("", { theme: "dark" }, 180)).toBe(true);
-    expect(supabasePrefs.saveSync("", { theme: "dark", timeframe: "1h" }, 189)).toBe(true);
+    const server = new FakeSyncServer();
+    seedServerPrefs(server, { theme: "light" }, 187);
+    vi.stubGlobal("fetch", server.handle);
+    expect(supabasePrefs.saveSync("", { theme: "dark" })).toBe(true);
+    expect(supabasePrefs.saveSync("", { theme: "dark", timeframe: "1h" })).toBe(true);
     expect(pendingSupabaseWrites()).toBe(2);
     await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
-    expect(listDeadLetters()).toHaveLength(0);
-    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
-    // Head heals 180 → 190 and applies; the entry behind it was stamped
-    // 189, so it 409s against the moved server and heals 189 → 191.
-    // Both drain in the same pass instead of burning five failures each.
-    expect(posts.map((c) => JSON.parse(c[1].body as string).revision)).toEqual([180, 190, 189, 191]);
-    expect(JSON.parse(posts[1]![1].body as string).prefs).toEqual({ theme: "dark" });
-    expect(JSON.parse(posts[3]![1].body as string).prefs).toEqual({ theme: "dark", timeframe: "1h" });
-    expect(currentRevision(prefsScope(""))).toBe(191);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    const row = server.getRow("chart_preferences", "prefs:")!;
+    expect(row.revision).toBe(189);
+    expect(row.row.prefs).toEqual({ theme: "dark", timeframe: "1h" });
+    expect(getBaselineRevision(prefsScope(""))).toBe(189);
   });
 
-  it("a 409 whose stamp is already ahead of the server is not healed", async () => {
+  it("an op-id-reuse 409 becomes attention, never a dead letter", async () => {
     signIn();
-    // A 409 from a cause other than the revision trigger (the trigger
-    // itself would have accepted revision 10 over server revision 5).
-    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-      if (init.method === "GET") {
-        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "", prefs: { theme: "light" }, revision: 5, deleted_at: null }] };
-      }
-      return { ok: false, status: 409, json: async () => ({}) };
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    expect(await supabasePrefs.save("", { theme: "dark" }, 10)).toBe(false);
-    for (let i = 0; i < 12 && listDeadLetters().length < 1; i++) {
+    const server = new FakeSyncServer();
+    server.fail(409);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabasePrefs.save("", { theme: "dark" })).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    for (let i = 0; i < 5; i++) {
       await retrySupabaseWrites();
     }
-    expect(listDeadLetters()).toHaveLength(1);
-    expect(pendingSupabaseWrites()).toBe(0);
-    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
-    expect(posts.length).toBeGreaterThanOrEqual(5);
-    expect(posts.every((c) => JSON.parse(c[1].body as string).revision === 10)).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
   });
 });
 
-describe("stale-revision heal (drawings 409)", () => {
-  function signIn() {
-    vi.stubEnv("VITE_SUPABASE_URL", "https://" + REF + ".supabase.co");
-    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
-    localStorage.setItem("sb-" + REF + "-auth-token", JSON.stringify({ access_token: fakeJwt("user-123") }));
-  }
-
-  it("a stale drawing edit heals and applies, preserving the drawing", async () => {
+describe("stale base merges (drawings, sync v2)", () => {
+  it("a stale drawing edit merges and applies, preserving the drawing", async () => {
     signIn();
-    let serverRev = 9;
+    const server = new FakeSyncServer();
     const serverDrawing = { id: "d1", type: "trendline", points: [[0, 0]] };
-    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-      if (init.method === "GET") {
-        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d1", drawing: serverDrawing, revision: serverRev, deleted_at: null }] };
-      }
-      const rows = JSON.parse(String(init.body ?? "[]")) as Array<{ revision?: unknown }>;
-      const rev = rows[0]?.revision;
-      if (typeof rev === "number" && rev > serverRev) {
-        serverRev = rev;
-        return { ok: true, json: async () => [] };
-      }
-      return { ok: false, status: 409, json: async () => ({}) };
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    server.seed("drawings", { user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d1", drawing: serverDrawing, revision: 9, deleted_at: null }, 9, { ms: 1000, counter: 0, node: "other" });
+    vi.stubGlobal("fetch", server.handle);
     const queued = { id: "d1", type: "trendline", points: [[0, 0], [1, 1]] };
-    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: queued, revision: 3 }] as never)).toBe(true);
+    expect(supabaseDrawings.upsertManySync("BTCUSD", "15m", [{ drawing: queued }] as never)).toBe(true);
     await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(0));
-    expect(listDeadLetters()).toHaveLength(0);
-    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
-    expect(posts.map((c) => JSON.parse(c[1].body as string)[0].revision)).toEqual([3, 10]);
-    expect(JSON.parse(posts[1]![1].body as string)[0].drawing).toEqual(queued);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    const row = server.getRow("drawings", "drawing:BTCUSD:d1")!;
+    expect(row.revision).toBe(10);
+    expect(row.row.drawing).toEqual(queued);
   });
 
-  it("a live edit is never re-stamped over a remote tombstone (delete-wins)", async () => {
+  it("a live edit is never applied over a remote tombstone (delete-wins, archived for review)", async () => {
     signIn();
-    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-      if (init.method === "GET") {
-        // The drawing was deleted elsewhere (tombstoned at revision 9).
-        return { ok: true, json: async () => [{ user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d1", drawing: { id: "d1" }, revision: 9, deleted_at: "2026-12-01T00:00:00.000Z" }] };
-      }
-      return { ok: false, status: 409, json: async () => ({}) };
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    // A stale live edit (revision 3) for the deleted drawing.
-    expect(await supabaseDrawings.upsert("BTCUSD", "15m", { id: "d1", type: "trendline" } as never, 3)).toBe(false);
-    for (let i = 0; i < 12 && listDeadLetters().length < 1; i++) {
-      await retrySupabaseWrites();
-    }
-    expect(listDeadLetters()).toHaveLength(1);
+    const server = new FakeSyncServer();
+    server.seed("drawings", { user_id: "user-123", symbol: "BTCUSD", timeframe: "15m", drawing_id: "d1", drawing: { id: "d1" }, revision: 9, deleted_at: "2026-12-01T00:00:00.000Z" }, 9, { ms: 1000, counter: 0, node: "other" });
+    vi.stubGlobal("fetch", server.handle);
+    // A stale live edit for the deleted drawing: the op acks as
+    // archived-loser (the edit is preserved for review, not applied),
+    // and the tombstone stays.
+    expect(await supabaseDrawings.upsert("BTCUSD", "15m", { id: "d1", type: "trendline" } as never)).toBe(true);
     expect(pendingSupabaseWrites()).toBe(0);
-    const posts = fetchMock.mock.calls.filter((c) => c[1].method === "POST");
-    expect(posts.length).toBeGreaterThanOrEqual(5);
-    expect(posts.every((c) => JSON.parse(c[1].body as string)[0].revision === 3)).toBe(true);
+    expect(server.getRow("drawings", "drawing:BTCUSD:d1")!.row.deleted_at).toBeTruthy();
+    const preserved = listPreserved();
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]!.reason).toBe("edit-vs-delete");
   });
 });

@@ -5,6 +5,8 @@ import { initPaperPersistence, stopPaperPersistence } from "../services/paperSyn
 import { paperOutboxState, resetRetryState } from "../services/supabase.ts";
 import { installLocksMock } from "./locks-mock.ts";
 
+import { contentForTableRow } from "../services/revisions.ts";
+
 const owner = "11111111-1111-4111-8111-111111111111";
 const accountId = "33333333-3333-4333-8333-333333333333";
 function setup() {
@@ -33,10 +35,10 @@ describe("atomic paper runtime", () => {
     setup();
     let finishRead: ((value:unknown)=>void)|undefined;
     let finishWrite: ((value:unknown)=>void)|undefined;
-    let operations: Array<{table:string;expected_revision:number;row:Record<string,unknown>}> = [];
+    let operations: Array<{table:string;base_revision:number;row:Record<string,unknown>;hlc_ms:number;hlc_counter:number}> = [];
     const fetcher=vi.fn(async(url:string,init:RequestInit)=>{
       if(url.endsWith("/rpc/axionex_read_paper_snapshot")) return {ok:true,status:200,json:()=>new Promise(resolve=>{finishRead=resolve;})};
-      if(url.endsWith("/rpc/axionex_commit_mutations")){
+      if(url.endsWith("/rpc/axionex_commit_mutations_v2")){
         const envelope=JSON.parse(String(init.body));
         operations=envelope.p_operations;
         return new Promise(resolve=>{finishWrite=resolve;});
@@ -55,8 +57,8 @@ describe("atomic paper runtime", () => {
     expect(place).toThrow(/awaiting confirmation/);
     await waitFor(()=>expect(finishWrite).toBeDefined());
     expect(operations.map(o=>o.table)).toEqual(["paper_accounts","paper_positions","paper_orders"]);
-    expect(operations[0]?.expected_revision).toBe(7);
-    finishWrite!({ok:true,status:200,json:async()=>operations.map(o=>({table:o.table,revision:o.expected_revision+1}))});
+    expect(operations[0]?.base_revision).toBe(7);
+    finishWrite!({ok:true,status:200,json:async()=>operations.map(o=>({table:o.table,revision:o.base_revision+1,hlc_ms:o.hlc_ms,hlc_counter:o.hlc_counter,result:"applied",content:contentForTableRow(o.table,o.row)}))});
     await waitFor(()=>expect(paperOutboxState()).toBe("clear"));
     expect(place).toThrow(/awaiting confirmation|synchronizing/);
   });
@@ -64,7 +66,7 @@ describe("atomic paper runtime", () => {
   it("checks a fresh protective-order quote after the account is confirmed",async()=>{
     setup();
     let finishRead:((value:unknown)=>void)|undefined;
-    let operations: Array<{table:string;expected_revision:number;row:Record<string,unknown>}>=[];
+    let operations: Array<{table:string;base_revision:number;row:Record<string,unknown>;hlc_ms:number;hlc_counter:number}>=[];
     const positionId="44444444-4444-4444-8444-444444444444";
     const protectedSnapshot={...snapshot,positions:[{id:positionId,user_id:owner,account_id:accountId,symbol:"BTCUSD",side:"LONG",
       quantity:1,entry_price:50000,current_price:50000,unrealized_pnl:0,margin:500,stop_loss:49500,take_profit:null,
@@ -72,7 +74,7 @@ describe("atomic paper runtime", () => {
     vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
       if(url.endsWith("/rpc/axionex_read_paper_snapshot"))return {ok:true,status:200,json:()=>new Promise(resolve=>{finishRead=resolve;})};
       operations=JSON.parse(String(init.body)).p_operations;
-      return {ok:true,status:200,json:async()=>operations.map(o=>({table:o.table,revision:o.expected_revision+1}))};
+      return {ok:true,status:200,json:async()=>operations.map(o=>({table:o.table,revision:o.base_revision+1,hlc_ms:o.hlc_ms,hlc_counter:o.hlc_counter,result:"applied",content:contentForTableRow(o.table,o.row)}))};
     }));
     initPaperPersistence();
     engine.mark("BTCUSD",49000);
@@ -80,7 +82,7 @@ describe("atomic paper runtime", () => {
     finishRead!(protectedSnapshot);
     await waitFor(()=>expect(operations.some(op=>op.table==="paper_history")).toBe(true));
     expect(engine.getPositions()).toHaveLength(0);
-    expect(operations.find(op=>op.table==="paper_positions")).toMatchObject({expected_revision:3,row:{id:positionId,deleted_at:expect.any(String)}});
+    expect(operations.find(op=>op.table==="paper_positions")).toMatchObject({base_revision:3,row:{id:positionId,deleted_at:expect.any(String)}});
   });
 
   it("does not trade or fall back when the snapshot RPC is unavailable",async()=>{

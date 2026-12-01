@@ -241,7 +241,7 @@ describe("fresh-client restore from the cloud row", () => {
       recentEmojis: ["😀"],
     };
     const load = vi
-      .spyOn(sync.supabasePrefs, "load")
+      .spyOn(sync.supabasePrefs, "lookup")
       .mockResolvedValue({ prefs: remotePrefs, revision: 9, deleted_at: null });
     const hook = renderHook(() => useSupabasePrefsSync());
     try {
@@ -267,9 +267,9 @@ describe("fresh-client restore from the cloud row", () => {
     installLocksMock();
     signIn();
     const load = vi
-      .spyOn(sync.supabasePrefs, "load")
+      .spyOn(sync.supabasePrefs, "lookup")
       .mockResolvedValue({ prefs: { ...DEFAULT_CHART_PREFS }, revision: 3, deleted_at: null });
-    const saveSync = vi.spyOn(sync.supabasePrefs, "saveSync").mockReturnValue(true);
+    const send = vi.spyOn(sync, "queueAtomicMutationsSync").mockReturnValue(true);
     const hook = renderHook(() => useSupabasePrefsSync());
     try {
       await waitFor(() => expect(load).toHaveBeenCalled());
@@ -277,10 +277,17 @@ describe("fresh-client restore from the cloud row", () => {
       act(() => updateChartPreferences({ theme: "dark", backupServers: true, detailSections: { bidAsk: false } }));
       await waitFor(
         () =>
-          expect(saveSync).toHaveBeenCalledWith(
-            "",
-            expect.objectContaining({ theme: "dark", backupServers: true, detailSections: { bidAsk: false } }),
-            expect.any(Number),
+          expect(send).toHaveBeenCalledWith(
+            expect.any(String),
+            [
+              expect.objectContaining({
+                table: "chart_preferences",
+                expected_revision: 3,
+                row: expect.objectContaining({
+                  prefs: expect.objectContaining({ theme: "dark", backupServers: true, detailSections: { bidAsk: false } }),
+                }),
+              }),
+            ],
           ),
         { timeout: 5000 },
       );

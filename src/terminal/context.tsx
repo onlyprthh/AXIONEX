@@ -15,7 +15,7 @@ import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/i
 import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api/journal.ts";
 import { api } from "../services/api.ts";
 import { loadIndicatorSettings, saveIndicatorSettings } from "../services/persistence.ts";
-import { bumpRevision, observeRevision, prefsScope } from "../services/revisions.ts";
+import { prefsScope, recordWritten } from "../services/revisions.ts";
 import { canSyncToSupabase, supabasePrefs } from "../services/supabase.ts";
 import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
 import {
@@ -180,7 +180,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     void supabasePrefs.lookup(selectedSymbol).then((row) => {
       if (cancelled || workspaceScope() !== scope || safeStorage.getItem(key) !== before || !row) return;
-      observeRevision(prefsScope(selectedSymbol), row.revision);
+      recordWritten(prefsScope(selectedSymbol), row.revision, row.prefs);
       if (row.deleted_at) return;
       const tf = typeof row.prefs?.timeframe === "string" ? row.prefs.timeframe : null;
       if (!tf || !isTimeframe(tf)) return;
@@ -204,7 +204,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
         const symbol = selectedSymbol;
         symbolTimeframeTimerRef.current = setTimeout(() => {
           if (workspaceScope() === scope) {
-            void supabasePrefs.save(symbol, { timeframe: tf }, bumpRevision(prefsScope(symbol)));
+            void supabasePrefs.save(symbol, { timeframe: tf });
           }
         }, 800);
       }

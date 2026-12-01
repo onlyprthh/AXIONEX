@@ -1,107 +1,131 @@
 /**
- * Per-item revision counters for the two original tables (drawings and
- * chart_preferences), which predate the Phase 2 `revision` column.
+ * Sync v2 baselines — the last SERVER-ACKED state per scope.
  *
- * Phase 4 added `revision` + `deleted_at` to those tables
- * (supabase/migrations/20261127040000_phase4_sync.sql). The database is
- * the source of truth, but the app needs the *next* revision before it
- * writes — so this module keeps the highest revision seen per scope in
- * localStorage (`nexus:revisions:v1`) and hands out `max + 1` on write.
+ * Sync v1 kept per-scope revision *counters* in one shared localStorage
+ * JSON map (`nexus:revisions:v1`) and let every browser allocate the
+ * next revision itself. That shared map was itself a cross-tab race, and
+ * two writers stamping from their own counters is exactly what produced
+ * the 409/dead-letter failure mode. Sync v2 deletes the counters:
+ * the server assigns revisions, and the client only remembers what the
+ * server last acked — the merge BASE for the next op.
+ *
+ * Storage: ONE localStorage key per scope,
+ * `nexus:sync:base:v1:<scope>`, holding
+ * `{ server_revision, hlc_ms, hlc_counter, hlc_node, content, updated_at }`.
+ * Per-scope keys are race-free across tabs (a tab updating the drawings
+ * baseline never touches the prefs baseline), and a tab applying a
+ * remote change updates the baseline key, so other tabs learn via
+ * storage events and re-base their next edit before enqueueing.
  *
  * Scopes:
- *  - `drawing:<symbol>:<drawingId>` — one revision per drawing.
- *  - `prefs:<symbol>` — one revision per per-symbol prefs row.
+ *  - `drawing:<symbol>:<drawingId>` — one baseline per drawing.
+ *  - `prefs:<symbol>` — one baseline per per-symbol prefs row.
+ *  - `<table>:<identity…>` — one baseline per row of the other 13 tables.
  *
- * On a load, the caller calls `observe*` with the cloud revision so a
- * local counter that fell behind (another device bumped it) is corrected
- * before the next write — otherwise two devices would both write
- * revision N+1 and the later write would silently win.
- *
- * An authenticated session only uses project/account-scoped metadata.
- * Older unscoped metadata is left intact for recovery. Cloud rows supply
- * the authoritative revision on the next read.
+ * Compatibility shims (`recordWritten` / `getWritten` /
+ * `getDrawingWrittenSnapshot` / `observeRevision`) keep the old call
+ * sites working: "what this device last wrote" IS the baseline now.
+ * `recordPending` / `getPending` / `clearPending` are deleted — "pending"
+ * is now simply "a journal op exists for this scope" (see
+ * services/sync/journal.ts). `bumpRevision` / `nextRevision(s)` /
+ * `bumpRevisions` / `currentRevision` / `recordRevisionBatch` are
+ * deleted — the client never allocates a revision.
  */
 
 import { safeStorage } from "../lib/safe-storage.ts";
 import { workspaceKey } from "./workspace-scope.ts";
+import type { HlcStamp } from "./sync/hlc.ts";
+import { ZERO_HLC, hlcObserve } from "./sync/hlc.ts";
 
-const REVISIONS_KEY = "nexus:revisions:v1";
+export interface SyncBaseline {
+  /** The revision the server last acked for this scope (0 = no row yet). */
+  server_revision: number;
+  hlc_ms: number;
+  hlc_counter: number;
+  hlc_node: string;
+  /** The content the server holds at server_revision (null = no row / unknown). */
+  content: unknown;
+  /** ISO time the baseline was recorded. */
+  updated_at: string;
+}
 
-type RevisionMap = Record<string, number>;
+function baselineKey(scope: string): string {
+  return `nexus:sync:base:v1:${scope}`;
+}
 
-function readMap(): RevisionMap {
+function isValidBaseline(value: unknown): value is SyncBaseline {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const b = value as SyncBaseline;
+  return (
+    typeof b.server_revision === "number" &&
+    Number.isFinite(b.server_revision) &&
+    b.server_revision >= 0 &&
+    typeof b.hlc_ms === "number" &&
+    typeof b.hlc_counter === "number" &&
+    typeof b.hlc_node === "string" &&
+    typeof b.updated_at === "string"
+  );
+}
+
+/** The last server-acked baseline for a scope (null when never synced). */
+export function getBaseline(scope: string): SyncBaseline | null {
   try {
-    const raw = safeStorage.getItem(workspaceKey(REVISIONS_KEY));
-    if (!raw) return {};
+    const raw = safeStorage.getItem(workspaceKey(baselineKey(scope)));
+    if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: RevisionMap = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "number" && Number.isFinite(v) && v > 0) out[k] = Math.floor(v);
-    }
-    return out;
+    return isValidBaseline(parsed) ? parsed : null;
   } catch {
-    return {};
+    return null;
   }
 }
 
-function writeMap(map: RevisionMap): boolean {
-  return safeStorage.setJSON(workspaceKey(REVISIONS_KEY), map);
-}
-
-/** The revision to stamp on the next write for a scope (max seen + 1). */
-export function nextRevision(scope: string): number {
-  const map = readMap();
-  return (map[scope] ?? 0) + 1;
-}
-
 /**
- * The next revision for a scope, recorded immediately (monotonic per
- * write attempt). Use this when computing the revision to send, so two
- * concurrent writes for the same scope never stamp the same revision.
- * A skipped revision (the write failed after the bump) is harmless —
- * revisions only need to increase, not be contiguous.
+ * Record the server-acked baseline for a scope. Forward-only on
+ * server_revision — an older ack never rewinds a newer baseline.
  */
-export function bumpRevision(scope: string): number {
-  const map = readMap();
-  const next = (map[scope] ?? 0) + 1;
-  map[scope] = next;
-  writeMap(map);
-  return next;
+export function recordBaseline(scope: string, baseline: Omit<SyncBaseline, "updated_at">): boolean {
+  const prev = getBaseline(scope);
+  if (prev && prev.server_revision > baseline.server_revision) return false;
+  const next: SyncBaseline = { ...baseline, updated_at: new Date().toISOString() };
+  // Every baseline recorded from a server row carries that row's HLC:
+  // advance the local clock past it, so a causally-later write from a
+  // slow-clock device still orders after the write it observed (see
+  // hlcObserve — observing an already-seen stamp is a no-op).
+  hlcObserve({ ms: baseline.hlc_ms, counter: baseline.hlc_counter });
+  return safeStorage.setJSON(workspaceKey(baselineKey(scope)), next);
 }
 
-/** Compute next revisions without advancing storage before durable enqueue. */
-export function nextRevisions(scopes:Iterable<string>):Record<string,number>{
-  const map=readMap();const result:Record<string,number>={};
-  for(const scope of scopes)result[scope]=(map[scope]??0)+1;
-  return result;
+/** The server revision of the last ack for a scope (0 when never synced). */
+export function getBaselineRevision(scope: string): number {
+  return getBaseline(scope)?.server_revision ?? 0;
 }
 
-/** Allocate a whole mutation batch using one read and one write. */
-export function bumpRevisions(scopes:Iterable<string>):Record<string,number>{
-  const map=readMap();const result:Record<string,number>={};
-  for(const scope of scopes){const next=(map[scope]??0)+1;map[scope]=next;result[scope]=next;}
-  writeMap(map);return result;
-}
-
-/** The highest revision seen for a scope (0 when never seen). */
-export function currentRevision(scope: string): number {
-  return readMap()[scope] ?? 0;
-}
-
-/**
- * Record a revision seen from the cloud (or after a successful local
- * write). Only moves forward — an older revision never overwrites a
- * newer one.
- */
+/** Observe a revision seen from the cloud (forward-only). Content unknown — use recordBaseline when known. */
 export function observeRevision(scope: string, revision: number): void {
   if (!Number.isFinite(revision) || revision <= 0) return;
-  const map = readMap();
-  const prev = map[scope] ?? 0;
-  if (revision > prev) {
-    map[scope] = Math.floor(revision);
-    writeMap(map);
-  }
+  const prev = getBaseline(scope);
+  if (prev && prev.server_revision >= revision) return;
+  recordBaseline(scope, {
+    server_revision: Math.floor(revision),
+    hlc_ms: prev?.hlc_ms ?? 0,
+    hlc_counter: prev?.hlc_counter ?? 0,
+    hlc_node: prev?.hlc_node ?? "",
+    content: prev?.content ?? null,
+  });
+}
+
+/** Observe a row's HLC seen from the cloud (advances the local HLC clock via the caller). */
+export function observeHlc(scope: string, hlc: HlcStamp): void {
+  const prev = getBaseline(scope);
+  if (!prev) return;
+  if (hlc.ms < prev.hlc_ms || (hlc.ms === prev.hlc_ms && hlc.counter <= prev.hlc_counter)) return;
+  recordBaseline(scope, {
+    server_revision: prev.server_revision,
+    hlc_ms: hlc.ms,
+    hlc_counter: hlc.counter,
+    hlc_node: hlc.node,
+    content: prev.content,
+  });
 }
 
 /** The scope for one drawing. */
@@ -114,14 +138,123 @@ export function prefsScope(symbol: string): string {
   return `prefs:${symbol}`;
 }
 
-// ── Last-written content (drawings conflict detection) ────────────────────
-// The local drawing store carries no revision, so to tell "this device
-// edited the drawing after its last write" from "another device changed
-// it", the app records what it last wrote per scope: the revision and a
-// content hash. On load, a drawing whose local content differs from the
-// last-written hash was edited locally; a cloud revision above the
-// last-written revision means the cloud changed too. Both at once, with
-// different content, is a conflict.
+// Scope parsing: symbols themselves contain ":" (e.g. "FX:EURUSD"), so
+// a naive split(":")[1] returns "FX" instead of the symbol. Drawing ids
+// never contain ":", so the drawing scope is parsed from the right;
+// the prefs scope is everything after the "prefs:" prefix.
+/** Symbol from a `drawing:<symbol>:<drawing_id>` scope, or null when malformed. */
+export function symbolFromDrawingScope(scope: string): string | null {
+  if (!scope.startsWith("drawing:")) return null;
+  const lastColon = scope.lastIndexOf(":");
+  if (lastColon <= "drawing:".length) return null;
+  return scope.slice("drawing:".length, lastColon);
+}
+
+/** Drawing id from a `drawing:<symbol>:<drawing_id>` scope, or null when malformed. */
+export function drawingIdFromScope(scope: string): string | null {
+  if (!scope.startsWith("drawing:")) return null;
+  const lastColon = scope.lastIndexOf(":");
+  if (lastColon <= "drawing:".length || lastColon === scope.length - 1) return null;
+  return scope.slice(lastColon + 1);
+}
+
+/** Symbol from a `prefs:<symbol>` scope, or null when malformed. */
+export function symbolFromPrefsScope(scope: string): string | null {
+  return scope.startsWith("prefs:") ? scope.slice("prefs:".length) : null;
+}
+
+/** Identity key columns per table (same as the v1/v2 RPC key CASE). */
+export const SYNC_ROW_KEYS: Record<string, readonly string[]> = {
+  drawings: ["symbol", "drawing_id"],
+  chart_preferences: ["symbol"],
+  watchlists: ["name"],
+  watchlist_favorites: ["symbol"],
+  chart_templates: ["name"],
+  journal_entries: ["id"],
+  // paper_accounts is keyed by label (UNIQUE (user_id, label)); `id` is
+  // a server-generated surrogate and is stripped at enqueue when it is
+  // a local non-UUID id ("demo"), so it must NOT be part of the scope.
+  paper_accounts: ["label"],
+  paper_positions: ["id", "account_id"],
+  paper_orders: ["id", "account_id"],
+  paper_history: ["id", "account_id"],
+  alerts: ["id"],
+  workspaces: ["name"],
+  indicator_settings: ["symbol", "indicator_id"],
+  replay_configs: ["name"],
+  replay_profiles: ["name"],
+};
+
+/** The baseline scope for one row of a synced table. */
+export function scopeForTableRow(table: string, row: Readonly<Record<string, unknown>>): string | null {
+  if (table === "drawings") {
+    return typeof row.symbol === "string" && typeof row.drawing_id === "string"
+      ? drawingScope(row.symbol, row.drawing_id)
+      : null;
+  }
+  if (table === "chart_preferences") {
+    return typeof row.symbol === "string" ? prefsScope(row.symbol) : null;
+  }
+  const keys = SYNC_ROW_KEYS[table];
+  if (!keys) return null;
+  const parts: string[] = [];
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value !== "string" || value === "") return null;
+    parts.push(value);
+  }
+  return `${table}:${parts.join(":")}`;
+}
+
+/** System columns that are not part of a row's merge content. */
+const SYSTEM_COLUMNS = new Set([
+  "revision",
+  "created_at",
+  "updated_at",
+  "deleted_at",
+  "hlc_ms",
+  "hlc_counter",
+  "hlc_node",
+  "last_op_id",
+  "last_device",
+]);
+
+/** Tables keyed by a name/label rather than a UUID: the `id` column is a
+ * server-generated surrogate, never user content. Merge content excludes
+ * it, so a local row carrying a legacy non-UUID id and the server row
+ * carrying its generated UUID still compare as the same content.
+ * (Mirrors axionex_sync_content in the v2 RPC — keep the two in lockstep.
+ * This set is the same as SANITIZE_ID_TABLES in services/sync/journal.ts.) */
+const NAME_KEYED_TABLES = new Set([
+  "watchlists",
+  "chart_templates",
+  "replay_configs",
+  "replay_profiles",
+  "workspaces",
+  "paper_accounts",
+]);
+
+/**
+ * The merge content of a row: the drawing jsonb for drawings, the prefs
+ * jsonb for chart_preferences, and the whole row minus system columns
+ * for the other tables. Mirrors `axionex_sync_content` in the v2 RPC.
+ */
+export function contentForTableRow(table: string, row: Readonly<Record<string, unknown>>): unknown {
+  if (table === "drawings") return row.drawing ?? null;
+  if (table === "chart_preferences") return row.prefs ?? null;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (SYSTEM_COLUMNS.has(key)) continue;
+    if (key === "id" && NAME_KEYED_TABLES.has(table)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+// ── Compatibility shims (last-written content = baseline content) ────────
+// The local drawing/prefs stores carry no revision, so to tell "this
+// device edited after its last write" from "another device changed it",
+// callers compare the local content against the baseline content.
 
 export interface WrittenState {
   revision: number;
@@ -129,118 +262,39 @@ export interface WrittenState {
   hash: string;
 }
 
-const WRITTEN_KEY = "nexus:revisions:written:v1";
-
-function readWrittenMap(): Record<string, WrittenState> {
-  try {
-    const raw = safeStorage.getItem(workspaceKey(WRITTEN_KEY));
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, WrittenState> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (
-        v && typeof v === "object" && !Array.isArray(v)
-        && typeof (v as WrittenState).revision === "number"
-        && typeof (v as WrittenState).hash === "string"
-      ) {
-        out[k] = { revision: (v as WrittenState).revision, hash: (v as WrittenState).hash };
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-/** Record what this device last wrote for a scope (revision + content). */
+/** Record what this device last wrote for a scope (revision + content). Kept for callers that compare against the last ack. */
 export function recordWritten(scope: string, revision: number, content: unknown): void {
   if (!Number.isFinite(revision) || revision <= 0) return;
-  const map = readWrittenMap();
-  if ((map[scope]?.revision ?? 0) > revision) return;
-  map[scope] = { revision: Math.floor(revision), hash: JSON.stringify(content) };
-  try {
-    safeStorage.setItem(workspaceKey(WRITTEN_KEY), JSON.stringify(map));
-  } catch {
-    // Best-effort; a full store must not break sync.
-  }
+  const prev = getBaseline(scope);
+  recordBaseline(scope, {
+    server_revision: Math.floor(revision),
+    hlc_ms: prev?.hlc_ms ?? ZERO_HLC.ms,
+    hlc_counter: prev?.hlc_counter ?? ZERO_HLC.counter,
+    hlc_node: prev?.hlc_node ?? ZERO_HLC.node,
+    content,
+  });
 }
 
 /** What this device last wrote for a scope (null when never written). */
 export function getWritten(scope: string): WrittenState | null {
-  return readWrittenMap()[scope] ?? null;
+  const baseline = getBaseline(scope);
+  if (!baseline) return null;
+  return { revision: baseline.server_revision, hash: JSON.stringify(baseline.content) };
 }
 
-// Pending is a local durable queue marker, not a database acknowledgement.
-const PENDING_KEY = "nexus:revisions:pending:v1";
-
-function readPendingMap(): Record<string, WrittenState> {
+/** Snapshot of the drawing baselines, for verification of many drawings at once. */
+export function getDrawingWrittenSnapshot(): Readonly<Record<string, WrittenState>> {
+  const out: Record<string, WrittenState> = {};
   try {
-    const raw = safeStorage.getItem(workspaceKey(PENDING_KEY));
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, WrittenState> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (
-        v && typeof v === "object" && !Array.isArray(v)
-        && typeof (v as WrittenState).revision === "number"
-        && typeof (v as WrittenState).hash === "string"
-      ) {
-        out[k] = { revision: (v as WrittenState).revision, hash: (v as WrittenState).hash };
-      }
+    const prefix = workspaceKey("nexus:sync:base:v1:drawing:");
+    for (const key of safeStorage.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const scope = key.slice(prefix.length);
+      const baseline = getBaseline(`drawing:${scope}`);
+      if (baseline) out[`drawing:${scope}`] = { revision: baseline.server_revision, hash: JSON.stringify(baseline.content) };
     }
-    return out;
   } catch {
-    return {};
+    // Best-effort snapshot.
   }
-}
-
-function writePendingMap(map: Record<string, WrittenState>): boolean {
-  return safeStorage.setJSON(workspaceKey(PENDING_KEY), map);
-}
-
-/** Record a write that is durably queued but not yet database-acked. */
-export function recordPending(scope: string, revision: number, content: unknown): void {
-  if (!Number.isFinite(revision) || revision <= 0) return;
-  const map = readPendingMap();
-  if ((map[scope]?.revision ?? 0) > revision) return;
-  map[scope] = { revision: Math.floor(revision), hash: JSON.stringify(content) };
-  writePendingMap(map);
-}
-
-/** The pending (unacked) write for a scope, if one is queued. */
-export function getPending(scope: string): WrittenState | null {
-  return readPendingMap()[scope] ?? null;
-}
-
-/** Clear the pending baseline (called by the drain on DB-ack). */
-export function clearPending(scope: string, acknowledgedRevision = Infinity): void {
-  const map = readPendingMap();
-  if (!(scope in map) || map[scope]!.revision > acknowledgedRevision) return;
-  delete map[scope];
-  writePendingMap(map);
-}
-
-/** Snapshot once for verification of hundreds of drawings, rather than parsing
- * the complete acknowledgement ledger for every row. */
-export function getDrawingWrittenSnapshot():Readonly<Record<string,WrittenState>>{return readWrittenMap();}
-export function getPendingRevisionSnapshot():Readonly<Record<string,WrittenState>>{return readPendingMap();}
-
-export function recordRevisionBatch(rows:ReadonlyArray<{scope:string;revision:number;content:unknown;deleted:boolean}>,ack:boolean):boolean{
-  if(!rows.length)return true;
-  const revisions=readMap(),pending=readPendingMap(),written=ack?readWrittenMap():null;
-  let revisionChanged=false,pendingChanged=false,writtenChanged=false;
-  for(const row of rows){
-    const {scope,revision,content,deleted}=row;
-    if(!Number.isFinite(revision)||revision<=0)continue;
-    if((revisions[scope]??0)<revision){revisions[scope]=revision;revisionChanged=true;}
-    if(ack){
-      if(!deleted&&written&&(written[scope]?.revision??0)<=revision){written[scope]={revision,hash:JSON.stringify(content)};writtenChanged=true;}
-      if(pending[scope]&&pending[scope]!.revision<=revision){delete pending[scope];pendingChanged=true;}
-    }else if((pending[scope]?.revision??0)<=revision){pending[scope]={revision,hash:JSON.stringify(deleted?{deleted:true}:content)};pendingChanged=true;}
-  }
-  if (revisionChanged && !writeMap(revisions)) return false;
-  if (writtenChanged && written && !safeStorage.setJSON(workspaceKey(WRITTEN_KEY), written)) return false;
-  return !pendingChanged || writePendingMap(pending);
+  return out;
 }

@@ -4,8 +4,10 @@ import { drawingScope,getDrawingWrittenSnapshot } from "../services/revisions.ts
 import { drawingsEqual,matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { verifyDrawingCopies, type DrawingVerification } from "../services/drawing-verification.ts";
 import { workspaceDrawingKey, workspaceScope } from "../services/workspace-scope.ts";
-import { SYNC_CONFLICT_EVENT, SYNC_REMOTE_EVENT, getDiagnosticResetAt, resetDiagnosticHistory } from "../services/persistence.ts";
-import { SUPABASE_SYNC_EVENT, SYNC_DEAD_LETTER_EVENT } from "../services/supabase.ts";
+import { SYNC_REMOTE_EVENT, getDiagnosticResetAt, resetDiagnosticHistory } from "../services/persistence.ts";
+import { SUPABASE_SYNC_EVENT } from "../services/supabase.ts";
+import { SYNC_PRESERVED_EVENT, type PreservedEntry } from "../services/sync/preserved.ts";
+import type { SyncOp } from "../services/sync/journal.ts";
 import type { SyncDiagnostics, TableDiagnostic } from "../services/syncDiagnostics.ts";
 import { summarizeSync, HEALTH_TEXT, HEALTH_DOT } from "../lib/diagnostics-presentation.ts";
 
@@ -40,18 +42,18 @@ const STATE_LABEL: Record<TableDiagnostic["state"], string> = {
   synced: "Synced",
   saving: "Saving…",
   offline: "Offline",
+  retrying: "Retrying…",
+  attention: "Needs attention",
   local: "Local only",
-  conflict: "Conflict",
-  stuck: "Stuck",
 };
 
 const STATE_DOT: Record<TableDiagnostic["state"], string> = {
   synced: "bg-emerald-500",
   saving: "bg-amber-400",
   offline: "bg-amber-400",
+  retrying: "bg-amber-400",
+  attention: "bg-red-500",
   local: "bg-zinc-400",
-  conflict: "bg-red-500",
-  stuck: "bg-red-500",
 };
 
 export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: () => void;symbol?:string;drawings?:DrawingLine[] }) {
@@ -63,13 +65,12 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const [diag, setDiag] = useState<SyncDiagnostics | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [quarantined, setQuarantined] = useState<string | null>(null);
-  const [resolving, setResolving] = useState<string | null>(null);
   const [resolutionError, setResolutionError] = useState("");
   const [resetMessage, setResetMessage] = useState("");
   const [rechecking, setRechecking] = useState(false);
   const [recheckResult, setRecheckResult] = useState("");
-  const resolvingRef = useRef(false);
-  const [deadLetterBusy, setDeadLetterBusy] = useState<string | null>(null);
+  const [preservedBusy, setPreservedBusy] = useState<string | null>(null);
+  const [ops, setOps] = useState<SyncOp[] | null>(null);
 
   const ackTimestamp=diag?.tables.find(t=>t.table==="drawings")?.lastAckAt;
   const ackCount=diag?.tables.find(t=>t.table==="drawings")?.acks;
@@ -114,7 +115,11 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const refresh = async () => {
     try{const diagMod=await import("../services/syncDiagnostics.ts");
     const rtMod=await import("../services/realtime.ts").catch(()=>null);
-    setDiag(diagMod.getSyncDiagnostics(rtMod?.getRealtimeState()));}catch{setVerifyError("Diagnostics could not be loaded. Your chart remains active.");}
+    setDiag(diagMod.getSyncDiagnostics(rtMod?.getRealtimeState()));
+    const sb=await import("../services/supabase.ts");
+    const journal=await import("../services/sync/journal.ts");
+    const owner=sb.getStoredSupabaseUserId();
+    setOps(owner?journal.listJournalOps(owner):[]);}catch{setVerifyError("Diagnostics could not be loaded. Your chart remains active.");}
   };
 
   useEffect(() => {
@@ -129,7 +134,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
       if (!cancelled&&!scheduled)scheduled=setTimeout(()=>{scheduled=undefined;if(!cancelled)void refresh();},150);
     };
     window.addEventListener(SUPABASE_SYNC_EVENT, onChange);
-    window.addEventListener(SYNC_CONFLICT_EVENT, onChange);
+    window.addEventListener(SYNC_PRESERVED_EVENT, onChange);
     const onRemoteChange = (event: Event) => {
       const detail = (event as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
       if (detail?.table === "drawings" || detail?.poll) {
@@ -140,7 +145,6 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
       onChange();
     };
     window.addEventListener(SYNC_REMOTE_EVENT, onRemoteChange);
-    window.addEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
     window.addEventListener("nexus-sync-ledger",onChange);
     window.addEventListener("storage",onChange);
     // The realtime status is picked up by the 5 s refresh below (which
@@ -151,9 +155,8 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     return () => {
       cancelled = true;
       window.removeEventListener(SUPABASE_SYNC_EVENT, onChange);
-      window.removeEventListener(SYNC_CONFLICT_EVENT, onChange);
+      window.removeEventListener(SYNC_PRESERVED_EVENT, onChange);
       window.removeEventListener(SYNC_REMOTE_EVENT, onRemoteChange);
-      window.removeEventListener(SYNC_DEAD_LETTER_EVENT, onChange);
       window.removeEventListener("nexus-sync-ledger",onChange);
       window.removeEventListener("storage",onChange);
       if(scheduled)clearTimeout(scheduled);
@@ -179,55 +182,54 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     void refresh();
   };
 
-  const retryDeadLetter = async (id: string) => {
-    setDeadLetterBusy(`retry:${id}`);
+  const restorePreserved = async (entry: PreservedEntry) => {
+    setPreservedBusy(`restore:${entry.id}`);
     try {
-      const { retryDeadLetter: retry } = await import("../services/supabase.ts");
-      await retry(id);
-    } finally {
-      setDeadLetterBusy(null);
-      void refresh();
-    }
-  };
-
-  const discardDeadLetter = async (id: string) => {
-    setDeadLetterBusy(`discard:${id}`);
-    try {
-      const { discardDeadLetter: discard } = await import("../services/supabase.ts");
-      discard(id);
-    } finally {
-      setDeadLetterBusy(null);
-      void refresh();
-    }
-  };
-
-  const resolve = async (table: string, key: string, choice: "mine" | "cloud") => {
-    if (resolvingRef.current) return;
-    resolvingRef.current = true;
-    setResolutionError("");
-    setResolving(`${table}:${key}:${choice}`);
-    try {
-      const { resolveConflict } = await import("../services/persistence.ts");
-      if (!await resolveConflict(table as never, key, choice)) {
-        setResolutionError("Resolution was not confirmed. Your saved conflict remains available for recovery.");
+      const { restorePreservedEntry } = await import("../services/persistence.ts");
+      if (!await restorePreservedEntry(entry.id)) {
+        setResolutionError("Restore was not confirmed. The preserved copy is still available for review.");
       }
     } catch {
-      setResolutionError("Resolution failed. Review the conflict and retry.");
+      setResolutionError("Restore failed. Review the preserved copy and retry.");
     } finally {
-      resolvingRef.current = false;
-      setResolving(null);
+      setPreservedBusy(null);
+      void refresh();
+    }
+  };
+
+  const dismissPreserved = async (entry: PreservedEntry) => {
+    setPreservedBusy(`dismiss:${entry.id}`);
+    try {
+      const { dismissPreserved: dismiss } = await import("../services/sync/preserved.ts");
+      if (!dismiss(entry.id)) setResolutionError("Dismiss was not confirmed.");
+    } finally {
+      setPreservedBusy(null);
+      void refresh();
+    }
+  };
+
+  const discardQueued = async (op: SyncOp) => {
+    if (!window.confirm("Discard this queued write? Your local data stays local — only the cloud copy stops being updated. This cannot be undone.")) return;
+    setPreservedBusy(`discard:${op.id}`);
+    try {
+      const { discardQueuedWrite } = await import("../services/supabase.ts");
+      if (!await discardQueuedWrite(op.id)) {
+        setResolutionError("Discard was refused — this row has no acked cloud copy yet, so discarding would lose the only upload.");
+      }
+    } finally {
+      setPreservedBusy(null);
       void refresh();
     }
   };
 
   const recheck = async () => {
-    if (rechecking || resolvingRef.current) return;
+    if (rechecking) return;
     setRechecking(true); setRecheckResult("");
     try {
       const { recheckRecordedConflicts } = await import("../services/persistence.ts");
       const result = await recheckRecordedConflicts();
       setRecheckResult(`${result.confirmed} confirmed and cleared · ${result.remaining} still need review${result.unavailable ? ` · ${result.unavailable} readbacks unavailable` : ""}. No competing edit discarded.`);
-    } catch { setRecheckResult("Cloud verification failed; all conflict copies retained."); }
+    } catch { setRecheckResult("Cloud verification failed; all preserved copies retained."); }
     finally { setRechecking(false); void refresh(); }
   };
 
@@ -259,7 +261,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
         <div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${HEALTH_DOT[summary.tone]}`} /><span className={`text-sm font-semibold ${HEALTH_TEXT[summary.tone]}`}>{summary.title}</span></div>
         <p className="mt-2 leading-relaxed text-muted-foreground">{summary.detail}</p>
         <div className="mt-3 grid grid-cols-3 gap-2">
-          {[["Waiting to save",diag.pendingTotal],["Conflicts",diag.conflicts.length],["Failed saves",diag.deadLetters.length]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-2"><div className="text-lg font-semibold tabular-nums">{value}</div><div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div></div>)}
+          {[["Waiting to save",diag.pendingTotal],["Preserved for review",diag.preserved.filter((e)=>e.status==="preserved").length],["Need attention",diag.attentionTotal]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-2"><div className="text-lg font-semibold tabular-nums">{value}</div><div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div></div>)}
         </div>
         <p className="mt-3 border-t border-border pt-2">Other devices: <span className={diag.realtime.status==="connected"?"text-emerald-400":"text-muted-foreground"}>{diag.realtime.status==="connected"?"Live sync connected":diag.realtime.status==="polling"?"Periodic updates":diag.realtime.status==="connecting"?"Connecting…":"Live sync not confirmed"}</span></p>
       </section>}
@@ -291,37 +293,36 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
       ) : (
         <div className="mt-2 space-y-3">
           {recheckResult && <p role="status" className="text-muted-foreground">{recheckResult}</p>}
-          {/* Conflicts */}
-          {diag.conflicts.length > 0 && (
+          {/* Preserved for review — merged divergences, never silently discarded */}
+          {diag.preserved.filter((e) => e.status === "preserved").length > 0 && (
             <div>
-              <p className="text-sm font-semibold text-amber-400">Resolve competing edits</p>
-              <p className="mt-1 text-muted-foreground">Saved competing versions, not necessarily failed current writes.</p>
-              <button type="button" disabled={rechecking || resolving !== null} onClick={()=>void recheck()} className="mt-2 rounded border border-border px-2 py-1">{rechecking?"Checking database…":"Recheck all conflicts against database"}</button>
+              <p className="text-sm font-semibold text-amber-400">Preserved for review</p>
+              <p className="mt-1 text-muted-foreground">Two edits diverged, so the merge kept one version live and preserved the other here. Restoring brings it back as a copy — nothing is overwritten, nothing is deleted by dismissing.</p>
+              <button type="button" disabled={rechecking || preservedBusy !== null} onClick={()=>void recheck()} className="mt-2 rounded border border-border px-2 py-1">{rechecking?"Checking database…":"Recheck preserved copies against database"}</button>
               {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
               <div className="mt-1 space-y-1.5">
-                {diag.conflicts.map((c) => (
-                  <div key={`${c.table}:${c.key}`} className="rounded border border-red-500/40 px-2 py-1.5">
+                {diag.preserved.filter((e) => e.status === "preserved").map((e) => (
+                  <div key={e.id} className="rounded border border-amber-500/40 px-2 py-1.5">
                     <p>
-                      {c.table} · {typeof c.meta?.symbol === "string" && c.meta.symbol ? `${c.meta.symbol} · ` : ""}{c.key} — changed on this device and in the cloud (local rev {c.localRevision}, cloud rev{" "}
-                      {c.remoteRevision}) · detected {new Date(c.detectedAt).toLocaleString()}.
+                      {e.table} · {e.row_key}{e.field_key ? ` · key “${e.field_key}”` : ""} — {e.reason} · {new Date(e.created_at).toLocaleString()}.
                     </p>
-                    <p className="mt-0.5 text-muted-foreground">The cloud version is shown; the local version is preserved here.</p>
+                    <p className="mt-0.5 text-muted-foreground">Preserved: {JSON.stringify(e.local_content)?.slice(0, 160) ?? "—"}</p>
                     <div className="mt-1.5 flex gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void resolve(c.table, c.key, "mine")}
-                        disabled={resolving !== null || rechecking}
+                        onClick={() => void restorePreserved(e)}
+                        disabled={preservedBusy !== null || rechecking}
                         className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
                       >
-                        Keep mine
+                        Restore as copy
                       </button>
                       <button
                         type="button"
-                        onClick={() => void resolve(c.table, c.key, "cloud")}
-                        disabled={resolving !== null || rechecking}
+                        onClick={() => void dismissPreserved(e)}
+                        disabled={preservedBusy !== null || rechecking}
                         className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
                       >
-                        Keep cloud
+                        Dismiss
                       </button>
                     </div>
                   </div>
@@ -330,10 +331,8 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
             </div>
           )}
 
-
-
           {/* Per-table state */}
-          <details className="rounded-lg border border-border p-3" open={diag.tables.some(t=>t.state==="conflict"||t.state==="stuck"||t.state==="offline") ? true : undefined}>
+          <details className="rounded-lg border border-border p-3" open={diag.tables.some(t=>t.state==="attention"||t.state==="offline"||t.state==="retrying") ? true : undefined}>
             <summary className="cursor-pointer font-medium">Saved data by category <span className="ml-1 font-normal text-muted-foreground">({diag.tables.filter(t=>t.state==="synced").length} with recorded saves)</span></summary>
             <p className="mt-2 text-muted-foreground">No recent confirmation means no write was acknowledged since the reset; it does not mean cloud data was lost.</p>
             <div className="mt-1 space-y-1">
@@ -360,7 +359,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
           </details>
 
           {/* Outbox */}
-          <details className="rounded-lg border border-border p-3" open={diag.retry.stuck||diag.outbox.status==="corrupt" ? true : undefined}>
+          <details className="rounded-lg border border-border p-3" open={diag.attentionTotal>0||diag.outbox.status==="corrupt" ? true : undefined}>
             <summary className="cursor-pointer font-medium">Save queue & recovery</summary>
             <p className="mt-1 text-muted-foreground">
               {diag.outbox.status === "empty"
@@ -372,9 +371,9 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
             {diag.outbox.preview.length > 0 && (
               <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">{diag.outbox.preview.join(" · ")}</p>
             )}
-            {diag.retry.stuck && (
+            {diag.retry.attempts > 0 && (
               <p className="mt-1 text-muted-foreground">
-                Retry gave up after {diag.retry.attempts} failures{diag.retry.lastError ? ` — ${diag.retry.lastError}` : ""}.
+                Retrying after {diag.retry.attempts} failed attempt{diag.retry.attempts === 1 ? "" : "s"}{diag.retry.lastError ? ` — ${diag.retry.lastError}` : ""}. Writes keep retrying with backoff; nothing is ever dropped.
               </p>
             )}
             <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -392,13 +391,13 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                   onClick={quarantine}
                   className="rounded-full border border-red-500/50 px-2.5 py-1 text-[11px] text-red-400 hover:bg-red-500/10"
                 >
-                  Clear the stuck queue (keeps a backup)
+                  Clear the corrupt queue (keeps a backup)
                 </button>
               )}
             </div>
             {quarantined && (
               <p className="mt-1 text-muted-foreground">
-                Stuck queue quarantined and kept as a backup ({quarantined}). Sync can resume; the backup is downloadable from the
+                Corrupt queue quarantined and kept as a backup ({quarantined}). Sync can resume; the backup is downloadable from the
                 browser&apos;s storage.
               </p>
             )}
@@ -410,43 +409,42 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
             )}
           </details>
 
-          {/* Dead letters — permanently rejected writes, kept (never silently dropped) */}
-          {diag.deadLetters.length > 0 && (
+          {/* Pending writes + attention */}
+          {(diag.pendingTotal > 0 || diag.attentionTotal > 0) && (
             <div>
-              <p className="font-semibold">Writes that could not be delivered</p>
+              <p className="font-semibold">Pending writes ({diag.pendingTotal})</p>
               <p className="mt-1 text-muted-foreground">
-                The database permanently rejected these — they were set aside so the queue could move on. Nothing here was deleted.
+                Queued writes waiting for the database. They retry forever with backoff — nothing is ever set aside or dropped.
+                {diag.nextRetryAtMs ? ` Next retry ${new Date(diag.nextRetryAtMs).toLocaleTimeString()}.` : ""}
               </p>
-              <div className="mt-1 space-y-1.5">
-                {diag.deadLetters.map((d) => (
-                  <div key={d.id} className="rounded border border-red-500/40 px-2 py-1.5">
-                    <p className="font-mono text-[11px]">
-                      {d.method} {d.path}
-                    </p>
-                    <p className="mt-0.5 text-muted-foreground">
-                      {d.error} after {d.attempts} attempt{d.attempts === 1 ? "" : "s"} · set aside {formatTime(d.quarantinedAt)}
-                    </p>
-                    <div className="mt-1.5 flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void retryDeadLetter(d.id)}
-                        disabled={deadLetterBusy === `retry:${d.id}`}
-                        className="rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
-                      >
-                        Retry
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void discardDeadLetter(d.id)}
-                        disabled={deadLetterBusy === `discard:${d.id}`}
-                        className="rounded-full border border-red-500/50 px-2.5 py-1 text-[11px] text-red-400 hover:bg-red-500/10 disabled:opacity-50"
-                      >
-                        Discard
-                      </button>
+              {ops && ops.length > 0 && (
+                <div className="mt-1 space-y-1.5">
+                  {ops.slice(0, 8).map((op) => (
+                    <div key={op.id} className="rounded border border-border px-2 py-1.5">
+                      <p className="font-mono text-[11px]">{op.table} · {op.row_key} · {op.kind}</p>
+                      <p className="mt-0.5 text-muted-foreground">
+                        Queued {new Date(op.enqueued_at).toLocaleString()} · {op.attempts} attempt{op.attempts === 1 ? "" : "s"}
+                        {op.next_retry_at_ms ? ` · next retry ${new Date(op.next_retry_at_ms).toLocaleTimeString()}` : ""}
+                        {op.attention ? ` · Attention: ${op.attention}` : ""}
+                        {op.last_error ? ` · Last error: ${op.last_error}` : ""}
+                      </p>
+                      {op.attention && (
+                        <div className="mt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void discardQueued(op)}
+                            disabled={preservedBusy === `discard:${op.id}`}
+                            className="rounded-full border border-red-500/50 px-2.5 py-1 text-[11px] text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                          >
+                            Discard this queued write
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                  {ops.length > 8 && <p className="text-muted-foreground">…and {ops.length - 8} more.</p>}
+                </div>
+              )}
             </div>
           )}
 
@@ -478,10 +476,10 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
           </div>
       <div className="mt-2 space-y-1">
         {getDiagnosticResetAt() && <p className="text-muted-foreground">Diagnostic baseline: {new Date(getDiagnosticResetAt()!).toLocaleString()}</p>}
-        <button type="button" disabled={resolving !== null || rechecking} onClick={() => {
-          if (!window.confirm("Clear historical sync logs and archive existing conflict copies? Actual drawings and pending writes will remain.")) return;
+        <button type="button" disabled={preservedBusy !== null || rechecking} onClick={() => {
+          if (!window.confirm("Clear historical sync logs? Actual drawings, preserved copies and pending writes will remain.")) return;
           const ok = resetDiagnosticHistory();
-          setResetMessage(ok ? "History cleared. New conflicts will be recorded normally." : "Reset could not be completed; check browser storage.");
+          setResetMessage(ok ? "History cleared. New merges will be recorded normally." : "Reset could not be completed; check browser storage.");
           setRecheckResult(""); setResolutionError(""); void refresh();
         }} className="rounded border border-border px-2 py-1">Reset diagnostic history</button>
         {resetMessage && <p role="status">{resetMessage}</p>}

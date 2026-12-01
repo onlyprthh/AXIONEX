@@ -10,8 +10,12 @@ import {
   isSupabaseConfigured,
   supabaseDrawings,
 } from "../services/supabase";
-import { currentRevision, drawingScope, getPending, getWritten, observeRevision, recordWritten } from "../services/revisions";
-import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from "../services/persistence";
+import { drawingScope, getBaseline, getWritten, recordBaseline, recordWritten, symbolFromDrawingScope } from "../services/revisions";
+import { archiveLoser } from "../services/persistence";
+import { pendingOpsForScope } from "../services/supabase";
+import { hlcFromRow } from "../services/sync/hlc.ts";
+import type { PreservedEntry } from "../services/sync/preserved.ts";
+import { uid } from "../lib/uid.ts";
 import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { validateDrawing } from "../lib/chart-plugins/drawing-tools/validate.ts";
 import { toast } from "../services/toast.ts";
@@ -57,33 +61,34 @@ function reportLocalWrite(write: Promise<boolean>): void {
 
 /**
  * Merge cloud drawing rows (with revision + deleted_at) with a local set.
- * Rules:
- *  - a tombstone (deleted on another device) drops the local drawing,
- *    unless the local content differs from the tombstoned content — an
- *    edit after the delete resurrects it on the next save;
+ * Sync v2 rules (mirror of the RPC merge):
+ *  - a tombstone (deleted on another device) drops the local drawing.
+ *    A differing local edit is archived for review (edit-vs-delete) —
+ *    unless a journal op is queued for the drawing, in which case the
+ *    server archives the loser on drain and the RPC receipt mirrors it;
  *  - a live cloud row wins when the local drawing is unchanged since
- *    this device last wrote it; when BOTH sides changed (local edit +
- *    a higher cloud revision) with different content, it is a conflict
- *    — recorded, cloud shown, local preserved for "Keep mine" — never
- *    silently overwritten;
+ *    the last server ack (the baseline); when BOTH sides changed with
+ *    different content, the server row is adopted (the server already
+ *    ran the same rule) and the local version is archived for review —
+ *    never silently overwritten, never a forced Keep mine / Keep cloud;
  *  - a local-only drawing is preserved and NOT uploaded automatically
  *    (do not push device-local data into whichever account happens to
  *    sign in).
  *
- * The "last wrote" baseline is the pending (unacked) write when one is
- * queued, else the last database-acked write. When NEITHER exists (never
- * wrote from this browser: edits made while signed out, then sign-in; or
- * a fresh browser), the baseline is the cloud row itself — a local
- * drawing whose content differs from it counts as locally changed, so a
- * differing cloud row is a conflict, not a silent overwrite.
+ * The baseline is the last server-acked state for the drawing scope.
+ * When NEITHER a baseline nor a journal op exists (never wrote from
+ * this browser: edits made while signed out, then sign-in; or a fresh
+ * browser), the baseline is the cloud row itself — a local drawing
+ * whose content differs from it counts as locally changed.
  */
 export function mergeRemoteDrawings(
   local: DrawingLine[],
-  remote: Array<{ drawing_id: string; drawing: DrawingLine; revision: number; deleted_at: string | null }>,
+  remote: Array<{ drawing_id: string; drawing: DrawingLine; revision: number; deleted_at: string | null; hlc_ms?: number; hlc_counter?: number; hlc_node?: string }>,
   symbol: string,
   timeframe: string,
   staging: ReadonlySet<string> = new Set(),
 ): { merged: DrawingLine[]; localOnly: DrawingLine[]; conflicts: number } {
+  void timeframe;
   const byId = new Map<string, DrawingLine>();
   for (const d of local) byId.set(d.id, d);
   let conflicts = 0;
@@ -92,48 +97,55 @@ export function mergeRemoteDrawings(
     // by an incoming poll before its revision is queued.
     if (staging.has(row.drawing_id)) continue;
     const scope = drawingScope(symbol, row.drawing_id);
-    const known = currentRevision(scope);
-    const pending = getPending(scope);
-    if (row.revision < known || (pending && row.revision < pending.revision)) continue;
-    observeRevision(scope, row.revision);
-    if (!row.deleted_at) reconcileConfirmedConflict("drawings", row.drawing_id, row.drawing, row.revision, symbol);
+    const baseline = getBaseline(scope);
+    const baseRevision = baseline?.server_revision ?? 0;
+    if (row.revision < baseRevision) continue;
+    const pendingOp = pendingOpsForScope(scope).length > 0;
     const localDrawing = byId.get(row.drawing_id);
+    const rowHlc = hlcFromRow(row);
     if (row.deleted_at) {
       if (!localDrawing) continue;
-      if (!pending && (drawingsEqual(localDrawing, row.drawing) || matchesWrittenContent(localDrawing, getWritten(scope)?.hash))) byId.delete(row.drawing_id);
+      const localChanged = !drawingsEqual(localDrawing, row.drawing) && !matchesWrittenContent(localDrawing, getWritten(scope)?.hash);
+      if (localChanged && !pendingOp) {
+        archiveLoser("drawings", scope, localDrawing, row.drawing, baseline?.content ?? null, "edit-vs-delete");
+        conflicts += 1;
+      }
+      byId.delete(row.drawing_id);
+      recordBaseline(scope, { server_revision: row.revision, hlc_ms: rowHlc.ms, hlc_counter: rowHlc.counter, hlc_node: rowHlc.node, content: row.drawing });
       continue;
     }
     if (!localDrawing) {
-      if (pending) continue; // Do not resurrect a locally queued deletion.
+      if (pendingOp) continue; // Do not resurrect a locally queued deletion.
       byId.set(row.drawing_id, row.drawing);
       recordWritten(scope, row.revision, row.drawing);
       continue;
     }
     if (drawingsEqual(localDrawing, row.drawing)) {
-      if (!pending) recordWritten(scope, row.revision, localDrawing);
+      if (!pendingOp) recordWritten(scope, row.revision, localDrawing);
       continue;
     }
     const written = getWritten(scope);
-    const baseline = pending ?? written;
-    // A queued mutation is not proof that the remote holds it. Preserve
-    // a differing unacknowledged local edit on a revision collision.
-    const localChanged = !!pending || !written || !matchesWrittenContent(localDrawing, written.hash);
+    // A queued op is not proof that the remote holds it. Preserve a
+    // differing unacknowledged local edit on a revision collision.
+    const localChanged = pendingOp || !written || !matchesWrittenContent(localDrawing, written.hash);
     // An unchanged acknowledged cloud row is not a concurrent edit. Equal
     // revisions still require a content check (notably on a pending collision).
-    const cloudChanged = pending ? row.revision >= pending.revision : !written ||
+    const cloudChanged = pendingOp ? row.revision >= baseRevision : !written ||
       row.revision > written.revision || !matchesWrittenContent(row.drawing, written.hash);
     if (localChanged && cloudChanged) {
-      conflicts += 1;
-      if (!recordConflict("drawings", row.drawing_id, localDrawing, row.drawing, baseline?.revision ?? 0, row.revision, { symbol, timeframe })) continue;
-      byId.set(row.drawing_id, row.drawing); // cloud shown, local preserved in the registry
-      if (!pending) recordWritten(scope, row.revision, row.drawing);
+      if (!pendingOp) {
+        archiveLoser("drawings", scope, localDrawing, row.drawing, baseline?.content ?? null, "same-row-both-edited");
+        conflicts += 1;
+      }
+      byId.set(row.drawing_id, row.drawing); // server row shown, local preserved for review
+      recordBaseline(scope, { server_revision: row.revision, hlc_ms: rowHlc.ms, hlc_counter: rowHlc.counter, hlc_node: rowHlc.node, content: row.drawing });
     } else if (cloudChanged) {
       byId.set(row.drawing_id, row.drawing); // only the cloud changed: take it
-      if (!pending) recordWritten(scope, row.revision, row.drawing);
+      if (!pendingOp) recordWritten(scope, row.revision, row.drawing);
     }
     // Otherwise only the local side changed: keep the local drawing — it
-    // will upload on the next save with a higher revision. (Overwriting
-    // it with the older cloud version here would silently revert the edit.)
+    // will upload on the next save and the server merges on ack.
+    // (Overwriting it with the older cloud version here would silently revert the edit.)
   }
   const merged = sortByZ([...byId.values()]);
   const activeRemoteIds=new Set(remote.filter(r=>!r.deleted_at).map(r=>r.drawing_id));
@@ -341,7 +353,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       setLoaded({ symbol, scope: workspaceScope(), list: merged });publishDrawingSnapshot(symbol,merged);
       if (JSON.stringify(merged) !== JSON.stringify(sortedLocal)) void api.chartDrawings.reconcileRemote(symbol, sortedLocal, merged).catch(() => undefined);
       if (conflicts > 0) {
-        dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
+        dispatchSyncStatus("local", `${conflicts} drawing edit${conflicts === 1 ? "" : "s"} preserved for review — see the sync panel`);
       } else {
         dispatchSyncStatus(localOnly.length ? "local" : "supabase", localOnly.length ? "Local-only drawings preserved; not uploaded automatically" : "Loaded from Supabase");
       }
@@ -434,7 +446,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         setLoaded({ symbol, scope: workspaceScope(), list: merged });publishDrawingSnapshot(symbol,merged);
         void api.chartDrawings.reconcileRemote(symbol, before, merged).catch(() => undefined);
         if (conflicts > 0) {
-          dispatchSyncStatus("conflict", `${conflicts} drawing${conflicts === 1 ? "" : "s"} conflict${conflicts === 1 ? "" : "s"} — resolve in the sync panel`);
+          dispatchSyncStatus("local", `${conflicts} drawing edit${conflicts === 1 ? "" : "s"} preserved for review — see the sync panel`);
         }
       }).catch(() => undefined).finally(() => {
         refreshing = false;
@@ -449,27 +461,37 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     return () => { active = false; window.removeEventListener("nexus-sync-remote", onRemote); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); window.removeEventListener("online", onFocus); };
   }, [symbol, timeframe, reloadToken, invalidateHistoryForIds, rememberBases]);
 
-  // L7: a "Keep mine" conflict resolution re-saved the preserved local
-  // version to the cloud — show it instead of leaving the cloud version
-  // on screen until the next reload.
+  // Restore-as-copy for a preserved drawing loser: insert the archived
+  // version as a NEW drawing with a fresh id, so both versions stay
+  // visible. The event may carry another symbol's drawing — the local
+  // store is symbol-keyed, so it saves directly without touching the
+  // current view.
   useEffect(() => {
-    const onResolved = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ table?: string; local?: unknown; meta?: { symbol?: unknown }; scope?: string | null }>).detail;
-      if (detail?.table !== "drawings" || detail.scope !== workspaceScope() || ownerRef.current !== detail.scope) return;
-      if (typeof detail.meta?.symbol !== "string" || detail.meta.symbol !== symbol) return;
-      const drawing = detail.local as DrawingLine | undefined;
-      if (!drawing || typeof drawing !== "object" || typeof drawing.id !== "string") return;
-      if (!drawingsRef.current.some((d) => d.id === drawing.id)) return;
-      mutationRef.current++;
-      invalidateHistoryForIds(new Set([drawing.id]));
-      if (getStagedDrawings(symbol).has(drawing.id)) return;
-      drawingsRef.current = sortByZ(drawingsRef.current.map((x) => (x.id === drawing.id ? drawing : x)));
-      reportLocalWrite(api.chartDrawings.save(symbol, timeframe, drawing).then(({ saved }) => saved));
-      setLoaded({ symbol, scope: workspaceScope(), list: drawingsRef.current });publishDrawingSnapshot(symbol,drawingsRef.current);
+    const onRestore = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ entry?: PreservedEntry }>).detail;
+      const entry = detail?.entry;
+      if (!entry || entry.table !== "drawings") return;
+      const entrySymbol = symbolFromDrawingScope(entry.row_key);
+      const loser = entry.local_content as DrawingLine | undefined;
+      if (!entrySymbol || !loser || typeof loser !== "object" || typeof loser.id !== "string") return;
+      const copy: DrawingLine = { ...loser, id: uid() };
+      const save = api.chartDrawings.save(entrySymbol, timeframe, copy).then(({ saved }) => saved);
+      reportLocalWrite(save);
+      if (entrySymbol === symbol) {
+        mutationRef.current++;
+        drawingsRef.current = sortByZ([...drawingsRef.current, copy]);
+        setLoaded({ symbol, scope: workspaceScope(), list: drawingsRef.current });
+        publishDrawingSnapshot(symbol, drawingsRef.current);
+      }
+      void save.then(async (saved) => {
+        if (!saved) return;
+        const { markPreservedRestored } = await import("../services/sync/preserved.ts");
+        markPreservedRestored(entry.id);
+      });
     };
-    window.addEventListener(SYNC_RESOLVED_EVENT, onResolved);
-    return () => window.removeEventListener(SYNC_RESOLVED_EVENT, onResolved);
-  }, [symbol, timeframe, invalidateHistoryForIds]);
+    window.addEventListener("nexus-sync-restore-drawing", onRestore);
+    return () => window.removeEventListener("nexus-sync-restore-drawing", onRestore);
+  }, [symbol, timeframe]);
 
   // ── Primitive applies (state + ref mirror + server, no history) ──
 

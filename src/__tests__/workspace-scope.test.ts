@@ -3,8 +3,8 @@ import { createTestAdapter } from "./test-adapter.ts";
 import { setAdapter } from "../adapter/registry.ts";
 import { readTraderPrefs, writeTraderPrefs } from "../hooks/useTraderPreferences.ts";
 import { api } from "../services/api.ts";
-import { bumpRevision, currentRevision, getWritten, recordWritten } from "../services/revisions.ts";
-import { getConflicts, recordConflict } from "../services/persistence.ts";
+import { getBaselineRevision, getWritten, recordWritten } from "../services/revisions.ts";
+import { listPreserved, recordPreserved } from "../services/sync/preserved.ts";
 import { initPaperPersistence } from "../services/paperSync.ts";
 import * as engine from "../services/paper/engine.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -26,27 +26,33 @@ describe("workstation storage scope", () => {
   it("separates chart preferences and revision metadata by project and account", () => {
     const revisionScope = "prefs:";
     localStorage.setItem("trader_prefs", JSON.stringify({ color: "guest" }));
+    // A stray legacy v1 revision map is never read or written by v2.
     localStorage.setItem("nexus:revisions:v1", JSON.stringify({ [revisionScope]: 88 }));
     signIn("a", "same-user");
     expect(readTraderPrefs()).toEqual({});
-    expect(bumpRevision(revisionScope)).toBe(1);
+    expect(getBaselineRevision(revisionScope)).toBe(0);
     expect(writeTraderPrefs({ color: "first" }, "demo-user")).toBe(true);
     recordWritten(revisionScope, 1, { color: "first" });
-    recordConflict("chart_preferences", "global", { color: "first" }, { color: "other" }, 1, 2);
+    recordPreserved({
+      id: "ws-1", table: "chart_preferences", row_key: "prefs:", field_key: null,
+      local_content: { color: "first" }, remote_content: { color: "other" }, base_content: null,
+      local_revision: 1, remote_revision: 2, reason: "same-prefs-key-both-edited",
+      created_at: new Date().toISOString(),
+    });
     signIn("a", "other-user");
     expect(readTraderPrefs("demo-user")).toEqual({});
-    expect(currentRevision(revisionScope)).toBe(0);
+    expect(getBaselineRevision(revisionScope)).toBe(0);
     expect(getWritten(revisionScope)).toBeNull();
-    expect(getConflicts()).toEqual([]);
+    expect(listPreserved()).toEqual([]);
     signIn("b", "same-user");
     expect(readTraderPrefs()).toEqual({});
-    expect(bumpRevision(revisionScope)).toBe(1);
+    expect(getBaselineRevision(revisionScope)).toBe(0);
     expect(getWritten(revisionScope)).toBeNull();
     signIn("a", "same-user");
     expect(readTraderPrefs()).toEqual({ color: "first" });
-    expect(currentRevision(revisionScope)).toBe(1);
+    expect(getBaselineRevision(revisionScope)).toBe(1);
     expect(getWritten(revisionScope)?.hash).toBe('{"color":"first"}');
-    expect(getConflicts()).toHaveLength(1);
+    expect(listPreserved()).toHaveLength(1);
     expect(localStorage.getItem("nexus:revisions:v1")).toBe('{"prefs:":88}');
   });
 
@@ -90,7 +96,13 @@ describe("workstation storage scope", () => {
     signIn("paper", "paper-offline-start");
     initPaperPersistence();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    for (const [, request] of fetchMock.mock.calls) expect(request.method).toBe("GET");
+    // v2 atomic load: a single POST to the paper-snapshot RPC (v1 did 4 GETs).
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toContain("/rpc/axionex_read_paper_snapshot");
+    expect(fetchMock.mock.calls[0]![1].method).toBe("POST");
+    // The failed load must not clear or overwrite the hosted demo account.
+    expect(engine.getAccount().balance).toBe(100_000);
+    expect(engine.getPositions()).toEqual([]);
+    expect(engine.getOrders()).toEqual([]);
   });
 });

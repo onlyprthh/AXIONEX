@@ -11,12 +11,12 @@ export const HEALTH_DOT: Record<HealthTone,string> = {
 };
 
 export function summarizeSync(d: SyncDiagnostics): { title:string; detail:string; tone:HealthTone } {
-  if (d.conflicts.length || d.deadLetters.length || d.retry.stuck || d.outbox.status==="corrupt")
-    return {title:"Action needed",detail:"Review the issues below. Saved data and recovery records are retained.",tone:"bad"};
+  if (d.attentionTotal || d.outbox.status==="corrupt")
+    return {title:"Action needed",detail:"A queued write cannot be applied as written. Your data is safe locally — review it in the sync panel.",tone:"bad"};
   if (d.realtime.status==="failed") return {title:"Live sync unavailable",detail:"Changes may not reach other devices automatically. Check connection details.",tone:"warn"};
-  if (d.pendingTotal) return {title:"Saving changes",detail:"Waiting for the database to confirm queued changes.",tone:"warn"};
-  if (d.realtime.status==="connected") return {title:"No sync issues recorded",detail:"Live sync is connected. No pending writes, conflicts or rejected writes. Verify your chart for a fresh content check.",tone:"good"};
-  return {title:"No queued changes",detail:"No recorded conflicts or rejected writes. Live synchronization is not currently confirmed.",tone:"neutral"};
+  if (d.pendingTotal) return {title:"Saving changes",detail:`Waiting for the database to confirm ${d.pendingTotal} queued change(s)${d.nextRetryAtMs ? ` — next retry ${new Date(d.nextRetryAtMs).toLocaleTimeString()}` : ""}.`,tone:"warn"};
+  if (d.realtime.status==="connected") return {title:"No sync issues recorded",detail:"Live sync is connected. No pending writes or rejected writes. Verify your chart for a fresh content check.",tone:"good"};
+  return {title:"No queued changes",detail:"No pending writes or rejected writes. Live synchronization is not currently confirmed.",tone:"neutral"};
 }
 
 export function describeProvider(enabled:boolean, status:FeedStatus|undefined, metrics:ProviderMetrics|undefined, now:number, missingBridge=false): {label:string;detail:string;tone:HealthTone;recent:boolean;reachable:boolean} {

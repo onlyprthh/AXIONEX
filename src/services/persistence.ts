@@ -39,17 +39,16 @@ import {
   supabasePrefs,
   supabaseRows,
   queueAtomicMutations,
-  atomicDrawingsEnabled,
-  atomicPrefsEnabled,
   readAtomicPaperRows,
   type AtomicMutation,
   type SyncTable,
 } from "./supabase.ts";
-import { bumpRevision, drawingScope, getPending, observeRevision, prefsScope } from "./revisions.ts";
+import { contentForTableRow, drawingIdFromScope, getBaseline, prefsScope, recordBaseline, scopeForTableRow, symbolFromDrawingScope, symbolFromPrefsScope } from "./revisions.ts";
+import { sameJson } from "./sync/merge.ts";
+import { hasJournalOpForScope } from "./sync/journal.ts";
 import { workspaceKey, workspaceScope } from "./workspace-scope.ts";
 import { getLockManager } from "../lib/web-locks.ts";
 import { acknowledgedCollectionRevision } from "./collection-receipts.ts";
-import type { DrawingLine } from "../pages/trading/constants.ts";
 
 // ── Cross-tab cache refresh (G3) ──────────────────────────────────────────
 // SyncedCollection.save() is a read-modify-write of the whole cache blob,
@@ -154,176 +153,117 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 }
 
-// ── Conflict registry (Phase 4) ───────────────────────────────────────────
-// When a local write and a cloud write disagree on the same row, the
-// conflict is recorded here (persisted, so it survives a reload) and the
-// cloud version is shown. The local version is preserved in the registry
-// so the user can choose "Keep mine" — nothing is silently overwritten
-// and nothing is silently lost.
+// ── Preserved losers (sync v2) ──────────────────────────────────────────
+// Sync v2 never silently discards a version. When a local write and a
+// cloud write diverge on the same row, the server merge archives the
+// loser (full content + base + both revisions + HLC) into
+// `axionex_private.sync_conflicts`, and the client mirrors it in the
+// "Preserved for review" store (services/sync/preserved.ts). The old
+// Phase 4 conflict registry (`nexus:sync:conflicts:v1`, Keep mine /
+// Keep cloud) is RETIRED: the merge already preserved both sides, so
+// there is no whole-row either/or choice left to make. What remains is
+// Restore-as-copy / Dismiss on the preserved archive — implemented by
+// the diagnostics panel and the drawings/prefs hooks.
 
-export interface SyncConflict {
-  table: SyncTable;
-  key: string;
-  /**
-   * The local version (preserved; the visible merge shows the cloud
-   * version). A collection row for the 13 collections, a DrawingLine
-   * for drawings.
-   */
-  local: unknown;
-  /** The cloud version (same shape as `local`). */
-  remote: unknown;
-  localRevision: number;
-  remoteRevision: number;
-  detectedAt: string;
-  /** Extra context for resolution (e.g. `{ symbol }` for drawings). */
-  meta?: Record<string, unknown>;
-}
+export { listPreserved, listPreservedPending, dismissPreserved, markPreservedRestored } from "./sync/preserved.ts";
+import { recordPreserved } from "./sync/preserved.ts";
+export type { PreservedEntry } from "./sync/preserved.ts";
 
-export const SYNC_CONFLICT_EVENT = "nexus-sync-conflict";
-const SYNC_CONFLICTS_KEY = "nexus:sync:conflicts:v1";
-
-function readConflicts(): SyncConflict[] | null {
-  try {
-    const raw = strictLocalStorage.getItem(workspaceKey(SYNC_CONFLICTS_KEY));
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed) || !parsed.every(
-      (c): c is SyncConflict =>
-        isRecord(c) && typeof c.table === "string" && typeof c.key === "string"
-        && isRecord(c.local) && isRecord(c.remote)
-        && typeof c.localRevision === "number" && Number.isSafeInteger(c.localRevision)
-        && typeof c.remoteRevision === "number" && Number.isSafeInteger(c.remoteRevision)
-        && typeof c.detectedAt === "string",
-    )) return null;
-    return parsed;
-  } catch { return null; }
-}
-export function getConflicts(): SyncConflict[] {
-  return readConflicts() ?? [];
-}
-
-function writeConflicts(conflicts: SyncConflict[]): boolean {
-  const saved = safeStorage.setJSON(workspaceKey(SYNC_CONFLICTS_KEY), conflicts);
-  if (!saved) dispatchSyncStatus("offline", "Conflict recovery could not be saved; the local edit is retained.");
-  return saved;
-}
-
-/** Record (or refresh) a conflict for one table+key and notify listeners. */
-export function recordConflict(
+/** Archive a losing local version for review (deduped by the preserved store). */
+export function archiveLoser(
   table: SyncTable,
   key: string,
   local: unknown,
   remote: unknown,
-  localRevision: number,
-  remoteRevision: number,
-  meta?: Record<string, unknown>,
+  base: unknown,
+  reason: string,
 ): boolean {
-  const snapshot = readConflicts();
-  if (!snapshot) {
-    dispatchSyncStatus("offline","Conflict registry is unreadable; original recovery data retained.");
-    return false;
-  }
-  const existing = snapshot.find((c) => c.table === table && c.key === key);
-  // A delayed fetch must not rewind the conflict or replace its latest cloud copy.
-  if (existing && remoteRevision < existing.remoteRevision) return false;
-  const conflicts = snapshot.filter((c) => !(c.table === table && c.key === key));
-  const entry: SyncConflict = existing
-    ? { ...existing, remote, remoteRevision, detectedAt: nowIso(), ...(meta ? { meta } : {}) }
-    : { table, key, local, remote, localRevision, remoteRevision, detectedAt: nowIso(), ...(meta ? { meta } : {}) };
-  conflicts.push(entry);
-  if (!writeConflicts(conflicts)) return false;
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT, { detail: { table, key } }));
-  }
-  return true;
-}
-
-export function removeConflict(table: SyncTable, key: string): boolean {
-  const snapshot = readConflicts();
-  if (!snapshot || !writeConflicts(snapshot.filter((c) => !(c.table === table && c.key === key)))) return false;
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT, { detail: { table, key } }));
-  return true;
-}
-
-export function clearConflicts(): void {
-  if (!readConflicts() || !writeConflicts([])) return;
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT));
+  return recordPreserved({
+    id: `local-${table}-${key}-${Date.now()}`,
+    table,
+    row_key: key,
+    field_key: null,
+    local_content: local,
+    remote_content: remote,
+    base_content: base,
+    local_revision: null,
+    remote_revision: null,
+    reason,
+    created_at: nowIso(),
+  });
 }
 
 const DIAGNOSTIC_RESET_KEY = "nexus:sync:diagnostic-reset:20261130:v1";
-const DIAGNOSTIC_ARCHIVE_PREFIX = "nexus:sync:conflict-recovery:v1:";
 
 export function getDiagnosticResetAt(): string | null {
   const owner = workspaceScope();
   return owner ? safeStorage.getItem(workspaceKey(DIAGNOSTIC_RESET_KEY, owner)) : null;
 }
 
-/** Explicit clean baseline. Preserve competing edits in a separate recovery
- * snapshot before clearing the active conflict register. Never reset write
- * revisions, pending operations, auth, actual chart data or tombstones. */
+/**
+ * Explicit clean baseline for diagnostic telemetry. The preserved
+ * archive is NEVER cleared by a reset — it is the review record, not
+ * telemetry. Only the ack-ledger telemetry and the reset marker move.
+ */
 export function resetDiagnosticHistory(once = false): boolean {
   const owner = workspaceScope();
   if (!owner) return false;
   const marker = workspaceKey(DIAGNOSTIC_RESET_KEY, owner);
   if (once && safeStorage.getItem(marker)) return true;
-  const conflictKey = workspaceKey(SYNC_CONFLICTS_KEY, owner);
-  let raw: string | null;
-  try { raw = strictLocalStorage.getItem(conflictKey); } catch { return false; }
   const at = nowIso();
-  if (raw && raw !== "[]") {
-    const backupKey = workspaceKey(DIAGNOSTIC_ARCHIVE_PREFIX + at + ":" + uid(), owner);
-    if (!safeStorage.setItem(backupKey, raw)) return false;
-    // Do not erase an entry another tab changed during the archive step.
-    try { if (strictLocalStorage.getItem(conflictKey) !== raw) return false; } catch { return false; }
-  }
-  if (!safeStorage.setItem(conflictKey, "[]")) return false;
   const telemetryCleared = resetSyncTelemetry();
   const recorded = telemetryCleared && safeStorage.setItem(marker, at);
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_CONFLICT_EVENT));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("nexus-sync-ledger"));
   return recorded;
 }
 
-/** Only dismiss a conflict automatically when the preserved local version
- * itself is confirmed in the live database. Matching the displayed cloud
- * copy is insufficient: that could discard the preserved competing edit. */
-export function reconcileConfirmedConflict(table: SyncTable, key: string, remote: unknown, revision: number, symbol: string): boolean {
-  const conflict = getConflicts().find(c => c.table === table && c.key === key);
-  if (!conflict || !Number.isFinite(revision) || revision < conflict.remoteRevision) return false;
-  if (table !== "drawings" && table !== "chart_preferences") return false;
-  if (table === "drawings" && conflict.meta?.symbol !== symbol) return false;
-  if (getPending(table === "drawings" ? drawingScope(symbol, key) : prefsScope(symbol))) return false;
-  if (!jsonContentEqual(conflict.local, remote)) return false;
-  return removeConflict(table, key);
-}
-
-/** Read all affected symbols, not merely the currently open chart. No cloud
- * writes or local drawing mutations occur during this check. */
+/**
+ * Re-check preserved entries against the cloud: a preserved loser whose
+ * content is now the live cloud content (e.g. after Restore-as-copy)
+ * is marked restored. No cloud writes or local mutations occur here.
+ * Returns how many were confirmed restored, how many remain, and how
+ * many could not be read.
+ */
 export async function recheckRecordedConflicts(): Promise<{ confirmed: number; remaining: number; unavailable: number }> {
+  const { listPreservedPending, markPreservedRestored } = await import("./sync/preserved.ts");
   const owner = workspaceScope();
-  const conflicts = getConflicts();
-  const symbols = [...new Set(conflicts.filter(c => c.table === "drawings" && typeof c.meta?.symbol === "string").map(c => c.meta!.symbol as string))];
-  const reads = await Promise.all(symbols.map(async symbol => {
-    try { return [symbol, await supabaseDrawings.list(symbol)] as const; }
-    catch { return [symbol, null] as const; }
-  }));
-  const rows = new Map(reads);
-  const prefs = conflicts.some(c => c.table === "chart_preferences") ? await supabasePrefs.load("").catch(() => null) : null;
-  let confirmed = 0, unavailable = 0;
-  if (!owner || owner !== workspaceScope()) return { confirmed, remaining: getConflicts().length, unavailable: conflicts.length };
-  for (const c of conflicts) {
-    if (c.table === "drawings") {
-      const symbol = typeof c.meta?.symbol === "string" ? c.meta.symbol : "";
-      const list = rows.get(symbol);
-      if (!list) { unavailable++; continue; }
-      const row = list.find(r => r.drawing_id === c.key);
-      if (row && !row.deleted_at && reconcileConfirmedConflict(c.table, c.key, row.drawing, row.revision, symbol)) confirmed++;
-    } else if (c.table === "chart_preferences") {
-      if (!prefs) { unavailable++; continue; }
-      if (!prefs.deleted_at && reconcileConfirmedConflict(c.table, c.key, prefs.prefs, prefs.revision, "")) confirmed++;
+  const pending = listPreservedPending();
+  let confirmed = 0;
+  let unavailable = 0;
+  if (!owner || owner !== workspaceScope()) return { confirmed, remaining: pending.length, unavailable: pending.length };
+  for (const entry of pending) {
+    try {
+      let live: unknown = null;
+      let found = false;
+      if (entry.table === "drawings") {
+        const symbol = symbolFromDrawingScope(entry.row_key) ?? "";
+        const drawingId = drawingIdFromScope(entry.row_key) ?? "";
+        const rows = await supabaseDrawings.list(symbol);
+        const row = rows?.find((r) => r.drawing_id === drawingId);
+        if (row && !row.deleted_at) { live = row.drawing; found = true; }
+      } else if (entry.table === "chart_preferences") {
+        const symbol = symbolFromPrefsScope(entry.row_key) ?? "";
+        const prefs = await supabasePrefs.load(symbol);
+        if (prefs && !prefs.deleted_at) { live = prefs.prefs; found = true; }
+      } else {
+        const rows = await supabaseRows.list<Record<string, unknown>>(entry.table as SyncTable, `user_id=eq.${encodeURIComponent(owner)}&select=*&limit=500`);
+        const row = rows?.find((r) => {
+          const scope = scopeForTableRow(entry.table, r);
+          return scope === entry.row_key;
+        });
+        if (row && !row.deleted_at) { live = contentForTableRow(entry.table, row); found = true; }
+      }
+      if (!found) { unavailable++; continue; }
+      if (jsonContentEqual(entry.local_content, live)) {
+        if (markPreservedRestored(entry.id)) confirmed++;
+      }
+    } catch {
+      unavailable++;
     }
   }
-  return { confirmed, remaining: getConflicts().length, unavailable };
+  return { confirmed, remaining: listPreservedPending().length, unavailable };
 }
+
 
 /**
  * Compare two rows by their app data only (ignoring the sync metadata:
@@ -575,51 +515,98 @@ export class SyncedCollection<T extends SyncRowBase> {
       if (!row) continue;
       const key = this.keyOf(row);
       const local = byKey.get(key);
-      const acknowledged = local?.syncedRevision ?? 0;
-      if (row.revision < acknowledged) continue;
+      // Sync v2 merge (mirror of the RPC rule, same winner): the
+      // per-scope baseline is the merge base. Local-only changes stay
+      // (their journal op carries the base; the server merges on ack);
+      // remote-only changes apply; both-changed adopts the server row —
+      // the server already ran the same rule and archived the loser —
+      // and a tombstone always wins over a stale live edit.
+      const scope = scopeForTableRow(this.table, dbRow);
+      const baseline = scope ? getBaseline(scope) : null;
+      const baseContent = baseline?.content ?? null;
+      const baseRevision = baseline?.server_revision ?? 0;
+      const localContent = local ? contentForTableRow(this.table, this.toRow(local)) : null;
+      const remoteContent = contentForTableRow(this.table, dbRow);
+      const localChanged = !!local && !sameJson(localContent, baseContent);
+      const remoteChanged = row.revision > baseRevision || !sameJson(remoteContent, baseContent);
+      const adoptRemote = () => {
+        byKey.set(key, { ...row, syncedRevision: row.revision });
+        if (scope) {
+          recordBaseline(scope, {
+            server_revision: row.revision,
+            hlc_ms: typeof dbRow.hlc_ms === "number" ? dbRow.hlc_ms : 0,
+            hlc_counter: typeof dbRow.hlc_counter === "number" ? dbRow.hlc_counter : 0,
+            hlc_node: typeof dbRow.hlc_node === "string" ? dbRow.hlc_node : "",
+            content: remoteContent,
+          });
+        }
+      };
       if (row.deleted_at) {
         // Keep confirmed tombstone revisions for EVERY collection. Dropping
-        // the row loses its expected base and makes a later explicit re-add
-        // start at revision 1, permanently conflicting with the database.
-        if (local && local.revision > acknowledged) {
-          if (row.revision <= acknowledged) continue;
-          if (!rowDataEqual(local, row) || !local.deleted_at) {
-            if (!recordConflict(this.table, key, local, row, local.revision, row.revision)) continue;
-          }
+        // the row loses its base and makes a later explicit re-add start
+        // at revision 1, permanently conflicting with the database.
+        if (local && localChanged && !local.deleted_at && scope && !hasJournalOpForScope(user, scope)) {
+          // Edit vs delete: the tombstone wins; the edited version is archived.
+          // (When a journal op exists for this scope, the server archives
+          // the loser on drain and the RPC receipt mirrors it — no local
+          // archive here, or the loser would appear twice.)
+          archiveLoser(this.table, key, localContent, remoteContent, baseContent, "edit-vs-delete");
         }
         byKey.set(key, { ...row, syncedRevision: row.revision });
         tombstones[key] = row.deleted_at;
+        if (scope) {
+          recordBaseline(scope, {
+            server_revision: row.revision,
+            hlc_ms: typeof dbRow.hlc_ms === "number" ? dbRow.hlc_ms : 0,
+            hlc_counter: typeof dbRow.hlc_counter === "number" ? dbRow.hlc_counter : 0,
+            hlc_node: typeof dbRow.hlc_node === "string" ? dbRow.hlc_node : "",
+            content: remoteContent,
+          });
+        }
         continue;
       }
       const tombstonedAt = tombstones[key];
       if (tombstonedAt) {
         // Unknown legacy deletes or a pending local deletion are not
         // superseded by a stale remote live row.
-        if (!local || local.revision > acknowledged || row.revision <= acknowledged) {
-          if (local && row.revision > acknowledged && local.revision > acknowledged) {
-            recordConflict(this.table,key,local,row,local.revision,row.revision);
+        if (!local || localChanged || row.revision <= baseRevision) {
+          if (local && localChanged && remoteChanged && scope && !hasJournalOpForScope(user, scope)) {
+            archiveLoser(this.table, key, localContent, remoteContent, baseContent, "same-row-both-edited");
           }
           continue;
         }
         delete tombstones[key];
       }
       if (!local) {
-        byKey.set(key, { ...row, syncedRevision: row.revision });
+        adoptRemote();
         continue;
       }
-      const synced = local.syncedRevision ?? 0;
-      const localChanged = local.revision > synced;
-      const remoteChanged = row.revision > synced;
-      if (localChanged && remoteChanged && !rowDataEqual(local, row)) {
-        if (!recordConflict(this.table, key, local, row, local.revision, row.revision)) continue;
-        byKey.set(key, { ...row, syncedRevision: row.revision });
+      if (localChanged && remoteChanged && !sameJson(localContent, remoteContent)) {
+        // Both changed to different content: adopt the server row (the
+        // server merge already decided the winner and archived the
+        // loser) — unless a journal op for this scope is still queued,
+        // in which case the server archives on drain and the RPC receipt
+        // mirrors it; archiving locally now would show the loser twice.
+        if (scope && !hasJournalOpForScope(user, scope)) {
+          archiveLoser(this.table, key, localContent, remoteContent, baseContent, "same-row-both-edited");
+        }
+        adoptRemote();
         continue;
       }
-      if (remoteChanged || row.revision >= local.revision) {
-        byKey.set(key, { ...row, syncedRevision: row.revision });
+      if (remoteChanged) {
+        adoptRemote();
+      } else if (localChanged && scope && !hasJournalOpForScope(user, scope) && local.revision === local.syncedRevision) {
+        // Stale provisional adoption: the local row differs from the
+        // baseline while the server row matches it — the baseline moved
+        // when a queued op merged on the server, but the cache still
+        // holds the row adopted before the merge. A row whose local
+        // revision equals its synced revision was adopted, not edited,
+        // so adopt the merged row. (A row with a higher local revision
+        // is a genuine un-synced edit whose enqueue failed; keep it.)
+        adoptRemote();
       }
-      // Otherwise only the local side changed: keep it; the next save
-      // uploads it with a higher revision.
+      // Otherwise only the local side changed: keep it; the journal op
+      // uploads it and the server merges on ack.
     }
     const next: CacheState<T> = { rows: [...byKey.values()], tombstones };
     return this.writeState(next) ? this.getAll() : null;
@@ -2073,67 +2060,58 @@ export async function reloadCollection(table: SyncTable): Promise<void> {
 }
 
 /**
- * Resolve a recorded conflict. "cloud" keeps the cloud version (already
- * the visible one — nothing else to do). "mine" re-saves the preserved
- * local version with a higher revision so it wins the next merge.
- * Returns false when the conflict (or its collection) is gone.
+ * Restore a preserved loser as a copy. Sync v2 replaces Keep mine /
+ * Keep cloud: the merge already kept the winning version live, and the
+ * loser is archived — restoring it creates a NEW row (fresh id) so both
+ * versions stay visible. Collections restore here; drawings restore via
+ * the `nexus-sync-restore-drawing` event (the drawings hook owns the
+ * local drawing store); prefs restore re-applies the archived key.
+ * Returns false when the entry is gone or the restore could not be saved.
  */
-export const SYNC_RESOLVED_EVENT = "nexus-sync-resolved";
-
-export async function resolveConflict(table: SyncTable, key: string, choice: "mine" | "cloud"): Promise<boolean> {
-  const conflict = getConflicts().find((c) => c.table === table && c.key === key);
-  if (!conflict) return false;
-  if (choice === "cloud") {
-    return removeConflict(table, key);
-  }
-  const scope = workspaceScope();
-  let saved: boolean;
-  if (table === "drawings") {
-    // Drawings are not a SyncedCollection (they are loaded per symbol by
-    // their hook). The symbol is in the conflict meta.
-    const symbol = typeof conflict.meta?.symbol === "string" ? conflict.meta.symbol : "";
-    const timeframe = typeof conflict.meta?.timeframe === "string" ? conflict.meta.timeframe : "";
-    const drawing = conflict.local as DrawingLine;
-    if (!symbol || !drawing || typeof drawing !== "object" || typeof (drawing as DrawingLine).id !== "string") return false;
-    const revisionScope = drawingScope(symbol, drawing.id);
-    if(atomicDrawingsEnabled()){
-      const user=ownerId();
-      if(!user)return false;
-      saved=await queueAtomicMutations(uid(),[{table:"drawings",expected_revision:conflict.remoteRevision,
-        row:{user_id:user,symbol,timeframe,drawing_id:drawing.id,drawing,deleted_at:null,updated_at:nowIso()}}]);
-    }else{
-      observeRevision(revisionScope, conflict.remoteRevision);
-      saved = await supabaseDrawings.upsert(symbol, timeframe, drawing, bumpRevision(revisionScope));
+export async function restorePreservedEntry(entryId: string): Promise<boolean> {
+  const { listPreserved, markPreservedRestored } = await import("./sync/preserved.ts");
+  const entry = listPreserved().find((e) => e.id === entryId);
+  if (!entry || entry.status !== "preserved") return false;
+  const user = ownerId();
+  if (!user) return false;
+  let saved = false;
+  if (entry.table === "chart_preferences") {
+    // Prefs: re-apply the archived key(s) as a new v2 op. The merged
+    // prefs are the live cloud row with the archived key restored.
+    const symbol = symbolFromPrefsScope(entry.row_key) ?? "";
+    const cloud = await supabasePrefs.load(symbol);
+    const current = (cloud?.prefs ?? {}) as Record<string, unknown>;
+    const archived = (entry.local_content ?? {}) as Record<string, unknown>;
+    const merged = { ...current, ...archived };
+    // Base the restore op on the cloud row just read, not the possibly
+    // stale local baseline: otherwise the server merge sees "no change
+    // from base" (the archived value can equal the old baseline) and
+    // the restore is a no-op.
+    if (cloud) {
+      recordBaseline(prefsScope(symbol), {
+        server_revision: cloud.revision,
+        hlc_ms: cloud.hlc_ms ?? 0,
+        hlc_counter: cloud.hlc_counter ?? 0,
+        hlc_node: cloud.hlc_node ?? "",
+        content: cloud.prefs,
+      });
     }
-  } else if (table === "chart_preferences") {
-    // Prefs are not a SyncedCollection either (one row per user, symbol
-    // ""). The local version is the full prefs object in the conflict.
-    const prefs = conflict.local as Record<string, unknown>;
-    if (!prefs || typeof prefs !== "object") return false;
-    const revisionScope = prefsScope("");
-    if(atomicPrefsEnabled()){
-      const user=ownerId();
-      if(!user)return false;
-      saved=await queueAtomicMutations(uid(),[{table:"chart_preferences",expected_revision:conflict.remoteRevision,
-        row:{user_id:user,symbol:"",prefs,deleted_at:null,updated_at:nowIso()}}]);
-    }else{
-      observeRevision(revisionScope, conflict.remoteRevision);
-      saved = await supabasePrefs.save("", prefs, bumpRevision(revisionScope));
+    saved = await supabasePrefs.save(symbol, merged);
+  } else if (entry.table === "drawings") {
+    // Drawings live in the hook's local store — hand off via event.
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("nexus-sync-restore-drawing", { detail: { entry } }));
+      saved = true;
     }
   } else {
-    const col = COLLECTIONS_BY_TABLE[table];
+    const col = COLLECTIONS_BY_TABLE[entry.table as SyncTable];
     if (!col) return false;
-    saved = await col.save(conflict.local as SyncRowBase);
+    const local = entry.local_content as (SyncRowBase & Record<string, unknown>) | null;
+    if (!local || typeof local !== "object") return false;
+    // A restore is a NEW row: fresh id, so both versions stay visible.
+    const copy = { ...local, id: uid(), user_id: user, revision: 0, deleted_at: null, updated_at: nowIso() };
+    saved = await col.save(copy as SyncRowBase);
   }
-  if (!saved || workspaceScope() !== scope) return false;
-  const current = getConflicts().find((c) => c.table === table && c.key === key);
-  if (!current) return true;
-  // A refresh can update detectedAt without changing either version.
-  // Do not report success if a genuinely newer conflict appeared mid-write.
-  if (current.localRevision !== conflict.localRevision || current.remoteRevision !== conflict.remoteRevision ||
-      !jsonContentEqual(current.local, conflict.local) || !jsonContentEqual(current.remote, conflict.remote) ||
-      !jsonContentEqual(current.meta, conflict.meta)) return false;
-  if (!removeConflict(table, key)) return false;
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SYNC_RESOLVED_EVENT, { detail: { table, key, local: conflict.local, meta: conflict.meta, scope } }));
-  return true;
+  if (!saved) return false;
+  return markPreservedRestored(entry.id);
 }

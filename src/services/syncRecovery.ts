@@ -13,10 +13,22 @@
 import { safeStorage, strictLocalStorage } from "../lib/safe-storage.ts";
 import {
   getStoredSupabaseUserId,
-  isValidOutboxEntry,
   outboxKeyFor,
   resetRetryState,
 } from "./supabase.ts";
+import { isValidJournalOp } from "./sync/journal.ts";
+
+/** A v1 entry shape (legacy single-array key): id + path + method. The cutover migrates these; health only checks they parse. */
+function isV1EntryShape(row: unknown): boolean {
+  return (
+    !!row &&
+    typeof row === "object" &&
+    !Array.isArray(row) &&
+    typeof (row as { id?: unknown }).id === "string" &&
+    typeof (row as { path?: unknown }).path === "string" &&
+    ((row as { method?: unknown }).method === "POST" || (row as { method?: unknown }).method === "DELETE")
+  );
+}
 
 export type OutboxHealthStatus = "empty" | "ok" | "corrupt";
 
@@ -61,12 +73,12 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
         } catch {
           return { status: "corrupt", count, bytes, reason: "stored entry is not valid JSON", preview };
         }
-        if (!isValidOutboxEntry(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string" ||
+        if (!isValidJournalOp(parsed) || !Number.isFinite(parsed.seq) || typeof parsed.tab !== "string" ||
           key !== `${prefix}${parsed.seq}:${parsed.id}`) {
           return { status: "corrupt", count, bytes, reason: "stored entry has an invalid shape", preview };
         }
         count += 1;
-        if (preview.length < 5) preview.push(`${(parsed as { method: string }).method} ${(parsed as { path: string }).path}`);
+        if (preview.length < 5) preview.push(`${parsed.table} ${parsed.kind} ${parsed.row_key}`);
       }
     }
     // Legacy single-array key, if present: valid arrays migrate on the
@@ -83,7 +95,7 @@ export function getOutboxHealth(userId?: string | null): OutboxHealth {
       if (!Array.isArray(parsed)) {
         return { status: "corrupt", count, bytes, reason: "legacy stored queue is not a list", preview };
       }
-      if (!parsed.every(isValidOutboxEntry)) {
+      if (!parsed.every(isV1EntryShape)) {
         return { status: "corrupt", count, bytes, reason: "legacy stored queue has an invalid entry", preview };
       }
       count += parsed.length;

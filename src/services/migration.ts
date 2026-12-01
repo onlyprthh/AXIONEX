@@ -55,7 +55,7 @@ import {
   supabaseDrawings,
   supabasePrefs,
 } from "./supabase.ts";
-import { bumpRevision, drawingScope, prefsScope, recordWritten } from "./revisions.ts";
+import { drawingScope, recordWritten } from "./revisions.ts";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
 import { getChartPreferencesFromStorage } from "../hooks/useChartPreferences.ts";
 import { readTraderPrefs, writeTraderPrefs, type TraderPrefs } from "../hooks/useTraderPreferences.ts";
@@ -649,11 +649,11 @@ async function runDataMigrationInner(ownerId: string | null, scope: string | nul
         summary.drawings.errors.push(`drawing ${c.id} on ${symbol}: content differs — kept the cloud copy, local copy is in the backup`);
       }
       if (toUpload.length > 0) {
-        // Each upload carries a revision (Phase 4 columns) so the cloud
-        // can order it; the written content is recorded for conflict
-        // detection in the drawings hook.
+        // Sync v2: the server assigns revisions; the written content is
+        // recorded from the read-back below for merge detection in the
+        // drawings hook.
         const timeframe = merged[0]?.createdTf ?? "15m";
-        const rows = toUpload.map((d) => ({ drawing: d, revision: bumpRevision(drawingScope(symbol, d.id)) }));
+        const rows = toUpload.map((d) => ({ drawing: d }));
         const uploaded = await supabaseDrawings.insertMissing(symbol, timeframe, rows);
         assertOwner();
         if (!uploaded) {
@@ -661,10 +661,12 @@ async function runDataMigrationInner(ownerId: string | null, scope: string | nul
           errors.push(`${symbol}: drawings upload failed`);
           continue;
         }
-        for (const { drawing, revision } of rows) recordWritten(drawingScope(symbol, drawing.id), revision, drawing);
         // Verify by reading back: every uploaded id must now be in the cloud.
         const back = (await supabaseDrawings.list(symbol)) ?? [];
         assertOwner();
+        for (const row of back) {
+          if (!row.deleted_at) recordWritten(drawingScope(symbol, row.drawing_id), row.revision, row.drawing);
+        }
         const backById = new Map(back.filter((r) => !r.deleted_at).map((r) => [r.drawing_id, r.drawing]));
         const verified = toUpload.filter((d) => {
           const stored = backById.get(d.id);
@@ -726,7 +728,7 @@ async function runDataMigrationInner(ownerId: string | null, scope: string | nul
       }
       if (Object.keys(prefs).length > 0) {
         const local = getChartPreferencesFromStorage(prefs);
-        const saved = await supabasePrefs.save("", local as unknown as Record<string, unknown>, bumpRevision(prefsScope("")), true);
+        const saved = await supabasePrefs.save("", local as unknown as Record<string, unknown>, true);
         assertOwner();
         const verified = saved ? await supabasePrefs.lookup("") : undefined;
         assertOwner();

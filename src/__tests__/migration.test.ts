@@ -13,9 +13,10 @@ import {
   restoreBackup,
   runDataMigration,
 } from "../services/migration.ts";
-import type { DrawingLine } from "../pages/trading/constants.ts";
+import { contentForTableRow } from "../services/revisions.ts";
 import { workspaceDrawingKey, workspaceKey } from "../services/workspace-scope.ts";
 import { readTraderPrefs } from "../hooks/useTraderPreferences.ts";
+import type { DrawingLine } from "../pages/trading/constants.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 const OWNER = "owner-1";
@@ -243,6 +244,7 @@ describe("backup", () => {
 function installPostgrestMock() {
   type Row = Record<string, unknown>;
   const tables = new Map<string, Row[]>();
+  const receipts = new Map<string, unknown>();
   const keyOf = (table: string, row: Row): string => {
     if (table === "drawings") return `${row.user_id}|${row.symbol}|${row.drawing_id}`;
     if (table === "chart_preferences") return `${row.user_id}|${row.symbol}`;
@@ -252,8 +254,36 @@ function installPostgrestMock() {
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url);
-    const [, table] = u.pathname.split("/rest/v1/");
     const method = init?.method ?? "GET";
+    // Sync v2 RPC: apply each op to the in-memory tables (server-assigned
+    // revision = previous + 1) and return one receipt per op. A replay of
+    // the same operation id returns the stored receipt as a duplicate.
+    if (u.pathname.includes("/rpc/axionex_commit_mutations_v2") && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { p_operation_id: string; p_operations: Array<Record<string, unknown>> };
+      const stored = receipts.get(body.p_operation_id);
+      if (stored) return { ok: true, json: async () => stored };
+      const results: Array<Record<string, unknown>> = [];
+      for (const op of body.p_operations) {
+        const table = op.table as string;
+        const row = op.row as Row;
+        const rows = tables.get(table) ?? [];
+        const k = keyOf(table, row);
+        const idx = rows.findIndex((r) => keyOf(table, r) === k);
+        const prev = idx >= 0 ? rows[idx]! : null;
+        const revision = (typeof prev?.revision === "number" ? prev.revision : 0) + 1;
+        const next: Row = { ...(prev ?? {}), ...row, revision, updated_at: new Date().toISOString() };
+        if (op.kind === "tombstone") next.deleted_at = new Date().toISOString();
+        else next.deleted_at = null;
+        const out = [...rows];
+        if (idx >= 0) out[idx] = next;
+        else out.push(next);
+        tables.set(table, out);
+        results.push({ table, revision, hlc_ms: op.hlc_ms, hlc_counter: op.hlc_counter, result: "applied", content: contentForTableRow(table, next) });
+      }
+      receipts.set(body.p_operation_id, results.map((r) => ({ ...r, result: "duplicate" })));
+      return { ok: true, json: async () => results };
+    }
+    const [, table] = u.pathname.split("/rest/v1/");
     const params = new URLSearchParams(u.search);
     const rows = tables.get(table ?? "") ?? [];
     if (method === "GET") {

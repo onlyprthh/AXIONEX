@@ -4,7 +4,9 @@ import {api} from "../services/api";
 import {supabaseDrawings,canSyncToSupabase} from "../services/supabase";
 import {workspaceDrawingKey,workspaceScope} from "../services/workspace-scope.ts";
 import {drawingsEqual,matchesWrittenContent} from "../lib/drawing-equals.ts";
-import {drawingScope,getDrawingWrittenSnapshot,getPendingRevisionSnapshot,type WrittenState} from "../services/revisions.ts";
+import { drawingScope, getDrawingWrittenSnapshot, type WrittenState } from "../services/revisions.ts";
+import { getPendingRevisionSnapshot } from "../services/sync/journal.ts";
+import { getStoredSupabaseUserId } from "../services/supabase";
 
 const EVENT="axionex-drawing-snapshot";
 const EMPTY:DrawingLine[]=[];
@@ -69,7 +71,7 @@ export function usePassiveDrawingSnapshot(symbol:string,enabled:boolean):Drawing
           const known=remoteRows.get(row.drawing_id);
           if(!known||row.revision>=known.revision)remoteRows.set(row.drawing_id,row);
         }
-        update(mergePassiveDrawings(symbol,local,[...remoteRows.values()],getDrawingWrittenSnapshot(),getPendingRevisionSnapshot()));
+        update(mergePassiveDrawings(symbol,local,[...remoteRows.values()],getDrawingWrittenSnapshot(),getStoredSupabaseUserId()?getPendingRevisionSnapshot(getStoredSupabaseUserId()!):{}));
       }finally{
         refreshing=false;
         if(live&&again){again=false;void refresh();}

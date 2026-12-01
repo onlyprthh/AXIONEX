@@ -1,13 +1,21 @@
 /**
- * Persistence diagnostics (Phase 4, brief §13): the honest, per-table
- * view of the sync engine. This module aggregates the ack ledger, the
- * outbox, the retry state, the conflict registry, the Realtime state,
- * and the Phase 3 migration summary into one snapshot the panel renders.
+ * Persistence diagnostics (Phase 4, rebuilt for sync v2): the honest,
+ * per-table view of the sync engine. This module aggregates the ack
+ * ledger, the journal, the retry state, the preserved-for-review store,
+ * the Realtime state, and the Phase 3 migration summary into one
+ * snapshot the panel renders.
  *
- * The honesty rule lives in `tableSyncState` (supabase.ts): a table is
- * "synced" only when the database acknowledged a write at or after the
- * last local change. A table that was never written, or never acked, is
- * "local" — never "synced" — even when everything else is green.
+ * The honesty rule lives in `tableSyncState`: a table is "synced" only
+ * when the database acknowledged a write at or after the last local
+ * change. A table that was never written, or never acked, is "local" —
+ * never "synced" — even when everything else is green.
+ *
+ * Sync v2 states: `synced` | `saving` | `offline` (pending ops, no
+ * connection) | `retrying` (pending ops, connection up, backoff running
+ * — with attempt count) | `attention` (an op cannot be applied as
+ * written) | `local` (never acked). The blocking `conflict` and
+ * `stuck` states are deleted; divergences are merged server-side and
+ * archived for review (non-blocking).
  *
  * This module is lazy-loaded with the diagnostics panel, so it adds
  * nothing to the first-load payload.
@@ -17,38 +25,40 @@ import {
   getTableAck,
   SYNC_TABLES,
   getRetryState,
-  listDeadLetters,
   listOutboxRepairs,
   pendingWritesByTable,
-  type DeadLetterEntry,
   type OutboxRepair,
   type RetryState,
   type SyncTable,
 } from "./supabase.ts";
 import { getOutboxHealth, type OutboxHealth } from "./syncRecovery.ts";
-import { getConflicts, type SyncConflict } from "./persistence.ts";
+import { listPreserved, type PreservedEntry } from "./sync/preserved.ts";
 import { getLastMigrationSummary, type MigrationSummary } from "./migration.ts";
+import { listSyncHistory } from "./sync/cutover.ts";
+import { attentionOps, listJournalOps } from "./sync/journal.ts";
+import { getStoredSupabaseUserId } from "./supabase.ts";
 export { getSyncLedger, getTableAck, type SyncLedger, type TableAck } from "./supabase.ts";
 
 /**
- * Honest per-table state, from the ledger + outbox depth. This is the
+ * Honest per-table state, from the ledger + journal depth. This is the
  * single rule the diagnostics surface uses — a table is "Synced" only when
  * the database acknowledged a write at or after the last local change.
  * A table that was never written (or never acked) is "local", never
  * "synced", even when everything else is green.
  */
-export type TableSyncState = "synced" | "saving" | "offline" | "local" | "conflict" | "stuck";
+export type TableSyncState = "synced" | "saving" | "offline" | "retrying" | "attention" | "local";
 
 export function tableSyncState(
   table: SyncTable,
-  opts: { pending: number; hasConflict: boolean; stuck: boolean },
+  opts: { pending: number; attention: number; retryAttempts: number },
 ): TableSyncState {
-  if (opts.hasConflict) return "conflict";
-  if (opts.stuck) return "stuck";
-  const ack = getTableAck(table);
+  if (opts.attention > 0) return "attention";
   if (opts.pending > 0) {
-    return ack.lastAckAt ? "offline" : "saving";
+    if (opts.retryAttempts > 0) return "retrying";
+    if (typeof navigator !== "undefined" && !navigator.onLine) return "offline";
+    return "saving";
   }
+  const ack = getTableAck(table);
   if (!ack.lastAckAt) return "local";
   if (ack.lastLocalChangeAt && ack.lastAckAt < ack.lastLocalChangeAt) return "saving";
   return "synced";
@@ -100,6 +110,8 @@ export interface TableDiagnostic {
   state: TableSyncState;
   /** Queued writes waiting for the database. */
   pending: number;
+  /** Ops that cannot be applied as written (need attention). */
+  attention: number;
   /** Last write the database acknowledged (null = never acked). */
   lastAckAt: string | null;
   /** Last local change queued for this table. */
@@ -111,7 +123,8 @@ export interface TableDiagnostic {
   /** Total acknowledged writes / failed attempts (this browser). */
   acks: number;
   errors: number;
-  conflicts: SyncConflict[];
+  /** Preserved-for-review entries for this table. */
+  preserved: PreservedEntry[];
 }
 
 export interface SyncDiagnostics {
@@ -119,42 +132,56 @@ export interface SyncDiagnostics {
   outbox: OutboxHealth;
   retry: RetryState;
   realtime: RealtimeState;
-  conflicts: SyncConflict[];
+  /** Archived losers awaiting review (non-blocking). */
+  preserved: PreservedEntry[];
   migration: MigrationSummary | null;
-  /** Writes the server permanently rejected, set aside (kept) with retry/discard. */
-  deadLetters: DeadLetterEntry[];
-  /** Queued writes the drain repaired (e.g. a non-UUID id removed), newest first. */
+  /** Queued writes the enqueue path repaired (e.g. a non-UUID id removed), newest first. */
   repairs: OutboxRepair[];
   /** Total queued writes across all tables. */
   pendingTotal: number;
+  /** Ops that cannot be applied as written (attention). */
+  attentionTotal: number;
+  /** Next scheduled retry (epoch ms, 0 = none). */
+  nextRetryAtMs: number;
+  /** Diagnostics history (merges, cutover notes), newest first. */
+  history: Array<{ at: string; message: string }>;
 }
 
 export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED): SyncDiagnostics {
-  const conflicts = getConflicts();
+  const preserved = listPreserved();
   const pendingByTable = pendingWritesByTable();
   const retry = getRetryState();
-  const deadLetters=listDeadLetters();
   const outbox = getOutboxHealth();
+  const userId = getStoredSupabaseUserId();
+  const attention = userId ? attentionOps(userId) : [];
+  const attentionByTable = new Map<string, number>();
+  for (const op of attention) attentionByTable.set(op.table, (attentionByTable.get(op.table) ?? 0) + 1);
+  const journal = userId ? listJournalOps(userId) : null;
+  const nextRetryAtMs = journal
+    ? journal.reduce((min, op) => (op.next_retry_at_ms && op.next_retry_at_ms > 0 ? Math.min(min || Infinity, op.next_retry_at_ms) : min), 0 as number) || 0
+    : 0;
   const tables: TableDiagnostic[] = SYNC_TABLES.map((table) => {
     const ack = getTableAck(table);
     const pending = pendingByTable[table] ?? 0;
-    const tableConflicts = conflicts.filter((c) => c.table === table);
+    const tableAttention = attentionByTable.get(table) ?? 0;
+    const tablePreserved = preserved.filter((p) => p.table === table);
     return {
       table,
       label: TABLE_LABELS[table],
       state: tableSyncState(table, {
         pending,
-        hasConflict: tableConflicts.length > 0,
-        stuck: retry.stuck || deadLetters.some(d=>d.table===table) || outbox.status==="corrupt",
+        attention: tableAttention,
+        retryAttempts: retry.attempts,
       }),
       pending,
+      attention: tableAttention,
       lastAckAt: ack.lastAckAt,
       lastLocalChangeAt: ack.lastLocalChangeAt,
       lastError: ack.lastError,
       lastAckDurationMs: ack.lastAckDurationMs ?? null,
       acks: ack.acks,
       errors: ack.errors,
-      conflicts: tableConflicts,
+      preserved: tablePreserved,
     };
   });
   const pendingTotal = tables.reduce((sum, t) => sum + t.pending, 0);
@@ -163,17 +190,19 @@ export function getSyncDiagnostics(realtime: RealtimeState = REALTIME_DISABLED):
     outbox,
     retry,
     realtime,
-    conflicts,
+    preserved,
     migration: getLastMigrationSummary(),
-    deadLetters,
     repairs: listOutboxRepairs(),
     pendingTotal,
+    attentionTotal: attention.length,
+    nextRetryAtMs,
+    history: listSyncHistory().slice(-20).reverse(),
   };
 }
 
 /** The short label the autosave chip shows for the worst table state. */
 export function worstTableState(diagnostics: SyncDiagnostics): TableSyncState {
-  const order: TableSyncState[] = ["stuck", "conflict", "offline", "saving", "local", "synced"];
+  const order: TableSyncState[] = ["attention", "offline", "retrying", "saving", "local", "synced"];
   for (const state of order) {
     if (diagnostics.tables.some((t) => t.state === state)) return state;
   }

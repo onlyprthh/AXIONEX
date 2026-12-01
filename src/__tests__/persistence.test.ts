@@ -6,9 +6,6 @@ import {
   isOwnerSession,
   isPersistenceActive,
   journalCollection,
-  recordConflict,
-  removeConflict,
-  getConflicts,
   journalEntryToRow,
   journalRowToEntry,
   loadPaperSnapshot,
@@ -19,6 +16,8 @@ import {
   templatesCollection,
   type JournalEntryShape,
 } from "../services/persistence.ts";
+import { dismissPreserved, listPreserved, recordPreserved } from "../services/sync/preserved.ts";
+import { FakeSyncServer } from "./sync-v2-fake-server.ts";
 import { getCurrentSyncStatus, getSupabaseUserId, pendingSupabaseWrites } from "../services/supabase.ts";
 import { installLocksMock } from "./locks-mock.ts";
 
@@ -162,26 +161,32 @@ describe("SyncedCollection local cache (offline-first)", () => {
   });
 });
 
-describe("conflict recovery durability",()=>{
-  it("never replaces a corrupt recovery registry with a new conflict",()=>{
-    const key="nexus:sync:conflicts:v1";
+describe("preserved archive durability",()=>{
+  const entry = {
+    id: "x1", table: "drawings", row_key: "drawing:FX:EURUSD:d1", field_key: null,
+    local_content: { price: 1 }, remote_content: { price: 2 }, base_content: null,
+    local_revision: 1, remote_revision: 2, reason: "same-row-both-edited",
+    created_at: new Date().toISOString(),
+  };
+  it("never replaces a corrupt preserved archive with a new entry",()=>{
+    const key="nexus:sync:preserved:v1";
     localStorage.setItem(key,"{");
-    expect(recordConflict("drawings","d1",{price:1},{price:2},1,2)).toBe(false);
-    expect(removeConflict("drawings","d1")).toBe(false);
+    expect(recordPreserved(entry)).toBe(false);
+    expect(dismissPreserved("x1")).toBe(false);
     expect(localStorage.getItem(key)).toBe("{");
   });
-  it("does not report a preserved or discarded conflict when storage refused the operation",()=>{
+  it("does not report a preserved entry when storage refused the operation",()=>{
     vi.stubEnv("VITE_SUPABASE_URL",`https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY","fixture");
     signIn();
     const checkpoint=vi.spyOn(safeStorage,"setJSON").mockReturnValue(false);
-    expect(recordConflict("drawings","d1",{price:1},{price:2},1,2,{symbol:"FX:EURUSD"})).toBe(false);
-    expect(getConflicts()).toHaveLength(0);
+    expect(recordPreserved(entry)).toBe(false);
+    expect(listPreserved()).toHaveLength(0);
     checkpoint.mockRestore();
-    expect(recordConflict("drawings","d1",{price:1},{price:2},1,2,{symbol:"FX:EURUSD"})).toBe(true);
+    expect(recordPreserved(entry)).toBe(true);
     vi.spyOn(safeStorage,"setJSON").mockReturnValue(false);
-    expect(removeConflict("drawings","d1")).toBe(false);
-    expect(getConflicts()).toHaveLength(1);
+    expect(dismissPreserved("x1")).toBe(false);
+    expect(listPreserved()).toHaveLength(1);
   });
 });
 
@@ -287,10 +292,18 @@ describe("paper snapshot (local cache)", () => {
     vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
     signIn();
-    const response = { ok: true, json: async () => [] };
-    let release!: (reply: typeof response) => void;
-    const pending = new Promise<typeof response>((resolve) => { release = resolve; });
-    vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(pending).mockResolvedValue(response));
+    const server = new FakeSyncServer();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    let held = true;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      // Hold the first RPC call so the second snapshot queues behind it.
+      if (held && url.includes("/rpc/axionex_commit_mutations_v2")) {
+        held = false;
+        await pending;
+      }
+      return server.handle(url, init);
+    });
     const now = "2026-11-27T00:00:00Z";
     const base = { user_id: "user-123", revision: 1, deleted_at: null, created_at: now, updated_at: now };
     const account = {
@@ -309,7 +322,7 @@ describe("paper snapshot (local cache)", () => {
     const closed = savePaperSnapshot({ account: { ...account, margin: 0 }, positions: [], orders: [], history: [] });
     expect(paperPositionsCollection.get(position.id)).toBeNull();
     expect(pendingSupabaseWrites()).toBe(4);
-    release(response);
+    release();
     await expect(Promise.all([opened, closed])).resolves.toEqual([true, true]);
     expect(paperPositionsCollection.get(position.id)).toBeNull();
   });
@@ -346,12 +359,12 @@ describe("paper snapshot (local cache)", () => {
 });
 
 describe("outbox accepts the Phase 2 tables", () => {
-  it("queues a journal write to /journal_entries when signed in", async () => {
+  it("queues a journal write to the v2 RPC when signed in", async () => {
     vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
     signIn("owner-1", true);
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     const entry: JournalEntryShape = {
       id: "j9",
       accountId: "acc-1",
@@ -360,11 +373,10 @@ describe("outbox accepts the Phase 2 tables", () => {
       createdAt: "2026-11-27T00:00:00.000Z",
     };
     expect(await journalCollection.save(journalEntryToRow(entry))).toBe(true);
-    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
-    expect(calls.length).toBeGreaterThan(0);
-    const post = calls.find(([url, init]) => url.includes("/journal_entries?") && init.method === "POST");
-    expect(post).toBeTruthy();
-    expect(post![0]).toContain("on_conflict=id");
+    const ops = server.rpcBodies.flatMap((b) => b.p_operations);
+    expect(ops).toHaveLength(1);
+    expect(ops[0]!.table).toBe("journal_entries");
+    expect(ops[0]!.kind).toBe("upsert");
   });
 });
 

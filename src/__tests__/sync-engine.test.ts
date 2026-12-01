@@ -2,15 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BACKOFF_MAX_MS,
   backoffDelayMs,
-  deadLetterKeyFor,
-  discardDeadLetter,
+  discardQueuedWrite,
   getRetryState,
-  listDeadLetters,
   listOutboxRepairs,
   notifyDrainResult,
+  pendingOpsForScope,
   pendingSupabaseWrites,
   resetRetryState,
-  retryDeadLetter,
   retrySupabaseWrites,
 } from "../services/supabase.ts";
 import {
@@ -26,23 +24,23 @@ import {
 } from "../services/syncRecovery.ts";
 import {
   favoritesCollection,
-  getConflicts,
   journalCollection,
   journalEntryToRow,
   paperAccountsCollection,
   paperHistoryCollection,
-  recordConflict,
   reloadCollection,
-  resolveConflict,
   templatesCollection,
   type FavoriteRow,
 } from "../services/persistence.ts";
+import { supabaseRows } from "../services/supabase.ts";
+import { listPreserved } from "../services/sync/preserved.ts";
 import { getSyncDiagnostics } from "../services/syncDiagnostics.ts";
 import {
   defaultCatalog,
   loadCatalogFromCloud,
   syncCatalogToCloud,
 } from "../pages/chart/watchlistCatalog.ts";
+import { FakeSyncServer } from "./sync-v2-fake-server.ts";
 
 const REF = "sgnnvnvejarygpzydaqk";
 
@@ -77,6 +75,12 @@ function favRow(symbol: string, sortOrder = 0): FavoriteRow {
   };
 }
 
+/** The fake server's op for the most recent RPC call to a table. */
+function lastRpcOp(server: FakeSyncServer, table: string) {
+  const bodies = server.rpcBodies.filter((b) => b.p_operations.some((op) => op.table === table));
+  return bodies[bodies.length - 1]!.p_operations.find((op) => op.table === table)!;
+}
+
 afterEach(() => {
   vi.unstubAllEnvs();
   localStorage.clear();
@@ -104,16 +108,12 @@ describe("exponential backoff", () => {
     }
   });
 
-  it("reports stuck after 10 consecutive failures and resets on success", () => {
+  it("never gets stuck: attempts are unbounded and there is no stuck state", () => {
     resetRetryState();
-    for (let i = 0; i < 9; i++) notifyDrainResult(false, "boom");
-    expect(getRetryState().stuck).toBe(false);
-    expect(getRetryState().attempts).toBe(9);
-    notifyDrainResult(false, "boom");
-    expect(getRetryState().stuck).toBe(true);
-    expect(getRetryState().attempts).toBe(10);
+    for (let i = 0; i < 15; i++) notifyDrainResult(false, "boom");
+    expect(getRetryState().attempts).toBe(15);
+    expect("stuck" in getRetryState()).toBe(false);
     notifyDrainResult(true);
-    expect(getRetryState().stuck).toBe(false);
     expect(getRetryState().attempts).toBe(0);
     expect(getRetryState().lastError).toBeNull();
   });
@@ -121,128 +121,93 @@ describe("exponential backoff", () => {
   it("advances exponential backoff when the automatic timer retries a failed write", async () => {
     vi.useFakeTimers();
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
     expect(getRetryState().attempts).toBe(1);
     await vi.advanceTimersByTimeAsync(getRetryState().nextRetryAtMs - Date.now());
     expect(getRetryState().attempts).toBe(2);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(server.rpcBodies).toHaveLength(2);
   });
 });
 
-describe("conflict detection and resolution", () => {
-  it("records a conflict when both sides change the same row, keeps the cloud version visible, and preserves the local version", async () => {
+describe("preserved archive (server-side merge, no blocking conflict)", () => {
+  it("archives the local loser when the cloud edit is newer, keeps the cloud version visible, and never blocks", async () => {
     signIn();
-    let cloudRows: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      if (method === "GET" && url.includes("/watchlist_favorites?")) {
-        return Promise.resolve({ ok: true, json: async () => cloudRows });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
 
     // 1. Save a favorite (acked) — synced baseline revision 1.
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
     expect(getTableAck("watchlist_favorites").lastAckAt).not.toBeNull();
 
     // 2. Edit it locally while the next write fails (offline) — local
-    //    revision 2, still unsynced (baseline stays 1).
-    fetchMock.mockImplementationOnce(() => Promise.resolve({ ok: false, status: 503, json: async () => [] }));
-    expect(await favoritesCollection.save({ ...favRow("EURUSD"), sort_order: 5 })).toBe(false); // offline: cached, not acked
+    //    edit queued, baseline stays 1.
+    server.fail(503);
+    expect(await favoritesCollection.save({ ...favRow("EURUSD"), sort_order: 5 })).toBe(false);
     expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(5);
+    server.heal();
 
-    // 3. Another device changed the same row (revision 2, different content).
-    cloudRows = [{ ...favRow("EURUSD", 9), revision: 2, updated_at: "2026-11-27T01:00:00.000Z" }];
+    // 3. Another device changed the same row (revision 2, newer HLC).
+    server.seed("watchlist_favorites", { ...favRow("EURUSD", 9), revision: 2, updated_at: "2026-11-27T01:00:00.000Z" }, 2, { ms: Date.now() + 60_000, counter: 0, node: "other" });
     await favoritesCollection.load();
-
-    const conflicts = getConflicts();
-    expect(conflicts).toHaveLength(1);
-    expect(conflicts[0]!.table).toBe("watchlist_favorites");
-    expect(conflicts[0]!.key).toBe("EURUSD");
-    expect((conflicts[0]!.local as FavoriteRow).sort_order).toBe(5);
-    expect((conflicts[0]!.remote as FavoriteRow).sort_order).toBe(9);
-    // The cloud version is what the app shows.
+    // The cloud version is what the app shows; the queued local op is
+    // still in the journal, so nothing is archived locally yet.
     expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(9);
-    // The diagnostics surface reports the conflict, not "synced".
-    expect(getSyncDiagnostics().tables.find((t) => t.table === "watchlist_favorites")?.state).toBe("conflict");
+    expect(listPreserved()).toHaveLength(0);
+
+    // 4. The drain sends the stale op; the server merges (cloud is
+    //    newer) and the receipt mirrors the archived loser.
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    const preserved = listPreserved();
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]!.table).toBe("watchlist_favorites");
+    expect(preserved[0]!.reason).toBe("same-row-both-edited");
+    expect((preserved[0]!.local_content as FavoriteRow).sort_order).toBe(5);
+    expect((preserved[0]!.remote_content as FavoriteRow).sort_order).toBe(9);
+    // The cloud version stays live, and the table is "synced" — the
+    // preserved loser is non-blocking review, not a conflict state.
+    expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(9);
+    expect(getSyncDiagnostics().tables.find((t) => t.table === "watchlist_favorites")?.state).toBe("synced");
+    expect(getSyncDiagnostics().preserved).toHaveLength(1);
   });
 
-  it("resolves 'Keep mine' by re-saving the preserved local version", async () => {
+  it("archives the cloud loser when the local edit is newer", async () => {
     signIn();
-    let cloudRows: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlist_favorites?")) {
-        return Promise.resolve({ ok: true, json: async () => cloudRows });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
 
     expect(await favoritesCollection.save(favRow("GBPUSD"))).toBe(true);
-    fetchMock.mockImplementationOnce(() => Promise.resolve({ ok: false, status: 503, json: async () => [] }));
-    expect(await favoritesCollection.save({ ...favRow("GBPUSD"), sort_order: 7 })).toBe(false); // offline: cached, not acked
-    cloudRows = [{ ...favRow("GBPUSD", 3), revision: 2 }];
+    server.fail(503);
+    expect(await favoritesCollection.save({ ...favRow("GBPUSD"), sort_order: 7 })).toBe(false);
+    server.heal();
+    // The cloud edit carries an OLDER HLC than the local op.
+    server.seed("watchlist_favorites", { ...favRow("GBPUSD", 3), revision: 2 }, 2, { ms: 1000, counter: 0, node: "other" });
     await favoritesCollection.load();
-    expect(getConflicts()).toHaveLength(1);
-
-    expect(await resolveConflict("watchlist_favorites", "GBPUSD", "mine")).toBe(true);
-    expect(getConflicts()).toHaveLength(0);
-    // The local version is back and was re-saved with a higher revision.
+    expect(favoritesCollection.get("GBPUSD")?.sort_order).toBe(3);
+    expect(await retrySupabaseWrites()).toBe(true);
+    // The server merged: local wins live, cloud loser archived.
+    expect(server.getRow("watchlist_favorites", "watchlist_favorites:GBPUSD")!.row.sort_order).toBe(7);
+    const preserved = listPreserved();
+    expect(preserved).toHaveLength(1);
+    expect((preserved[0]!.local_content as FavoriteRow).sort_order).toBe(3);
+    // A fresh load shows the merged (local-winning) row.
+    await favoritesCollection.load();
     expect(favoritesCollection.get("GBPUSD")?.sort_order).toBe(7);
-    expect(favoritesCollection.get("GBPUSD")!.revision).toBeGreaterThan(2);
   });
 
-  it("preserves the recovery copy when the cloud rejects 'Keep mine'", async () => {
+  it("does not archive anything when only one side changed", async () => {
     signIn();
-    const local = favRow("EURUSD", 7);
-    recordConflict("watchlist_favorites", "EURUSD", local, favRow("EURUSD", 3), 2, 3);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 409 }));
-    expect(await resolveConflict("watchlist_favorites", "EURUSD", "mine")).toBe(false);
-    expect(getConflicts()).toEqual([expect.objectContaining({ key: "EURUSD", local })]);
-  });
-
-  it("resolves 'Keep cloud' by keeping the cloud version and clearing the conflict", async () => {
-    signIn();
-    let cloudRows: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlist_favorites?")) {
-        return Promise.resolve({ ok: true, json: async () => cloudRows });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    expect(await favoritesCollection.save(favRow("USDJPY"))).toBe(true);
-    fetchMock.mockImplementationOnce(() => Promise.resolve({ ok: false, status: 503, json: async () => [] }));
-    expect(await favoritesCollection.save({ ...favRow("USDJPY"), sort_order: 4 })).toBe(false); // offline: cached, not acked
-    cloudRows = [{ ...favRow("USDJPY", 8), revision: 2 }];
-    await favoritesCollection.load();
-    expect(getConflicts()).toHaveLength(1);
-
-    expect(await resolveConflict("watchlist_favorites", "USDJPY", "cloud")).toBe(true);
-    expect(getConflicts()).toHaveLength(0);
-    expect(favoritesCollection.get("USDJPY")?.sort_order).toBe(8);
-  });
-
-  it("does not report a conflict when only one side changed", async () => {
-    signIn();
-    let cloudRows: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlist_favorites?")) {
-        return Promise.resolve({ ok: true, json: async () => cloudRows });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
 
     expect(await favoritesCollection.save(favRow("XAUUSD"))).toBe(true);
     // Only the cloud changed (revision 2, different content).
-    cloudRows = [{ ...favRow("XAUUSD", 6), revision: 2 }];
+    server.seed("watchlist_favorites", { ...favRow("XAUUSD", 6), revision: 2 }, 2, { ms: Date.now() + 60_000, counter: 0, node: "other" });
     await favoritesCollection.load();
-    expect(getConflicts()).toHaveLength(0);
+    expect(listPreserved()).toHaveLength(0);
     expect(favoritesCollection.get("XAUUSD")?.sort_order).toBe(6);
   });
 });
@@ -250,20 +215,14 @@ describe("conflict detection and resolution", () => {
 describe("tombstone propagation", () => {
   it("drops a local row when the cloud tombstones it", async () => {
     signIn();
-    let cloudRows: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlist_favorites?")) {
-        return Promise.resolve({ ok: true, json: async () => cloudRows });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
 
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
     expect(favoritesCollection.get("EURUSD")).not.toBeNull();
 
     // Deleted on another device (tombstone, revision 2).
-    cloudRows = [{ ...favRow("EURUSD"), revision: 2, deleted_at: "2026-11-27T01:00:00.000Z" }];
+    server.seed("watchlist_favorites", { ...favRow("EURUSD"), revision: 2, deleted_at: "2026-11-27T01:00:00.000Z" }, 2, { ms: Date.now() + 60_000, counter: 0, node: "other" });
     await favoritesCollection.load();
     expect(favoritesCollection.get("EURUSD")).toBeNull();
     expect(favoritesCollection.getAll()).toHaveLength(0);
@@ -271,77 +230,86 @@ describe("tombstone propagation", () => {
 
   it("retains a confirmed tombstone base for an explicit re-add", async()=>{
     signIn();
-    const remote={...favRow("EURUSD"),revision:9,deleted_at:"2026-11-27T01:00:00.000Z"};
-    const fetchMock=vi.fn(async(_url:string,init?:RequestInit)=>({ok:true,json:async()=>init?.method==="POST"?[]:[remote]}));
-    vi.stubGlobal("fetch",fetchMock);
+    const server = new FakeSyncServer();
+    server.seed("watchlist_favorites", {...favRow("EURUSD"), revision: 9, deleted_at: "2026-11-27T01:00:00.000Z"}, 9, { ms: 1000, counter: 0, node: "other" });
+    vi.stubGlobal("fetch", server.handle);
     await favoritesCollection.load();
     expect(favoritesCollection.get("EURUSD")).toBeNull();
     expect(favoritesCollection.deletedKeys()).toContain("EURUSD");
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
-    const post=fetchMock.mock.calls.find(([,init])=>init?.method==="POST");
-    expect(JSON.parse(String(post?.[1]?.body))[0]).toMatchObject({revision:10,deleted_at:null});
+    // The re-add is an upsert against the tombstone's revision 9 —
+    // the server assigns the new revision; the client never stamps one.
+    const op = lastRpcOp(server, "watchlist_favorites");
+    expect(op.base_revision).toBe(9);
+    expect(op.kind).toBe("upsert");
+    expect(op.row.deleted_at).toBeNull();
+    expect(op.row.revision).toBeUndefined();
   });
 
   it("accepts a newer explicit remote resurrection but not a stale live row",async()=>{
     signIn();
-    let cloudRows:Record<string,unknown>[]=[{...favRow("EURUSD"),revision:9,deleted_at:"2026-11-27T01:00:00.000Z"}];
-    vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>cloudRows})));
+    const server = new FakeSyncServer();
+    server.seed("watchlist_favorites", {...favRow("EURUSD"), revision: 9, deleted_at: "2026-11-27T01:00:00.000Z"}, 9, { ms: 1000, counter: 0, node: "other" });
+    vi.stubGlobal("fetch", server.handle);
     await favoritesCollection.load();
-    cloudRows=[{...favRow("EURUSD"),revision:8,deleted_at:null}];
+    server.seed("watchlist_favorites", {...favRow("EURUSD"), revision: 8, deleted_at: null}, 8, { ms: 2000, counter: 0, node: "other" });
     await favoritesCollection.load();
     expect(favoritesCollection.get("EURUSD")).toBeNull();
-    cloudRows=[{...favRow("EURUSD"),revision:10,deleted_at:null}];
+    server.seed("watchlist_favorites", {...favRow("EURUSD"), revision: 10, deleted_at: null}, 10, { ms: 3000, counter: 0, node: "other" });
     await favoritesCollection.load();
     expect(favoritesCollection.get("EURUSD")?.revision).toBe(10);
   });
 
-  it("keeps a local edit made after the delete (it resurrects on the next save)", async () => {
+  it("a local edit against a cloud tombstone is archived (edit-vs-delete), never resurrected", async () => {
     signIn();
-    let cloudRows: Record<string, unknown>[] = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlist_favorites?")) {
-        return Promise.resolve({ ok: true, json: async () => cloudRows });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
 
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
-    // Local edit while the write fails (revision 2, unsynced).
-    fetchMock.mockImplementationOnce(() => Promise.resolve({ ok: false, status: 503, json: async () => [] }));
-    expect(await favoritesCollection.save({ ...favRow("EURUSD"), sort_order: 11 })).toBe(false); // offline: cached, not acked
+    // Local edit while the write fails (unsynced).
+    server.fail(503);
+    expect(await favoritesCollection.save({ ...favRow("EURUSD"), sort_order: 11 })).toBe(false);
+    server.heal();
 
-    // The cloud tombstoned the row at revision 1 — before the local edit.
-    cloudRows = [{ ...favRow("EURUSD"), revision: 1, deleted_at: "2026-11-27T01:00:00.000Z" }];
+    // The cloud tombstoned the row — the tombstone wins.
+    server.seed("watchlist_favorites", { ...favRow("EURUSD"), revision: 2, deleted_at: "2026-11-27T01:00:00.000Z" }, 2, { ms: Date.now() + 60_000, counter: 0, node: "other" });
     await favoritesCollection.load();
-    expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(11);
+    expect(favoritesCollection.get("EURUSD")).toBeNull();
+    // The drain sends the stale edit; the server archives it instead
+    // of resurrecting the row.
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(server.getRow("watchlist_favorites", "watchlist_favorites:EURUSD")!.row.deleted_at).toBeTruthy();
+    const preserved = listPreserved();
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0]!.reason).toBe("edit-vs-delete");
+    expect((preserved[0]!.local_content as FavoriteRow).sort_order).toBe(11);
   });
 
   it("a local delete is a tombstone upsert, not a hard delete", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
-    fetchMock.mockClear();
+    server.rpcBodies.length = 0;
     expect(await favoritesCollection.remove("EURUSD")).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(init.method).toBe("POST");
-    expect(url).toContain("/watchlist_favorites?");
-    const body = JSON.parse(init.body as string) as Array<Record<string, unknown>>;
-    expect(body[0]!.deleted_at).toBeTruthy();
-    expect(body[0]!.revision).toBeGreaterThan(1);
+    expect(server.rpcBodies).toHaveLength(1);
+    const op = server.rpcBodies[0]!.p_operations[0]!;
+    expect(op.table).toBe("watchlist_favorites");
+    expect(op.kind).toBe("tombstone");
+    expect(op.row.deleted_at).toBeTruthy();
+    expect(op.row.revision).toBeUndefined();
   });
 });
 
 describe("outbox recovery", () => {
   it("promotes exact generic collection receipts after a later drain",async()=>{
     signIn();
-    let available=false;
-    vi.stubGlobal("fetch",vi.fn(async()=>({ok:available,status:available?200:503,json:async()=>[]})));
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
     expect(await favoritesCollection.save(favRow("EURUSD",4))).toBe(false);
     expect(favoritesCollection.get("EURUSD")?.syncedRevision??0).toBe(0);
-    available=true;
+    server.heal();
     expect(await retrySupabaseWrites()).toBe(true);
     const row=favoritesCollection.get("EURUSD");
     expect(row?.syncedRevision).toBe(row?.revision);
@@ -349,21 +317,21 @@ describe("outbox recovery", () => {
   });
   it("preserves a local account edit and queues it while the access token is expired", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
     signIn("user-123", -1);
     expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(0);
     expect(await favoritesCollection.save(favRow("EURUSD", 4))).toBe(false);
     expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(4);
     expect(pendingSupabaseWrites()).toBe(1);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(server.rpcBodies).toHaveLength(1);
     signIn("other-owner");
     expect(favoritesCollection.get("EURUSD")).toBeNull();
     expect(pendingSupabaseWrites()).toBe(0);
     signIn();
     expect(await retrySupabaseWrites()).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(server.rpcBodies).toHaveLength(2);
     expect(pendingSupabaseWrites()).toBe(0);
   });
 
@@ -388,34 +356,26 @@ describe("outbox recovery", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("resumes a partially copied legacy queue in original order", async () => {
+  it("drains the v2 journal in enqueue order", async () => {
     signIn();
-    const raw = JSON.stringify(["first", "second"].map((id) => ({
-      id, path: "/journal_entries?on_conflict=id", method: "POST", body: id,
-    })));
-    localStorage.setItem(outboxKey(), raw);
-    const setItem = localStorage.setItem;
-    const storageFault = vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
-      if (key.endsWith(":second")) throw new DOMException("Storage full", "QuotaExceededError");
-      setItem.call(this, key, value);
-    });
-    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<unknown>>()
-      .mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
-    expect(await retrySupabaseWrites()).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(localStorage.getItem(outboxKey())).toBe(raw);
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    expect(await favoritesCollection.save(favRow("GBPUSD"))).toBe(false);
     expect(pendingSupabaseWrites()).toBe(2);
-    storageFault.mockRestore();
+    server.rpcBodies.length = 0; // drop the two failed attempts
+    server.heal();
     expect(await retrySupabaseWrites()).toBe(true);
-    expect(fetchMock.mock.calls.map(([, init]) => init.body)).toEqual(["first", "second"]);
-    expect(localStorage.getItem(outboxKey())).toBeNull();
-    expect(Object.keys(localStorage).some(key=>key.startsWith("nexus:collection-receipt:v1:"))).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(0);
+    expect(server.rpcBodies).toHaveLength(2);
+    expect(server.rpcBodies.map((b) => (b.p_operations[0]!.row as { symbol: string }).symbol)).toEqual(["EURUSD", "GBPUSD"]);
   });
 
-  it("reports a failed outbox retirement after the cloud responds", async () => {
+  it("reports a failed journal retirement after the cloud responds", async () => {
     signIn();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     const removeItem = localStorage.removeItem;
     vi.spyOn(localStorage, "removeItem").mockImplementation(function (this: Storage, key) {
       if (key.startsWith(outboxKey() + ":entry:")) throw new DOMException("Storage blocked", "SecurityError");
@@ -423,7 +383,10 @@ describe("outbox recovery", () => {
     });
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
     expect(pendingSupabaseWrites()).toBe(1);
-    expect(getTableAck("watchlist_favorites").acks).toBe(0);
+    // The server DID ack (the ack was recorded before the local
+    // retirement failed), so the op stays queued and re-drains as a
+    // duplicate — it is never dropped.
+    expect(getTableAck("watchlist_favorites").acks).toBe(1);
   });
 
   it("detects a corrupt outbox and quarantines it (keeping a backup)", () => {
@@ -463,7 +426,9 @@ describe("outbox recovery", () => {
     expect(health.status).toBe("ok");
     expect(health.count).toBe(300);
     expect(health.bytes).toBeGreaterThan(1_500_000);
-    expect(pendingSupabaseWrites()).toBe(300);
+    // Legacy v1 entries are not drained by the v2 journal — the cutover
+    // migrates them. They are readable and never quarantined for size.
+    expect(pendingSupabaseWrites()).toBe(0);
     expect(quarantineOutbox().quarantined).toBe(false);
     expect(localStorage.getItem(outboxKey())).toBe(raw);
   });
@@ -491,8 +456,8 @@ describe("diagnostics honesty", () => {
   it("never labels a table 'Synced' without an acknowledged write", () => {
     signIn();
     // No writes yet: every table is local-only, never synced.
-    expect(tableSyncState("watchlists", { pending: 0, hasConflict: false, stuck: false })).toBe("local");
-    expect(tableSyncState("drawings", { pending: 0, hasConflict: false, stuck: false })).toBe("local");
+    expect(tableSyncState("watchlists", { pending: 0, attention: 0, retryAttempts: 0 })).toBe("local");
+    expect(tableSyncState("drawings", { pending: 0, attention: 0, retryAttempts: 0 })).toBe("local");
     const diag = getSyncDiagnostics();
     expect(diag.tables.find((t) => t.table === "watchlists")?.state).toBe("local");
     expect(diag.tables.find((t) => t.table === "watchlists")?.lastAckAt).toBeNull();
@@ -500,8 +465,8 @@ describe("diagnostics honesty", () => {
 
   it("labels a table 'Synced' only after an acknowledged write", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
     const ack = getTableAck("watchlist_favorites");
     expect(ack.lastAckAt).not.toBeNull();
@@ -517,22 +482,23 @@ describe("diagnostics honesty", () => {
     expect(getTableAck("watchlist_favorites").lastAckAt).toBe(ack.lastAckAt);
   });
 
-  it("reports 'saving' while writes are pending and 'stuck' when the retry gives up", async () => {
+  it("reports 'saving' while writes are pending and 'retrying' while the backoff runs", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     // A pending write (queued but not yet drained) is "saving", not "synced".
-    expect(tableSyncState("watchlists", { pending: 2, hasConflict: false, stuck: false })).toBe("saving");
-    // After 10 consecutive failures the retry is stuck.
+    expect(tableSyncState("watchlists", { pending: 2, attention: 0, retryAttempts: 0 })).toBe("saving");
+    // After consecutive failures the retry keeps running — never "stuck".
     for (let i = 0; i < 10; i++) notifyDrainResult(false, "down");
-    expect(tableSyncState("watchlists", { pending: 0, hasConflict: false, stuck: true })).toBe("stuck");
-    expect(getSyncDiagnostics().retry.stuck).toBe(true);
+    expect(tableSyncState("watchlists", { pending: 2, attention: 0, retryAttempts: getRetryState().attempts })).toBe("retrying");
+    expect(getSyncDiagnostics().retry.attempts).toBe(10);
+    expect("stuck" in getSyncDiagnostics().retry).toBe(false);
   });
 
   it("reloadCollection re-merges a table and is safe to call for any table", async () => {
     signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     await reloadCollection("watchlist_favorites");
     expect(getSyncLedger().tables["watchlist_favorites"]).toBeUndefined();
   });
@@ -541,60 +507,38 @@ describe("diagnostics honesty", () => {
 describe("non-UUID ids are never sent", () => {
   it("omits the local list ids (red/tradingview) from the watchlists upsert", async () => {
     signIn();
-    const bodies: Array<Record<string, unknown>[]> = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "POST" && url.includes("/watchlists?")) {
-        bodies.push(JSON.parse(init?.body as string) as Record<string, unknown>[]);
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     expect(await syncCatalogToCloud(defaultCatalog())).toBe(true);
-    expect(bodies).toHaveLength(1);
-    const rows = bodies[0]!;
-    expect(rows).toHaveLength(2); // Red list + My watchlist; hotlists never upload
-    expect(rows.map((r) => r.name).sort()).toEqual(["My watchlist", "Red list"]);
-    for (const row of rows) expect(row.id).toBeUndefined();
+    const ops = server.rpcBodies.flatMap((b) => b.p_operations).filter((op) => op.table === "watchlists");
+    expect(ops).toHaveLength(2); // Red list + My watchlist; hotlists never upload
+    expect(ops.map((op) => op.row.name as string).sort()).toEqual(["My watchlist", "Red list"]);
+    for (const op of ops) expect(op.row.id).toBeUndefined();
   });
 
-  it("splits mixed server UUID and new local watchlists into homogeneous PostgREST batches", async () => {
+  it("splits mixed server UUID and new local watchlists into separate RPC ops", async () => {
     signIn();
+    const server = new FakeSyncServer();
     const redId = "11111111-1111-4111-8111-111111111111";
     const at = "2026-11-27T00:00:00.000Z";
-    const cloud = [{ id: redId, user_id: "user-123", name: "Red list", symbols: ["NASDAQ:MSFT"], groups: [], is_default: false, revision: 2, deleted_at: null, created_at: at, updated_at: at }];
-    const bodies: Array<Record<string, unknown>[]> = [];
-    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlists?")) return Promise.resolve({ ok: true, json: async () => cloud });
-      if (init?.method === "POST" && url.includes("/watchlists?")) {
-        const rows = JSON.parse(init.body as string) as Record<string, unknown>[];
-        bodies.push(rows);
-        const shapes = new Set(rows.map(row => JSON.stringify(Object.keys(row).sort())));
-        if (shapes.size > 1) return Promise.resolve({ ok: false, status: 400, json: async () => ({ message: "All object keys must match" }) });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    }));
+    server.seed("watchlists", { id: redId, user_id: "user-123", name: "Red list", symbols: ["NASDAQ:MSFT"], groups: [], is_default: false, revision: 2, deleted_at: null, created_at: at, updated_at: at }, 2, { ms: 1000, counter: 0, node: "other" });
+    vi.stubGlobal("fetch", server.handle);
     const merged = await loadCatalogFromCloud(defaultCatalog());
     expect(await syncCatalogToCloud(merged)).toBe(true);
-    expect(bodies).toHaveLength(2);
-    expect(bodies.flat().find(row => row.name === "Red list")?.id).toBe(redId);
-    expect(bodies.flat().find(row => row.name === "forex")?.id).toBeUndefined();
+    const ops = server.rpcBodies.flatMap((b) => b.p_operations).filter((op) => op.table === "watchlists");
+    expect(ops).toHaveLength(2);
+    expect(ops.find((op) => op.row.name === "Red list")?.row.id).toBe(redId);
+    expect(ops.find((op) => op.row.name === "forex")?.row.id).toBeUndefined();
   });
 
   it("merges cloud rows by name while preserving local editor identities", async () => {
     signIn();
+    const server = new FakeSyncServer();
     const redId = "11111111-1111-4111-8111-111111111111";
     const forexId = "22222222-2222-4222-8222-222222222222";
-    const cloudRows = [
-      { id: redId, user_id: "user-123", name: "Red list", symbols: ["NASDAQ:MSFT"], groups: [], is_default: false, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" },
-      { id: forexId, user_id: "user-123", name: "TradingView", symbols: ["FX:GBPUSD"], groups: [], is_default: true, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" },
-    ];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "GET" && url.includes("/watchlists?")) {
-        return Promise.resolve({ ok: true, json: async () => cloudRows });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    server.seed("watchlists", { id: redId, user_id: "user-123", name: "Red list", symbols: ["NASDAQ:MSFT"], groups: [], is_default: false, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" }, 2, { ms: 1000, counter: 0, node: "other" });
+    server.seed("watchlists", { id: forexId, user_id: "user-123", name: "TradingView", symbols: ["FX:GBPUSD"], groups: [], is_default: true, revision: 2, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T01:00:00.000Z" }, 2, { ms: 1000, counter: 0, node: "other" });
+    vi.stubGlobal("fetch", server.handle);
     const merged = await loadCatalogFromCloud(defaultCatalog());
     const red = merged.lists.find((l) => l.name === "Red list")!;
     expect(red.id).toBe("red");
@@ -606,21 +550,16 @@ describe("non-UUID ids are never sent", () => {
 
   it("omits non-UUID ids for name-keyed rows but keeps the id for id-keyed rows", async () => {
     signIn();
-    const bodies: Record<string, Array<Record<string, unknown>>> = {};
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      const m = /\/rest\/v1\/([^?]+)\?/.exec(url);
-      if ((init?.method ?? "GET") === "POST" && m) bodies[m[1]!] = JSON.parse(init?.body as string) as Array<Record<string, unknown>>;
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
     const stamp = "2026-11-27T00:00:00.000Z";
     await templatesCollection.save({ id: "legacy-template-1", user_id: "user-123", name: "T", layout_type: "SINGLE", content: [], is_default: false, revision: 1, deleted_at: null, created_at: stamp, updated_at: stamp });
-    expect(bodies["chart_templates"]![0]!.id).toBeUndefined();
+    expect(lastRpcOp(server, "chart_templates").row.id).toBeUndefined();
     await paperAccountsCollection.save({ id: "demo", user_id: "user-123", label: "Demo Account", balance: 10000, equity: 10000, margin: 0, free_margin: 10000, starting_balance: 10000, leverage: 100, status: "ACTIVE", phase: "LIVE", revision: 1, deleted_at: null, created_at: stamp, updated_at: stamp });
-    expect(bodies["paper_accounts"]![0]!.id).toBeUndefined();
+    expect(lastRpcOp(server, "paper_accounts").row.id).toBeUndefined();
     const entryId = "33333333-3333-4333-8333-333333333333";
     await journalCollection.save(journalEntryToRow({ id: entryId, accountId: "a", tags: [], notes: "", createdAt: stamp }));
-    expect(bodies["journal_entries"]![0]!.id).toBe(entryId);
+    expect(lastRpcOp(server, "journal_entries").row.id).toBe(entryId);
   });
 });
 
@@ -643,157 +582,83 @@ describe("paper_history load ordering", () => {
   });
 });
 
-describe("dead letters", () => {
-  function seedPoisonedJournalEntry(): void {
-    localStorage.setItem(outboxKey(), JSON.stringify([
-      { id: "op-poison", path: "/journal_entries?on_conflict=id", method: "POST", body: JSON.stringify([{ id: "44444444-4444-4444-8444-444444444444", user_id: "user-123", revision: 1, deleted_at: null, updated_at: "2026-11-27T00:00:00.000Z", account_id: "a", notes: "poison" }]), prefer: "resolution=merge-duplicates,return=minimal" },
-    ]));
-  }
-
-  it("keeps a rejected operation pending when the recovery store is full", async () => {
+describe("attention, never dead letters", () => {
+  it("marks a 400ing op as attention, keeps it queued, and lets the queue advance past it", async () => {
     signIn();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => [] }));
-    seedPoisonedJournalEntry();
-    const setItem = localStorage.setItem;
-    vi.spyOn(localStorage, "setItem").mockImplementation(function (this: Storage, key, value) {
-      if (key.startsWith(deadLetterKeyFor("user-123"))) {
-        throw new DOMException("Storage full", "QuotaExceededError");
+    const server = new FakeSyncServer();
+    let poisoned = true;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (poisoned && url.includes("/rpc/axionex_commit_mutations_v2")) {
+        // Only the first RPC call (the poisoned journal entry) fails.
+        poisoned = false;
+        return { ok: false, status: 400, json: async () => ({ message: "bad request" }) };
       }
-      setItem.call(this, key, value);
+      return server.handle(url, init);
     });
-    for (let i = 0; i < 5; i++) expect(await retrySupabaseWrites()).toBe(false);
-    expect(listDeadLetters()).toHaveLength(0);
+    // A poisoned journal entry (malformed as written).
+    const entryId = "44444444-4444-4444-8444-444444444444";
+    await journalCollection.save(journalEntryToRow({ id: entryId, accountId: "a", tags: [], notes: "poison", createdAt: "2026-11-27T00:00:00.000Z" }));
     expect(pendingSupabaseWrites()).toBe(1);
-  });
-
-  it("dead-letters a permanently-400ing entry after 5 attempts and lets the queue advance", async () => {
-    signIn();
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "POST" && url.includes("/journal_entries?")) {
-        return Promise.resolve({ ok: false, status: 400, json: async () => [] });
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    seedPoisonedJournalEntry();
-    for (let i = 0; i < 5; i++) {
-      await retrySupabaseWrites();
-    }
-    const dead = listDeadLetters();
-    expect(dead).toHaveLength(1);
-    expect(dead[0]!.status).toBe(400);
-    expect(dead[0]!.attempts).toBe(5);
-    expect(dead[0]!.table).toBe("journal_entries");
-    expect(pendingSupabaseWrites()).toBe(0);
-    // The queue moved on: a later good write drains.
-    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    // Retry: the attention op is skipped for ordering, so the queue
+    // advances and a later good write drains. (The drain overall
+    // returns false while the attention op remains — the favorite's
+    // own ack is what matters here.)
+    await favoritesCollection.save(favRow("EURUSD"));
     expect(getTableAck("watchlist_favorites").acks).toBeGreaterThan(0);
-    // The dead letter is visible in diagnostics.
-    expect(getSyncDiagnostics().deadLetters).toHaveLength(1);
-  });
-
-  it("does not dead-letter retryable failures (503)", async () => {
-    signIn();
-    const fetchMock = vi.fn(() => Promise.resolve({ ok: false, status: 503, json: async () => [] }));
-    vi.stubGlobal("fetch", fetchMock);
-    seedPoisonedJournalEntry();
-    for (let i = 0; i < 5; i++) {
-      await retrySupabaseWrites();
-    }
-    expect(listDeadLetters()).toHaveLength(0);
+    expect(server.getRow("watchlist_favorites", "watchlist_favorites:EURUSD")!.row.sort_order).toBe(0);
+    // The poisoned op is still queued (never dead-lettered, never dropped).
     expect(pendingSupabaseWrites()).toBe(1);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
   });
 
-  it("retries a dead letter (re-queues and drains it) and discards one on demand", async () => {
+  it("does not dead-letter retryable failures (503) — the op stays queued and retrying", async () => {
     signIn();
-    const entry = { id: "op-poison", table: "journal_entries", path: "/journal_entries?on_conflict=id", method: "POST", body: "[]", status: 400, error: "sync failed (HTTP 400)", attempts: 5, quarantinedAt: "2026-11-27T02:00:00.000Z" };
-    // Per-entry dead-letter keys (Issue #19): one key per entry.
-    localStorage.setItem(deadLetterKeyFor("user-123") + "op-poison", JSON.stringify(entry));
-    expect(listDeadLetters()).toHaveLength(1);
-    // Discard removes it.
-    expect(discardDeadLetter("op-poison")).toBe(true);
-    expect(listDeadLetters()).toHaveLength(0);
-    expect(discardDeadLetter("op-poison")).toBe(false);
-    // Retry re-queues and drains it (fetch now OK).
-    localStorage.setItem(deadLetterKeyFor("user-123") + "op-poison", JSON.stringify(entry));
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
-    expect(await retryDeadLetter("op-poison")).toBe(true);
-    expect(listDeadLetters()).toHaveLength(0);
-    expect(pendingSupabaseWrites()).toBe(0);
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    for (let i = 0; i < 5; i++) {
+      expect(await retrySupabaseWrites()).toBe(false);
+    }
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(getSyncDiagnostics().attentionTotal).toBe(0);
+    expect(getSyncDiagnostics().tables.find((t) => t.table === "watchlist_favorites")?.state).toBe("retrying");
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
   });
-});
 
-describe("outbox healing", () => {
-  it("repairs an already-queued watchlists write with a non-UUID id and records the repair", async () => {
+  it("discards a queued write on demand only when an acked cloud copy exists", async () => {
     signIn();
-    const sentBodies: Array<Record<string, unknown>[]> = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "POST" && url.includes("/watchlists?")) {
-        const body = JSON.parse(init?.body as string) as Record<string, unknown>[];
-        sentBodies.push(body);
-        // The old payload 400s; the healed one (no id) succeeds.
-        if (body.some((r) => r.id === "red")) {
-          return Promise.resolve({ ok: false, status: 400, json: async () => [] });
-        }
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    localStorage.setItem(outboxKey(), JSON.stringify([
-      { id: "op-old", path: "/watchlists?on_conflict=user_id,name", method: "POST", body: JSON.stringify([{ id: "red", user_id: "user-123", name: "Red list", symbols: ["NASDAQ:AAPL"], groups: [], is_default: false, created_at: "2026-11-27T00:00:00.000Z", revision: 1, deleted_at: null, updated_at: "2026-11-27T00:00:00.000Z" }]), prefer: "resolution=merge-duplicates,return=minimal" },
-    ]));
+    const server = new FakeSyncServer();
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    // No acked cloud copy yet: discarding would lose the only upload.
+    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(false);
+    const opId = pendingOpsForScope("watchlist_favorites:EURUSD")[0]!.id;
+    expect(await discardQueuedWrite(opId)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    // After the ack, the queued edit may be discarded — local data stays local.
+    server.heal();
     expect(await retrySupabaseWrites()).toBe(true);
-    expect(sentBodies).toHaveLength(1);
-    expect(sentBodies[0]![0]!.id).toBeUndefined();
-    expect(sentBodies[0]![0]!.name).toBe("Red list");
+    expect(await favoritesCollection.save({ ...favRow("EURUSD"), sort_order: 9 })).toBe(true);
+    server.fail(503);
+    expect(await favoritesCollection.save({ ...favRow("EURUSD"), sort_order: 10 })).toBe(false);
+    const editOpId = pendingOpsForScope("watchlist_favorites:EURUSD")[0]!.id;
+    expect(await discardQueuedWrite(editOpId)).toBe(true);
     expect(pendingSupabaseWrites()).toBe(0);
-    const repairs = listOutboxRepairs();
-    expect(repairs).toHaveLength(1);
-    expect(repairs[0]!.reason).toContain('"red"');
-    expect(getSyncDiagnostics().repairs).toHaveLength(1);
+    expect(favoritesCollection.get("EURUSD")?.sort_order).toBe(10);
   });
 
-  it("does not rewrite id-keyed entries (the id is the merge identity there)", async () => {
+  it("repairs are still recorded when enqueue strips a non-UUID id", async () => {
     signIn();
-    const sentBodies: Array<Record<string, unknown>[]> = [];
-    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "POST" && url.includes("/journal_entries?")) {
-        sentBodies.push(JSON.parse(init?.body as string) as Record<string, unknown>[]);
-      }
-      return Promise.resolve({ ok: true, json: async () => [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    localStorage.setItem(outboxKey(), JSON.stringify([
-      { id: "op-j", path: "/journal_entries?on_conflict=id", method: "POST", body: JSON.stringify([{ id: "55555555-5555-4555-8555-555555555555", user_id: "user-123", revision: 1, deleted_at: null, updated_at: "2026-11-27T00:00:00.000Z", account_id: "a", notes: "x" }]), prefer: "resolution=merge-duplicates,return=minimal" },
-    ]));
-    expect(await retrySupabaseWrites()).toBe(true);
-    expect(sentBodies[0]![0]!.id).toBe("55555555-5555-4555-8555-555555555555");
-    expect(listOutboxRepairs()).toHaveLength(0);
-  });
-});
-
-describe("diagnostics with a poisoned outbox", () => {
-  it("returns a snapshot (pending counted, no hang) while a bad entry sits in the queue", () => {
-    signIn();
-    localStorage.setItem(outboxKey(), JSON.stringify([
-      { id: "op-poison", path: "/watchlists?on_conflict=id", method: "POST", body: "[]", prefer: "resolution=merge-duplicates,return=minimal" },
-    ]));
-    const diag = getSyncDiagnostics();
-    expect(diag.pendingTotal).toBe(1);
-    expect(diag.tables.find((t) => t.table === "watchlists")?.pending).toBe(1);
-    expect(diag.outbox.status).toBe("ok");
-  });
-});
-
-describe("ack latency (Issue #19, GAP-ACK)", () => {
-  it("lastAckDurationMs is recorded and is >= 0", async () => {
-    signIn();
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
-    vi.stubGlobal("fetch", fetchMock);
-    expect(await favoritesCollection.save(favRow("EURUSD"))).toBe(true);
-    const ack = getTableAck("watchlist_favorites");
-    expect(typeof ack.lastAckDurationMs).toBe("number");
-    expect(ack.lastAckDurationMs!).toBeGreaterThanOrEqual(0);
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    // A direct upsert bypasses the collections' rowOutNamed stripping,
+    // so the enqueue-time sanitize is what removes the non-UUID id.
+    expect(await supabaseRows.upsert("chart_templates", [{ id: "legacy-template-1", user_id: "user-123", name: "T", layout_type: "SINGLE", content: [], is_default: false, revision: 1, deleted_at: null, created_at: "2026-11-27T00:00:00.000Z", updated_at: "2026-11-27T00:00:00.000Z" }], "user_id,name")).toBe(true);
+    expect(lastRpcOp(server, "chart_templates").row.id).toBeUndefined();
+    expect(listOutboxRepairs()).toHaveLength(1);
+    expect(listOutboxRepairs()[0]!.reason).toContain("legacy-template-1");
   });
 });

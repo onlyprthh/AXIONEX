@@ -1,7 +1,6 @@
 import { drawingBatches } from "../lib/drawing-batches.ts";
 import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
-import { nextRevisions, drawingScope } from "./revisions.ts";
 import { atomicDrawingsEnabled, dispatchSyncStatus, getStoredSupabaseUserId, queueAtomicMutationsSync, supabaseDrawings, type AtomicMutation } from "./supabase.ts";
 import { drawingsEqual } from "../lib/drawing-equals.ts";
 import { uid } from "../lib/uid.ts";
@@ -126,7 +125,7 @@ export function flushDrawingWrites(): boolean {
       for (const [operationId, edits] of atomicGroups) {
         if (edits.some(edit=>edit.state!=="committed" || edit.expectedRevision==null || !edit.atomicRow)) {
           complete=false;
-          if(edits.some(edit=>edit.expectedRevision==null)) dispatchSyncStatus("conflict","Drawing edit has no verified origin; local changes retained.");
+          if(edits.some(edit=>edit.expectedRevision==null)) dispatchSyncStatus("attention","Drawing edit has no verified origin; local changes retained.");
           continue;
         }
         const operations: AtomicMutation[]=edits.map(edit=>({table:"drawings",expected_revision:edit.expectedRevision!,row:edit.atomicRow!}));
@@ -149,8 +148,9 @@ export function flushDrawingWrites(): boolean {
     delivery:
     for (const [timeframe, edits] of groups) {
       for (const items of drawingBatches(edits.map(({ drawing, deleted }) => ({ drawing, deleted })))) {
-        const revisions = nextRevisions(items.map(({ drawing }) => drawingScope(batch.symbol, drawing.id)));
-        const rows = items.map((item) => ({ ...item, revision: revisions[drawingScope(batch.symbol, item.drawing.id)]! }));
+        // Sync v2: no client revision — the server assigns it; the op's
+        // base comes from the per-scope baseline at enqueue time.
+        const rows = items;
         if (!supabaseDrawings.upsertManySync(batch.symbol, timeframe, rows)) {
           dispatchSyncStatus("offline", "Drawings saved locally — queued batch could not be stored; will retry");
           scheduleDrawingFlush(2_000);

@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import {
   getChartPreferencesFromStorage,
   updateChartPreferences,
-  hasStoredPreferenceDifference,
   legacyFavoritePatch,
   legacyCloudSettingsPatch,
   storedFavorites,
@@ -11,15 +10,16 @@ import {
 } from "./useChartPreferences.ts";
 import {
   dispatchSyncStatus,
-  atomicPrefsEnabled,
   getStoredSupabaseUserId,
+  pendingOpsForScope,
   queueAtomicMutationsSync,
   type AtomicMutation,
   startSyncRetryLoop,
   supabasePrefs,
 } from "../services/supabase.ts";
-import { bumpRevision, currentRevision, getPending, getWritten, observeRevision, prefsScope, recordPending, recordWritten } from "../services/revisions.ts";
-import { recordConflict, reconcileConfirmedConflict, SYNC_RESOLVED_EVENT } from "../services/persistence.ts";
+import { getBaseline, getBaselineRevision, prefsScope, recordBaseline, recordWritten } from "../services/revisions.ts";
+import { recordPreserved } from "../services/sync/preserved.ts";
+import { runSyncV2Cutover, reconcileLivePrefsConflict } from "../services/sync/cutover.ts";
 import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
 import { markWorkspaceDirty, registerWorkspaceFlush } from "../lib/workspace-flush.ts";
@@ -34,12 +34,16 @@ import { uid } from "../lib/uid.ts";
  * debounce-saved (350ms) after the local write. While there is no session
  * the local store stays the store of record and nothing is sent.
  *
- * Phase 4: the retry is the exponential-backoff loop in supabase.ts
- * (replacing the fixed 30 s interval), every write carries a revision
- * (optimistic concurrency), and a local-vs-cloud disagreement is
- * recorded as a conflict instead of silently overwriting. This hook also
+ * Sync v2: the retry is the unbounded exponential-backoff loop in
+ * supabase.ts, every write goes through the v2 journal as an idempotent
+ * op with the last server-acked baseline as its base, and the server
+ * merges a stale base instead of 409ing. A local-vs-cloud disagreement
+ * is merged per key (the server decides the winner deterministically
+ * by HLC); the losing key is archived for review, never silently
+ * overwritten and never a forced Keep mine / Keep cloud. This hook also
  * starts the Realtime client (lazy-loaded, so it adds nothing to the
- * first-load payload) once the owner is signed in.
+ * first-load payload) once the owner is signed in, and runs the one-time
+ * v2 cutover (journal + dead-letter + legacy registry migration).
  */
 const PREFS_DEBOUNCE_MS = 350;
 
@@ -82,9 +86,17 @@ export function mergePreferenceSnapshots(base: Record<string,unknown>,local:Reco
   const object=(value:unknown):Record<string,unknown>|null=>{
     try{const v=typeof value==="string"?JSON.parse(value):value;return v&&typeof v==="object"&&!Array.isArray(v)?v:null;}catch{return null;}
   };
-  for(const key of new Set([...Object.keys(remote), ...FAVORITE_FIELDS])){
-    if(!(key in local))continue;
+  // Iterate the union of base/local/remote keys (plus the favorite
+  // fields, which are always present): a key added only on the remote
+  // side must reach the merged row, and a key the remote side deleted
+  // must not resurrect. The old loop skipped any key absent from
+  // local, so a remote-only addition was silently dropped from the
+  // merged row — and the merged row is uploaded, so the key was lost
+  // from the cloud too.
+  for(const key of new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote), ...FAVORITE_FIELDS])){
     if ((FAVORITE_FIELDS as readonly string[]).includes(key)) {
+      // Don't invent an empty list for a favorite field nobody has.
+      if (!(key in base) && !(key in local) && !(key in remote)) continue;
       merged[key] = merge(key, base[key] ?? [], local[key] ?? [], remote[key] ?? []);
       continue;
     }
@@ -100,7 +112,9 @@ export function mergePreferenceSnapshots(base: Record<string,unknown>,local:Reco
         continue;
       }
     }
-    merged[key]=merge(key,base[key],local[key],remote[key]);
+    const value=merge(key,base[key],local[key],remote[key]);
+    if(value===undefined) delete merged[key];
+    else merged[key]=value;
   }
   return {merged,conflicts,upload};
 }
@@ -129,11 +143,16 @@ export function useSupabasePrefsSync(enabled=true): void {
   const observedPrefs = useRef<ObservedPrefsBase|null>(null);
 
   // Retry durable queued mutations while this browser is open. The loop
-  // lives in supabase.ts: exponential backoff with jitter, capped, and a
-  // stuck state after 10 consecutive failures (a manual retry, a new
-  // write, or the browser coming back online resets it).
+  // lives in supabase.ts: unbounded exponential backoff with jitter,
+  // capped at 5 minutes. The first run also migrates the v1 journal,
+  // dead letters and legacy conflict registry into the v2 journal /
+  // preserved store (one-time, guarded — see services/sync/cutover.ts).
   useEffect(() => {
     if(!enabled)return;
+    void runSyncV2Cutover().catch(() => undefined);
+    // The live chart_preferences conflict (local rev123 vs cloud rev228)
+    // reconciles by per-key merge — no owner pick, no whole-row overwrite.
+    void reconcileLivePrefsConflict(getChartPreferencesFromStorage() as unknown as Record<string, unknown>).catch(() => undefined);
     const stop = startSyncRetryLoop();
     return stop;
   }, [enabled]);
@@ -157,6 +176,12 @@ export function useSupabasePrefsSync(enabled=true): void {
   }, [enabled]);
 
   // Restore remote prefs on mount and reconcile subsequent remote changes.
+  // Sync v2 pull-merge: the server row is merged against the per-scope
+  // baseline (last server ack). Remote-only changes apply; local-only
+  // changes stay (their journal op uploads them); both-changed keys are
+  // merged per key with the remote value live and the local key archived
+  // for review when no journal op is queued (a queued op's loser is
+  // archived by the server on drain and mirrored from the receipt).
   useEffect(() => {
     if(!enabled)return;
     let cancelled = false;
@@ -170,10 +195,9 @@ export function useSupabasePrefsSync(enabled=true): void {
       inFlight = true;
       const before = JSON.stringify(getChartPreferencesFromStorage());
       void (async () => {
-        const atomic=atomicPrefsEnabled();
-        const remote = atomic ? await supabasePrefs.lookup("") : await supabasePrefs.load("");
+        const remote = await supabasePrefs.lookup("");
         if (cancelled || owner !== workspaceScope()) return;
-        if (atomic && remote === null && !pendingPrefsRef.current && before === JSON.stringify(getChartPreferencesFromStorage())) {
+        if (remote === null && !pendingPrefsRef.current && before === JSON.stringify(getChartPreferencesFromStorage())) {
           observedPrefs.current={owner,revision:0,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
           const migration = legacyFavoritePatch({});
           if (Object.keys(migration).length) updateChartPreferences(migration);
@@ -196,16 +220,36 @@ export function useSupabasePrefsSync(enabled=true): void {
           if (!isRetry) { if (retryTimer) clearTimeout(retryTimer); retryTimer = setTimeout(() => attempt(true), 500); }
           return;
         }
-        if (remote.revision < currentRevision(prefsScope(""))) return;
         // A tombstoned cloud row means the prefs were deleted on another
         // device: keep the local copy (it re-uploads on the next change).
         if (remote.deleted_at) {
-          if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
+          observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
           return;
         }
-        observeRevision(prefsScope(""), remote.revision);
-        reconcileConfirmedConflict("chart_preferences", "global", remote.prefs, remote.revision, "");
+        const scope = prefsScope("");
+        const baseline = getBaseline(scope);
+        const baseContent = (baseline?.content ?? {}) as Record<string, unknown>;
+        const baseRevision = baseline?.server_revision ?? 0;
+        const hasPendingOp = pendingOpsForScope(scope).length > 0;
         const local = getChartPreferencesFromStorage();
+        const localPrefs = local as unknown as Record<string, unknown>;
+        const baseHash = JSON.stringify(baseContent);
+        const localChanged = hasPendingOp || !baseline || !matchesPrefsBaseline(local, baseHash);
+        const cloudChanged = remote.revision > baseRevision || !matchesPrefsBaseline(remote.prefs, baseHash);
+        if (!cloudChanged && !localChanged) {
+          recordBaseline(scope, {
+            server_revision: remote.revision,
+            hlc_ms: remote.hlc_ms ?? 0,
+            hlc_counter: remote.hlc_counter ?? 0,
+            hlc_node: remote.hlc_node ?? "",
+            content: remote.prefs,
+          });
+          observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(remote.prefs)};
+          return;
+        }
+        // Only the local side changed: keep it — the journal op uploads
+        // it and the server merges on ack. Never revert it here.
+        if (!cloudChanged) return;
         const patch: Partial<ChartPreferences> = {};
         for (const [key, value] of Object.entries(remote.prefs)) {
           const hydrateFavorite = (FAVORITE_FIELDS as readonly string[]).includes(key) &&
@@ -215,7 +259,7 @@ export function useSupabasePrefsSync(enabled=true): void {
           }
         }
         const migrateFavorites = () => {
-          if (getPending(prefsScope("")) || pendingPrefsRef.current) return;
+          if (hasPendingOp || pendingPrefsRef.current) return;
           const migration = legacyFavoritePatch(remote.prefs);
           if (Object.keys(migration).length) updateChartPreferences(migration);
         };
@@ -224,77 +268,72 @@ export function useSupabasePrefsSync(enabled=true): void {
         // favorites: only keys neither the cloud row nor the local store
         // has yet. Runs wherever the favorites migration runs.
         const migrateLegacySettings = () => {
-          if (getPending(prefsScope("")) || pendingPrefsRef.current) return;
+          if (hasPendingOp || pendingPrefsRef.current) return;
           const migration = legacyCloudSettingsPatch(remote.prefs);
           if (Object.keys(migration).length) updateChartPreferences(migration);
         };
         if (Object.keys(patch).length === 0) {
-          if (!getPending(prefsScope(""))) {
-            recordWritten(prefsScope(""), remote.revision, local);
-            if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(local as unknown as Record<string,unknown>)};
+          if (!hasPendingOp) {
+            recordWritten(scope, remote.revision, local);
+            observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(localPrefs)};
           }
           migrateFavorites();
           migrateLegacySettings();
           return;
         }
-        // Conflict: the local prefs were edited since this device last
-        // wrote them AND the cloud moved past that write too. Record it
-        // (the local version is preserved for "Keep mine") and show the
-        // cloud version — never silently overwrite. With no last-written
-        // baseline (never wrote from this browser), only explicitly stored
-        // settings are evidence of local edits, not built-in defaults.
-        // A pending (unacked) write is the baseline
-        // when one is queued (M6-sync).
-        const pending = getPending(prefsScope(""));
-        const written = getWritten(prefsScope(""));
-        const baseline = pending ?? written;
-        const localChanged = !!pending || (written
-          ? !matchesPrefsBaseline(local, written.hash)
-          : hasStoredPreferenceDifference(local, remote.prefs));
-        const cloudChanged = pending ? remote.revision >= pending.revision : !written ||
-          remote.revision > written.revision || !matchesPrefsBaseline(remote.prefs, written.hash);
-        if (!cloudChanged) return;
-        // When both devices edited different settings, merge without forcing
-        // the owner to choose an entire settings snapshot.
-        if (!atomic && localChanged && cloudChanged && written && !pending) {
-          let base:Record<string,unknown>|null=null;
-          try {base=JSON.parse(written.hash) as Record<string,unknown>;} catch { /* retain conservative conflict handling */ }
-          if(base && typeof base==="object" && !Array.isArray(base)){
-            const outcome=mergePreferenceSnapshots(base,local as unknown as Record<string,unknown>,remote.prefs);
-            if(!outcome.conflicts.length){
-              applyingRemoteRef.current=true;
-              try{
-                updateChartPreferences(outcome.merged as Partial<ChartPreferences>);
-                const current=getChartPreferencesFromStorage() as unknown as Record<string,unknown>;
-                if(outcome.upload){
-                  const revision=bumpRevision(prefsScope(""));
-                  if(!supabasePrefs.saveSync("",current,revision)){
-                    pendingPrefsRef.current={owner,prefs:current};
-                    markWorkspaceDirty();
-                    dispatchSyncStatus("offline","Merged preferences saved locally — will retry");
-                  }
-                }else recordWritten(prefsScope(""),remote.revision,current);
-              }finally{applyingRemoteRef.current=false;}
-              return;
+        // Both sides changed: per-key 3-way merge against the base.
+        // Conflicted keys take the remote value live (the server merge
+        // decides the same winner when the queued op drains); the local
+        // key value is archived for review when no journal op is queued.
+        if (localChanged && cloudChanged) {
+          const outcome = mergePreferenceSnapshots(baseContent, localPrefs, remote.prefs);
+          if (outcome.conflicts.length && !hasPendingOp) {
+            for (const key of outcome.conflicts) {
+              recordPreserved({
+                id: `prefs-${key}-${Date.now()}`,
+                table: "chart_preferences",
+                row_key: "prefs:",
+                field_key: key,
+                local_content: { [key]: localPrefs[key] },
+                remote_content: { [key]: remote.prefs[key] },
+                base_content: { [key]: baseContent[key] },
+                local_revision: baseRevision,
+                remote_revision: remote.revision,
+                reason: "same-prefs-key-both-edited",
+                created_at: new Date().toISOString(),
+              });
             }
           }
+          applyingRemoteRef.current = true;
+          try {
+            updateChartPreferences(outcome.merged as Partial<ChartPreferences>);
+            const applied = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
+            if (outcome.upload && !hasPendingOp) {
+              if (!supabasePrefs.saveSync("", applied)) {
+                pendingPrefsRef.current = { owner, prefs: applied };
+                markWorkspaceDirty();
+                dispatchSyncStatus("offline", "Merged preferences saved locally — will retry");
+              }
+            } else if (!hasPendingOp) {
+              recordWritten(scope, remote.revision, applied);
+              observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
+            }
+          } finally { applyingRemoteRef.current = false; }
+          return;
         }
-        if (localChanged && cloudChanged) {
-          if (!recordConflict("chart_preferences", "global", local, remote.prefs, baseline?.revision ?? 0, remote.revision, { symbol: "" })) return;
-          dispatchSyncStatus("conflict", "Chart preferences conflict — resolve in the sync panel");
-        }
+        // Only the cloud changed: apply the patch.
         applyingRemoteRef.current = true;
-        try{
+        try {
           updateChartPreferences(patch);
-          const applied=getChartPreferencesFromStorage() as unknown as Record<string,unknown>;
-          const confirmed=Object.entries(patch).every(([key,value])=>jsonContentEqual(applied[key],value));
-          if (confirmed && !getPending(prefsScope(""))) {
-            recordWritten(prefsScope(""), remote.revision, applied);
-            if(atomic)observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(applied)};
+          const applied = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
+          const confirmed = Object.entries(patch).every(([key, value]) => jsonContentEqual(applied[key], value));
+          if (confirmed && !hasPendingOp) {
+            recordWritten(scope, remote.revision, applied);
+            observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
           }
-        }finally{applyingRemoteRef.current=false;}
-        if (!localChanged || !cloudChanged) migrateFavorites();
-        if (!localChanged || !cloudChanged) migrateLegacySettings();
+        } finally { applyingRemoteRef.current = false; }
+        migrateFavorites();
+        migrateLegacySettings();
       })().catch(() => undefined).finally(() => {
         inFlight = false;
         if (again && !cancelled) { again = false; attempt(false); }
@@ -311,23 +350,6 @@ export function useSupabasePrefsSync(enabled=true): void {
       window.removeEventListener("nexus-sync-remote", onRemote);
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [enabled]);
-
-  // L7: a "Keep mine" conflict resolution re-saved the preserved local
-  // prefs — apply them instead of leaving the cloud version on screen.
-  useEffect(() => {
-    if(!enabled)return;
-    const onResolved = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ table?: string; local?: unknown; scope?: string | null }>).detail;
-      if (detail?.table !== "chart_preferences" || detail.scope !== workspaceScope()) return;
-      const prefs = detail.local as Record<string, unknown> | undefined;
-      if (!prefs || typeof prefs !== "object") return;
-      applyingRemoteRef.current = true;
-      try{updateChartPreferences(prefs as Partial<ChartPreferences>);}
-      finally{applyingRemoteRef.current=false;}
-    };
-    window.addEventListener(SYNC_RESOLVED_EVENT, onResolved);
-    return () => window.removeEventListener(SYNC_RESOLVED_EVENT, onResolved);
   }, [enabled]);
 
   // Debounce-save every local preference change.
@@ -349,25 +371,24 @@ export function useSupabasePrefsSync(enabled=true): void {
       timerRef.current = null;
       const pending = pendingPrefsRef.current;
       if (!pending || pending.owner !== workspaceScope()) return false;
-      if (atomicPrefsEnabled()) {
-        if (!pending.atomic?.mutation) {
-          dispatchSyncStatus("conflict","Preferences have no verified edit origin; local changes retained.");
-          return false;
-        }
-        const ok=queueAtomicMutationsSync(pending.atomic.id,[pending.atomic.mutation]);
-        if(ok)pendingPrefsRef.current=null;
-        else dispatchSyncStatus("offline","Preferences checkpoint is local; atomic delivery will retry.");
-        return ok;
+      // Sync v2: every prefs write is one idempotent op carrying the
+      // observed base; the server merges a stale base instead of 409ing.
+      // Same-origin tabs share this persisted snapshot: never upload an
+      // older snapshot captured before another tab changed a different
+      // setting — the mutation is rebuilt from the latest store below
+      // when the observed base is stale.
+      if (!pending.atomic?.mutation) {
+        dispatchSyncStatus("attention", "Preferences have no verified edit origin; local changes retained.");
+        return false;
       }
-      const revision = bumpRevision(prefsScope(""));
-      // Same-origin tabs share this persisted snapshot: never upload an older
-      // snapshot captured before another tab changed a different setting.
       const latest = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
-      const ok = supabasePrefs.saveSync("", latest, revision);
-      // M6-sync: a sync enqueue is not a database ack — record a pending
-      // baseline (the drain promotes it on ack) instead of a written one.
-      if (ok) { recordPending(prefsScope(""), revision, latest); pendingPrefsRef.current = null; }
-      else dispatchSyncStatus("offline", "Saved locally — preferences will retry");
+      const mutation: AtomicMutation = {
+        ...pending.atomic.mutation,
+        row: { ...pending.atomic.mutation.row, prefs: latest },
+      };
+      const ok = queueAtomicMutationsSync(pending.atomic.id, [mutation]);
+      if (ok) pendingPrefsRef.current = null;
+      else dispatchSyncStatus("offline", "Preferences checkpoint is local; atomic delivery will retry.");
       return ok;
     };
     const unregisterFlush = registerWorkspaceFlush(flushPending);
@@ -379,17 +400,23 @@ export function useSupabasePrefsSync(enabled=true): void {
       if (applyingRemoteRef.current || !changed) return;
       const owner=workspaceScope();
       if (!owner) return;
-      if(atomicPrefsEnabled()){
-        const previous=pendingPrefsRef.current;
-        const expected=previous?.owner===owner && prefsEqual(previous.prefs,before)
-          ? previous.atomic?.mutation?.expected_revision??null
-          : preferenceEditBase(owner,before,observedPrefs.current);
-        const user=getStoredSupabaseUserId();
-        const frozen=snapshotPrefs(prefs);
-        pendingPrefsRef.current={owner,prefs:frozen,atomic:{id:uid(),mutation:expected===null||!user?null:{
-          table:"chart_preferences",expected_revision:expected,row:{user_id:user,symbol:"",prefs:frozen,deleted_at:null,updated_at:new Date().toISOString()}
-        }}};
-      }else pendingPrefsRef.current={owner,prefs};
+      const previous=pendingPrefsRef.current;
+      const expected=previous?.owner===owner && prefsEqual(previous.prefs,before)
+        ? previous.atomic?.mutation?.expected_revision??null
+        : preferenceEditBase(owner,before,observedPrefs.current);
+      // Sync v2: no observed base yet (e.g. an edit before the first
+      // load completes) must not leave the mutation unverified forever.
+      // The server merges a stale/uncertain base instead of 409ing, so
+      // fall back to the last server-acked baseline revision (0 for a
+      // new row). Without this, flushPending refuses the write and
+      // pendingPrefsRef stays set, which also blocks the load effect's
+      // retry — a first-load deadlock.
+      const baseRevision = expected ?? getBaselineRevision(prefsScope(""));
+      const user=getStoredSupabaseUserId();
+      const frozen=snapshotPrefs(prefs);
+      pendingPrefsRef.current={owner,prefs:frozen,atomic:{id:uid(),mutation:!user?null:{
+        table:"chart_preferences",expected_revision:baseRevision,row:{user_id:user,symbol:"",prefs:frozen,deleted_at:null,updated_at:new Date().toISOString()}
+      }}};
       markWorkspaceDirty();
       dispatchSyncStatus("saving","Saving…");
       if (!timerRef.current) timerRef.current=setTimeout(flushPending,PREFS_DEBOUNCE_MS);

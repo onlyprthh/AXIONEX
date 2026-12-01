@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushWorkspace } from "../lib/workspace-flush.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { stageDrawingWrite, drawingEditBase } from "../services/drawing-sync-staging.ts";
-import { currentRevision, drawingScope } from "../services/revisions.ts";
-import { supabaseDrawings } from "../services/supabase.ts";
+import { drawingScope, getBaselineRevision } from "../services/revisions.ts";
 import * as sync from "../services/supabase.ts";
 import { observeRevision } from "../services/revisions.ts";
 
@@ -65,40 +64,43 @@ describe("scoped drawing writes", () => {
   });
   it("waits for both symbols and keeps a failed enqueue under its original symbol", async () => {
     signIn("fixture-first");
-    const enqueue = vi.spyOn(supabaseDrawings, "upsertManySync").mockReturnValueOnce(false).mockReturnValue(true);
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_DRAWINGS", "1");
+    const send = vi.spyOn(sync, "queueAtomicMutationsSync").mockReturnValueOnce(false).mockReturnValue(true);
     let finish!: (saved: boolean) => void;
     const committing = new Promise<boolean>((resolve) => { finish = resolve; });
-    stageDrawingWrite(eur, "1h", [drawing], false, committing);
-    stageDrawingWrite(gbp, "5m", [drawing], true, Promise.resolve(true));
+    const origins = new Map([[drawing.id, { before: drawing, observed: { revision: 7, drawing } }]]);
+    stageDrawingWrite(eur, "1h", [drawing], false, committing, origins);
+    stageDrawingWrite(gbp, "5m", [drawing], true, Promise.resolve(true), origins);
     const afterCommit = flushWorkspace();
     await Promise.resolve();
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
 
     finish(true);
     await expect(afterCommit).resolves.toBe(false);
-    expect(enqueue).toHaveBeenCalledTimes(2);
-    expect(enqueue).toHaveBeenNthCalledWith(1, eur, "1h", [{ drawing, revision: 1, deleted: false }]);
-    expect(enqueue).toHaveBeenNthCalledWith(2, gbp, "5m", [{ drawing, revision: 1, deleted: true }]);
-    expect(currentRevision(drawingScope(eur, drawing.id))).toBe(0);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(1, expect.any(String), [expect.objectContaining({ table: "drawings", expected_revision: 7 })]);
+    expect(send).toHaveBeenNthCalledWith(2, expect.any(String), [expect.objectContaining({ table: "drawings", expected_revision: 7 })]);
+    expect(getBaselineRevision(drawingScope(eur, drawing.id))).toBe(0);
     await expect(flushWorkspace()).resolves.toBe(true);
-    expect(enqueue).toHaveBeenCalledTimes(3);
-    expect(enqueue).toHaveBeenLastCalledWith(eur, "1h", [{ drawing, revision: 1, deleted: false }]);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it("retains a failed local gesture in its owner workspace without cloud delivery", async () => {
     signIn("fixture-second");
-    const enqueue = vi.spyOn(supabaseDrawings, "upsertManySync").mockReturnValue(true);
-    stageDrawingWrite(eur, "1h", [drawing], false, Promise.resolve(false));
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_DRAWINGS", "1");
+    const send = vi.spyOn(sync, "queueAtomicMutationsSync").mockReturnValue(true);
+    const origins = new Map([[drawing.id, { before: drawing, observed: { revision: 7, drawing } }]]);
+    stageDrawingWrite(eur, "1h", [drawing], false, Promise.resolve(false), origins);
     await expect(flushWorkspace()).resolves.toBe(false);
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
 
     signIn("fixture-third");
     await expect(flushWorkspace()).resolves.toBe(true);
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
 
     signIn("fixture-second");
-    stageDrawingWrite(eur, "1h", [drawing], false, Promise.resolve(true));
+    stageDrawingWrite(eur, "1h", [drawing], false, Promise.resolve(true), origins);
     await expect(flushWorkspace()).resolves.toBe(true);
-    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
