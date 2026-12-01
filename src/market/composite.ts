@@ -688,7 +688,16 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       if (p && groups.has(p)) groups.get(p)!.push(id);
     }
     if (!streamEnabled) return;
-    for (const [p, ids] of groups) p.setInterest(ids, (tick) => emit(tick, p.id));
+    for (const [p, ids] of groups) {
+      // One provider's throw must not take down the rest: the relay is
+      // applied first and a failing backup provider used to abort the
+      // whole loop (and, through pushInterest, wedge the interest).
+      try {
+        p.setInterest(ids, (tick) => emit(tick, p.id));
+      } catch (err) {
+        console.error(`[market] ${p.id} setInterest threw`, err);
+      }
+    }
   }
 
   async function resolveSymbol(id: string): Promise<Symbol | null> {
@@ -1092,7 +1101,20 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       history?.clear();
       prefetchAfter.clear();
       statsCache.clear();
-      for (const p of providers) { p.setInterest([], () => undefined); p.dispose?.(); }
+      // One provider's throw must not abort the teardown of the rest
+      // (same guard as applyInterest).
+      for (const p of providers) {
+        try {
+          p.setInterest([], () => undefined);
+        } catch (err) {
+          console.error(`[market] ${p.id} setInterest threw on disconnect`, err);
+        }
+        try {
+          p.dispose?.();
+        } catch (err) {
+          console.error(`[market] ${p.id} dispose threw`, err);
+        }
+      }
       refreshConnState();
     },
 

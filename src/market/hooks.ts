@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { getAdapter, hasAdapter } from "../adapter/registry.ts";
+import { getAdapter, hasAdapter, onAdapterChange } from "../adapter/registry.ts";
 import { api } from "../services/api.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
 import { useTradingStore } from "../services/store.tsx";
@@ -375,9 +375,18 @@ function pushInterest(): void {
     const union = [...new Set(owners.flatMap((owner) => owner.symbols))];
     const key = JSON.stringify(union);
     if (md === lastMarketData && key === lastInterest) return;
+    // Record the dedup AFTER the call succeeds. The old order recorded
+    // it first, so a throw inside setSymbolInterest wedged the interest
+    // permanently — the relay was never contacted again — until some
+    // owner changed the union. A failed push stays retryable.
+    try {
+      md.setSymbolInterest?.(union);
+    } catch (err) {
+      console.error("[market] setSymbolInterest threw; the next interest change retries it", err);
+      return;
+    }
     lastMarketData = md;
     lastInterest = key;
-    md.setSymbolInterest?.(union);
   });
 }
 
@@ -388,7 +397,13 @@ export function useMarketInterest(symbols: string[], priority: "chart" | "alerts
   useEffect(() => {
     interestByOwner.set(owner, { symbols: JSON.parse(key) as string[], priority: priority === "chart" ? 0 : priority === "alerts" ? 1 : 2 });
     pushInterest();
+    // An adapter swap (re-mount, mid-session replacement) must re-apply
+    // the interest to the new adapter: the dedup above compares against
+    // the previous adapter, so a swap already re-pushes, but only if a
+    // push runs — nothing else re-runs on a swap, so listen for it here.
+    const offAdapter = onAdapterChange(() => pushInterest());
     return () => {
+      offAdapter();
       interestByOwner.delete(owner);
       pushInterest();
     };

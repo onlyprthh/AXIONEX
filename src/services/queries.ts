@@ -144,7 +144,13 @@ function candleOptions(symbol: string, timeframe: string, limit?: number) {
     // Keep small previously visited chart windows available for fast returns.
     // Deep windows keep the existing shorter retention to limit memory.
     gcTime: limit != null && limit <= 500 ? 15 * 60_000 : 5 * 60_000,
-    refetchInterval: (query) => (query.state.data?.metadata?.isPartial ? 3_000 : 5 * 60_000),
+    // No bars yet: keep trying every 5 s. A cold relay 502s the first
+    // loads (a new TradingView session / rate limit), and the old
+    // 5-minute interval left the chart blank until the next cycle — or
+    // a click — while the watchlist already ticked. Once bars arrive the
+    // interval goes back to 5 minutes (3 s while the window is partial),
+    // exactly like the daily-history query's no-data refetch.
+    refetchInterval: (query) => (!query.state.data?.candles.length ? 5_000 : query.state.data?.metadata?.isPartial ? 3_000 : 5 * 60_000),
   });
 }
 
@@ -180,6 +186,10 @@ export function useChartHistoryState(symbol: string, timeframe: string, firstLim
     ...deepOptions,
     enabled: enabled && (deepenedFor === key || !!cachedDeep?.candles.length),
     refetchInterval: (query) => {
+      // No bars yet: keep trying every 5 s (same first-load recovery as
+      // the first window — a failed first load must not sit blank until
+      // the 5-minute cycle).
+      if (!query.state.data?.candles.length) return 5_000;
       const metadata = query.state.data?.metadata;
       if (metadata?.isPartial) return 3_000;
       const shortfall = metadata?.historyShortfall;

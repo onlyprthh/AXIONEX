@@ -160,6 +160,8 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
   let emitTick: ((tick: LiveTick) => void) | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  /** Fires when a handshake never completes (see connect()). */
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectDelayMs = 1000;
   let lastPongAt = 0;
   /** Timeframe per symbol, from the most recent getCandles call. */
@@ -204,6 +206,8 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     reconnectTimer = null;
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     heartbeatTimer = null;
+    if (connectTimer) clearTimeout(connectTimer);
+    connectTimer = null;
   };
 
   const scheduleReconnect = () => {
@@ -269,8 +273,27 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     }
     ws = socket;
     lastPongAt = Date.now();
+    // A handshake that never completes (cold relay, stalled upgrade)
+    // used to sit in CONNECTING forever: connect() early-returns while
+    // a socket is CONNECTING, onclose never fires, and the reconnect
+    // never runs — no ticks and no retry, while the monitor shows
+    // "Connecting". Bound it: drop the socket after 10 s so onclose
+    // drives the reconnect like any other drop.
+    if (connectTimer) clearTimeout(connectTimer);
+    connectTimer = setTimeout(() => {
+      connectTimer = null;
+      if (ws === socket && socket.readyState !== WebSocket.OPEN) {
+        try {
+          socket.close();
+        } catch {
+          // Already gone; onclose (or its absence) decides the next step.
+        }
+      }
+    }, 10_000);
     socket.onopen = () => {
       if (ws !== socket) return;
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimer = null;
       reconnectDelayMs = 1000;
       sendSubscriptions();
       if (heartbeatTimer) clearInterval(heartbeatTimer);
