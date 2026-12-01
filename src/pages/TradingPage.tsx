@@ -25,7 +25,7 @@ import { ChartControlsBar, ReplayToolbarRow, type ChartNavigationAction } from "
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
 import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
-import { toChartTime, utcOffsetLabel } from "../lib/chart-time.ts";
+import { chartClockFor, utcOffsetLabel } from "../lib/chart-time.ts";
 import type { LegendLine } from "../lib/chart-snapshot.ts";
 import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
 import { ChangeIntervalBox } from "./chart/ChangeIntervalBox.tsx";
@@ -324,7 +324,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     }
     const from =
       r.seconds === "ytd" ? Date.UTC(new Date(last * 1000).getUTCFullYear(), 0, 1) / 1000 : last - r.seconds;
-    ts.setVisibleRange({ from: toChartTime(Math.max(from, first)) as Time, to: toChartTime(last) as Time });
+    // The visible range is chart time: convert with this (active) pane's
+    // own clock, not the last-active pane's global shift.
+    ts.setVisibleRange({ from: chartClockFor(chartApi).to(Math.max(from, first)) as Time, to: chartClockFor(chartApi).to(last) as Time });
   }, [chartApi, t.candles, t.replayCandles, t.timeframe]);
   useEffect(() => {
     // Runs again whenever new bars land, until the requested span is shown.
@@ -338,7 +340,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     const ts = chartApi.timeScale();
     const vis = ts.getVisibleRange();
     const half = vis ? ((vis.to as number) - (vis.from as number)) / 2 : 86_400 * 30;
-    const at = toChartTime(timeSec);
+    const at = chartClockFor(chartApi).to(timeSec);
     ts.setVisibleRange({ from: (at - half) as Time, to: (at + half) as Time });
   };
 

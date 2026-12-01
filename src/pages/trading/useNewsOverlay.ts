@@ -17,7 +17,7 @@ import {
   readSyncedPrefJson,
   writeSyncedPref,
 } from "../../lib/syncedPrefs.ts";
-import { toChartTime } from "../../lib/chart-time.ts";
+import { chartClockFor } from "../../lib/chart-time.ts";
 
 const NEWS_CONFIG_KEY = "newsOverlayConfig";
 
@@ -175,7 +175,8 @@ export function useNewsOverlay(
       const containerRect = container.getBoundingClientRect();
 
       for (const ev of calendarEvents) {
-        const eventTimeSec = toChartTime(Math.floor(new Date(ev.time).getTime() / 1000));
+        // This pane's own clock, not the last-active pane's global shift.
+        const eventTimeSec = chartClockFor(chart).to(Math.floor(new Date(ev.time).getTime() / 1000));
         const x = timeScale.timeToCoordinate(
           eventTimeSec as Parameters<typeof timeScale.timeToCoordinate>[0],
         );

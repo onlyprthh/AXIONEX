@@ -38,11 +38,6 @@ export function setChartTimezone(zone: string | null): void {
   }
 }
 
-/** The timezone the chart currently renders in, or null for the viewer's zone. */
-export function getChartTimezone(): string | null {
-  return chartTimezone;
-}
-
 /**
  * UTC offset in seconds of `zone` at a UTC instant (DST-aware), via
  * Intl.DateTimeFormat — the same parts-based computation browsers use.
