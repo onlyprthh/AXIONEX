@@ -544,11 +544,16 @@ interface PluginBuildCtx {
 
 // Session breaks are intraday-only — on daily+ charts every bar is already a
 // full session. The rule comes from the instrument's exchange calendar
-// (session-calendar.ts): forex/metals reset 00:00 UTC, US equities 09:30
-// New York, crypto every UTC midnight including weekends.
+// (session-calendar.ts): forex/metals roll over 17:00 New York, US equities
+// 09:30 New York, crypto every UTC midnight including weekends.
 function buildSessionBreaks(ctx: PluginBuildCtx): ISeriesPrimitive<Time> | null {
   const intervalMs = timeframeMs(ctx.timeframe) || 60_000;
   if (intervalMs >= 86_400_000) return null;
+  const showDaily = ctx.sessionBreaksDaily ?? true;
+  const showWeekly = ctx.sessionBreaksWeekly ?? false;
+  // Both separators off (Settings, or the legend eye) — no primitive at
+  // all, so the indicator is fully hidden rather than an empty overlay.
+  if (!showDaily && !showWeekly) return null;
   const dailyStyle = ctx.sessionBreaksLineStyle ?? "dashed";
   const weeklyStyle = ctx.sessionBreaksWeeklyLineStyle ?? "solid";
   const opacity = Math.max(0, Math.min(100, Number(ctx.sessionBreaksOpacity) || 50)) / 100;
@@ -564,8 +569,8 @@ function buildSessionBreaks(ctx: PluginBuildCtx): ISeriesPrimitive<Time> | null 
     dash: dailyStyle === "solid" ? [] : dailyStyle === "dotted" ? [1, 4] : [5, 5],
     weeklyDash: weeklyStyle === "solid" ? [] : weeklyStyle === "dotted" ? [1, 4] : [5, 5],
     opacity,
-    showDaily: ctx.sessionBreaksDaily ?? true,
-    showWeekly: ctx.sessionBreaksWeekly ?? false,
+    showDaily,
+    showWeekly,
     showFuture: ctx.sessionBreaksFuture ?? true,
     showLabels: true,
     labelColor: ctx.isDark ? "rgba(148, 163, 184, 0.95)" : "rgba(100, 116, 139, 0.95)",
@@ -1895,6 +1900,11 @@ export function ChartPanel({
   const [volumeHidden, setVolumeHidden] = useState(false);
   const [volumeHeight, setVolumeHeight] = useState(25);
   const chartPrefs = useChartPreferences();
+  // Session breaks is a LISTED indicator (legend row, like Vol): the eye
+  // hides it per pane without touching the pref, so it can be shown again
+  // from the legend. Like an indicator's hidden flag, the eye state
+  // persists until shown again or the indicator is removed.
+  const [sessionBreaksHidden, setSessionBreaksHidden] = useState(false);
   const clock=useMemo(()=>createChartClock(isIntraday(timeframe),chartPrefs.chartTimezone||null),[timeframe,chartPrefs.chartTimezone]);
   const clockRef=useRef(clock);
   useEffect(()=>{clockRef.current=clock;if(chartRef.current)registerChartClock(chartRef.current,clock);if(candleSeriesRef.current)registerChartClock(candleSeriesRef.current,clock);},[clock]);
@@ -3890,8 +3900,8 @@ export function ChartPanel({
         isDark,
         timeframe,
         symbolCategory,
-        sessionBreaksDaily: chartPrefs.sessionBreaks,
-        sessionBreaksWeekly: chartPrefs.sessionBreaksWeekly,
+        sessionBreaksDaily: chartPrefs.sessionBreaks && !sessionBreaksHidden,
+        sessionBreaksWeekly: chartPrefs.sessionBreaksWeekly && !sessionBreaksHidden,
         sessionBreaksFuture: chartPrefs.sessionBreaksFuture,
         sessionBreaksOpacity: chartPrefs.sessionBreaksOpacity,
         sessionBreaksColor: chartPrefs.sessionBreaksColor,
@@ -3903,7 +3913,7 @@ export function ChartPanel({
       },
       chartPluginsRef.current,
     );
-  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory, chartPrefs.sessionBreaks, chartPrefs.sessionBreaksWeekly, chartPrefs.sessionBreaksFuture, chartPrefs.sessionBreaksOpacity, chartPrefs.sessionBreaksColor, chartPrefs.sessionBreaksLineWidth, chartPrefs.sessionBreaksLineStyle, chartPrefs.sessionBreaksWeeklyColor, chartPrefs.sessionBreaksWeeklyLineWidth, chartPrefs.sessionBreaksWeeklyLineStyle]);
+  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory, sessionBreaksHidden, chartPrefs.sessionBreaks, chartPrefs.sessionBreaksWeekly, chartPrefs.sessionBreaksFuture, chartPrefs.sessionBreaksOpacity, chartPrefs.sessionBreaksColor, chartPrefs.sessionBreaksLineWidth, chartPrefs.sessionBreaksLineStyle, chartPrefs.sessionBreaksWeeklyColor, chartPrefs.sessionBreaksWeeklyLineWidth, chartPrefs.sessionBreaksWeeklyLineStyle]);
 
   // ── Live bid/ask price tracking lines ──────────────────────
   // applyBidAskLines moves the existing price lines in-place (applyOptions) or
@@ -4086,6 +4096,24 @@ export function ChartPanel({
               setVolumeHidden(false);
               setVolumeHeight(25);
               updateChartPreferences({ showVolume: false });
+            }}
+          />
+        )}
+        {chartPrefs.sessionBreaks && (
+          <ChartIndicatorRow
+            label="Session breaks"
+            hidden={sessionBreaksHidden}
+            showTitle={chartPrefs.showIndicatorTitles}
+            showBackground={chartPrefs.showIndicatorBackground}
+            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
+            onToggle={() => setSessionBreaksHidden((hidden) => !hidden)}
+            onSettings={() => {
+              setSettingsInitialSection("session-breaks");
+              setShowChartSettings(true);
+            }}
+            onRemove={() => {
+              setSessionBreaksHidden(false);
+              updateChartPreferences({ sessionBreaks: false });
             }}
           />
         )}
