@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDemoAdapter } from "../adapter/demo.ts";
+import { createTestAdapter } from "./test-adapter.ts";
 import { setAdapter } from "../adapter/registry.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 import { api } from "../services/api.ts";
@@ -21,7 +21,7 @@ describe("drawing storage integrity", () => {
     ["InvalidStateError", "unavailable"],
     ["QuotaExceededError", "capacity-exhausted"],
   ])("preserves existing drawings when a read throws %s", async (name, code) => {
-    const adapter = createDemoAdapter();
+    const adapter = createTestAdapter();
     const restore = setAdapter(adapter);
     try {
       localStorage.setItem(key, JSON.stringify([saved]));
@@ -43,7 +43,7 @@ describe("drawing storage integrity", () => {
   it.each(["{", "null", "{}", "[null]", '[{"id":"saved","type":"trendline"},42]'])(
     "preserves corrupted storage bytes %s",
     async (raw) => {
-      const restore = setAdapter(createDemoAdapter());
+      const restore = setAdapter(createTestAdapter());
       try {
         localStorage.setItem(key, raw);
         expect((await api.chartDrawings.save(symbol, "1h", incoming)).saved).toBe(false);
@@ -56,7 +56,7 @@ describe("drawing storage integrity", () => {
   );
 
   it("creates a collection when the key is absent", async () => {
-    const restore = setAdapter(createDemoAdapter());
+    const restore = setAdapter(createTestAdapter());
     try {
       expect(await api.chartDrawings.list(symbol)).toEqual([]);
       expect((await api.chartDrawings.save(symbol, "1h", incoming)).saved).toBe(true);

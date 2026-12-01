@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/services/api";
-import { __resetBus } from "@/services/demo/bus";
-import * as engine from "@/services/demo/engine";
+import { __resetBus } from "@/services/paper/bus";
+import * as engine from "@/services/paper/engine";
 import { safeStorage } from "@/lib/safe-storage";
 
 const ACCOUNT = "demo-account";

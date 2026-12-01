@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/utils.ts";
 import {
-  isDemoMode,
   useFeedMode,
   useInstrumentSearch,
 } from "../../market/index.ts";
@@ -68,7 +67,6 @@ const SOURCE_NAMES: Record<string, string> = {
   coinbase: "Coinbase",
   kraken: "Kraken",
   okx: "OKX",
-  demo: "Demo",
 };
 
 export function SymbolSearchDialog({
@@ -141,7 +139,6 @@ function SearchBody({
   // that can never match there, and picking it blanked the results.
   const feedMode = useFeedMode();
   const sources = useMemo(() => {
-    if (isDemoMode()) return ["demo"];
     if (feedMode === "backup") return BACKUP_MANIFESTS.map((m) => m.id);
     return ["tvrelay"];
   }, [feedMode]);
@@ -178,7 +175,7 @@ function SearchBody({
     [isEmptyQuery, shuffledPool, cat?.type, recentKeys],
   );
   const showSample =
-    isEmptyQuery && !loading && groups.length === 0 && !isDemoMode() && feedMode === "relay" && sampleRows.length > 0;
+    isEmptyQuery && !loading && groups.length === 0 && feedMode === "relay" && sampleRows.length > 0;
   const shownGroups = useMemo(() => groups.slice(0, visible), [groups, visible]);
   // Flattened rows for keyboard nav: recent first, then the sample, then groups.
   const rowCount = (showRecent ? recent.length : 0) + (showSample ? sampleRows.length : 0) + shownGroups.length;

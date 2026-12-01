@@ -1,30 +1,27 @@
-import { DEMO_CHANNELS, subscribeChannel } from "../services/demo/bus.ts";
-import { DEMO_TIMEFRAMES, getHistory } from "../services/demo/candles.ts";
-import { baseTimeframe } from "../market/timeframes.ts";
-import * as engine from "../services/demo/engine.ts";
-import { startDemoFeed, stopDemoFeed } from "../services/demo/feed.ts";
-import { DEMO_SYMBOLS } from "../services/demo/instruments.ts";
+import { PAPER_CHANNELS, subscribeChannel } from "../services/paper/bus.ts";
+import * as engine from "../services/paper/engine.ts";
 import type { Order, PlaceOrderInput, Position } from "../services/schemas.ts";
 import type {
-  CandleRequest,
-  MarketEvent,
-  OpenChartsAdapter,
   OrderModification,
   PositionModification,
+  StorageDriver,
   TradingEvent,
+  TradingGateway,
   Unsubscribe,
 } from "./types.ts";
 
 /**
- * The bundled demo backend, expressed through the public adapter contract.
+ * The in-browser paper-trading backend, expressed through the public
+ * adapter contract.
  *
- * It is the reference implementation: real historical OHLC replayed as a tick
- * stream, and an in-browser paper-trading engine. Everything the terminal shows
- * comes through the same interface a third-party adapter implements, so if the
- * demo can be built on this contract, so can a real backend.
+ * It is the paper engine from `services/paper/`: simulated orders,
+ * positions and accounts marked to market on live ticks, plus the
+ * localStorage driver drawings, templates and journal entries persist
+ * through. The live adapter composes this with live market data; the
+ * demo market-data backend that used to sit next to it is gone.
  */
 
-// The demo layer publishes on an internal bus using the legacy event shapes;
+// The paper layer publishes on an internal bus using the legacy event shapes;
 // these translate them to the public event types.
 type LegacyPositionEvent = {
   eventType: string;
@@ -52,14 +49,6 @@ type LegacyAccountEvent = {
   marginUsed?: number;
 };
 
-type LegacyTickEvent = {
-  eventType: string;
-  symbol: string;
-  bid: number;
-  ask: number;
-  occurredAt?: number;
-};
-
 const POSITION_EVENTS: Record<string, TradingEvent["type"]> = {
   PositionOpened: "position.opened",
   PositionUpdated: "position.updated",
@@ -74,49 +63,8 @@ const ORDER_EVENTS: Record<string, TradingEvent["type"]> = {
   OrderModified: "order.placed",
 };
 
-export function createDemoAdapter(): OpenChartsAdapter {
+export function createPaperTrading(): { trading: TradingGateway; storage: StorageDriver } {
   return {
-    name: "demo",
-
-    marketData: {
-      getSymbols: () => Promise.resolve(DEMO_SYMBOLS),
-
-      getCandles: ({ symbol, timeframe, limit, fromMs, toMs }: CandleRequest) =>
-        getHistory(
-          symbol,
-          timeframe,
-          limit,
-          fromMs != null || toMs != null ? { fromMs, toMs } : undefined,
-        ),
-
-      // Servable exactly when a bundled series can build the interval
-      // (natively or by aggregating finer bars) — otherwise the Change
-      // interval dialog says so instead of showing an empty chart.
-      canServeTimeframe: (_symbol: string, tf: string) => baseTimeframe(tf, DEMO_TIMEFRAMES) !== null,
-
-      getQuote: (symbol: string) => {
-        const price = engine.getLastPrice(symbol);
-        if (!price) return Promise.resolve(null);
-        return Promise.resolve({ symbol, bid: price, ask: price, timestamp: Date.now() });
-      },
-
-      connect: () => startDemoFeed(),
-      disconnect: () => stopDemoFeed(),
-
-      subscribe: (handler: (event: MarketEvent) => void): Unsubscribe =>
-        subscribeChannel(DEMO_CHANNELS.ticks, (raw) => {
-          const event = raw as LegacyTickEvent;
-          if (event.eventType !== "MarketTick") return;
-          handler({
-            type: "tick",
-            symbol: event.symbol,
-            bid: event.bid,
-            ask: event.ask,
-            timestamp: event.occurredAt,
-          });
-        }),
-    },
-
     trading: {
       getAccounts: () => Promise.resolve(engine.getAccounts()),
       getPositions: () => Promise.resolve(engine.getPositions()),
@@ -162,7 +110,7 @@ export function createDemoAdapter(): OpenChartsAdapter {
         engine.modifyPosition(positionId, modification),
 
       subscribe: (handler: (event: TradingEvent) => void): Unsubscribe => {
-        const unsubPositions = subscribeChannel(DEMO_CHANNELS.positions, (raw) => {
+        const unsubPositions = subscribeChannel(PAPER_CHANNELS.positions, (raw) => {
           const event = raw as LegacyPositionEvent;
           const type = POSITION_EVENTS[event.eventType];
           if (!type) return;
@@ -177,7 +125,7 @@ export function createDemoAdapter(): OpenChartsAdapter {
           } as TradingEvent);
         });
 
-        const unsubOrders = subscribeChannel(DEMO_CHANNELS.orders, (raw) => {
+        const unsubOrders = subscribeChannel(PAPER_CHANNELS.orders, (raw) => {
           const event = raw as LegacyOrderEvent;
           const type = ORDER_EVENTS[event.eventType];
           if (!type) return;
@@ -189,7 +137,7 @@ export function createDemoAdapter(): OpenChartsAdapter {
           } as TradingEvent);
         });
 
-        const unsubAccount = subscribeChannel(DEMO_CHANNELS.account, (raw) => {
+        const unsubAccount = subscribeChannel(PAPER_CHANNELS.account, (raw) => {
           const event = raw as LegacyAccountEvent;
           if (event.eventType !== "EquityUpdated") return;
           handler({

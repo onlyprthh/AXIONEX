@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDemoAdapter } from "@/adapter/demo";
+import { createTestAdapter } from "./test-adapter.ts";
 import { __clearAdapter, setAdapter } from "@/adapter/registry";
 import { useQuoteStats, useSymbolDaily } from "../market/hooks.ts";
 import type { QuoteStats } from "../market/types.ts";
@@ -47,11 +47,7 @@ function setup() {
 
 beforeEach(() => {
   localStorage.clear();
-  const demo = createDemoAdapter();
-  setAdapter({
-    ...demo,
-    marketData: { ...demo.marketData, getFeedMode: () => "relay" as const },
-  });
+  setAdapter(createTestAdapter());
 });
 
 afterEach(() => {

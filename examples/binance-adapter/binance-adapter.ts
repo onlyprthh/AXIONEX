@@ -303,13 +303,13 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
 export async function createBinancePaperAdapter(
   options: BinanceOptions = {},
 ): Promise<OpenChartsAdapter> {
-  const [{ createDemoAdapter }, engine] = await Promise.all([
-    import("../../src/adapter/demo.ts"),
-    import("../../src/services/demo/engine.ts"),
+  const [{ createPaperTrading }, engine] = await Promise.all([
+    import("../../src/adapter/paper.ts"),
+    import("../../src/services/paper/engine.ts"),
   ]);
 
   const marketData = createBinanceMarketData(options);
-  const paper = createDemoAdapter();
+  const paper = createPaperTrading();
 
   marketData.subscribe((event) => {
     if (event.type !== "tick") return;

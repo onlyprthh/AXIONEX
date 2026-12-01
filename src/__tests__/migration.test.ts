@@ -476,8 +476,8 @@ describe("runDataMigration", () => {
     // fresh module (earlier tests already touched the collection).
     vi.resetModules();
     const { setAdapter } = await import("../adapter/registry.ts");
-    const { createDemoAdapter } = await import("../adapter/demo.ts");
-    setAdapter(createDemoAdapter());
+    const { createTestAdapter } = await import("./test-adapter.ts");
+    setAdapter(createTestAdapter());
     const { runDataMigration: freshRun } = await import("../services/migration.ts");
     const summary = await freshRun();
     const favs = summary.collections.find((c) => c.name === "favorites");

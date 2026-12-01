@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { createDemoAdapter } from "@/adapter/demo";
+import { createTestAdapter } from "./test-adapter.ts";
 import { setAdapter } from "@/adapter/registry";
 
 /**
@@ -41,5 +41,5 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
 }
 
 // The data layer resolves against whichever adapter is installed, so tests get
-// the same bundled demo backend the app ships with.
-setAdapter(createDemoAdapter());
+// the same paper-trading backend production uses.
+setAdapter(createTestAdapter());

@@ -1,8 +1,11 @@
 import type { Symbol } from "../schemas.ts";
 
 /**
- * Demo instruments. These mirror the crypto pairs whose real historical OHLC
- * is bundled under ./data (see scripts/fetch-demo-data.mjs). Quoted in USD.
+ * Paper instruments. The paper engine's built-in crypto pairs, quoted in
+ * USD — the same six the engine has always known statically, so an order
+ * can be placed on them without a live feed having registered the symbol
+ * first. Any other symbol the trader opens is added at runtime by the live
+ * market-data source (see `registerSymbol`).
  */
 function crypto(name: string, displayName: string, tickSize: number): Symbol {
   return {
@@ -24,7 +27,7 @@ function crypto(name: string, displayName: string, tickSize: number): Symbol {
   };
 }
 
-export const DEMO_SYMBOLS: Symbol[] = [
+export const PAPER_SYMBOLS: Symbol[] = [
   crypto("BTCUSD", "Bitcoin", 0.01),
   crypto("ETHUSD", "Ethereum", 0.01),
   crypto("SOLUSD", "Solana", 0.01),
@@ -33,11 +36,9 @@ export const DEMO_SYMBOLS: Symbol[] = [
   crypto("ADAUSD", "Cardano", 0.0001),
 ];
 
-export const DEMO_SYMBOL_NAMES = DEMO_SYMBOLS.map((s) => s.name);
-
 /**
  * Instruments added at runtime by a live market-data source (any symbol the
- * trader opens), so the paper engine can trade them like the bundled ones.
+ * trader opens), so the paper engine can trade them like the built-in ones.
  */
 const runtimeSymbols = new Map<string, Symbol>();
 
@@ -45,10 +46,6 @@ export function registerSymbol(symbol: Symbol): void {
   runtimeSymbols.set(symbol.name, symbol);
 }
 
-export function getRegisteredSymbols(): Symbol[] {
-  return [...runtimeSymbols.values()];
-}
-
-export function getDemoSymbol(name: string): Symbol | undefined {
-  return DEMO_SYMBOLS.find((s) => s.name === name) ?? runtimeSymbols.get(name);
+export function getPaperSymbol(name: string): Symbol | undefined {
+  return PAPER_SYMBOLS.find((s) => s.name === name) ?? runtimeSymbols.get(name);
 }

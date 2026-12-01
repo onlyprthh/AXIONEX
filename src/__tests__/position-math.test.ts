@@ -142,7 +142,7 @@ describe("position tool point value (P1)", () => {
     }
   });
 
-  it("matches the live-demo numbers (BTCUSD 1h long)", () => {
+  it("matches the live numbers (BTCUSD 1h long)", () => {
     const s = positionSizing({ side: "long", entry: 64118.49, stop: 62471.31, target: 65765.67 });
     expect(s.qty).toBeCloseTo(0.15177, 4);
     expect(formatQty(s.qty)).toBe("0.1518");

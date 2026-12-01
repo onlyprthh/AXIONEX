@@ -50,7 +50,7 @@ The owner-enabled entry point restores the origin-scoped session and mounts the 
 | Analytics | Indicator and profile code consumes provider-scoped data. Existing workers handle eligible indicators. Replay and volume profiles have separate data windows. |
 | Local persistence | Adapter storage contains drawing snapshots. `persistence.ts` contains scoped collection caches. Revisions and the outbox still use separate Web Storage keys. |
 | Replication | `supabase.ts` appends operation records and drains them under the browser lock where available. Realtime and polling trigger refreshes. PostgreSQL is authoritative for acknowledged rows. |
-| Paper execution and risk | `services/demo/engine.ts` owns simulated orders, positions and account state. `paperSync.ts` projects snapshots into four collections. |
+| Paper execution and risk | `services/paper/engine.ts` owns simulated orders, positions and account state. `paperSync.ts` projects snapshots into four collections. |
 | Alerts and replay | Browser ticks drive alerts and alarm state. Replay profiles and their order simulation have a separate lifecycle, which the owner browser fixtures exercise. |
 | Interface, recovery and telemetry | Panel boundaries isolate lazy failures. The shared flush waits for drawing, preference and paper durability signals. The diagnostics panel presents per-table sync state and verifies the active drawing collection. |
 

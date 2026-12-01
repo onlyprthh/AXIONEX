@@ -126,7 +126,8 @@ describe("providers config", () => {
 
   it("keeps order, drops unknown and duplicate entries", () => {
     expect(parseProviders("tvrelay, nope, deriv,tvrelay")).toEqual(["tvrelay"]);
-    expect(parseProviders("demo")).toEqual(["demo"]);
+    // "demo" is an unknown provider id now: it falls back to the relay.
+    expect(parseProviders("demo")).toEqual(["tvrelay"]);
     // Quarantined ids are unknown now: all-unknown input falls back to the default list.
     expect(parseProviders("Binance, nope, yahoo,binance")).toEqual(["tvrelay"]);
   });

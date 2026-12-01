@@ -3,7 +3,7 @@
 // half of that rule: missing volume stays missing through cleaning and
 // aggregation, and the drawing tools omit (or refuse) volume output when
 // there is none. The chart-layer half (axis label, legend, data window) is
-// covered headlessly by scripts/verify-volume-v13.mjs.
+// covered by the chart-layer tests.
 import { describe, expect, it } from "vitest";
 import { measureText } from "../lib/chart-plugins/drawing-tools/measure.ts";
 import { calculateVolumeProfile } from "../lib/chart-plugins/drawing-tools/volume-profile.ts";

@@ -4,7 +4,7 @@ import type { OpenChartsAdapter } from "./types.ts";
  * The adapter the terminal is currently running against.
  *
  * Held at module scope rather than in React context because the data layer is
- * reached from outside React too — the zustand stores and the demo feed both
+ * reached from outside React too — the zustand stores and the live feed both
  * call it. `<OpenChartsProvider>` sets this on mount, so applications never
  * touch the registry directly.
  *
@@ -42,7 +42,7 @@ export function getAdapter(): OpenChartsAdapter {
   if (!current) {
     throw new Error(
       "[opencharts] No adapter installed. Wrap the terminal in <OpenChartsProvider adapter={...}>, " +
-        "or call setAdapter() before rendering. createDemoAdapter() runs against bundled data.",
+        "or call setAdapter() before rendering. An installed adapter is a live session.",
     );
   }
   return current;

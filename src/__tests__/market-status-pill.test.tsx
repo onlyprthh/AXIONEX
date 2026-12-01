@@ -5,7 +5,7 @@ import { ChartLegendHeader } from "../pages/trading/ChartPanel.tsx";
 import { MarketStatusPill } from "../pages/trading/MarketStatusPill.tsx";
 import { DEFAULT_CHART_PREFS } from "../hooks/useChartPreferences.ts";
 import { diagnostics } from "../market/diagnostics.ts";
-import { createDemoAdapter } from "../adapter/demo.ts";
+import { createTestAdapter } from "./test-adapter.ts";
 import { setAdapter } from "../adapter/registry.ts";
 
 /**
@@ -36,9 +36,9 @@ const legend = (props: { tick?: { bid: number; ask: number; timestamp: number } 
 
 let restoreAdapter: (() => void) | undefined;
 beforeEach(() => {
-  const demo = createDemoAdapter();
-  restoreAdapter = setAdapter({ ...demo, name: "deriv",
-    marketData: { ...demo.marketData, getActiveProvider: () => "deriv" } });
+  const test = createTestAdapter();
+  restoreAdapter = setAdapter({ ...test, name: "deriv",
+    marketData: { ...test.marketData, getActiveProvider: () => "deriv" } });
   vi.useFakeTimers();
   // Open FX session: an explicit provider closure must win independently
   // of the weekend calendar and the runner's wall clock.

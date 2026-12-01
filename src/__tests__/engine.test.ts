@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as engine from "@/services/demo/engine";
-import { __resetBus } from "@/services/demo/bus";
-import { registerSymbol } from "@/services/demo/instruments";
+import * as engine from "@/services/paper/engine";
+import { __resetBus } from "@/services/paper/bus";
+import { registerSymbol } from "@/services/paper/instruments";
 import { makeSymbol } from "@/market/symbols";
 
 const SYMBOL = "BTCUSD";

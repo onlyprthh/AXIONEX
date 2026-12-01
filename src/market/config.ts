@@ -1,11 +1,8 @@
-import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
-
 /**
  * Which market-data providers are enabled, from `VITE_DATA_PROVIDERS`.
  *
  * A comma-separated list, tried in order for every symbol: the first provider
  * that can serve a symbol is used, and the next one takes over when it fails.
- * `demo` alone runs the bundled offline data instead of any live source.
  *
  * Live set (30 Nov 2026): `tvrelay` is the ONLY live feed — TradingView
  * data through the standalone `tv-relay-server`. Deriv was disconnected
@@ -25,7 +22,7 @@ import { DEMO_SYMBOL_NAMES } from "../services/demo/instruments.ts";
  * `src/market/legacy-providers/` and are not known ids here.
  */
 
-export const KNOWN_PROVIDERS = ["tvrelay", "demo"] as const;
+export const KNOWN_PROVIDERS = ["tvrelay"] as const;
 export type ProviderId = (typeof KNOWN_PROVIDERS)[number];
 
 export const DEFAULT_PROVIDERS: ProviderId[] = ["tvrelay"];
@@ -57,13 +54,7 @@ export function getConfiguredProviders(): string[] {
   return providersForMode(import.meta.env.VITE_DATA_PROVIDERS as string | undefined, import.meta.env.MODE);
 }
 
-/** Demo mode: the bundled offline instruments, no live provider. */
-export function isDemoMode(providers: readonly string[] = getConfiguredProviders()): boolean {
-  return providers.length === 1 && providers[0] === "demo";
-}
-
 export function getDefaultSymbol(providers: readonly string[] = getConfiguredProviders()): string {
-  if (isDemoMode(providers)) return DEMO_SYMBOL_NAMES[0] ?? "BTCUSD";
   if (providers.includes("tvrelay")) return "FX:EURUSD";
   return "BINANCE:BTCUSDT";
 }
@@ -123,7 +114,6 @@ const LIVE_WATCHLIST_SYMBOLS: ReadonlySet<string> = new Set(
 );
 
 export function getDefaultWatchlist(providers: readonly string[]): WatchlistSection[] {
-  if (isDemoMode(providers)) return [{ section: "CRYPTO", symbols: [...DEMO_SYMBOL_NAMES] }];
   // The relay serves every market; the fresh-user watchlist shows Prtha's
   // 16 pairs in his order, all from the full catalog above.
   if (providers.includes("tvrelay")) {

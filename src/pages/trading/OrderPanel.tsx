@@ -9,7 +9,6 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useAuthStore } from "../../services/store.tsx";
 import { usePlaceOrder } from "../../services/queries.ts";
 import { readTraderPrefs } from "../../hooks/useTraderPreferences.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -58,7 +57,6 @@ export function OrderPanel({
   onToggleMute,
   onOrderSuccess,
 }: OrderPanelProps) {
-  const isDemo = useAuthStore((s) => s.isDemo);
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP">("MARKET");
   const [quantity, setQuantity] = useState(() => {
@@ -460,27 +458,15 @@ export function OrderPanel({
           </div>
         )}
 
-        {isDemo && (
-          <div className="bg-amber-500/10 border border-amber-500/30 rounded p-2 text-center">
-            <p className="text-amber-400 text-[10px] font-semibold uppercase tracking-wider">
-              Demo Mode
-            </p>
-            <p className="text-muted-foreground text-[10px] mt-0.5">
-              Trading is disabled in demo mode
-            </p>
-          </div>
-        )}
-        {!isDemo && !isFeedConnected && <DisconnectedTradingBanner />}
+        {!isFeedConnected && <DisconnectedTradingBanner />}
         <Button
           variant={side === "BUY" ? "buy" : "sell"}
           className="w-full"
           onClick={handleSubmit}
           loading={placeOrder.isPending}
-          disabled={!accountId || placeOrder.isPending || isDemo || !isFeedConnected}
+          disabled={!accountId || placeOrder.isPending || !isFeedConnected}
         >
-          {isDemo
-            ? "Demo — Trading Disabled"
-            : !isFeedConnected
+          {!isFeedConnected
               ? "Disconnected — Trading Disabled"
               : placeOrder.isPending
                 ? "Placing…"

@@ -17,7 +17,7 @@ For a static cloud build: `npm run build:cloud`, then `npm run preview`. Vercel 
 
 - `src/market`: source selection, feed adapters, bounded history cache, market validation, diagnostics and exchange-depth snapshots.
 - `src/pages/trading`: primary chart, drawing controls, indicator workers and optional read-only companion charts.
-- `src/replay`: historical simulation; `src/services/demo`: paper trading, not broker execution.
+- `src/replay`: historical simulation; `src/services/paper`: paper trading, not broker execution.
 - `src/services/supabase.ts`: optional user-scoped autosave and local recovery journal.
 - `server/market-bridge.ts`: development-only bridge. It is not a persistent production gateway.
 - `docs/CLOUD_DEPLOYMENT.md`: configuration, restrictions and release verification.

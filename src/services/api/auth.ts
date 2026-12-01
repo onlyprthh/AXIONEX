@@ -69,16 +69,6 @@ export const authApi = {
       body: JSON.stringify({ email, password }),
     }),
 
-  demoLogin: () =>
-    request<{
-      accessToken: string;
-      refreshToken: string;
-      user: User;
-      isDemo: boolean;
-    }>("/auth/demo", {
-      method: "POST",
-    }),
-
   register: (data: {
     email: string;
     password: string;

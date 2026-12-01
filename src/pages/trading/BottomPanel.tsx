@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from "react";
 import { BookOpen, Clock, Globe, History, Newspaper, TrendingUp } from "lucide-react";
-import { useAuthStore } from "../../services/store.tsx";
 import { useTradingStore } from "../../services/store.tsx";
 import {
   useCancelOrder,
@@ -81,7 +80,6 @@ export function BottomPanel({
   height = 220,
   isFeedConnected = true,
 }: BottomPanelProps) {
-  const isDemo = useAuthStore((s) => s.isDemo);
   const cancelOrder = useCancelOrder();
   const closePosition = useClosePosition();
   const closeAllPositions = useCloseAllPositions();
@@ -89,10 +87,7 @@ export function BottomPanel({
   const activeAccount = accounts.find((account) => account.id === accountId);
 
   const handleCancel = (orderId: string) => {
-    if (!accountId || isDemo) {
-      if (isDemo) toast.warning("Demo Mode", "Trading actions are disabled in demo mode");
-      return;
-    }
+    if (!accountId) return;
     if (!isFeedConnected) {
       toast.warning("No Data Feed", "Cannot cancel orders while disconnected");
       return;
@@ -108,10 +103,7 @@ export function BottomPanel({
   };
 
   const handleClosePosition = (positionId: string) => {
-    if (!accountId || isDemo) {
-      if (isDemo) toast.warning("Demo Mode", "Trading actions are disabled in demo mode");
-      return;
-    }
+    if (!accountId) return;
     if (!isFeedConnected) {
       toast.warning("No Data Feed", "Cannot close positions while disconnected");
       return;
@@ -127,10 +119,7 @@ export function BottomPanel({
   };
 
   const handlePartialClose = (positionId: string, quantity: number) => {
-    if (!accountId || isDemo) {
-      if (isDemo) toast.warning("Demo Mode", "Trading actions are disabled in demo mode");
-      return;
-    }
+    if (!accountId) return;
     if (!isFeedConnected) {
       toast.warning("No Data Feed", "Cannot close positions while disconnected");
       return;
@@ -147,10 +136,7 @@ export function BottomPanel({
   };
 
   const handleCloseAll = () => {
-    if (!accountId || isDemo) {
-      if (isDemo) toast.warning("Demo Mode", "Trading actions are disabled in demo mode");
-      return;
-    }
+    if (!accountId) return;
     if (!isFeedConnected) {
       toast.warning("No Data Feed", "Cannot close positions while disconnected");
       return;
@@ -231,7 +217,7 @@ export function BottomPanel({
               size="sm"
               onClick={handleCloseAll}
               className="text-[10px] h-5"
-              disabled={closeAllPositions.isPending || isDemo || !isFeedConnected}
+              disabled={closeAllPositions.isPending || !isFeedConnected}
             >
               Close All
             </Button>

@@ -311,7 +311,6 @@ export const api = {
   // decides what its adapter exposes. These keep the existing store happy.
   login: (_email: string, _password: string): Promise<AuthResponse> =>
     Promise.resolve(authResponse()),
-  demoLogin: (): Promise<AuthResponse> => Promise.resolve(authResponse()),
   completeMfaLogin: (_token: string, _code: string): Promise<AuthResponse> =>
     Promise.resolve(authResponse()),
   logout: (_refreshToken?: string) => Promise.resolve({ success: true }),
@@ -363,7 +362,7 @@ export const api = {
 
   /**
    * Search instruments. Sources with an open universe search their providers;
-   * a fixed-list source (the demo) is filtered locally.
+   * a fixed-list source is filtered locally.
    */
   searchSymbols: async (query: string, type?: string): Promise<SymbolSearchResponse> => {
     const md = getAdapter().marketData;
@@ -384,7 +383,7 @@ export const api = {
           exchange: "",
           description: s.displayName ?? s.name,
           type: s.category.toLowerCase(),
-          provider: "demo",
+          provider: "",
         })),
     };
   },

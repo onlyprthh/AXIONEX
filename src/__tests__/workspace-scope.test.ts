@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDemoAdapter } from "../adapter/demo.ts";
+import { createTestAdapter } from "./test-adapter.ts";
 import { setAdapter } from "../adapter/registry.ts";
 import { readTraderPrefs, writeTraderPrefs } from "../hooks/useTraderPreferences.ts";
 import { api } from "../services/api.ts";
 import { bumpRevision, currentRevision, getWritten, recordWritten } from "../services/revisions.ts";
 import { getConflicts, recordConflict } from "../services/persistence.ts";
 import { initPaperPersistence } from "../services/paperSync.ts";
-import * as engine from "../services/demo/engine.ts";
+import * as engine from "../services/paper/engine.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 function signIn(project: string, user: string): void {
@@ -51,7 +51,7 @@ describe("workstation storage scope", () => {
   });
 
   it("keeps drawings from another account or project out of the local view", async () => {
-    const restoreAdapter = setAdapter(createDemoAdapter());
+    const restoreAdapter = setAdapter(createTestAdapter());
     try {
       const drawing = { id: "new", type: "trendline" } as DrawingLine;
       localStorage.setItem("oc_drawings_user_same-user_EURUSD", JSON.stringify([{ ...drawing, id: "legacy" }]));

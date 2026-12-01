@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrderPanel } from "@/pages/trading/OrderPanel";
 import { PositionsTable } from "@/pages/trading/PositionsTable";
 import { toast, type ToastPayload } from "@/services/toast";
-import * as engine from "@/services/demo/engine";
-import { __resetBus } from "@/services/demo/bus";
+import * as engine from "@/services/paper/engine";
+import { __resetBus } from "@/services/paper/bus";
 import type { Position } from "@/services/schemas";
 
 /** Collect toasts so assertions can read what the user was told. */

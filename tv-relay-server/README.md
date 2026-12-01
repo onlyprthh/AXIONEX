@@ -17,7 +17,7 @@ npm run dev        # tsx watch on :8787
 
 | Route | Purpose |
 | --- | --- |
-| `GET /health` | `{ status: "ok", uptime }` — Render health check + cron-job.org keep-awake |
+| `GET /health` | `{ status: "ok", uptime }` — Render health check (UptimeRobot keep-alive) |
 | `GET /symbols?q=BTC&type=crypto` | TradingView symbol search |
 | `GET /symbol?symbol=BINANCE:BTCUSDT` | Symbol info (sessions, price scale, type) |
 | `GET /quotes?symbols=FX:EURUSD,FX:XAUUSD` | Last price / day stats |

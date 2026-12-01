@@ -10,9 +10,9 @@ import { createOkxProvider } from "../market/feeds/okx.ts";
 import { createTvRelayProvider } from "../market/feeds/tvRelayAdapter.ts";
 import { BACKUP_PROVIDER_IDS, isBackupEnabled } from "../market/backupFailover.ts";
 import type { MarketProvider } from "../market/types.ts";
-import * as engine from "../services/demo/engine.ts";
-import { registerSymbol } from "../services/demo/instruments.ts";
-import { createDemoAdapter } from "./demo.ts";
+import * as engine from "../services/paper/engine.ts";
+import { registerSymbol } from "../services/paper/instruments.ts";
+import { createPaperTrading } from "./paper.ts";
 import type { OpenChartsAdapter } from "./types.ts";
 
 /**
@@ -42,7 +42,6 @@ import type { OpenChartsAdapter } from "./types.ts";
  * `src/market/legacy-providers/` and are not constructed here. Every
  * tick marks the paper engine, and every symbol the trader opens is
  * registered with it, so paper orders work on whatever is on the chart.
- * The bundled demo tick feed is not started.
  */
 
 /**
@@ -81,8 +80,7 @@ const FACTORIES: Record<string, () => MarketProvider> = {
 export function createLiveMarketData(providerIds: readonly string[] = getConfiguredProviders()): LiveMarketData {
   const providers = providerIds.flatMap((id) => (FACTORIES[id] ? [FACTORIES[id]()] : []));
   // The backup providers ride along (constructed, gated): they only serve
-  // while Backup servers are on and the relay is down. Demo mode has no
-  // live feed at all, so nothing is added there.
+  // while Backup servers are on and the relay is down.
   const backupProviders: string[] = [];
   if (providerIds.includes("tvrelay")) {
     for (const id of BACKUP_PROVIDER_IDS) {
@@ -101,7 +99,7 @@ export function createLiveMarketData(providerIds: readonly string[] = getConfigu
 
 export function createLiveAdapter(providerIds?: readonly string[]): OpenChartsAdapter {
   const marketData = createLiveMarketData(providerIds);
-  const paper = createDemoAdapter();
+  const paper = createPaperTrading();
 
   marketData.onResolved((symbol) => registerSymbol(symbol));
   marketData.subscribe((event) => {

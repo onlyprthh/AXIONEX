@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
-import * as engine from "../services/demo/engine.ts";
+import * as engine from "../services/paper/engine.ts";
 import { initPaperPersistence, stopPaperPersistence } from "../services/paperSync.ts";
 import { paperOutboxState, resetRetryState } from "../services/supabase.ts";
 import { installLocksMock } from "./locks-mock.ts";

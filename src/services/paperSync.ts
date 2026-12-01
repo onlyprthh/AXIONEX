@@ -1,7 +1,7 @@
 /**
  * Paper-trading persistence (Phase 2).
  *
- * The demo engine used to be memory-only: a refresh started a fresh
+ * The paper engine used to be memory-only: a refresh started a fresh
  * session. This module subscribes to the engine's structural changes and
  * snapshots the whole paper state (account + positions + orders + history)
  * into the central persistence layer, and restores it at startup.
@@ -16,7 +16,7 @@
  * collection keys by label so a second device reuses the same row.
  */
 
-import * as engine from "./demo/engine.ts";
+import * as engine from "./paper/engine.ts";
 import type { Account, ClosedPosition, Order, Position } from "./schemas.ts";
 import {
   loadPaperSnapshot,
@@ -152,7 +152,7 @@ function toAccount(row: PaperAccountRow): Account {
   return {
     id: row.id,
     userId: row.user_id,
-    templateId: "demo",
+    templateId: "paper",
     label: row.label,
     status: row.status,
     balance: row.balance,

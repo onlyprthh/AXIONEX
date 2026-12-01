@@ -56,7 +56,7 @@ describe("persistence identity (canonical: Supabase user id)", () => {
     expect(isOwnerSession()).toBe(false);
   });
 
-  it("uses the Supabase user id (not the demo auth store) once signed in", () => {
+  it("uses the Supabase user id (not the local auth store) once signed in", () => {
     vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
     vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
     signIn("owner-1", true);

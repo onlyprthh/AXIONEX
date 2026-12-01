@@ -23,11 +23,9 @@ interface AuthState {
   accessToken: string | null;
   refreshToken: string | null;
   user: User | null;
-  isDemo: boolean;
   mfaPending: { mfaToken: string; userId: string } | null;
   login: (email: string, password: string) => Promise<void>;
   googleLogin: (credential: string, firmSlug: string) => Promise<void>;
-  demoLogin: () => Promise<void>;
   completeMfa: (code: string) => Promise<void>;
   cancelMfa: () => void;
   logout: () => void;
@@ -38,7 +36,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   accessToken: safeStorage.getItem("access_token"),
   refreshToken: safeStorage.getItem("refresh_token"),
   user: safeStorage.getJSON<User | null>("user", null),
-  isDemo: safeStorage.getItem("is_demo") === "true",
   mfaPending: null,
 
   login: async (email, password) => {
@@ -57,12 +54,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     safeStorage.setItem("access_token", data.accessToken);
     safeStorage.setItem("refresh_token", data.refreshToken);
     safeStorage.setItem("user", JSON.stringify(data.user));
-    safeStorage.removeItem("is_demo");
     set({
       accessToken: data.accessToken,
       refreshToken: data.refreshToken,
       user: data.user,
-      isDemo: false,
       mfaPending: null,
     });
     wsClient.connect(data.accessToken);
@@ -81,32 +76,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     safeStorage.setItem("access_token", data.accessToken);
     safeStorage.setItem("refresh_token", data.refreshToken);
     safeStorage.setItem("user", JSON.stringify(data.user));
-    safeStorage.removeItem("is_demo");
     set({
       accessToken: data.accessToken,
       refreshToken: data.refreshToken,
       user: data.user,
-      isDemo: false,
-      mfaPending: null,
-    });
-    wsClient.connect(data.accessToken);
-  },
-
-  demoLogin: async () => {
-    // Clear any stale account selection from a previous session
-    safeStorage.removeItem("active_account");
-    // Force dark mode for demo
-    safeStorage.setItem("theme", "dark");
-    const data = await api.demoLogin();
-    safeStorage.setItem("access_token", data.accessToken);
-    safeStorage.setItem("refresh_token", data.refreshToken);
-    safeStorage.setItem("user", JSON.stringify(data.user));
-    safeStorage.setItem("is_demo", "true");
-    set({
-      accessToken: data.accessToken,
-      refreshToken: data.refreshToken,
-      user: data.user,
-      isDemo: true,
       mfaPending: null,
     });
     wsClient.connect(data.accessToken);
@@ -139,9 +112,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     safeStorage.removeItem("access_token");
     safeStorage.removeItem("refresh_token");
     safeStorage.removeItem("user");
-    safeStorage.removeItem("is_demo");
     safeStorage.removeItem("active_account");
-    set({ accessToken: null, refreshToken: null, user: null, isDemo: false });
+    set({ accessToken: null, refreshToken: null, user: null });
     wsClient.disconnect();
   },
 

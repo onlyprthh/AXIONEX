@@ -8,7 +8,6 @@ export {
   DEFAULT_WATCHLIST,
   getConfiguredProviders,
   getDefaultSymbol,
-  isDemoMode,
   type WatchlistSection,
 } from "./config.ts";
 export {

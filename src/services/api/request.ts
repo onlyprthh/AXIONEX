@@ -1,5 +1,4 @@
 /** Thin HTTP client for the PropSim API */
-import { toast as globalToast } from "../toast.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
 
 /** API base URL — uses VITE_API_URL env var (for direct gateway access) or /api (nginx proxy) */
@@ -64,9 +63,6 @@ async function resolveResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const err = json?.error || {};
     const code = err.code || "UNKNOWN";
-    if (code === "DEMO_READ_ONLY") {
-      globalToast.warning("Demo Mode", "This action is disabled in the read-only demo");
-    }
     // Zod validation errors bury field-level messages in details.validation.fieldErrors.
     // Surface the first field message so the user sees something actionable
     // (e.g. "Invalid email address") instead of the generic "Request validation failed."

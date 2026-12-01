@@ -1,11 +1,11 @@
 import { uid } from "../../lib/uid.ts";
 import { isUsdBaseFxSymbol } from "../../lib/livePnl.ts";
 import type { Account, ClosedPosition, Fill, Order, Position, Symbol } from "../schemas.ts";
-import { DEMO_CHANNELS, publish } from "./bus.ts";
-import { getDemoSymbol } from "./instruments.ts";
+import { PAPER_CHANNELS, publish } from "./bus.ts";
+import { getPaperSymbol } from "./instruments.ts";
 
 /**
- * In-browser paper-trading engine. The single source of truth for the demo
+ * In-browser paper-trading engine. The single source of truth for the paper
  * account, positions and orders.
  *
  * Order lifecycle mirrors a real broker:
@@ -35,7 +35,7 @@ export class EngineError extends Error {
 }
 
 // ── Paper persistence hooks (Phase 2) ─────────────────────────────────────
-// The engine is the source of truth for the demo account, but its state used
+// The engine is the source of truth for the paper account, but its state used
 // to be memory-only (a refresh started a fresh session). The central
 // persistence layer (`services/paperSync.ts`) subscribes here and snapshots
 // the state to Supabase. Only STRUCTURAL changes notify (orders placed /
@@ -57,7 +57,7 @@ interface PaperCommitPolicy {
 }
 let paperCommitPolicy: PaperCommitPolicy | null = null;
 
-/** Install the transactional lifecycle without changing local demo adapters. */
+/** Install the transactional lifecycle without changing local paper adapters. */
 export function installPaperCommitPolicy(policy: PaperCommitPolicy): () => void {
   paperCommitPolicy = policy;
   return () => { if (paperCommitPolicy === policy) paperCommitPolicy = null; };
@@ -118,7 +118,7 @@ export function restorePaperState(snap: PaperEngineSnapshot): void {
 const createPaperAccount = (): Account => ({
   id: uid(),
   userId: "demo-user",
-  templateId: "demo",
+  templateId: "paper",
   label: "Demo Account",
   status: "ACTIVE",
   balance: STARTING_BALANCE,
@@ -207,7 +207,7 @@ export function getClosedPositionsSummary(): {
 // ── Validation ────────────────────────────────────────────────────────────
 
 function requireSymbol(name: string): Symbol {
-  const symbol = getDemoSymbol(name);
+  const symbol = getPaperSymbol(name);
   if (!symbol) throw new EngineError("UNKNOWN_SYMBOL", `Unknown symbol: ${name}`);
   return symbol;
 }
@@ -288,12 +288,12 @@ function validateProtection(
 // ── Account maths ─────────────────────────────────────────────────────────
 
 function notional(symbol: string, qty: number, price: number): number {
-  const contractSize = getDemoSymbol(symbol)?.contractSize ?? 1;
+  const contractSize = getPaperSymbol(symbol)?.contractSize ?? 1;
   return price * qty * contractSize;
 }
 
 function marginFor(symbol: string, qty: number, price: number): number {
-  const spec = getDemoSymbol(symbol);
+  const spec = getPaperSymbol(symbol);
   const leverage = spec?.maxLeverage && spec.maxLeverage > 0 ? spec.maxLeverage : DEFAULT_LEVERAGE;
   const rate = spec?.marginPercent && spec.marginPercent > 0 ? spec.marginPercent / 100 : 0;
   const amount = notional(symbol, qty, price) * Math.max(1 / leverage, rate);
@@ -305,11 +305,11 @@ function marginFor(symbol: string, qty: number, price: number): number {
  * requires a separate conversion feed and is not solved by this helper.
  */
 function isUsdBaseFx(symbol: string): boolean {
-  return getDemoSymbol(symbol)?.category === "FOREX" && isUsdBaseFxSymbol(symbol, true);
+  return getPaperSymbol(symbol)?.category === "FOREX" && isUsdBaseFxSymbol(symbol, true);
 }
 
 function pnlOf(pos: Position, price: number): number {
-  const contractSize = getDemoSymbol(pos.symbolName)?.contractSize ?? 1;
+  const contractSize = getPaperSymbol(pos.symbolName)?.contractSize ?? 1;
   const dir = pos.side === "LONG" ? 1 : -1;
   const pnl = (price - pos.entryPrice) * pos.quantity * contractSize * dir;
   return isUsdBaseFx(pos.symbolName) ? pnl / price : pnl;
@@ -332,7 +332,7 @@ function recomputeEquity(): void {
 }
 
 function emitEquity(): void {
-  publish(DEMO_CHANNELS.account, {
+  publish(PAPER_CHANNELS.account, {
     eventType: "EquityUpdated",
     accountId: account.id,
     equity: account.equity,
@@ -369,13 +369,13 @@ function openPosition(
     currentPrice: price,
     unrealizedPnl: 0,
     margin: money(marginFor(symbol, qty, price)),
-    contractSize: getDemoSymbol(symbol)?.contractSize ?? 1,
+    contractSize: getPaperSymbol(symbol)?.contractSize ?? 1,
     openedAt: new Date().toISOString(),
     takeProfit: tp ?? null,
     stopLoss: sl ?? null,
   };
   positions.push(pos);
-  publish(DEMO_CHANNELS.positions, {
+  publish(PAPER_CHANNELS.positions, {
     eventType: "PositionOpened",
     accountId: account.id,
     positionId: pos.id,
@@ -427,7 +427,7 @@ function closeAt(pos: Position, qty: number, exitPrice: number): number {
 
   if (qty >= pos.quantity) {
     if (idx >= 0) positions.splice(idx, 1);
-    publish(DEMO_CHANNELS.positions, {
+    publish(PAPER_CHANNELS.positions, {
       eventType: "PositionClosed",
       accountId: account.id,
       positionId: pos.id,
@@ -438,7 +438,7 @@ function closeAt(pos: Position, qty: number, exitPrice: number): number {
     const remaining = pos.quantity - qty;
     pos.margin = money(pos.margin * (remaining / pos.quantity));
     pos.quantity = remaining;
-    publish(DEMO_CHANNELS.positions, {
+    publish(PAPER_CHANNELS.positions, {
       eventType: "PositionUpdated",
       accountId: account.id,
       positionId: pos.id,
@@ -500,7 +500,7 @@ export function modifyPosition(
 
   if (mods.takeProfit !== undefined) pos.takeProfit = mods.takeProfit;
   if (mods.stopLoss !== undefined) pos.stopLoss = mods.stopLoss;
-  publish(DEMO_CHANNELS.positions, {
+  publish(PAPER_CHANNELS.positions, {
     eventType: "PositionUpdated",
     accountId: account.id,
     positionId,
@@ -537,7 +537,7 @@ export type OrderModifications = {
 const ORDER_TYPES = new Set(["MARKET", "LIMIT", "STOP"]);
 
 function publishOrder(eventType: string, order: Order): void {
-  publish(DEMO_CHANNELS.orders, {
+  publish(PAPER_CHANNELS.orders, {
     eventType,
     accountId: account.id,
     orderId: order.id,
@@ -824,7 +824,7 @@ function markPrice(symbol: string, price: number, timestamp: number, book?: { bi
     pos.currentPrice = liquidationPrice;
     pos.unrealizedPnl = pnlOf(pos, liquidationPrice);
     changed = true;
-    publish(DEMO_CHANNELS.positions, {
+    publish(PAPER_CHANNELS.positions, {
       eventType: "PositionUpdated",
       accountId: account.id,
       positionId: pos.id,

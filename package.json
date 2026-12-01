@@ -43,10 +43,6 @@
       "types": "./dist-lib/index.d.ts",
       "import": "./dist-lib/index.js"
     },
-    "./demo": {
-      "types": "./dist-lib/demo.d.ts",
-      "import": "./dist-lib/demo.js"
-    },
     "./conformance": {
       "types": "./dist-lib/adapter/conformance.d.ts",
       "import": "./dist-lib/conformance.js"

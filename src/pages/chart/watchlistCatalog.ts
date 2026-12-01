@@ -9,7 +9,6 @@ import { isUuid, uid } from "../../lib/uid.ts";
 import type { WatchlistSection } from "../../market/index.ts";
 import { DEFAULT_WATCHLIST } from "../../market/config.ts";
 import { displayTicker, normalizeSymbolIds, parseId, toYahooTicker } from "../../market/symbols.ts";
-import { DEMO_SYMBOL_NAMES } from "../../services/demo/instruments.ts";
 import { ownerId, watchlistsCollection, type WatchlistRow } from "../../services/persistence.ts";
 
 /**
@@ -378,6 +377,9 @@ const KNOWN_EXCHANGES = new Set([
   "BME", "MIL", "NSE", "BSE", "KRX", "SSE", "SZSE", "TWSE", "SGX", "OMXSTO", "OSL", "BMFBOVESPA",
 ]);
 
+/** Bare crypto tickers that are symbols in their own right (BTCUSD, …). */
+const BARE_CRYPTO_NAMES = ["BTCUSD", "ETHUSD", "SOLUSD", "BNBUSD", "XRPUSD", "ADAUSD"];
+
 /**
  * Normalise one uploaded line to a TradingView-style id the app can quote,
  * or null when the app has no mapping for it. Bare 1–5 letter tickers read
@@ -388,8 +390,8 @@ export function normaliseUploadedSymbol(line: string): string | null {
   if (!raw) return null;
   if (!raw.includes(":")) {
     const upper = raw.toUpperCase();
-    // The bundled demo crypto names (BTCUSD, …) are symbols in their own right.
-    if (DEMO_SYMBOL_NAMES.includes(upper)) return upper;
+    // Bare crypto names (BTCUSD, …) are symbols in their own right.
+    if (BARE_CRYPTO_NAMES.includes(upper)) return upper;
     if (!/^[A-Za-z][A-Za-z0-9.-]{0,4}$/.test(raw)) return null;
     return `NASDAQ:${upper.replace(/\./g, ".")}`;
   }

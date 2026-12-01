@@ -159,7 +159,7 @@ export interface MarketDataSource {
 
   /**
    * Whether `tf` can be served for `symbol` — natively, or built from finer
-   * bars. Omitted: assume it can (the bundled demo has no provider list).
+   * bars. Omitted: assume it can (sources without a provider list report none).
    * The "Change interval" box asks this before switching.
    */
   canServeTimeframe?(symbol: string, tf: string): boolean;
@@ -197,7 +197,7 @@ export interface MarketDataSource {
   /**
    * The shortfall of the last history load for `symbol` / `tf` / `limit`,
    * when the feed returned fewer bars than asked for. Omitted by sources
-   * that do not report truncation (demo).
+   * that do not report truncation.
    */
   getHistoryShortfall?(symbol: string, timeframe: string, limit?: number): HistoryShortfall | null;
   /**
@@ -211,13 +211,13 @@ export interface MarketDataSource {
    * Start TradeX-style per-feed health checks (live composite only): every
    * provider's selftest is probed independently of the current symbol, so
    * every reachable feed reads Online at the same time. Returns a function
-   * that stops the checks. Omitted by sources without live feeds (demo).
+   * that stops the checks. Omitted by sources without live feeds.
    */
   startFeedHealth?(intervalMs?:number): () => void;
   /**
    * The feed serving prices right now — "relay" normally, "backup" while
    * Backup servers are on and the TV relay is down. Omitted by sources
-   * without a failover (demo).
+   * without a failover.
    */
   getFeedMode?(): import("../market/backupFailover.ts").FeedMode;
   /** Fires when the active feed mode flips (relay ↔ backup). */

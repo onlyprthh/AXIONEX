@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
-import { createDemoAdapter } from "@/adapter/demo";
+import { createTestAdapter } from "./test-adapter.ts";
 import { runAdapterConformance } from "@/adapter/conformance";
 import { __clearAdapter, getAdapter, hasAdapter, setAdapter } from "@/adapter/registry";
-import * as engine from "@/services/demo/engine";
+import * as engine from "@/services/paper/engine";
 import { useTradingStore } from "@/services/store";
 import { TerminalProvider } from "@/terminal/context";
 import { OrderTicket } from "@/terminal/panels";
 
 // The reference implementation must satisfy the contract it defines.
-runAdapterConformance("demo", () => createDemoAdapter(), {
+runAdapterConformance("paper", () => createTestAdapter(), {
   symbol: "BTCUSD",
   timeframe: "1m",
   tickTimeoutMs: 3_000,
@@ -30,15 +30,15 @@ describe("adapter registry", () => {
   });
 
   it("returns the installed adapter", () => {
-    const adapter = createDemoAdapter();
+    const adapter = createTestAdapter();
     setAdapter(adapter);
     expect(getAdapter()).toBe(adapter);
     expect(hasAdapter()).toBe(true);
   });
 
   it("restores the previous adapter when the installer is called back", () => {
-    const first = createDemoAdapter();
-    const second = createDemoAdapter();
+    const first = createTestAdapter();
+    const second = createTestAdapter();
     setAdapter(first);
     const restore = setAdapter(second);
     expect(getAdapter()).toBe(second);
@@ -53,8 +53,8 @@ describe("market-data-only adapters", () => {
   });
 
   it("are valid, and trading calls fail with a clear reason", async () => {
-    const demo = createDemoAdapter();
-    setAdapter({ name: "read-only", marketData: demo.marketData });
+    const test = createTestAdapter();
+    setAdapter({ name: "read-only", marketData: test.marketData });
 
     const { api } = await import("@/services/api");
     const symbols = await api.getSymbols();
@@ -66,7 +66,7 @@ describe("market-data-only adapters", () => {
 
 describe("terminal composition", () => {
   it("refuses to render a panel outside TerminalProvider, with a usable message", () => {
-    setAdapter(createDemoAdapter());
+    setAdapter(createTestAdapter());
 
     // React logs the error it re-throws; keep the test output readable.
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -75,7 +75,7 @@ describe("terminal composition", () => {
   });
 
   it("shares one symbol across independently mounted panels", async () => {
-    setAdapter(createDemoAdapter());
+    setAdapter(createTestAdapter());
     useTradingStore.setState({ selectedSymbol: "ETHUSD", activeAccountId: "demo" });
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

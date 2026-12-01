@@ -86,10 +86,8 @@ function useBoot(adapter: OpenChartsAdapter, attempt: number): BootState {
   useEffect(() => {
     let cancelled = false;
 
-    // The terminal gates trading behind a demo flag inherited from the
-    // original platform; an installed adapter is a real session by definition.
+    // An installed adapter is a real session by definition.
     useAuthStore.setState({
-      isDemo: false,
       user: LOCAL_USER as never,
       accessToken: "local",
     });

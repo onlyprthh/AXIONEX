@@ -10,7 +10,7 @@ const priceFormat = (p: number) =>
 const bars = Array.from({ length: 102 }, (_, i) => ({ time: T0 + i * HOUR, volume: 890 }));
 
 describe("rangeStats (drawings-recon 03 §5)", () => {
-  it("pins the live-demo numbers", () => {
+  it("pins the live numbers", () => {
     const s = rangeStats({
       prices: [65073.6, 62685.83],
       times: [T0, T0 + 101 * HOUR],

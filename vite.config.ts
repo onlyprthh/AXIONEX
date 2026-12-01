@@ -67,13 +67,11 @@ export default defineConfig(({ mode }) => {
             // the same low-level market utilities the feeds do (abort,
             // config, timeframes, symbols, diagnostics, session-token), so
             // splitting services into a second chunk made the two chunks
-            // import each other (CIRCULAR_CHUNK). The demo candle JSONs are
-            // excluded on purpose: they load lazily, one per symbol, via
-            // import.meta.glob in services/demo/candles.ts.
+            // import each other (CIRCULAR_CHUNK).
             if (
               id.includes("/src/market/providers/") ||
               id.includes("/src/market/feeds/") ||
-              (id.includes("/src/services/") && !id.includes("/src/services/demo/data/")) ||
+              id.includes("/src/services/") ||
               id.endsWith("/src/adapter/registry.ts")
             ) {
               return "market-feeds";

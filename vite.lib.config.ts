@@ -7,10 +7,9 @@ import { defineConfig } from "vite";
 /**
  * Library build — what ships to npm.
  *
- * Three entry points, kept separate so an application only pays for what it
+ * Two entry points, kept separate so an application only pays for what it
  * imports:
  *   index        providers, panels, the adapter contract
- *   demo         the bundled demo backend and its candle data
  *   conformance  the adapter test suite (needs vitest)
  *
  * Every dependency is external: the host's bundler resolves and dedupes them,
@@ -58,7 +57,6 @@ export default defineConfig({
     lib: {
       entry: {
         index: path.resolve(__dirname, "src/index.ts"),
-        demo: path.resolve(__dirname, "src/demo.ts"),
         conformance: path.resolve(__dirname, "src/adapter/conformance.ts"),
       },
       formats: ["es"],

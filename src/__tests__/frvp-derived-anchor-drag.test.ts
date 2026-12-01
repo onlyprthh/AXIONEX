@@ -11,7 +11,7 @@ import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts"
 // handle must move the first stored anchor (time AND price) and leave
 // the second anchor untouched — never degrade to a time-only body drag.
 // Regression test for the verify-frvp-recon anchor-drag check, which
-// is timing-sensitive in the browser (the demo's live tick stream moves
+// is timing-sensitive in the browser (the live tick stream moves
 // the profile hi, so the hardcoded handle pixel can drift a few px).
 
 const T0 = 1_700_000_000;

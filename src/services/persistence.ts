@@ -4,7 +4,7 @@
  * ONE canonical module owns all durable state. Supabase is authoritative;
  * browser localStorage is a cache / offline queue only, never the source of
  * truth. The canonical identity is the Supabase user id (the owner) — the
- * demo auth store's local user id is deliberately NOT used for persistence,
+ * local auth store's local user id is deliberately NOT used for persistence,
  * because the RLS policies only accept `auth.uid()`.
  *
  * Every collection is a `SyncedCollection`: a local cache (new `nexus:*`
@@ -1535,7 +1535,7 @@ function paperHistoryToRow(row: PaperHistoryRow): DbRow {
 export const paperAccountsCollection = new SyncedCollection<PaperAccountRow>({
   table: "paper_accounts",
   cacheKey: "nexus:paper:accounts:v1",
-  // One paper account per label per user (the demo has a single
+  // One paper account per label per user (paper trading has a single
   // "Demo Account"). Keying by label keeps the id stable across devices:
   // a second device reuses the existing row instead of creating a twin.
   conflict: "user_id,label",

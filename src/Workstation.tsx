@@ -1,9 +1,7 @@
 import { useCallback, useContext, useLayoutEffect, useState } from "react";
-import { createDemoAdapter } from "./adapter/demo.ts";
 import { createLiveAdapter } from "./adapter/live.ts";
 import { OpenChartsProvider } from "./adapter/provider.tsx";
 import type { OpenChartsAdapter } from "./adapter/types.ts";
-import { isDemoMode } from "./market/config.ts";
 import { Terminal } from "./terminal/Terminal.tsx";
 import { TerminalProvider } from "./terminal/context.tsx";
 import { TradingPage } from "./pages/TradingPage.tsx";
@@ -19,13 +17,12 @@ import { resetDiagnosticHistory } from "./services/persistence.ts";
  * terminal. Everything else — query cache, market-data stream, notifications,
  * error boundary — comes from `<OpenChartsProvider>`.
  *
- * The adapter follows `VITE_DATA_PROVIDERS` (see .env.example): live data from
- * Yahoo / Binance / TradingView-API by default, or `demo` for the bundled
- * offline history.
+ * The adapter follows `VITE_DATA_PROVIDERS` (see .env.example): live data
+ * from the TV relay by default.
  */
 
 function createAdapter(): OpenChartsAdapter {
-  return isDemoMode() ? createDemoAdapter() : createLiveAdapter();
+  return createLiveAdapter();
 }
 
 // The authenticated shell can open independently of candle availability.

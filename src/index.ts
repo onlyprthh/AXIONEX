@@ -2,11 +2,10 @@
  * OpenCharts — an embeddable trading terminal.
  *
  * ```tsx
- * import { OpenChartsProvider, Terminal } from "tradingview-clone";
- * import { createDemoAdapter } from "tradingview-clone/demo";
+ * import { OpenChartsProvider, Terminal, createLiveAdapter } from "tradingview-clone";
  * import "tradingview-clone/style.css";
  *
- * <OpenChartsProvider adapter={createDemoAdapter()}>
+ * <OpenChartsProvider adapter={createLiveAdapter()}>
  *   <Terminal />
  * </OpenChartsProvider>;
  * ```

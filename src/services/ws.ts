@@ -1,6 +1,6 @@
 import { getAdapter, hasAdapter, onAdapterChange } from "../adapter/registry.ts";
 import type { ConnectionState, MarketEvent, TradingEvent, Unsubscribe } from "../adapter/types.ts";
-import { publish, subscribeChannel, type ChannelHandler } from "./demo/bus.ts";
+import { publish, subscribeChannel, type ChannelHandler } from "./paper/bus.ts";
 
 /**
  * Streaming client.

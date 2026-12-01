@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { safeStorage } from "@/lib/safe-storage";
 import { uid } from "@/lib/uid";
-import { publish, subscribeChannel, __resetBus } from "@/services/demo/bus";
+import { publish, subscribeChannel, __resetBus } from "@/services/paper/bus";
 
 afterEach(() => {
   vi.restoreAllMocks();

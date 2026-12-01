@@ -238,7 +238,7 @@ export interface LiveMarketData extends MarketDataSource {
    * independently of the current symbol, immediately and then
    * periodically, so every reachable feed reads Online at the same time.
    * Returns a function that stops the checks. The toolbar calls this on
-   * mount; the demo adapter does not implement it.
+   * mount; adapters without live feeds do not implement it.
    */
   startFeedHealth(intervalMs?:number): () => void;
   /**
@@ -442,7 +442,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   // feed that stops serving, and resets that feed's status to
   // Disconnected so no stale Online lingers. On the way back to the
   // relay, every backup provider is disposed all at once.
-  // No backup providers were passed → no gating at all (demo / tests).
+  // No backup providers were passed → no gating at all (tests).
   const backupIds = new Set(options.backupProviders ?? []);
   const hasBackup = backupIds.size > 0;
   const modeListeners = new Set<(mode: FeedMode) => void>();
@@ -519,7 +519,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     // Unprefixed ids (FX:EURUSD, BTCUSD, NASDAQ:AAPL) keep full failover.
     const { exchange } = parseId(id);
     const picked = exchange ? able.find((p) => p.id === exchange.toLowerCase()) : undefined;
-    const explicit = (KNOWN_PROVIDERS as readonly string[]).includes(exchange.toLowerCase()) && exchange.toLowerCase() !== "demo";
+    const explicit = (KNOWN_PROVIDERS as readonly string[]).includes(exchange.toLowerCase());
     const list = picked ? [picked] : explicit ? [] : able;
     const preferred = active.get(id);
     return [...list].sort((a, b) => {

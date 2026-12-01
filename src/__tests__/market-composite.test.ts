@@ -612,8 +612,8 @@ describe("hybrid market routing", () => {
     // An explicit provider prefix is a venue pick: "tvrelay" is a known
     // provider id, but no relay provider is registered in this composite,
     // so a TVRELAY: symbol must come back empty — Deriv must not silently
-    // substitute its own price for it. ("demo" is deliberately exempt
-    // from this rule: demo mode is a separate adapter, not a live venue.)
+    // substitute its own price for it. Any explicit provider prefix is
+    // a venue pick, registered or not.
     const getCandles = vi.fn(async () => [candle(60)]);
     const md = createCompositeMarketData([fakeProvider("deriv", { getCandles })], { hybrid: true });
     expect(await md.getCandles(req({ symbol: "TVRELAY:BTCUSDT" }))).toEqual([]);

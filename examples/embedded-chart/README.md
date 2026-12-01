@@ -40,6 +40,6 @@ Layout is entirely yours: neither provider carries sizes, tabs or visibility.
 
 ## Running it against your own backend
 
-Swap `createDemoAdapter()` for your implementation of `OpenChartsAdapter` —
+Swap `createLiveAdapter()` for your implementation of `OpenChartsAdapter` —
 see the [adapter contract](../../src/adapter/types.ts) and the
 [Binance example](../binance-adapter/) for a live one.

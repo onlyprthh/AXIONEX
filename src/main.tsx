@@ -10,7 +10,7 @@ import { setTheme } from "./hooks/useTheme.ts";
 import "./styles/global.css";
 import "./styles/app.css";
 
-/** Entry point for the hosted demo. The app itself lives in Root.tsx. */
+/** Entry point for the hosted app. The app itself lives in Root.tsx. */
 
 // ── Stale-deploy recovery ─────────────────────────────────────────
 // After a deploy, a tab still running the old build requests lazy chunks whose

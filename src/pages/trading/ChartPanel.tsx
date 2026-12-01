@@ -3292,7 +3292,7 @@ export function ChartPanel({
       setOrUpdate(areaSeriesRef.current, candles.map((b) => ({ time: b.time, value: linePriceSourceValue(b, source) }) as AreaData<Time>));
     } else if (type === "Baseline") {
       // TradingView's base is the first VISIBLE bar's close — the first bar
-      // of the whole series can sit far below the visible range (the demo
+      // of the whole series can sit far below the visible range (a long
       // series spans 1000 bars), which would paint the entire visible line
       // one colour and hide the red/green split.
       const range = chartRef.current?.timeScale().getVisibleLogicalRange();

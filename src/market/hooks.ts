@@ -64,8 +64,8 @@ function currentFeedMode(): string | null {
  * answer that arrives late is dropped (TradeX `symbol_search.js`).
  *
  * Live mode asks the composite's `searchInstruments` (feed index for an
- * empty query, every provider for a query). Demo mode falls back to the
- * existing provider search, grouped the same way.
+ * empty query, every provider for a query). Adapters without it fall back to
+ * the existing provider search, grouped the same way.
  */
 export function useInstrumentSearch(
   query: string,
@@ -132,7 +132,7 @@ async function fetchInstruments(
   if (typeof md.searchInstruments === "function") {
     return md.searchInstruments(query, category, source, signal);
   }
-  // Demo / fixed-list adapter: the existing search, grouped the same way.
+  // Fixed-list adapter: the existing search, grouped the same way.
   const res = await api.searchSymbols(query, category);
   const groups = rankGroups(filterBySource(groupSearchResults(res.results), source ?? ""), query);
   return { groups, total: groups.length, errors: res.errors };
@@ -427,8 +427,7 @@ export function useActiveProvider(symbol: string): string | null {  const subscr
  * feed, so invalidate every candle query and let them reload from the
  * feed that is serving now. The data-layer switch itself happens in the
  * composite; this only makes the chart pick it up at once instead of
- * waiting for the staleness watchdog. No-op on adapters without modes
- * (demo).
+ * waiting for the staleness watchdog. No-op on adapters without modes.
  */
 export function useBackupFailoverSync(): void {
   const qc = useQueryClient();

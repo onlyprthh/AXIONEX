@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useInstrumentSearch } from "../market/hooks.ts";
-import { createDemoAdapter } from "../adapter/demo.ts";
+import { createTestAdapter } from "./test-adapter.ts";
 import { setAdapter, __clearAdapter } from "../adapter/registry.ts";
 import type { InstrumentGroup } from "../market/feeds/instrumentSearch.ts";
 
@@ -12,12 +12,12 @@ function response(key: string): Result {
 function setup() {
   vi.useFakeTimers();
   const requests: { query: string; source?: string; resolve: (value: Result) => void; signal?: AbortSignal }[] = [];
-  const demo = createDemoAdapter();
-  const marketData = { ...demo.marketData,
+  const test = createTestAdapter();
+  const marketData = { ...test.marketData,
     searchInstruments: (query: string, _category?: string, source?: string, signal?: AbortSignal) =>
       new Promise<Result>(resolve => requests.push({ query, source, resolve, signal })),
   };
-  setAdapter({ ...demo, marketData });
+  setAdapter({ ...test, marketData });
   return requests;
 }
 afterEach(() => { __clearAdapter(); vi.useRealTimers(); });

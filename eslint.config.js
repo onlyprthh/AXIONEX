@@ -13,7 +13,7 @@ import tseslint from "typescript-eslint";
  * with `npm run lint`.
  */
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "coverage", "src/services/demo/data"] },
+  { ignores: ["dist", "node_modules", "coverage"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

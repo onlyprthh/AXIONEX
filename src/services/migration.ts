@@ -88,7 +88,7 @@ export type LegacyKeyKind =
   | "intervals" // tv_custom_intervals / opencharts_pinned_intervals — local-only
   | "timeframe" // tf_<symbol> — local-only session restore
   | "device" // theme, panel sizes, sound, toggles — device preference, local-only
-  | "auth" // sb-*-auth-token, demo access/refresh tokens — session state, never migrated
+  | "auth" // sb-*-auth-token, legacy demo access/refresh tokens — session state, never migrated
   | "outbox" // nexus-sync-v1:* — the sync queue itself, never migrated
   | "cache" // nexus:* — Phase 2 offline caches, derived from Supabase
   | "other"; // anything unrecognised — reported, left alone

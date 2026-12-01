@@ -11,7 +11,7 @@
  * `chart-preferences-updated`, which is exactly the event the sync hook
  * already listens for.
  *
- * Signed-in owners only: when there is no workspace scope (demo / signed
+ * Signed-in owners only: when there is no workspace scope (signed
  * out) every helper is a no-op and callers keep their legacy per-device
  * key, so nothing is ever adopted into another account's row and the
  * signed-out experience is unchanged. A signed-in owner adopts legacy
