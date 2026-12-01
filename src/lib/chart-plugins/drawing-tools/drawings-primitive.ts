@@ -315,6 +315,14 @@ export class DrawingsPrimitive extends PluginBase {
   private _profileMonths = 0;
   private _seriesData: ResolveCtx["data"] | null = null;
   private _accountEquity = 0;
+  /** Resolved entries cached across repaints (see resolveEntries): a drag
+   * frame repaints the whole pane, and re-resolving every drawing on each
+   * repaint was the stroke's second full pass (~35 resolves/frame on top
+   * of the manager's own). Entries are reused while the drawing object,
+   * its state and the visible scale are unchanged; the preview (a fresh
+   * id every frame) is always resolved. */
+  private _entriesCache = new Map<string, { drawing: DrawingLine; state: EntryState; entry: ResolvedEntry }>();
+  private _entriesSig = "";
   private readonly _paneViews = [new DrawingsPaneView(this)];
   private readonly _priceBand = [new AxisBandView(this, "price")];
   private readonly _timeBand = [new AxisBandView(this, "time")];
@@ -727,10 +735,64 @@ export class DrawingsPrimitive extends PluginBase {
 
   resolveEntries(): ResolvedEntry[] {
     if (!this._drawings.length && !this._preview) return [];
+    const sig = this.entriesSignature();
+    if (sig === null || sig !== this._entriesSig) {
+      this._entriesCache.clear();
+      this._entriesSig = sig ?? "";
+    }
     const ctx = this.resolveContext();
-    const entries = this._drawings.map((d) => this.resolveDrawing(d, ctx, this._stateFor(d.id)));
+    const entries: ResolvedEntry[] = [];
+    const seen = new Set<string>();
+    for (const d of this._drawings) {
+      const state = this._stateFor(d.id);
+      const cached = sig === null ? undefined : this._entriesCache.get(d.id);
+      if (cached && cached.drawing === d && cached.state === state) {
+        entries.push(cached.entry);
+      } else {
+        const entry = this.resolveDrawing(d, ctx, state);
+        if (sig !== null) this._entriesCache.set(d.id, { drawing: d, state, entry });
+        entries.push(entry);
+      }
+      seen.add(d.id);
+    }
+    for (const id of [...this._entriesCache.keys()]) if (!seen.has(id)) this._entriesCache.delete(id);
     if (this._preview) entries.push(this.resolveDrawing(this._preview, ctx, "preview"));
     return entries;
+  }
+
+  /**
+   * Cheap fingerprint of everything a resolved entry's geometry depends on:
+   * the visible time range, pane size, visible price range, series length /
+   * last bar time, and interval. The drawing data itself and its state are
+   * keyed per entry in resolveEntries. Returns null when the chart is not
+   * attached or the fingerprint cannot be read — callers then resolve fresh
+   * and cache nothing.
+   */
+  private entriesSignature(): string | null {
+    try {
+      const chart = this.chart;
+      const series = this.series;
+      if (!chart || !series) return null;
+      const range = chart.timeScale().getVisibleLogicalRange();
+      const pane = chart.paneSize();
+      const data = series.data();
+      const last = data.length ? data[data.length - 1] : null;
+      const top = series.coordinateToPrice(0);
+      const bottom = series.coordinateToPrice(pane.height);
+      return [
+        range?.from ?? "",
+        range?.to ?? "",
+        pane.width,
+        pane.height,
+        top ?? "",
+        bottom ?? "",
+        data.length,
+        last ? (last.time as number) : "",
+        this._intervalSec,
+      ].join("|");
+    } catch {
+      return null;
+    }
   }
 
   private _stateFor(id: string): EntryState {
