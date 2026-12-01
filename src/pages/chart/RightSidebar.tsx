@@ -3,7 +3,8 @@ import { detailExchangeLabel } from "../../market/exchangeLabel.ts";
 import { backupFeedManifest, feedManifest } from "../../market/feeds/manifest.ts";
 import { AlarmClock, ChevronDown, CircleHelp, Copy, Ellipsis, Filter, Layers, LayoutGrid, Link2, List, ListPlus, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { digitsFromTickSize, priceDigits, type useWatchlist } from "./shared.ts";
+import { priceDigitsFor } from "../../lib/price-digits.ts";
+import { type useWatchlist } from "./shared.ts";
 import { cn } from "../../lib/utils.ts";
 import { useSymbols } from "../../services/queries.ts";
 import { type QuoteStats, marketStatusAt, useActiveProvider, useCanonicalListingExchange, useMarketInterest, useQuoteStats, useSymbolDaily, useSymbolSessions } from "../../market/index.ts";
@@ -901,12 +902,11 @@ function WatchRow({
     if (!active) onPrefetch?.(symbol);
   };
   const tone = (value: number | undefined) => value == null || value === 0 ? "" : value > 0 ? "text-success" : "text-destructive";
-  // Full ticking precision per row: the symbol's tick size (from the
-  // already-resolved list, passed in as a prop) gives the decimals — the
-  // magnitude heuristic alone shows EURUSD as "1.087" instead of
-  // "1.08723". While the tick size is unknown the heuristic is the
-  // fallback, never a wrong digit count.
-  const d = stat ? priceDigits(stat.last, digitsFromTickSize(tickSize)) : 2;
+  // Full ticking precision per row: the single shared digit rule
+  // (`priceDigitsFor`) — the symbol's tick size and name give the
+  // decimals, so EURUSD shows "1.08723" and XAUUSD shows 3 decimals
+  // like the chart, never the magnitude heuristic's 3 / 2.
+  const d = stat ? priceDigitsFor({ tickSize, symbol }, stat.last) : 2;
   const label = display.symbolMode === "name" ? displayNameFor(symbol) : ticker;
   const cell = (key: ColumnKey) => {
     switch (key) {
@@ -1302,7 +1302,7 @@ export function SymbolDetails({
     providerDisplayName,
   });
 
-  const digits = stat ? priceDigits(stat.last, digitsFromTickSize(symbolInfo?.tickSize)) : 5;
+  const digits = stat ? priceDigitsFor({ tickSize: symbolInfo?.tickSize, symbol }, stat.last) : 5;
   const change = stat?.change ?? 0;
   const changePct = stat?.changePct ?? 0;
   const isNegative = change < 0;

@@ -405,7 +405,11 @@ export function useWatchlist() {
   };
 }
 
-/** Decimals that suit a price, when the instrument's tick size is unknown. */
+/** Decimals that suit a price, when the instrument's tick size is unknown.
+ * Symbol-aware callers must use `priceDigitsFor` (`src/lib/price-digits.ts`)
+ * instead — it applies this heuristic only when neither a tick size nor a
+ * recognisable symbol name is known, so a known instrument never falls
+ * back to it. Kept for the magnitude fallback itself (and its test). */
 export function priceDigits(v: number, tickDigits?: number): number {
   // Only a real integer digit count is honoured. A tick SIZE (0.00001)
   // is not a digit count — passing one used to be returned verbatim, and

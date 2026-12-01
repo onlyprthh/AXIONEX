@@ -8,7 +8,7 @@ import type { CrosshairBar } from "../trading/ChartPanel.tsx";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { notAvailable } from "./notAvailable.ts";
 import { MenuDivider, MenuItem, Popover } from "./ui.tsx";
-import { priceDigits } from "./shared.ts";
+import { priceDigitsFor } from "../../lib/price-digits.ts";
 
 /** TradingView's names for drawings in the Object tree. */
 const DRAWING_NAMES: Record<string, string> = {
@@ -321,7 +321,10 @@ function DataWindow({ symbol, intervalLabel, bar, intraday, dayChange }: Paramet
   const colon = symbol.indexOf(":");
   const title = colon > 0 ? `${symbol.slice(colon + 1)} · ${intervalLabel} · ${symbol.slice(0, colon)}` : `${symbol} · ${intervalLabel}`;
   if (!bar) return <div className="p-4 text-[14px] text-muted-foreground">No data</div>;
-  const d = priceDigits(bar.close);
+  // One shared digit rule (`priceDigitsFor`): the symbol name gives the
+  // decimals, so EURUSD shows 5 like the chart instead of the magnitude
+  // heuristic's 3.
+  const d = priceDigitsFor(symbol, bar.close);
   const up = bar.close >= bar.open;
   const tone = up ? "text-[#089981]" : "text-[#f23645]";
   const f = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });

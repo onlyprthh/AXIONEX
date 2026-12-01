@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils.ts";
 import { useClosedPositions } from "../../services/queries.ts";
 import type { Account, ClosedPosition, Order, Position } from "../../services/schemas.ts";
 import { notAvailable } from "./notAvailable.ts";
-import { priceDigits } from "./shared.ts";
+import { priceDigitsFor } from "../../lib/price-digits.ts";
 
 /**
  * The bottom "Paper Trading" panel, laid out like TradingView's: an account
@@ -229,7 +229,7 @@ function PositionsTable({
   return (
     <Table head={head} empty={positions.length === 0 ? <Empty onBuy={onBuy} onSell={onSell} /> : null}>
       {positions.map((p) => {
-        const d = priceDigits(p.entryPrice);
+        const d = priceDigitsFor(p.symbolName, p.entryPrice);
         const last = p.currentPrice ?? p.entryPrice;
         const cs = p.contractSize ?? 1;
         const tradeValue = p.entryPrice * p.quantity * cs;
@@ -274,11 +274,11 @@ function OrdersTable({ orders, onCancel, onEdit }: { orders: Order[]; onCancel: 
           <SideCell side={o.side} />
           <Cell>{o.type[0] + o.type.slice(1).toLowerCase()}</Cell>
           <Cell>{o.quantity}</Cell>
-          <Cell>{o.price != null ? num(o.price, priceDigits(o.price)) : "—"}</Cell>
-          <Cell>{o.stopPrice != null ? num(o.stopPrice, priceDigits(o.stopPrice)) : "—"}</Cell>
-          <Cell>{o.avgFillPrice != null ? num(o.avgFillPrice, priceDigits(o.avgFillPrice)) : "—"}</Cell>
-          <Cell>{o.takeProfit != null ? num(o.takeProfit, priceDigits(o.takeProfit)) : "—"}</Cell>
-          <Cell>{o.stopLoss != null ? num(o.stopLoss, priceDigits(o.stopLoss)) : "—"}</Cell>
+          <Cell>{o.price != null ? num(o.price, priceDigitsFor(o.symbolName, o.price)) : "—"}</Cell>
+          <Cell>{o.stopPrice != null ? num(o.stopPrice, priceDigitsFor(o.symbolName, o.stopPrice)) : "—"}</Cell>
+          <Cell>{o.avgFillPrice != null ? num(o.avgFillPrice, priceDigitsFor(o.symbolName, o.avgFillPrice)) : "—"}</Cell>
+          <Cell>{o.takeProfit != null ? num(o.takeProfit, priceDigitsFor(o.symbolName, o.takeProfit)) : "—"}</Cell>
+          <Cell>{o.stopLoss != null ? num(o.stopLoss, priceDigitsFor(o.symbolName, o.stopLoss)) : "—"}</Cell>
           <Cell>—</Cell>
           <Cell>Working</Cell>
           <Cell>{stamp(o.createdAt)}</Cell>
@@ -309,9 +309,9 @@ function OrderHistoryTable({ orders }: { orders: Order[] }) {
           <SideCell side={o.side} />
           <Cell>{o.type[0] + o.type.slice(1).toLowerCase()}</Cell>
           <Cell>{o.quantity}</Cell>
-          <Cell>{o.price != null ? num(o.price, priceDigits(o.price)) : "—"}</Cell>
-          <Cell>{o.stopPrice != null ? num(o.stopPrice, priceDigits(o.stopPrice)) : "—"}</Cell>
-          <Cell>{o.avgFillPrice != null ? num(o.avgFillPrice, priceDigits(o.avgFillPrice)) : "—"}</Cell>
+          <Cell>{o.price != null ? num(o.price, priceDigitsFor(o.symbolName, o.price)) : "—"}</Cell>
+          <Cell>{o.stopPrice != null ? num(o.stopPrice, priceDigitsFor(o.symbolName, o.stopPrice)) : "—"}</Cell>
+          <Cell>{o.avgFillPrice != null ? num(o.avgFillPrice, priceDigitsFor(o.symbolName, o.avgFillPrice)) : "—"}</Cell>
           <Cell>{o.status[0] + o.status.slice(1).toLowerCase()}</Cell>
           <Cell>0.00</Cell>
           <Cell>{stamp(o.createdAt)}</Cell>
@@ -382,8 +382,8 @@ function TradeHistoryTable({ closed }: { closed: ClosedPosition[] }) {
           <Cell className="font-semibold">{ticker(c.symbolName)}</Cell>
           <SideCell side={c.side} />
           <Cell>{c.quantity}</Cell>
-          <Cell>{num(c.entryPrice, priceDigits(c.entryPrice))}</Cell>
-          <Cell>{num(c.exitPrice, priceDigits(c.exitPrice))}</Cell>
+          <Cell>{num(c.entryPrice, priceDigitsFor(c.symbolName, c.entryPrice))}</Cell>
+          <Cell>{num(c.exitPrice, priceDigitsFor(c.symbolName, c.exitPrice))}</Cell>
           <Cell className={tone(c.realizedPnl)}>{signed(c.realizedPnl)}</Cell>
           <Cell>{num(c.commission)}</Cell>
           <Cell>{stamp(c.openedAt)}</Cell>
