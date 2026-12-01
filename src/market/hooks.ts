@@ -396,8 +396,13 @@ export function useQuoteStats(symbols: string[]): {
       // stale banner either — its price moves with the live tick.
       const last = (tick.bid + tick.ask) / 2;
       // Re-derive the change from the reference close, so it moves with the price.
-      const prev = base.prevClose ?? base.last - base.change;
-      const change = last - prev;
+      // When the feed carries neither a reference close nor a change (the
+      // relay omits ch/chp and prev_close_price), the change stays unknown —
+      // never NaN (`last - undefined`) and never an invented 0.
+      const prev = base.prevClose ?? (base.change != null ? base.last - base.change : undefined);
+      const change = prev != null ? last - prev : undefined;
+      const changePct =
+        prev != null && prev !== 0 && change != null ? (change / prev) * 100 : base.changePct;
       // A "last"-only tick (the relay's bar stream stamps bid = ask = close)
       // carries only a last price: it moves `last` but must not clobber the
       // real bid/ask from /quotes, which the stats poll refreshes. Ticks
@@ -412,7 +417,7 @@ export function useQuoteStats(symbols: string[]): {
         change,
         bid: lastOnly ? base.bid : tick.bid,
         ask: lastOnly ? base.ask : tick.ask,
-        changePct: prev ? (change / prev) * 100 : base.changePct,
+        changePct,
         high: base.high != null ? Math.max(base.high, last) : undefined,
         low: base.low != null ? Math.min(base.low, last) : undefined,
       };

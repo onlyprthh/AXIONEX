@@ -131,8 +131,11 @@ export function toQuoteStats(id: string, q: RelayQuote | undefined): QuoteStats 
     symbol: id,
     last: q.lp,
     asOfMs,
-    change: q.ch ?? 0,
-    changePct: q.chp ?? 0,
+    // No `?? 0`: when the relay omits ch/chp the change is unknown, and
+    // every consumer renders "—" for it — a fabricated 0.00% would be
+    // invented data.
+    change: q.ch,
+    changePct: q.chp,
     open: q.open_price,
     high: q.high_price,
     low: q.low_price,

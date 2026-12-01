@@ -794,7 +794,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             onSelectDrawing={(id) => window.dispatchEvent(new CustomEvent(SELECT_DRAWING_EVENT, { detail: id }))}
             bar={crosshairBar}
             intraday={!["1d", "1w"].includes(t.timeframe)}
-            dayChange={stats && !statsLastKnown ? { change: stats.change, changePct: stats.changePct } : null}
+            // A missing change is unknown, not zero: pass no dayChange so
+            // the data window omits the row instead of rendering NaN.
+            dayChange={stats && !statsLastKnown && stats.change != null && stats.changePct != null ? { change: stats.change, changePct: stats.changePct } : null}
           /></PanelBoundary>
         );
       default:

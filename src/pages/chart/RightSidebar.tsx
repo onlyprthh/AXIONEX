@@ -913,9 +913,10 @@ function WatchRow({
       case "last":
         return stat ? <TickPrice value={stat.last} digits={d} /> : "—";
       case "change":
-        return stat ? `${stat.change < 0 ? "−" : ""}${fmt(Math.abs(stat.change), d)}` : "—";
+        // A missing change is unknown, never 0.00 or NaN.
+        return stat?.change != null ? `${stat.change < 0 ? "−" : ""}${fmt(Math.abs(stat.change), d)}` : "—";
       case "changePct":
-        return stat ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : "—";
+        return stat?.changePct != null ? `${stat.changePct < 0 ? "−" : ""}${Math.abs(stat.changePct).toFixed(2)}%` : "—";
       case "volume":
         // Deriv/Yahoo return no volume for FX; the app never invents one.
         return stat?.volume != null ? compact(stat.volume) : "—";
@@ -1303,10 +1304,16 @@ export function SymbolDetails({
   });
 
   const digits = stat ? priceDigitsFor({ tickSize: symbolInfo?.tickSize, symbol }, stat.last) : 5;
-  const change = stat?.change ?? 0;
-  const changePct = stat?.changePct ?? 0;
-  const isNegative = change < 0;
-  const isPositive = change > 0;
+  // A missing change is unknown, never a fabricated 0.00%.
+  const change = stat?.change;
+  const changePct = stat?.changePct;
+  const hasChange = change != null && changePct != null;
+  const isNegative = change != null && change < 0;
+  const isPositive = change != null && change > 0;
+  const changeText =
+    stat != null && change != null && changePct != null
+      ? `${change > 0 ? "+" : ""}${fmtSigned(change, digits)} (${changePct > 0 ? "+" : ""}${fmtSignedPct(changePct)})`
+      : null;
   const changeClass = isNegative
     ? "text-[#f23645]"
     : isPositive
@@ -1772,15 +1779,7 @@ export function SymbolDetails({
           )}
         </div>
         <div className={`text-[13px] tabular-nums ${changeClass}`}>
-          {stat ? (
-            <>
-              {change > 0 ? "+" : ""}
-              {fmtSigned(change, digits)} ({changePct > 0 ? "+" : ""}
-              {fmtSignedPct(changePct)})
-            </>
-          ) : (
-            "—"
-          )}
+          {hasChange ? changeText : "—"}
         </div>
         {/* Last-known prices are labelled, never presented as live. */}
         {lastKnown && stat && (
