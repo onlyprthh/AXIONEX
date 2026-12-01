@@ -673,6 +673,22 @@ export function useChartDrawings(symbol: string, timeframe: string) {
           return;
         }
       }
+      // Consecutive bulk updates for the same drawings (a colour-picker
+      // drag across the multi-selection toolbar, repeated Width clicks):
+      // fold into the previous `updateMany` — one undo step for the whole
+      // gesture, keeping the ORIGINAL `before`, so one undo restores the
+      // pre-edit state of the whole selection.
+      if (
+        op.kind === "updateMany" && prev.kind === "updateMany" && now - lastAt <= COALESCE_BURST_MS
+        && prev.after.length === op.after.length
+        && prev.after.every((d, i) => d.id === op.after[i]!.id)
+      ) {
+        stack[stack.length - 1] = { kind: "updateMany", before: prev.before, after: op.after };
+        trimHistory(stack);
+        redoStackRef.current = [];
+        lastPushRef.current = now;
+        return;
+      }
     }
     stack.push(op);
     trimHistory(stack);

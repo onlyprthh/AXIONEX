@@ -9,6 +9,7 @@ import { notAvailable } from "./notAvailable.ts";
 import { MenuItem, Popover } from "./ui.tsx";
 import { ColorPicker } from "./ColorPicker.tsx";
 import { baseHex, hexAlpha, withOpacity } from "./colors.ts";
+import { isFillCapable, isLineCapable, isProfile, isTextCapable } from "../trading/bulk-style.ts";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -58,21 +59,56 @@ type Popup = "templates" | "line" | "fill" | "text" | "width" | "style" | "more"
 
 export function DrawingToolbar({
   drawing,
+  drawings,
   onUpdate,
+  onUpdateMany,
   onClone,
+  onCloneMany,
   onRemove,
+  onRemoveMany,
   onOpenSettings,
+  onOpenVisibilitySettings,
 }: {
   drawing: DrawingLine;
+  /**
+   * Multi-select: when 2+ drawings are given, every control fans out to
+   * ALL of them at once (TradingView's marquee-selection toolbar). The
+   * single `drawing` is then only the representative for the displayed
+   * values. Single-selection behaviour is unchanged.
+   */
+  drawings?: DrawingLine[];
   onUpdate: (d: DrawingLine) => void;
+  onUpdateMany?: (ds: DrawingLine[]) => void;
   onClone: () => void;
+  onCloneMany?: () => void;
   onRemove: () => void;
+  onRemoveMany?: (ids: string[]) => void;
   onOpenSettings: () => void;
+  /** Multi-select "Visibility on intervals" opens the dialog on that tab. */
+  onOpenVisibilitySettings?: () => void;
 }) {
   const [popup, setPopup] = useState<Popup>(null);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
-  const patch = (p: Partial<DrawingLine>) => onUpdate({ ...drawing, ...p });
+  const multi = (drawings?.length ?? 0) > 1;
+  const targets = multi ? drawings! : [drawing];
+  // A control applies only to the drawings that support it (a volume
+  // profile has no line colour; a trendline has no fill) — the builder
+  // returns null for the rest, so they are left untouched.
+  const applyPatch = (build: (d: DrawingLine) => Partial<DrawingLine> | null) => {
+    if (multi) {
+      const next: DrawingLine[] = [];
+      for (const d of targets) {
+        const p = build(d);
+        if (p) next.push({ ...d, ...p });
+      }
+      if (next.length) onUpdateMany?.(next);
+      return;
+    }
+    const p = build(drawing);
+    if (p) onUpdate({ ...drawing, ...p });
+  };
+  const patch = (p: Partial<DrawingLine>) => applyPatch(() => p);
   const toggle = (p: Exclude<Popup, null>) => setPopup((cur) => (cur === p ? null : p));
   const close = () => setPopup(null);
   const isText = drawing.type === "text";
@@ -81,8 +117,20 @@ export function DrawingToolbar({
   // buttons would patch dead fields — hide them, as the dialog hides the
   // generic line controls. The background button stays: for profiles it
   // patches the histogram-box colour/opacity (TV's "Histogram Box").
-  const isProfile = drawing.type === "frvp" || drawing.type === "avp";
-  const width = sharpDrawingWidth(drawing.width,drawing.type);
+  const isProfileDrawing = drawing.type === "frvp" || drawing.type === "avp";
+  // Multi-select: a button shows when ANY selected drawing supports it,
+  // and its preview value comes from the first one that does.
+  const lineSource = targets.find(isLineCapable);
+  const fillSource = targets.find(isFillCapable);
+  const textSource = targets.find(isTextCapable);
+  const showLine = !multi ? !isText && !isProfileDrawing : lineSource !== undefined;
+  const showFill = !multi ? TOOLBAR_FILL(drawing.type) : fillSource !== undefined;
+  const showText = !multi ? isText || TEXT_COLORED.has(drawing.type) : textSource !== undefined;
+  const width = sharpDrawingWidth(
+    (multi ? lineSource?.width : drawing.width) ?? drawing.width,
+    (multi ? lineSource?.type : drawing.type) ?? drawing.type,
+  );
+  const allLocked = multi && targets.every((d) => d.locked);
 
   return (
     <div
@@ -130,6 +178,9 @@ export function DrawingToolbar({
           {[2, 6, 10, 14].flatMap((y) => [<circle key={`a${y}`} cx="1.5" cy={y} r="1" />, <circle key={`b${y}`} cx="4.5" cy={y} r="1" />])}
         </svg>
       </span>
+      {/* Multi-select has no per-tool template (TradingView's selection
+        toolbar shows none either) — templates stay single-selection. */}
+      {!multi && (
       <Popover
         open={popup === "templates"}
         onClose={close}
@@ -167,54 +218,63 @@ export function DrawingToolbar({
           </MenuItem>
         ))}
       </Popover>
+      )}
       <Sep />
 
-      {!isText && !isProfile && (
+      {showLine && (
         <ColorButton
           title="Line tool colors"
           glyph={<PencilGlyph />}
-          color={drawing.color}
-          opacity={hexAlpha(drawing.color)}
+          color={lineSource?.color ?? drawing.color}
+          opacity={hexAlpha(lineSource?.color ?? drawing.color)}
           open={popup === "line"}
           onToggle={() => toggle("line")}
           onClose={close}
-          onPick={(c) => patch({ color: withOpacity(c, hexAlpha(drawing.color)) })}
-          onOpacity={(o) => patch({ color: withOpacity(drawing.color, o) })}
+          onPick={(c) => applyPatch((d) => (isLineCapable(d) ? { color: withOpacity(c, hexAlpha(d.color)) } : null))}
+          onOpacity={(o) => applyPatch((d) => (isLineCapable(d) ? { color: withOpacity(d.color, o) } : null))}
         />
       )}
-      {TOOLBAR_FILL(drawing.type) && (
+      {showFill && (
         <ColorButton
           title="Line tool background color"
           glyph={<BucketGlyph />}
-          color={isProfile ? (drawing.profileBoxColor ?? "#37a6ef") : baseHex(drawing.fillColor ?? drawing.color)}
-          opacity={isProfile ? (drawing.profileBoxOpacity ?? 0.06) : (drawing.fillOpacity ?? DEFAULT_FILL_OPACITY)}
+          color={fillSource ? (isProfile(fillSource) ? (fillSource.profileBoxColor ?? "#37a6ef") : baseHex(fillSource.fillColor ?? fillSource.color)) : baseHex(drawing.fillColor ?? drawing.color)}
+          opacity={fillSource ? (isProfile(fillSource) ? (fillSource.profileBoxOpacity ?? 0.06) : (fillSource.fillOpacity ?? DEFAULT_FILL_OPACITY)) : (drawing.fillOpacity ?? DEFAULT_FILL_OPACITY)}
           open={popup === "fill"}
           onToggle={() => toggle("fill")}
           onClose={close}
-          onPick={(c) => patch(isProfile ? { profileBoxColor: c } : { fillColor: c })}
-          onOpacity={(o) => patch(isProfile ? { profileBoxOpacity: o } : { fillOpacity: o })}
+          onPick={(c) => applyPatch((d) => {
+            if (!isFillCapable(d)) return null;
+            return isProfile(d) ? { profileBoxColor: c } : { fillColor: c };
+          })}
+          onOpacity={(o) => applyPatch((d) => {
+            if (!isFillCapable(d)) return null;
+            return isProfile(d) ? { profileBoxOpacity: o } : { fillOpacity: o };
+          })}
         />
       )}
-      {(isText || TEXT_COLORED.has(drawing.type)) && (
+      {showText && (
         <ColorButton
           title="Text color"
           glyph={<span className="text-[15px] leading-none">T</span>}
-          color={drawing.textColor ?? drawing.color}
-          opacity={hexAlpha(drawing.textColor ?? drawing.color)}
+          color={textSource?.textColor ?? textSource?.color ?? drawing.textColor ?? drawing.color}
+          opacity={hexAlpha(textSource?.textColor ?? textSource?.color ?? drawing.textColor ?? drawing.color)}
           open={popup === "text"}
           onToggle={() => toggle("text")}
           onClose={close}
-          onPick={(c) => {
-            const a = hexAlpha(drawing.textColor ?? drawing.color);
-            patch(isText ? { color: withOpacity(c, a) } : { textColor: withOpacity(c, a) });
-          }}
-          onOpacity={(o) => {
-            const c = withOpacity(drawing.textColor ?? drawing.color, o);
-            patch(isText ? { color: c } : { textColor: c });
-          }}
+          onPick={(c) => applyPatch((d) => {
+            if (!isTextCapable(d)) return null;
+            const a = hexAlpha(d.textColor ?? d.color);
+            return d.type === "text" ? { color: withOpacity(c, a) } : { textColor: withOpacity(c, a) };
+          })}
+          onOpacity={(o) => applyPatch((d) => {
+            if (!isTextCapable(d)) return null;
+            const c = withOpacity(d.textColor ?? d.color, o);
+            return d.type === "text" ? { color: c } : { textColor: c };
+          })}
         />
       )}
-      {!isText && !isProfile && (
+      {showLine && (
         <Popover
           open={popup === "width"}
           className="min-w-0"
@@ -226,8 +286,8 @@ export function DrawingToolbar({
             </Btn>
           }
         >
-          {drawingWidthsFor(drawing.type).map((w) => (
-            <MenuItem key={w} selected={w === width} onClick={() => { patch({ width: w }); close(); }}>
+          {drawingWidthsFor(lineSource?.type ?? drawing.type).map((w) => (
+            <MenuItem key={w} selected={w === width} onClick={() => { applyPatch((d) => (isLineCapable(d) ? { width: w } : null)); close(); }}>
               <span className="flex items-center gap-3 pr-2">
                 <span className="block w-[16px] rounded-full bg-current" style={{ height: w }} />
                 {w}px
@@ -236,18 +296,18 @@ export function DrawingToolbar({
           ))}
         </Popover>
       )}
-      {!isText && !isProfile && (
+      {showLine && (
         <Popover
           open={popup === "style"}
           onClose={close}
           trigger={
             <Btn title="Style" active={popup === "style"} onClick={() => toggle("style")}>
-              <StyleGlyph dash={STYLES.find((s) => s.style === (drawing.lineStyle ?? "solid"))?.dash} />
+              <StyleGlyph dash={STYLES.find((s) => s.style === ((lineSource?.lineStyle ?? drawing.lineStyle) ?? "solid"))?.dash} />
             </Btn>
           }
         >
           {STYLES.map((s) => (
-            <MenuItem key={s.style} selected={(drawing.lineStyle ?? "solid") === s.style} onClick={() => { patch({ lineStyle: s.style }); close(); }}>
+            <MenuItem key={s.style} selected={((lineSource?.lineStyle ?? drawing.lineStyle) ?? "solid") === s.style} onClick={() => { applyPatch((d) => (isLineCapable(d) ? { lineStyle: s.style } : null)); close(); }}>
               <span className="flex items-center gap-3">
                 <StyleGlyph dash={s.dash} />
                 {s.label}
@@ -261,6 +321,8 @@ export function DrawingToolbar({
       <Btn title="Settings" onClick={onOpenSettings}>
         <Settings className="h-[20px] w-[20px]" strokeWidth={1.25} />
       </Btn>
+      {/* Alerts are per-drawing; the multi-selection toolbar has none. */}
+      {!multi && (
       <Btn
         title={ALERTABLE.has(drawing.type) ? (drawing.alertEnabled ? "Remove alert" : "Add alert") : "Add alert"}
         active={drawing.alertEnabled}
@@ -270,10 +332,15 @@ export function DrawingToolbar({
       >
         <AlarmClockPlus className="h-[20px] w-[20px]" strokeWidth={1.25} />
       </Btn>
-      <Btn title={drawing.locked ? "Unlock" : "Lock"} active={drawing.locked} onClick={() => patch({ locked: !drawing.locked })}>
-        {drawing.locked ? <Lock className="h-[20px] w-[20px]" strokeWidth={1.25} /> : <LockOpen className="h-[20px] w-[20px]" strokeWidth={1.25} />}
+      )}
+      <Btn
+        title={multi ? (allLocked ? "Unlock all" : "Lock all") : (drawing.locked ? "Unlock" : "Lock")}
+        active={multi ? allLocked : drawing.locked}
+        onClick={() => applyPatch(() => ({ locked: multi ? !allLocked : !drawing.locked }))}
+      >
+        {(multi ? allLocked : drawing.locked) ? <Lock className="h-[20px] w-[20px]" strokeWidth={1.25} /> : <LockOpen className="h-[20px] w-[20px]" strokeWidth={1.25} />}
       </Btn>
-      <Btn title="Remove" onClick={onRemove}>
+      <Btn title={multi ? "Remove selected" : "Remove"} onClick={() => { if (multi) onRemoveMany?.(targets.map((d) => d.id)); else onRemove(); }}>
         <TrashIcon className="h-[24px] w-[24px]" />
       </Btn>
       <Popover
@@ -286,11 +353,20 @@ export function DrawingToolbar({
           </Btn>
         }
       >
-        <MenuItem hint={shortcutFor("Ctrl + D")} onClick={() => { onClone(); close(); }}>Clone</MenuItem>
+        <MenuItem hint={shortcutFor("Ctrl + D")} onClick={() => { if (multi) onCloneMany?.(); else onClone(); close(); }}>{multi ? "Clone selected" : "Clone"}</MenuItem>
         <MenuItem onClick={() => { close(); notAvailable("Copying drawings to other charts"); }}>Copy</MenuItem>
         <MenuItem onClick={() => { close(); notAvailable("Drawing visual order"); }}>Visual order</MenuItem>
-        <MenuItem onClick={() => { close(); notAvailable("Drawing visibility on intervals"); }}>Visibility on intervals</MenuItem>
-        <MenuItem onClick={() => { patch({ hidden: true }); close(); }}>Hide</MenuItem>
+        <MenuItem onClick={() => {
+          close();
+          if (multi) {
+            // Multi-select: open the Selected Drawings dialog on Visibility.
+            if (onOpenVisibilitySettings) onOpenVisibilitySettings();
+            else onOpenSettings();
+          } else {
+            notAvailable("Drawing visibility on intervals");
+          }
+        }}>Visibility on intervals</MenuItem>
+        <MenuItem onClick={() => { applyPatch(() => ({ hidden: true })); close(); }}>{multi ? "Hide selected" : "Hide"}</MenuItem>
       </Popover>
     </div>
   );

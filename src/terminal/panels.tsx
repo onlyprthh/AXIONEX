@@ -34,6 +34,7 @@ export function Chart() {
       onAddDrawing={t.addDrawing}
       onUpdateDrawing={t.updateDrawing}
       onRemoveDrawing={t.removeDrawing}
+      onUpdateDrawings={t.updateDrawings}
       onRemoveDrawings={t.removeDrawings}
       onDrawingComplete={() => t.setDrawingTool("none")}
       onDrawingToolSelect={t.setDrawingTool}

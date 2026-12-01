@@ -94,6 +94,8 @@ export interface TerminalContextValue {
   drawings: DrawingLine[];
   addDrawing: (drawing: DrawingLine) => void;
   updateDrawing: (drawing: DrawingLine, origin?: DrawingLine) => void;
+  /** Bulk update (multi-select drag, bulk styling): one undo step. */
+  updateDrawings: (drawings: DrawingLine[]) => void;
   removeDrawing: (id: string) => void;
   /** Delete several drawings at once — one undo step for the whole batch. */
   removeDrawings: (ids: readonly string[]) => void;

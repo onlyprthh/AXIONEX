@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDragOffset } from "../../hooks/useDragOffset.ts";
 import { drawingsEqual } from "../../lib/drawing-equals.ts";
@@ -25,6 +25,7 @@ import {
   DEFAULT_DRAWING_STROKE,
   MAX_DRAWING_STROKE,
   normalizeDrawingStrokeWidths,
+  timeframeMs,
   type DrawingLine,
   type VisibilityRanges,
 } from "./constants.ts";
@@ -56,6 +57,15 @@ import {
   WidthButtons,
 } from "./drawing-settings-widgets.tsx";
 import { VISIBILITY_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
+import {
+  displaceDrawings,
+  isFillCapable,
+  isLineCapable,
+  isPriceLabelCapable,
+  isProfile,
+  isTextCapable,
+  parseDisplacementExpr,
+} from "./bulk-style.ts";
 import {
   type DrawingTemplate,
   deleteTemplate,
@@ -1786,6 +1796,361 @@ export function DrawingSettingsDialog({
               Ok
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Multi-select settings ("Selected Drawings", TradingView-style) ──────
+
+export type MultiSettingsTab = "style" | "displacement" | "visibility";
+
+export interface MultiDrawingSettingsProps {
+  drawings: DrawingLine[];
+  /** Current chart timeframe — stamps createdTf and sizes the bar fallback. */
+  currentTf: string;
+  /** Bar-index resolvers for Displacement — absent when candles are not available. */
+  barIndexOf?: (time: number) => number | null;
+  barTimeAt?: (index: number) => number | null;
+  onUpdateMany: (ds: DrawingLine[]) => void;
+  onClose: () => void;
+  /**
+   * Live preview: called with the effective drafts (style edits +
+   * displacement) on every edit and with null when the dialog closes
+   * without committing, so Cancel / Escape / X reverts the chart.
+   * Ok commits via onUpdateMany instead.
+   */
+  onPreview?: (ds: DrawingLine[] | null) => void;
+  initialTab?: MultiSettingsTab;
+  onTabChange?: (tab: MultiSettingsTab) => void;
+}
+
+/**
+ * The "Selected Drawings" dialog for a marquee multi-selection: Style,
+ * Displacement and Visibility tabs, every change applied to ALL selected
+ * drawings at once — the owner's swarm workflow (draw many with the same
+ * settings, select them all, set black + width in one click).
+ *
+ * The Style tab is deliberately generic (line / price label / background
+ * / text), as on TradingView: tool-specific sections stay in the
+ * single-drawing dialog. A row shows when at least one selected drawing
+ * supports it, and the patch skips the drawings that don't — so a
+ * volume profile in the selection never receives a dead line colour,
+ * and a Long/Short position still gets its line colour and width.
+ */
+export function MultiDrawingSettingsDialog({
+  drawings,
+  currentTf,
+  barIndexOf,
+  barTimeAt,
+  onUpdateMany,
+  onClose,
+  onPreview,
+  initialTab,
+  onTabChange,
+}: MultiDrawingSettingsProps) {
+  const drag = useDragOffset();
+  const [tab, setTab] = useState<MultiSettingsTab>(initialTab ?? "style");
+  const [drafts, setDrafts] = useState<DrawingLine[]>(() => drawings.map((d) => normalizeDrawingStrokeWidths(d)));
+  const [priceExpr, setPriceExpr] = useState("");
+  const [barExpr, setBarExpr] = useState("");
+  // Fields the user actually touched — see the single dialog's H5 note.
+  const touchedRef = useRef(new Set<string>());
+  const barMs = timeframeMs(currentTf) || 60_000;
+  // Effective drafts: style edits + displacement, for preview and Ok.
+  // Displacement is computed, never baked into `drafts`, so typing an
+  // expression twice can't shift the drawings twice.
+  const effective = useMemo(
+    () =>
+      displaceDrawings(
+        drafts,
+        parseDisplacementExpr(priceExpr, "price"),
+        parseDisplacementExpr(barExpr, "bar"),
+        { barIndexOf, barTimeAt, barMs },
+      ),
+    [drafts, priceExpr, barExpr, barIndexOf, barTimeAt, barMs],
+  );
+  const parsedPrice = parseDisplacementExpr(priceExpr, "price");
+  const parsedBar = parseDisplacementExpr(barExpr, "bar");
+
+  // Fan a patch out to the selection: the builder returns null for the
+  // drawings a field doesn't apply to, so they are left untouched.
+  const patch = (build: (d: DrawingLine) => Partial<DrawingLine> | null) => {
+    const patches = drafts.map((d) => build(d));
+    for (const p of patches) if (p) for (const k of Object.keys(p)) touchedRef.current.add(k);
+    setDrafts((prev) => prev.map((d, i) => (patches[i] ? { ...d, ...patches[i] } : d)));
+  };
+
+  // Selection changed underneath the open dialog (undo, remote merge):
+  // new values flow in for every field the user has NOT touched.
+  useEffect(() => {
+    setDrafts((prev) => {
+      const prevIds = prev.map((d) => d.id).join(",");
+      const nextIds = drawings.map((d) => d.id).join(",");
+      if (prevIds !== nextIds) return drawings.map((d) => normalizeDrawingStrokeWidths(d));
+      const freshById = new Map(drawings.map((d) => [d.id, normalizeDrawingStrokeWidths(d)]));
+      return prev.map((draft) => {
+        const fresh = freshById.get(draft.id);
+        if (!fresh || drawingsEqual(draft, fresh)) return draft;
+        const next = { ...fresh };
+        const nextRec = next as unknown as Record<string, unknown>;
+        const draftRec = draft as unknown as Record<string, unknown>;
+        for (const k of touchedRef.current) nextRec[k] = draftRec[k];
+        return drawingsEqual(draft, next) ? draft : next;
+      });
+    });
+  }, [drawings]);
+
+  const previewRef = useRef(onPreview);
+  useEffect(() => {
+    previewRef.current = onPreview;
+  });
+  useEffect(() => {
+    previewRef.current?.(effective);
+  }, [effective]);
+  // An abnormal unmount (parent drops the dialog without Ok/Cancel)
+  // must still revert the live preview.
+  useEffect(() => () => previewRef.current?.(null), []);
+  const closeDialog = () => {
+    previewRef.current?.(null);
+    onClose();
+  };
+  const commit = () => {
+    // Remember the bulk style as each tool's default (as the single
+    // dialog does): the next drawing the owner draws starts black at
+    // the same width instead of resetting to default blue.
+    for (let i = 0; i < drawings.length; i++) {
+      rememberDrawingStyle(normalizeDrawingStrokeWidths(drawings[i]!), effective[i]!);
+    }
+    previewRef.current?.(null);
+    onUpdateMany(effective.map((d) => ({ ...d, schemaVersion: SCHEMA_VERSION })));
+    onClose();
+  };
+
+  const lineSource = drafts.find(isLineCapable);
+  const fillSource = drafts.find((d) => isFillCapable(d) && !isProfile(d));
+  const profileSource = drafts.find(isProfile);
+  const textSource = drafts.find(isTextCapable);
+  const labelDrawings = drafts.filter(isPriceLabelCapable);
+  const hasLine = lineSource !== undefined;
+  const hasFill = fillSource !== undefined || profileSource !== undefined;
+  const hasText = textSource !== undefined;
+  const hasLabel = labelDrawings.length > 0;
+  const tabs: { id: MultiSettingsTab; label: string }[] = [
+    { id: "style", label: "Style" },
+    { id: "displacement", label: "Displacement" },
+    { id: "visibility", label: "Visibility" },
+  ];
+  const switchTab = (t: MultiSettingsTab) => {
+    setTab(t);
+    onTabChange?.(t);
+  };
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
+      <div
+        role="dialog"
+        style={drag.style}
+        aria-label="Selected drawings settings"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            closeDialog();
+          }
+        }}
+        className="tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] w-[480px] flex-col rounded-xl p-4 shadow-2xl"
+      >
+        <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip flex items-center justify-between pb-2">
+          <span className="text-sm font-semibold">
+            Selected Drawings <span className="font-normal text-muted-foreground">· {drawings.length}</span>
+          </span>
+          <button
+            type="button"
+            onClick={closeDialog}
+            aria-label="Close settings"
+            className="p-1 rounded hover:bg-secondary text-muted-foreground"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="mt-2 flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Selected drawings sections">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => switchTab(t.id)}
+              className={cn(
+                "shrink-0 px-3 py-2 text-xs border-b-2 -mb-px",
+                tab === t.id
+                  ? "border-primary text-foreground font-medium"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="min-h-0 overflow-y-auto py-3 pr-1">
+          {tab === "style" && (
+            <div className="space-y-3">
+              {hasLine && (
+                <>
+                  <SettingsRow label="Line">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label="Line color"
+                        value={baseHex(lineSource!.color)}
+                        onChange={(e) => patch((d) => (isLineCapable(d) ? { color: withOpacity(e.target.value, hexAlpha(d.color)) } : null))}
+                        className="h-6 w-10 cursor-default bg-transparent border-0 p-0"
+                      />
+                      <OpacitySlider label="Line opacity" value={hexAlpha(lineSource!.color)} onChange={(o) => patch((d) => (isLineCapable(d) ? { color: withOpacity(d.color, o) } : null))} />
+                    </div>
+                  </SettingsRow>
+                  <SettingsRow label="Width">
+                    <WidthButtons tool={lineSource!.type} current={lineSource!.width ?? DEFAULT_DRAWING_STROKE} onPick={(width) => patch((d) => (isLineCapable(d) ? { width } : null))} />
+                  </SettingsRow>
+                  <SettingsRow label="Style">
+                    <LineStyleButtons current={lineSource!.lineStyle ?? "solid"} onPick={(lineStyle) => patch((d) => (isLineCapable(d) ? { lineStyle } : null))} />
+                  </SettingsRow>
+                </>
+              )}
+              {hasLabel && (
+                <ToggleRow
+                  label="Price label"
+                  checked={labelDrawings.every((d) => d.showPriceLabels ?? d.type === "position")}
+                  onChange={(v) => patch((d) => (isPriceLabelCapable(d) ? { showPriceLabels: v } : null))}
+                />
+              )}
+              {hasFill && fillSource && (
+                <>
+                  <ToggleRow
+                    label="Background"
+                    checked={drafts.filter((d) => isFillCapable(d) && !isProfile(d)).every((d) => (d.type === "rectangle" ? (d.showBackground ?? true) : (d.showBackground ?? false)))}
+                    onChange={(v) => patch((d) => (isFillCapable(d) && !isProfile(d) ? { showBackground: v } : null))}
+                  />
+                  <SettingsRow label="Fill">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label="Fill color"
+                        value={baseHex(fillSource.fillColor ?? fillSource.color)}
+                        onChange={(e) => patch((d) => (isFillCapable(d) && !isProfile(d) ? { fillColor: e.target.value } : null))}
+                        className="h-6 w-10 cursor-default bg-transparent border-0 p-0"
+                      />
+                      <OpacitySlider label="Fill opacity" value={fillSource.fillOpacity ?? DEFAULT_FILL_OPACITY} onChange={(o) => patch((d) => (isFillCapable(d) && !isProfile(d) ? { fillOpacity: o } : null))} />
+                    </div>
+                  </SettingsRow>
+                </>
+              )}
+              {hasFill && profileSource && (
+                <>
+                  <ColorRow label="Histogram box" value={profileSource.profileBoxColor ?? "#37a6ef"} onChange={(profileBoxColor) => patch((d) => (isProfile(d) ? { profileBoxColor } : null))} />
+                  <SettingsRow label="Histogram box opacity">
+                    <OpacitySlider label="Histogram box opacity" value={profileSource.profileBoxOpacity ?? 0.06} onChange={(profileBoxOpacity) => patch((d) => (isProfile(d) ? { profileBoxOpacity } : null))} />
+                  </SettingsRow>
+                </>
+              )}
+              {hasText && (
+                <SettingsRow label="Text">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      aria-label="Text color"
+                      value={baseHex(textSource!.type === "text" ? textSource!.color : (textSource!.textColor ?? textSource!.color))}
+                      onChange={(e) => patch((d) => {
+                        if (!isTextCapable(d)) return null;
+                        const a = hexAlpha(d.textColor ?? d.color);
+                        return d.type === "text" ? { color: withOpacity(e.target.value, a) } : { textColor: withOpacity(e.target.value, a) };
+                      })}
+                      className="h-6 w-10 cursor-default bg-transparent border-0 p-0"
+                    />
+                  </div>
+                </SettingsRow>
+              )}
+              {!hasLine && !hasFill && !hasText && !hasLabel && (
+                <p className="text-xs text-muted-foreground">No shared style controls for this selection.</p>
+              )}
+            </div>
+          )}
+          {tab === "displacement" && (
+            <div className="space-y-3">
+              <SettingsRow label="Displacement (price, bar)">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    aria-label="Displacement price"
+                    placeholder="e.g. /2"
+                    value={priceExpr}
+                    onChange={(e) => setPriceExpr(e.target.value)}
+                    className="w-28 rounded border border-border bg-secondary px-2 py-1 text-xs"
+                  />
+                  <input
+                    type="text"
+                    aria-label="Displacement bar"
+                    placeholder="e.g. +1"
+                    value={barExpr}
+                    onChange={(e) => setBarExpr(e.target.value)}
+                    className="w-28 rounded border border-border bg-secondary px-2 py-1 text-xs"
+                  />
+                </div>
+              </SettingsRow>
+              <p className="text-xs text-muted-foreground">
+                Use special math signs to displace selected drawings: +, -, /, * for price and +, - for bar index.
+              </p>
+              {priceExpr && !parsedPrice && (
+                <p className="text-xs text-[#f23645]">Price displacement is not valid — use +, -, * or / followed by a number (e.g. /2).</p>
+              )}
+              {barExpr && !parsedBar && (
+                <p className="text-xs text-[#f23645]">Bar displacement is not valid — use + or - followed by a whole number (e.g. +1).</p>
+              )}
+              {(parsedPrice || parsedBar) && (
+                <p className="text-xs text-muted-foreground">
+                  Applies to all {drafts.length} selected drawings on Ok — the chart previews the shift now.
+                </p>
+              )}
+            </div>
+          )}
+          {tab === "visibility" && drafts[0] && (
+            <VisibilityTab
+              drawing={drafts[0]}
+              currentTf={currentTf}
+              patch={(p) => {
+                // Only visibility fields flow through here; stamp each
+                // drawing's own createdTf when scoping to one timeframe.
+                for (const k of Object.keys(p)) touchedRef.current.add(k);
+                setDrafts((prev) =>
+                  prev.map((d) => ({
+                    ...d,
+                    ...p,
+                    ...(p.visibility === "tf" ? { createdTf: d.createdTf ?? currentTf } : {}),
+                  })),
+                );
+              }}
+            />
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+          <button
+            type="button"
+            onClick={closeDialog}
+            className="px-3 py-1 rounded text-xs border border-border hover:bg-secondary"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={commit}
+            className="nexus-drawing-apply px-4 py-1.5 rounded-md text-xs font-medium"
+          >
+            Ok
+          </button>
         </div>
       </div>
     </div>

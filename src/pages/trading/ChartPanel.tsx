@@ -1,6 +1,7 @@
 import { PanelBoundary } from "../../components/PanelBoundary.tsx";
 import { warmPanels } from "../../lib/warm-panels.ts";
 import type { SettingsTab } from "./drawing-settings-schema.ts";
+import type { MultiSettingsTab } from "./DrawingToolsOverlay.tsx";
 import { type HistoricalExtra } from "../../replay/useReplay.ts";
 import { displayTicker } from "../../market/symbols.ts";
 import { type DraftExits, DRAFT_POSITION_ID } from "./draft-exits.ts";
@@ -155,6 +156,7 @@ const CHART_FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, U
 const loadDrawingSettings = () => import("./DrawingToolsOverlay.tsx");
 const DrawingContextMenu = lazy(() => loadDrawingSettings().then((m) => ({ default: m.DrawingContextMenu })));
 const DrawingSettingsDialog = lazy(() => loadDrawingSettings().then((m) => ({ default: m.DrawingSettingsDialog })));
+const MultiDrawingSettingsDialog = lazy(() => loadDrawingSettings().then((m) => ({ default: m.MultiDrawingSettingsDialog })));
 import { DRAWING_STYLES_EVENT, getStyleDefaults, rememberDrawingStyle } from "./drawingStyles.ts";
 import { NewsOverlay } from "./NewsOverlay.tsx";
 import { useChallengeLevels } from "./useChallengeLevels.ts";
@@ -341,6 +343,8 @@ export interface ChartPanelProps {
   onAddDrawing: (d: DrawingLine) => void;
   onUpdateDrawing?: (d: DrawingLine, origin?: DrawingLine) => void;
   onRemoveDrawing?: (id: string) => void;
+  /** Bulk update (multi-select styling): one undo step for the whole batch. */
+  onUpdateDrawings?: (ds: DrawingLine[]) => void;
   /** Delete several drawings at once — one undo step for the whole batch. */
   onRemoveDrawings?: (ids: string[]) => void;
   /** Called when a drawing completes/cancels so the parent can disarm the tool. */
@@ -1611,34 +1615,93 @@ export function ChartLegendHeader({
 // Extracted so the selection branching doesn't inflate ChartPanel's CC.
 function DrawingOverlays({
   drawing,
+  drawings,
   showSettings,
+  settingsInitialTab,
   currentTf,
   tickSize,
   barIndexOf,
   barTimeAt,
   onUpdate,
+  onUpdateMany,
   onClone,
+  onCloneMany,
   onRemove,
+  onRemoveMany,
   onOpenSettings,
+  onOpenVisibilitySettings,
   onCloseSettings,
   onPreview,
+  onPreviewMany,
 }: {
   drawing: DrawingLine | null;
+  /** Multi-selection (2+): the bulk toolbar / dialog take over. */
+  drawings?: DrawingLine[];
   showSettings: boolean;
+  /** Tab the multi-select dialog opens on. */
+  settingsInitialTab?: MultiSettingsTab;
   currentTf: string;
   tickSize?: number;
   barIndexOf?: (time: number) => number | null;
   barTimeAt?: (index: number) => number | null;
   onUpdate: (d: DrawingLine) => void;
+  onUpdateMany?: (ds: DrawingLine[]) => void;
   onClone: () => void;
+  onCloneMany?: () => void;
   onRemove: () => void;
+  onRemoveMany?: (ids: string[]) => void;
   onOpenSettings: () => void;
+  onOpenVisibilitySettings?: () => void;
   onCloseSettings: () => void;
   /** Live-preview the settings draft on the chart (never persists). */
   onPreview?: (d: DrawingLine | null) => void;
+  /** Live-preview the multi-select drafts on the chart (never persists). */
+  onPreviewMany?: (ds: DrawingLine[] | null) => void;
 }) {
   // UI-only, bounded per drawing ID; reopening must not alter drawing data.
   const [lastTabs, setLastTabs] = useState<Record<string, SettingsTab>>({});
+  const multi = (drawings?.length ?? 0) > 1;
+  if (multi) {
+    const selected = drawings!;
+    // Bulk edits remember each tool's style default, as the single
+    // toolbar does — so the next drawing the owner draws starts with
+    // the bulk-applied style instead of resetting to default blue.
+    const rememberMany = (next: DrawingLine[]) => {
+      for (const d of next) {
+        const before = selected.find((x) => x.id === d.id);
+        if (before) rememberDrawingStyle(before, d);
+      }
+    };
+    if (showSettings) {
+      return (
+        <PanelBoundary fallback={null}><MultiDrawingSettingsDialog
+          key={selected.map((d) => d.id).join(",")}
+          initialTab={settingsInitialTab}
+          drawings={selected}
+          currentTf={currentTf}
+          barIndexOf={barIndexOf}
+          barTimeAt={barTimeAt}
+          onUpdateMany={(next) => { rememberMany(next); onUpdateMany?.(next); }}
+          onClose={onCloseSettings}
+          onPreview={onPreviewMany}
+        /></PanelBoundary>
+      );
+    }
+    return (
+      <DrawingToolbar
+        drawing={selected[0]!}
+        drawings={selected}
+        onUpdate={(next) => { rememberDrawingStyle(selected[0]!, next); onUpdate(next); }}
+        onUpdateMany={(next) => { rememberMany(next); onUpdateMany?.(next); }}
+        onClone={onClone}
+        onCloneMany={onCloneMany}
+        onRemove={onRemove}
+        onRemoveMany={onRemoveMany}
+        onOpenSettings={onOpenSettings}
+        onOpenVisibilitySettings={onOpenVisibilitySettings}
+      />
+    );
+  }
   if (!drawing) return null;
   const tabKey = `${drawing.type}:${drawing.id}`;
   if (showSettings) {
@@ -1700,6 +1763,7 @@ export function ChartPanel({
   onAddDrawing,
   onUpdateDrawing,
   onRemoveDrawing,
+  onUpdateDrawings,
   onRemoveDrawings,
   onDrawingComplete,
   onDrawingToolSelect,
@@ -1880,6 +1944,8 @@ export function ChartPanel({
   // ── Drawing selection (floating toolbar / settings dialog / object tree) ──
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<string[]>([]);
   const [showDrawingSettings, setShowDrawingSettings] = useState(false);
+  /** Tab the multi-select ("Selected Drawings") dialog opens on. */
+  const [multiSettingsTab, setMultiSettingsTab] = useState<MultiSettingsTab>("style");
   const [indicatorEditor, setIndicatorEditor] = useState<
     { kind: "indicator"; type: IndicatorType } | { kind: "volume" } | null
   >(null);
@@ -1975,12 +2041,23 @@ export function ChartPanel({
     countdownRef.current?.setColors({ labelColor: symbolLabelColor });
     countdownRef.current?.setVisible(showSeriesLast);
   }, [symbolLabelMode, symbolLabelColor, showSeriesLast, chartEpoch, chartPrefs.symbolLabelLineWidth, chartPrefs.symbolLabelLineStyle]);
-  // The style toolbar / settings dialog only apply to a single selection.
+  // Single selection drives the single-drawing toolbar / dialog; a
+  // multi-selection drives the bulk toolbar / "Selected Drawings" dialog.
   const selectedDrawing = useMemo(
     () =>
       selectedDrawingIds.length === 1
         ? (drawings.find((d) => d.id === selectedDrawingIds[0]) ?? null)
         : null,
+    [drawings, selectedDrawingIds],
+  );
+
+  // Multi-select: every selected drawing, in selection order, for the
+  // bulk toolbar and the "Selected Drawings" dialog.
+  const selectedDrawings = useMemo(
+    () =>
+      selectedDrawingIds
+        .map((id) => drawings.find((d) => d.id === id))
+        .filter((d): d is DrawingLine => d !== undefined),
     [drawings, selectedDrawingIds],
   );
 
@@ -2002,6 +2079,7 @@ export function ChartPanel({
   const onAddDrawingRef = useRef(onAddDrawing);
   const onUpdateDrawingRef = useRef(onUpdateDrawing);
   const onRemoveDrawingRef = useRef(onRemoveDrawing);
+  const onUpdateDrawingsRef = useRef(onUpdateDrawings);
   const onRemoveDrawingsRef = useRef(onRemoveDrawings);
   const onDrawingCompleteRef = useRef(onDrawingComplete);
   const onDrawingToolSelectRef = useRef(onDrawingToolSelect);
@@ -2128,6 +2206,7 @@ export function ChartPanel({
     onAddDrawingRef.current = onAddDrawing;
     onUpdateDrawingRef.current = onUpdateDrawing;
     onRemoveDrawingRef.current = onRemoveDrawing;
+    onUpdateDrawingsRef.current = onUpdateDrawings;
     onRemoveDrawingsRef.current = onRemoveDrawings;
     onDrawingCompleteRef.current = onDrawingComplete;
     onDrawingToolSelectRef.current = onDrawingToolSelect;
@@ -2136,18 +2215,19 @@ export function ChartPanel({
     onChartApiRef.current = onChartApi;
   });
 
-  // Clone the selected drawing, offset 5 bars right so the copy is visible.
+  // Clone the selected drawing(s), offset 5 bars right so the copy is visible.
   const handleCloneDrawing = useCallback(() => {
-    const d = selectedDrawing;
-    if (!d) return;
     const offsetSec = ((timeframeMs(timeframe) || 60_000) / 1000) * 5;
-    onAddDrawing({
-      ...d,
-      id: uid(),
-      time: d.time != null ? d.time + offsetSec : undefined,
-      time2: d.time2 != null ? d.time2 + offsetSec : undefined,
-    });
-  }, [selectedDrawing, timeframe, onAddDrawing]);
+    const targets = selectedDrawings.length > 1 ? selectedDrawings : selectedDrawing ? [selectedDrawing] : [];
+    for (const d of targets) {
+      onAddDrawing({
+        ...d,
+        id: uid(),
+        time: d.time != null ? d.time + offsetSec : undefined,
+        time2: d.time2 != null ? d.time2 + offsetSec : undefined,
+      });
+    }
+  }, [selectedDrawing, selectedDrawings, timeframe, onAddDrawing]);
 
   // Z-order: bring to front = above the current max, send to back = below min.
   const handleReorderDrawing = useCallback(
@@ -4126,15 +4206,21 @@ export function ChartPanel({
       {/* Selected-drawing floating toolbar / settings dialog */}
       <DrawingOverlays
         drawing={selectedDrawing}
+        drawings={selectedDrawings}
         showSettings={showDrawingSettings}
+        settingsInitialTab={multiSettingsTab}
         currentTf={timeframe}
         tickSize={symbolInfo?.tickSize}
         barIndexOf={barIndexOf}
         barTimeAt={barTimeAt}
         onUpdate={(d) => onUpdateDrawing?.(d)}
+        onUpdateMany={(ds) => onUpdateDrawingsRef.current?.(ds)}
         onClone={handleCloneDrawing}
+        onCloneMany={handleCloneDrawing}
         onRemove={() => selectedDrawing && onRemoveDrawing?.(selectedDrawing.id)}
-        onOpenSettings={() => setShowDrawingSettings(true)}
+        onRemoveMany={(ids) => onRemoveDrawingsRef.current?.(ids)}
+        onOpenSettings={() => { setMultiSettingsTab("style"); setShowDrawingSettings(true); }}
+        onOpenVisibilitySettings={() => { setMultiSettingsTab("visibility"); setShowDrawingSettings(true); }}
         onCloseSettings={() => setShowDrawingSettings(false)}
         onPreview={(d) => {
           // Live preview only: swap the draft into the manager's local
@@ -4144,6 +4230,12 @@ export function ChartPanel({
           const mgr = drawingManagerRef.current;
           if (!mgr) return;
           mgr.setDrawings(d ? drawingsRef.current.map((x) => (x.id === d.id ? d : x)).filter(x => !x.hidden && isDrawingVisibleOn(x, timeframe)) : drawingsRef.current);
+        }}
+        onPreviewMany={(ds) => {
+          // Live preview only, for the whole multi-selection draft.
+          const mgr = drawingManagerRef.current;
+          if (!mgr) return;
+          mgr.setDrawings(ds ? drawingsRef.current.map((x) => ds.find((y) => y.id === x.id) ?? x).filter(x => !x.hidden && isDrawingVisibleOn(x, timeframe)) : drawingsRef.current);
         }}
       />
 
