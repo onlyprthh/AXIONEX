@@ -51,6 +51,38 @@ describe("computeLivePnl", () => {
     expect(computeLivePnl(p, tick(101))).toBeCloseTo(10, 10);
   });
 
+  it("converts USD-base FX P&L back to USD at the live price, like the engine", () => {
+    // USDJPY, snapshot price equals entry: no ratio to derive, so the
+    // contract-maths fallback runs — and it must divide by the live
+    // price, exactly like the engine's pnlOf. A 1-yen move on 1 lot is
+    // ~$0.0066, not $1 (the unconverted value read ~150x too large).
+    const p = position({
+      symbolName: "FX:USDJPY",
+      currentPrice: 150,
+      entryPrice: 150,
+      unrealizedPnl: 0,
+      quantity: 1,
+      contractSize: 1,
+    });
+    expect(computeLivePnl(p, tick(151))).toBeCloseTo(1 / 151, 10);
+  });
+
+  it("converts a USDJPY short the same way", () => {
+    const p = position({
+      symbolName: "FX:USDJPY",
+      side: "SHORT",
+      currentPrice: 150,
+      entryPrice: 150,
+      unrealizedPnl: 0,
+    });
+    expect(computeLivePnl(p, tick(149, 149))).toBeCloseTo(1 / 149, 10);
+  });
+
+  it("does not divide non-USD-base FX", () => {
+    const p = position({ symbolName: "FX:EURUSD", currentPrice: 1.09, entryPrice: 1.09, unrealizedPnl: 0 });
+    expect(computeLivePnl(p, tick(1.1))).toBeCloseTo(0.01, 10);
+  });
+
   it("uses bid for longs and ask for shorts", () => {
     const long = position({ currentPrice: 100, unrealizedPnl: 0 });
     expect(computeLivePnl(long, { bid: 101, ask: 109, timestamp: 0 })).toBeCloseTo(1, 10);
