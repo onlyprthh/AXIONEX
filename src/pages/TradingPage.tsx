@@ -11,7 +11,7 @@ import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
-import { clampBottomHeight, clampSideWidth, normalizeWorkspaceLayout, WORKSPACE_LAYOUT_KEY, type WorkspaceMode } from "../lib/workspace-layout.ts";
+import { clampBottomHeight, clampSideWidth, nextSideWidthOnResize, normalizeWorkspaceLayout, WORKSPACE_LAYOUT_KEY, type WorkspaceMode } from "../lib/workspace-layout.ts";
 import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
 import { createWorkspaceFile } from "../lib/workspace-transfer.ts";
 import type { WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
@@ -135,7 +135,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     const prefs = getChartPreferencesFromStorage();
     return normalizeWorkspaceLayout({
       mode: prefs.workspaceMode,
-      sideWidth: Number(prefs.sideWidth) || 260,
+      sideWidth: Number(prefs.sideWidth) || 300,
       bottomHeight: Number(prefs.bottomHeight) || 260,
     }, window.innerWidth, window.innerHeight);
   });
@@ -604,11 +604,24 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // Resizable panels use one cancellable pointer session. Keep the old keys
   // for compatibility with existing saved workspaces and embedded consumers.
   const [sideWidth, setSideWidth] = useState(initialLayout.sideWidth);
+  // Restore-aware resize (fix 2): the last user-chosen side width, so a
+  // viewport widen restores the width a narrow viewport squeezed out
+  // instead of keeping (and persisting) the clamped narrow value.
+  const lastWideSideWidthRef = useRef(initialLayout.sideWidth);
+  const sideWidthRef = useRef(sideWidth);
+  useEffect(() => {
+    sideWidthRef.current = sideWidth;
+  }, [sideWidth]);
   const resizeCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => resizeCleanup.current?.(), []);
   useEffect(() => {
+    let prevViewportWidth = window.innerWidth;
     const clamp = () => {
-      setSideWidth(w => clampSideWidth(w, window.innerWidth));
+      const viewportWidth = window.innerWidth;
+      const next = nextSideWidthOnResize(sideWidthRef.current, lastWideSideWidthRef.current, prevViewportWidth, viewportWidth);
+      prevViewportWidth = viewportWidth;
+      lastWideSideWidthRef.current = next.lastWide;
+      setSideWidth(next.width);
       setBottomHeight(h => clampBottomHeight(h, window.innerHeight));
     };
     window.addEventListener("resize", clamp);
@@ -639,10 +652,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   useEffect(() => {
     const refresh = () => {
       const prefs = getChartPreferencesFromStorage();
-      const incomingLayout = JSON.stringify({ mode: prefs.workspaceMode, sideWidth: Number(prefs.sideWidth) || 260, bottomHeight: Number(prefs.bottomHeight) || 260 });
+      const incomingLayout = JSON.stringify({ mode: prefs.workspaceMode, sideWidth: Number(prefs.sideWidth) || 300, bottomHeight: Number(prefs.bottomHeight) || 260 });
       const liveLayout = JSON.stringify({ mode: workspaceMode, sideWidth, bottomHeight });
       if (incomingLayout !== liveLayout && incomingLayout !== lastWrittenLayoutRef.current) {
-        const layout = normalizeWorkspaceLayout({ mode: prefs.workspaceMode, sideWidth: Number(prefs.sideWidth) || 260, bottomHeight: Number(prefs.bottomHeight) || 260 }, window.innerWidth, window.innerHeight);
+        const layout = normalizeWorkspaceLayout({ mode: prefs.workspaceMode, sideWidth: Number(prefs.sideWidth) || 300, bottomHeight: Number(prefs.bottomHeight) || 260 }, window.innerWidth, window.innerHeight);
         lastWrittenLayoutRef.current = incomingLayout;
         setFocusMode(layout.mode === "focus");
         setOverview(layout.mode === "overview");
@@ -731,7 +744,21 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     window.addEventListener("blur", cancel);
     handle.addEventListener("lostpointercapture", cancelPointer);
   };
-  const startSideResize = (e: React.PointerEvent) => beginResize(e, "x");
+  // A finished side drag is the user's chosen width: it becomes the width
+  // a later viewport widen restores, replacing any width stashed when the
+  // viewport narrowed (beginResize itself is untouched).
+  const startSideResize = (e: React.PointerEvent) => {
+    const recordDraggedWidth = () => {
+      // The final setSideWidth flushes on the pointerup task; read the
+      // mirrored width on the next tick, once the effect has run.
+      window.setTimeout(() => {
+        lastWideSideWidthRef.current = sideWidthRef.current;
+      }, 0);
+    };
+    window.addEventListener("pointerup", recordDraggedWidth, { once: true });
+    window.addEventListener("pointercancel", recordDraggedWidth, { once: true });
+    beginResize(e, "x");
+  };
   const startResize = (e: React.PointerEvent) => beginResize(e, "y");
 
   const positionsShown = t.chartPrefs.overlayPositionsOnChart;
@@ -803,7 +830,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "keys", title: "Keyboard shortcuts", group: "Configuration", hint: "Ctrl /", run: () => setShortcutsOpen(true) },
     { id: "export-workspace", title: "Export workspace", group: "Layout", keywords: "download appearance layout", run: exportWorkspace },
     { id: "import-workspace", title: "Import workspace", group: "Layout", keywords: "restore appearance layout", run: () => setWorkspaceImportOpen(true) },
-    { id: "layout-reset", title: "Reset panel dimensions", group: "Layout", run: () => { setSideWidth(clampSideWidth(260, window.innerWidth)); setBottomHeight(clampBottomHeight(260, window.innerHeight)); } },
+    { id: "layout-reset", title: "Reset panel dimensions", group: "Layout", run: () => { const next = clampSideWidth(300, window.innerWidth); lastWideSideWidthRef.current = next; setSideWidth(next); setBottomHeight(clampBottomHeight(260, window.innerHeight)); } },
   ];
 
   const mainMenu = (
@@ -1029,8 +1056,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onPointerDown={startSideResize}
                 className="nexus-resize-x absolute left-0 top-0 z-10 h-full w-[5px] cursor-ew-resize"
                 role="separator" aria-orientation="vertical" aria-label="Resize watchlist panel" aria-valuenow={sideWidth} tabIndex={0}
-                onDoubleClick={() => setSideWidth(clampSideWidth(260, window.innerWidth))}
-                onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setSideWidth(w => clampSideWidth(w + (e.key === "ArrowLeft" ? 16 : -16), window.innerWidth)); } }}
+                onDoubleClick={() => { const next = clampSideWidth(300, window.innerWidth); lastWideSideWidthRef.current = next; setSideWidth(next); }}
+                onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); const next = clampSideWidth(sideWidthRef.current + (e.key === "ArrowLeft" ? 16 : -16), window.innerWidth); lastWideSideWidthRef.current = next; setSideWidth(next); } }}
               />
               <div className="nexus-inspector-panel flex flex-col overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
                 {mobileInspectorOpen && (
