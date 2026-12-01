@@ -225,12 +225,20 @@ export function filterByCategory(groups: InstrumentGroup[], category: string): I
 function matchScore(g: InstrumentGroup, q: string): number {
   const key = g.key.toUpperCase();
   const name = g.name.toUpperCase();
-  if (g.sources.some(({ id, ticker }) => id.toUpperCase() === q || ticker.toUpperCase() === q)) return 0;
-  if (key === q) return 1;
-  if (key.startsWith(q)) return 2;
-  if (key.includes(q)) return 3;
-  if (name.includes(q)) return 4;
-  return 5;
+  // Tier 0: the exact id the user typed, or the canonical/default
+  // variant of the typed ticker (`FX:EURUSD` for "EURUSD") — the row
+  // the user almost always wants first. Without this the canonical
+  // variant tied with every other exact-ticker variant at score 0 and
+  // could be buried below broker variants in relay order, so plain
+  // `FX:EURUSD` went missing from the visible results.
+  if (g.sources.some(({ id }) => id.toUpperCase() === q || id.toUpperCase() === `FX:${q}`)) return 0;
+  // Tier 1: other exact-ticker variants, in relay order (stable sort).
+  if (g.sources.some(({ ticker }) => ticker.toUpperCase() === q)) return 1;
+  if (key === q) return 2;
+  if (key.startsWith(q)) return 3;
+  if (key.includes(q)) return 4;
+  if (name.includes(q)) return 5;
+  return 6;
 }
 
 /**
