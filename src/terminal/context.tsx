@@ -323,15 +323,31 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   // Active plugins are read through the live chart preferences, not a
   // mount-once snapshot: another tab (or a template apply) that changes
   // them must show up here instead of reverting on the next render.
+  // "session-breaks" is no longer an activePlugins entry — it is driven by
+  // the sessionBreaks chart pref (Settings → Session breaks). The toggle
+  // flips the pref; the list exposed below is synthesised from it.
   const activePlugins = chartPrefs.activePlugins;
   const togglePlugin = useCallback((id: string) => {
+    if (id === "session-breaks") {
+      updateChartPreferences({ sessionBreaks: !chartPrefs.sessionBreaks });
+      return;
+    }
     const latest = getChartPreferencesFromStorage().activePlugins;
     const next = latest.includes(id) ? latest.filter((p) => p !== id) : [...latest, id];
     updateChartPreferences({ activePlugins: next });
-  }, []);
+  }, [chartPrefs.sessionBreaks]);
   const setPlugins = useCallback((ids: string[]) => {
     updateChartPreferences({ activePlugins: ids });
   }, []);
+  // The list consumers see: session-breaks reflects the sessionBreaks pref,
+  // not the stored list (a stale stored entry is filtered out).
+  const activePluginsExposed = useMemo(
+    () => [
+      ...activePlugins.filter((id) => id !== "session-breaks"),
+      ...(chartPrefs.sessionBreaks ? ["session-breaks"] : []),
+    ],
+    [activePlugins, chartPrefs.sessionBreaks],
+  );
   const cycleMagnetMode = useCallback(() => {
     const order: MagnetMode[] = ["none", "weak", "strong"];
     const next = order[(order.indexOf(chartPrefs.magnetMode) + 1) % order.length] ?? "none";
@@ -771,7 +787,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     updateIndicator,
     removeIndicator,
     clearIndicators,
-    activePlugins,
+    activePlugins: activePluginsExposed,
     togglePlugin,
     setPlugins,
     cycleMagnetMode,

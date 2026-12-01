@@ -226,6 +226,15 @@ export interface ChartPreferences {
   sessionBreaksColor: string;
   sessionBreaksLineWidth: string;
   sessionBreaksLineStyle: string;
+  /** Weekly separators (off by default — TradingView shows daily breaks only). */
+  sessionBreaksWeekly: boolean;
+  /** Project separators into the empty right margin (on by default). */
+  sessionBreaksFuture: boolean;
+  /** Line opacity, 0–100 percent. */
+  sessionBreaksOpacity: string;
+  sessionBreaksWeeklyColor: string;
+  sessionBreaksWeeklyLineWidth: string;
+  sessionBreaksWeeklyLineStyle: string;
   showEconomicEvents: boolean;
   onlyFutureEvents: boolean;
   eventsBreaks: boolean;
@@ -467,10 +476,16 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   autoHideToasts: false,
   showIdeas: false,
   ideasMode: "All ideas",
-  sessionBreaks: false,
+  sessionBreaks: true,
   sessionBreaksColor: "",
   sessionBreaksLineWidth: "1",
   sessionBreaksLineStyle: "dashed",
+  sessionBreaksWeekly: false,
+  sessionBreaksFuture: true,
+  sessionBreaksOpacity: "50",
+  sessionBreaksWeeklyColor: "",
+  sessionBreaksWeeklyLineWidth: "1",
+  sessionBreaksWeeklyLineStyle: "solid",
   showEconomicEvents: true,
   onlyFutureEvents: false,
   eventsBreaks: true,
@@ -587,6 +602,8 @@ const BOOL_PREF_KEYS = [
   "autoHideToasts",
   "showIdeas",
   "sessionBreaks",
+  "sessionBreaksWeekly",
+  "sessionBreaksFuture",
   "showEconomicEvents",
   "onlyFutureEvents",
   "eventsBreaks",
@@ -669,6 +686,10 @@ const STRING_PREF_KEYS = [
   "sessionBreaksColor",
   "sessionBreaksLineWidth",
   "sessionBreaksLineStyle",
+  "sessionBreaksOpacity",
+  "sessionBreaksWeeklyColor",
+  "sessionBreaksWeeklyLineWidth",
+  "sessionBreaksWeeklyLineStyle",
   "eventsBreaksColor",
   "eventsBreaksLineWidth",
   "eventsBreaksLineStyle",
@@ -813,6 +834,12 @@ export const TEMPLATE_PREF_KEYS = [
   "sessionBreaksColor",
   "sessionBreaksLineWidth",
   "sessionBreaksLineStyle",
+  "sessionBreaksWeekly",
+  "sessionBreaksFuture",
+  "sessionBreaksOpacity",
+  "sessionBreaksWeeklyColor",
+  "sessionBreaksWeeklyLineWidth",
+  "sessionBreaksWeeklyLineStyle",
   "showEconomicEvents",
   "onlyFutureEvents",
   "eventsBreaks",
@@ -859,6 +886,7 @@ export const CHART_NUMBER_LIMITS = {
   bottomMargin: { min: 0, max: 45 },
   rightMargin: { min: 0, max: 40 },
   indicatorBackgroundOpacity: { min: 0, max: 100 },
+  sessionBreaksOpacity: { min: 0, max: 100 },
 } as const;
 
 /** TradingView's 20 date formats (Settings → Scales and lines → Time scale). */

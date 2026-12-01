@@ -3,60 +3,152 @@ import type {
   DataChangedScope,
   ISeriesPrimitivePaneRenderer,
   ISeriesPrimitivePaneView,
+  Logical,
   SeriesPrimitivePaneViewZOrder,
   Time,
 } from "lightweight-charts";
 import { PluginBase } from "../plugin-base";
+import { chartClockFor } from "../../chart-time.ts";
+import {
+  nextSessionStartUtc,
+  sessionKey,
+  sessionStartUtc,
+  weekdayName,
+  weekStartUtc,
+  type SessionRule,
+  type SessionStartRule,
+} from "./session-calendar.ts";
+
+export type { SessionStartRule };
 
 /**
- * Session Breaks — TradingView-style vertical dashed lines at the first bar
- * of each new trading session, separating one trading day's price action
- * from the next on intraday charts.
+ * Session Breaks — TradingView-style vertical separators at the start of
+ * every trading session, plus weekly separators and weekday labels.
  *
- * Session reset rules:
- * - "utc-midnight": new session at 00:00 UTC (forex, crypto, metals, …)
- * - "ny-0930":      new session at 09:30 America/New_York (US equities RTH);
- *                   DST-aware via Intl, pre-market bars belong to the prior
- *                   session so the break lands exactly on the 09:30 bar.
+ * Architecture (see `docs/session-breaks.md` for the full write-up):
+ * - Boundaries are computed in REAL UTC from the instrument's session rule
+ *   (`session-calendar.ts`); the series holds chart-shifted times, so bar
+ *   times are converted back with `chartClockFor(series).from()` before any
+ *   session math, and break times are converted forward with `.to()` for
+ *   the time scale. The previous version keyed bars by their chart-shifted
+ *   times, which put FX breaks at chart-timezone midnight instead of
+ *   00:00 UTC.
+ * - One primitive manages ALL separators (batched canvas rendering, like
+ *   the official vertical-line plugin's architecture but a single primitive
+ *   instead of one per line). Historical breaks sit on the first bar of
+ *   each session; future breaks are projected from the session calendar
+ *   and placed by fractional logical index — no fake candles are created.
+ * - Weekday labels ("Monday", …) are drawn at the bottom of the pane,
+ *   centred on each day's bars, like the owner's reference image.
  */
-export type SessionStartRule = "utc-midnight" | "ny-0930";
-
 export interface SessionBreaksOptions {
+  /** Daily line colour (resolved by the caller; "" is never passed here). */
   color: string;
+  /** Weekly line colour. */
+  weeklyColor: string;
   /** Line width in media px. */
   width: number;
-  /** Dash pattern in media px. */
+  weeklyWidth: number;
+  /** Dash pattern in media px ([] = solid). */
   dash: number[];
-  sessionStart: SessionStartRule;
+  weeklyDash: number[];
+  /** 0..1 — applied to both line colours' alpha. */
+  opacity: number;
+  showDaily: boolean;
+  showWeekly: boolean;
+  showFuture: boolean;
+  showLabels: boolean;
+  /** Weekday-label colour. */
+  labelColor: string;
+  rule: SessionRule;
+  /** Bar interval in seconds (0 = unknown — future breaks disabled). */
+  intervalSec: number;
 }
 
 const defaultOptions: SessionBreaksOptions = {
   color: "rgba(130, 150, 190, 0.5)",
+  weeklyColor: "rgba(130, 150, 190, 0.85)",
   width: 1,
+  weeklyWidth: 1,
   dash: [5, 5],
-  sessionStart: "utc-midnight",
+  weeklyDash: [],
+  opacity: 0.5,
+  showDaily: true,
+  showWeekly: false,
+  showFuture: true,
+  showLabels: true,
+  labelColor: "rgba(148, 163, 184, 0.95)",
+  rule: { kind: "utc-midnight", tradesWeekends: false },
+  intervalSec: 0,
 };
 
-const RTH_OPEN_MINUTES = 9 * 60 + 30; // 09:30 New York
+/** Cap on projected future sessions (covers far more than the visible right margin). */
+const MAX_FUTURE_BREAKS = 60;
+/** A day label is drawn only when the day's visible span is at least this wide (CSS px). */
+const MIN_LABEL_SPAN_PX = 56;
 
-class SessionBreaksPaneRenderer implements ISeriesPrimitivePaneRenderer {
-  private readonly _xs: number[];
+export interface SessionBreak {
+  /** Real UTC seconds of the session start. */
+  utc: number;
+  /** Chart-time seconds (what the time scale knows). */
+  chartTime: number;
+  kind: "daily" | "weekly";
+  /** Projected beyond the last bar — no bar exists at this time. */
+  future: boolean;
+  /** Fractional logical index (future breaks only). */
+  logical?: number;
+}
+
+export interface DayLabelRange {
+  text: string;
+  /** Chart-time seconds of the session's first and last bars. */
+  firstTime: number;
+  lastTime: number;
+}
+
+/** Apply an opacity (0..1) to a CSS colour: hex and rgb()/rgba() are rewritten, anything else passes through. */
+export function applyOpacity(color: string, opacity: number): string {
+  const a = Math.max(0, Math.min(1, opacity));
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (hex) {
+    const h = hex[1]!;
+    const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+    const n = parseInt(full, 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(color.trim());
+  if (rgb) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${a})`;
+  return color;
+}
+
+interface PositionedBreak {
+  x: number;
+  kind: "daily" | "weekly";
+}
+
+class SessionBreaksLinesRenderer implements ISeriesPrimitivePaneRenderer {
+  private readonly _lines: PositionedBreak[];
   private readonly _options: SessionBreaksOptions;
 
-  constructor(xs: number[], options: SessionBreaksOptions) {
-    this._xs = xs;
+  constructor(lines: PositionedBreak[], options: SessionBreaksOptions) {
+    this._lines = lines;
     this._options = options;
   }
 
   draw(target: CanvasRenderingTarget2D): void {
+    if (this._lines.length === 0) return;
     target.useBitmapCoordinateSpace((scope) => {
       const ctx = scope.context;
       ctx.save();
-      ctx.strokeStyle = this._options.color;
-      ctx.lineWidth = Math.max(1, this._options.width * scope.horizontalPixelRatio);
-      ctx.setLineDash(this._options.dash.map((v) => v * scope.verticalPixelRatio));
-      for (const x of this._xs) {
-        const xb = Math.round(x * scope.horizontalPixelRatio);
+      for (const line of this._lines) {
+        const isWeekly = line.kind === "weekly";
+        const color = applyOpacity(isWeekly ? this._options.weeklyColor : this._options.color, this._options.opacity);
+        const width = isWeekly ? this._options.weeklyWidth : this._options.width;
+        const dash = isWeekly ? this._options.weeklyDash : this._options.dash;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(1, width * scope.horizontalPixelRatio);
+        ctx.setLineDash(dash.map((v) => v * scope.horizontalPixelRatio));
+        const xb = Math.round(line.x * scope.horizontalPixelRatio);
         ctx.beginPath();
         ctx.moveTo(xb, 0);
         ctx.lineTo(xb, scope.bitmapSize.height);
@@ -67,26 +159,20 @@ class SessionBreaksPaneRenderer implements ISeriesPrimitivePaneRenderer {
   }
 }
 
-class SessionBreaksPaneView implements ISeriesPrimitivePaneView {
+class SessionBreaksLinesView implements ISeriesPrimitivePaneView {
   private readonly _source: SessionBreaks;
-  private _xs: number[] = [];
+  private _lines: PositionedBreak[] = [];
 
   constructor(source: SessionBreaks) {
     this._source = source;
   }
 
   update(): void {
-    const timeScale = this._source.chart.timeScale();
-    const xs: number[] = [];
-    for (const time of this._source.breakTimes()) {
-      const x = timeScale.timeToCoordinate(time as Time);
-      if (x !== null) xs.push(x);
-    }
-    this._xs = xs;
+    this._lines = this._source.positions();
   }
 
   renderer(): ISeriesPrimitivePaneRenderer {
-    return new SessionBreaksPaneRenderer(this._xs, this._source.options());
+    return new SessionBreaksLinesRenderer(this._lines, this._source.options());
   }
 
   zOrder(): SeriesPrimitivePaneViewZOrder {
@@ -94,27 +180,129 @@ class SessionBreaksPaneView implements ISeriesPrimitivePaneView {
   }
 }
 
+interface PositionedLabel {
+  x: number;
+  text: string;
+}
+
+class SessionBreaksLabelsRenderer implements ISeriesPrimitivePaneRenderer {
+  private readonly _labels: PositionedLabel[];
+  private readonly _options: SessionBreaksOptions;
+
+  constructor(labels: PositionedLabel[], options: SessionBreaksOptions) {
+    this._labels = labels;
+    this._options = options;
+  }
+
+  draw(target: CanvasRenderingTarget2D): void {
+    if (this._labels.length === 0) return;
+    target.useBitmapCoordinateSpace((scope) => {
+      const ctx = scope.context;
+      ctx.save();
+      const fontPx = 12 * scope.verticalPixelRatio;
+      ctx.font = `${fontPx}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = this._options.labelColor;
+      const y = scope.bitmapSize.height - 6 * scope.verticalPixelRatio;
+      for (const label of this._labels) {
+        ctx.fillText(label.text, label.x * scope.horizontalPixelRatio, y);
+      }
+      ctx.restore();
+    });
+  }
+}
+
+class SessionBreaksLabelsView implements ISeriesPrimitivePaneView {
+  private readonly _source: SessionBreaks;
+  private _labels: PositionedLabel[] = [];
+
+  constructor(source: SessionBreaks) {
+    this._source = source;
+  }
+
+  update(): void {
+    // Labels belong to daily sessions; with daily separators off there is
+    // nothing to label.
+    if (!this._source.options().showLabels || !this._source.options().showDaily) {
+      this._labels = [];
+      return;
+    }
+    const timeScale = this._source.chart.timeScale();
+    const labels: PositionedLabel[] = [];
+    for (const range of this._source.dayRanges()) {
+      const x1 = timeScale.timeToCoordinate(range.firstTime as Time);
+      const x2 = timeScale.timeToCoordinate(range.lastTime as Time);
+      if (x1 === null || x2 === null) continue;
+      if (x2 - x1 < MIN_LABEL_SPAN_PX) continue;
+      labels.push({ x: (x1 + x2) / 2, text: range.text });
+    }
+    this._labels = labels;
+  }
+
+  renderer(): ISeriesPrimitivePaneRenderer {
+    return new SessionBreaksLabelsRenderer(this._labels, this._source.options());
+  }
+
+  zOrder(): SeriesPrimitivePaneViewZOrder {
+    return "top"; // labels stay readable above candle wicks
+  }
+}
+
 export class SessionBreaks extends PluginBase {
   private readonly _options: SessionBreaksOptions;
-  private readonly _paneViews: SessionBreaksPaneView[];
-  private _breakTimes: number[] = [];
-  private _nyFormatter: Intl.DateTimeFormat | null = null;
+  // Concrete view types (not the ISeriesPrimitivePaneView interface, which
+  // has no update() in lightweight-charts v4) — same pattern as BandsIndicator.
+  private readonly _paneViews: (SessionBreaksLinesView | SessionBreaksLabelsView)[];
+  private _breaks: SessionBreak[] = [];
+  private _dayRanges: DayLabelRange[] = [];
   // Incremental state so live tick updates don't rescan the whole series.
-  private _lastBarTime = 0;
+  private _lastBarChartTime = 0;
+  private _lastBarUtc = 0;
   private _lastSessionKey: number | null = null;
+  private _lastWeekKey: number | null = null;
 
   constructor(options: Partial<SessionBreaksOptions> = {}) {
     super();
     this._options = { ...defaultOptions, ...options };
-    this._paneViews = [new SessionBreaksPaneView(this)];
+    this._paneViews = [new SessionBreaksLinesView(this), new SessionBreaksLabelsView(this)];
   }
 
   options(): SessionBreaksOptions {
     return this._options;
   }
 
+  /** All breaks (historical + projected future), sorted by session start. */
+  breaks(): readonly SessionBreak[] {
+    return this._breaks;
+  }
+
+  /** Chart times of all breaks (kept for existing callers/tests). */
   breakTimes(): readonly number[] {
-    return this._breakTimes;
+    return this._breaks.map((b) => b.chartTime);
+  }
+
+  dayRanges(): readonly DayLabelRange[] {
+    return this._dayRanges;
+  }
+
+  /** Visible break positions (CSS px), for the pane views. */
+  positions(): PositionedBreak[] {
+    const timeScale = this.chart.timeScale();
+    const out: PositionedBreak[] = [];
+    for (const b of this._breaks) {
+      let x: number | null = null;
+      if (!b.future) {
+        x = timeScale.timeToCoordinate(b.chartTime as Time);
+      } else if (b.logical !== undefined) {
+        // Projected beyond the data: place by fractional logical index.
+        // Fall back to the time scale's own mapping when it knows the time
+        // (the future-whitespace series covers projected bar times).
+        x = timeScale.logicalToCoordinate(b.logical as Logical) ?? timeScale.timeToCoordinate(b.chartTime as Time);
+      }
+      if (x !== null) out.push({ x, kind: b.kind });
+    }
+    return out;
   }
 
   public override attached(param: Parameters<PluginBase["attached"]>[0]): void {
@@ -136,23 +324,107 @@ export class SessionBreaks extends PluginBase {
     return this._paneViews;
   }
 
-  // ── Session detection ──────────────────────────────────────────────
+  // ── Session detection (all math in real UTC) ───────────────────────
+
+  private _clock() {
+    return chartClockFor(this.series);
+  }
 
   private _recomputeAll(): void {
     const data = this.series.data();
-    const breaks: number[] = [];
-    let prevKey: number | null = null;
+    const clock = this._clock();
+    const rule = this._options.rule;
+    const breaks: SessionBreak[] = [];
+    const dayRanges: DayLabelRange[] = [];
+    let prevSessionKey: number | null = null;
+    let prevWeekStart: number | null = null;
     let lastTime = 0;
-    for (const bar of data) {
-      const t = bar.time as number;
-      const key = this._sessionKey(t);
-      if (prevKey !== null && key !== prevKey) breaks.push(t);
-      prevKey = key;
-      lastTime = t;
+    let lastUtc = 0;
+    let rangeStart = 0;
+    let rangeText = "";
+    for (let i = 0; i < data.length; i++) {
+      const bar = data[i]!;
+      const chartTime = bar.time as number;
+      const utc = clock.from(chartTime);
+      const key = sessionKey(utc, rule);
+      const weekStart = weekStartUtc(utc, rule);
+      if (prevSessionKey !== null && key !== prevSessionKey) {
+        // New session: the break sits on this bar; close the previous day's label range.
+        if (this._options.showDaily) {
+          this._pushBreak(breaks, chartTime, sessionStartUtc(utc, rule), "daily", false);
+        }
+        dayRanges.push({ text: rangeText, firstTime: rangeStart, lastTime: data[i - 1]!.time as number });
+        rangeStart = chartTime;
+        rangeText = weekdayName(utc, rule);
+      } else if (prevSessionKey === null) {
+        rangeStart = chartTime;
+        rangeText = weekdayName(utc, rule);
+      }
+      if (prevWeekStart !== null && weekStart !== prevWeekStart && this._options.showWeekly) {
+        // Weekly break at the same bar; a Monday daily break at the same
+        // instant is dropped in favour of the weekly line.
+        this._pushBreak(breaks, chartTime, weekStart, "weekly", false);
+      }
+      prevSessionKey = key;
+      prevWeekStart = weekStart;
+      lastTime = chartTime;
+      lastUtc = utc;
     }
-    this._breakTimes = breaks;
-    this._lastSessionKey = prevKey;
-    this._lastBarTime = lastTime;
+    if (data.length > 0) {
+      dayRanges.push({ text: rangeText, firstTime: rangeStart, lastTime });
+    }
+    this._breaks = breaks;
+    this._dayRanges = dayRanges;
+    this._lastBarChartTime = lastTime;
+    this._lastBarUtc = lastUtc;
+    this._lastSessionKey = prevSessionKey;
+    this._lastWeekKey = prevWeekStart;
+    this._appendFuture();
+  }
+
+  /** Insert a break, dropping a daily one at the same instant when a weekly one lands there. */
+  private _pushBreak(
+    breaks: SessionBreak[],
+    chartTime: number,
+    utc: number,
+    kind: "daily" | "weekly",
+    future: boolean,
+    logical?: number,
+  ): void {
+    if (kind === "weekly") {
+      const idx = breaks.findIndex((b) => b.utc === utc && b.kind === "daily");
+      if (idx >= 0) breaks.splice(idx, 1);
+    } else if (breaks.some((b) => b.utc === utc && b.kind === "weekly")) {
+      return; // a weekly break already marks this instant
+    }
+    breaks.push({ utc, chartTime, kind, future, logical });
+    breaks.sort((a, b) => a.utc - b.utc);
+  }
+
+  /** Project future session starts beyond the last bar (no fake candles). */
+  private _appendFuture(): void {
+    if (!this._options.showFuture || this._options.intervalSec <= 0 || this._lastBarUtc <= 0) return;
+    const clock = this._clock();
+    const rule = this._options.rule;
+    const data = this.series.data();
+    const lastIndex = data.length - 1;
+    let t = nextSessionStartUtc(this._lastBarUtc, rule);
+    let count = 0;
+    while (count < MAX_FUTURE_BREAKS) {
+      const isWeekStart = t === weekStartUtc(t, rule);
+      const kind = isWeekStart ? "weekly" : "daily";
+      const logical = lastIndex + (t - this._lastBarUtc) / this._options.intervalSec;
+      if (kind === "weekly" && !this._options.showWeekly) {
+        // Weekly off: Monday is still a daily break.
+        if (this._options.showDaily) this._pushBreak(this._breaks, clock.to(t), t, "daily", true, logical);
+      } else if (kind === "daily" && !this._options.showDaily) {
+        // Daily off: skip (weekly Mondays are handled above).
+      } else {
+        this._pushBreak(this._breaks, clock.to(t), t, kind, true, logical);
+      }
+      count++;
+      t = nextSessionStartUtc(t, rule);
+    }
   }
 
   /** O(1) handling of live bar updates — only the newest bar can add a break. */
@@ -160,59 +432,46 @@ export class SessionBreaks extends PluginBase {
     const data = this.series.data();
     const last = data[data.length - 1];
     if (!last) return;
-    const t = last.time as number;
-    if (t === this._lastBarTime) return; // same bar ticking
-    if (t < this._lastBarTime) {
+    const chartTime = last.time as number;
+    if (chartTime === this._lastBarChartTime) {
+      // Same bar ticking — extend the current day's label range.
+      const range = this._dayRanges[this._dayRanges.length - 1];
+      if (range) range.lastTime = chartTime;
+      return;
+    }
+    if (chartTime < this._lastBarChartTime) {
       this._recomputeAll(); // out-of-order write — fall back to a full scan
       return;
     }
-    const key = this._sessionKey(t);
-    if (this._lastSessionKey !== null && key !== this._lastSessionKey) this._breakTimes.push(t);
+    const clock = this._clock();
+    const rule = this._options.rule;
+    const utc = clock.from(chartTime);
+    const key = sessionKey(utc, rule);
+    const weekStart = weekStartUtc(utc, rule);
+    if (this._lastSessionKey !== null && key !== this._lastSessionKey) {
+      if (this._options.showDaily) {
+        this._pushBreak(this._breaks, chartTime, sessionStartUtc(utc, rule), "daily", false);
+      }
+      const prev = this._dayRanges[this._dayRanges.length - 1];
+      if (prev) prev.lastTime = this._lastBarChartTime;
+      this._dayRanges.push({ text: weekdayName(utc, rule), firstTime: chartTime, lastTime: chartTime });
+    } else {
+      const range = this._dayRanges[this._dayRanges.length - 1];
+      if (range) range.lastTime = chartTime;
+    }
+    if (this._lastWeekKey !== null && weekStart !== this._lastWeekKey && this._options.showWeekly) {
+      this._pushBreak(this._breaks, chartTime, weekStart, "weekly", false);
+    }
     this._lastSessionKey = key;
-    this._lastBarTime = t;
+    this._lastWeekKey = weekStart;
+    this._lastBarChartTime = chartTime;
+    this._lastBarUtc = utc;
+    this._recomputeFuture();
   }
 
-  /** Bars with the same key belong to the same trading session. */
-  private _sessionKey(timeSec: number): number {
-    if (this._options.sessionStart === "utc-midnight") return Math.floor(timeSec / 86_400);
-    return this._nySessionKey(timeSec);
-  }
-
-  // Key = the NY calendar day the session opened on; bars before 09:30 local
-  // (pre-market / overnight) count toward the previous session.
-  private _nySessionKey(timeSec: number): number {
-    const p = this._nyParts(timeSec);
-    let dayMs = Date.UTC(p.year, p.month - 1, p.day);
-    if (p.minutesOfDay < RTH_OPEN_MINUTES) dayMs -= 86_400_000;
-    return dayMs / 86_400_000;
-  }
-
-  private _nyParts(timeSec: number): {
-    year: number;
-    month: number;
-    day: number;
-    minutesOfDay: number;
-  } {
-    if (!this._nyFormatter) {
-      this._nyFormatter = new Intl.DateTimeFormat("en-US", {
-        timeZone: "America/New_York",
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        hour: "numeric",
-        minute: "numeric",
-        hourCycle: "h23",
-      });
-    }
-    const fields: Record<string, number> = {};
-    for (const part of this._nyFormatter.formatToParts(new Date(timeSec * 1000))) {
-      if (part.type !== "literal") fields[part.type] = Number(part.value);
-    }
-    return {
-      year: fields.year ?? 1970,
-      month: fields.month ?? 1,
-      day: fields.day ?? 1,
-      minutesOfDay: (fields.hour ?? 0) * 60 + (fields.minute ?? 0),
-    };
+  /** Future projection depends on the last bar — rebuild it after each new bar. */
+  private _recomputeFuture(): void {
+    this._breaks = this._breaks.filter((b) => !b.future);
+    this._appendFuture();
   }
 }

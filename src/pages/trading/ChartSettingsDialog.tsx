@@ -5,6 +5,7 @@ import {
   List,
   Paintbrush,
   Plus,
+  SeparatorVertical,
   X,
 } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -82,6 +83,7 @@ const SECTIONS = [
   { id: "status", label: "Status line", Icon: List },
   { id: "scales", label: "Scales and lines", Icon: Layers3 },
   { id: "canvas", label: "Canvas", Icon: Paintbrush },
+  { id: "session-breaks", label: "Session breaks", Icon: SeparatorVertical },
 ] as const;
 type Section = (typeof SECTIONS)[number]["id"];
 export type ChartSettingsSection = Section;
@@ -1423,6 +1425,54 @@ function SettingsSection({ section, prefs, set, setLocal, isDark }: SettingsFiel
           </Group>
         </>
       );
+    case "session-breaks":
+      return (
+        <>
+          <Group title="Separators">
+            <Toggle {...fields} pref="sessionBreaks" label="Daily separators" />
+            <Toggle {...fields} pref="sessionBreaksWeekly" label="Weekly separators" />
+            <Toggle {...fields} pref="sessionBreaksFuture" label="Show future separators" />
+          </Group>
+          <Group title="Daily">
+            <div className={rowClass}>
+              <span className={labelClass}>Line</span>
+              <Swatch
+                label="Daily separator color"
+                color={prefs.sessionBreaksColor}
+                fallback={isDark ? "#8296be" : "#5a6e96"}
+                variant="line"
+                disabled={!prefs.sessionBreaks}
+                line={{ width: prefs.sessionBreaksLineWidth, style: prefs.sessionBreaksLineStyle }}
+                onPick={(color) => set({ sessionBreaksColor: color })}
+                onLineChange={(line) => set({ sessionBreaksLineWidth: line.width, sessionBreaksLineStyle: line.style })}
+                showLineSample
+              />
+            </div>
+          </Group>
+          <Group title="Weekly">
+            <div className={rowClass}>
+              <span className={labelClass}>Line</span>
+              <Swatch
+                label="Weekly separator color"
+                color={prefs.sessionBreaksWeeklyColor}
+                fallback={isDark ? "#8296be" : "#5a6e96"}
+                variant="line"
+                disabled={!prefs.sessionBreaksWeekly}
+                line={{ width: prefs.sessionBreaksWeeklyLineWidth, style: prefs.sessionBreaksWeeklyLineStyle }}
+                onPick={(color) => set({ sessionBreaksWeeklyColor: color })}
+                onLineChange={(line) => set({ sessionBreaksWeeklyLineWidth: line.width, sessionBreaksWeeklyLineStyle: line.style })}
+                showLineSample
+              />
+            </div>
+          </Group>
+          <Group title="Appearance">
+            <div className={rowClass}>
+              <span className={labelClass}>Opacity</span>
+              <Slider label="Session breaks opacity" value={Number(prefs.sessionBreaksOpacity) || 0} onChange={(value) => set({ sessionBreaksOpacity: String(value) })} />
+            </div>
+          </Group>
+        </>
+      );
 
   }
 }
@@ -1433,7 +1483,7 @@ const LEGACY_PRESET_KEY = "opencharts_chart_settings_preset";
 type SavedTemplates = Record<string, Partial<ChartPreferences>>;
 // Only chart settings visible in this dialog belong to its presets. Hidden
 // alert, event and trading preferences must not be reset by a visual template.
-const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","navigationButtons","paneButtons","topMargin","bottomMargin","rightMargin"] as const satisfies readonly (keyof ChartPreferences)[];
+const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","navigationButtons","paneButtons","topMargin","bottomMargin","rightMargin","sessionBreaks","sessionBreaksWeekly","sessionBreaksFuture","sessionBreaksOpacity","sessionBreaksColor","sessionBreaksLineWidth","sessionBreaksLineStyle","sessionBreaksWeeklyColor","sessionBreaksWeeklyLineWidth","sessionBreaksWeeklyLineStyle"] as const satisfies readonly (keyof ChartPreferences)[];
 function visibleTemplate(patch: Patch): Patch {
   return Object.fromEntries(SETTINGS_TEMPLATE_KEYS.flatMap(key => typeof patch[key] === typeof DEFAULT_CHART_PREFS[key] ? [[key, patch[key]]] : [])) as Patch;
 }
@@ -1665,9 +1715,10 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
           bottomMargin: "Bottom",
           rightMargin: "Right",
           indicatorBackgroundOpacity: "Background opacity",
+          sessionBreaksOpacity: "Session breaks opacity",
         }[field];
         setError(`${label} must be a whole number from ${min} to ${max}.`);
-        setSection(field === "indicatorBackgroundOpacity" ? "status" : "canvas");
+        setSection(field === "indicatorBackgroundOpacity" ? "status" : field === "sessionBreaksOpacity" ? "session-breaks" : "canvas");
         return;
       }
     }

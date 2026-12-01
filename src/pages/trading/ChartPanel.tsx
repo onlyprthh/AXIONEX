@@ -51,6 +51,7 @@ import { DrawingToolsManager } from "../../lib/chart-plugins/drawing-tools/manag
 import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import { CrosshairHighlightPrimitive } from "../../lib/chart-plugins/highlight-bar-crosshair/highlight-bar-crosshair.ts";
 import { SessionBreaks } from "../../lib/chart-plugins/session-breaks/session-breaks.ts";
+import { ruleForSymbol } from "../../lib/chart-plugins/session-breaks/session-calendar.ts";
 import { SessionHighlighting } from "../../lib/chart-plugins/session-highlighting/session-highlighting.ts";
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
 import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
@@ -521,31 +522,49 @@ interface PluginBuildCtx {
   isDark: boolean;
   timeframe: Timeframe;
   symbolCategory?: string;
-  // Settings → Events → Session breaks: the colour/width/style picker.
+  // Settings → Session breaks: the daily/weekly toggles and line styles.
   // Empty colour = the theme default.
+  sessionBreaksDaily?: boolean;
+  sessionBreaksWeekly?: boolean;
+  sessionBreaksFuture?: boolean;
+  sessionBreaksOpacity?: string;
   sessionBreaksColor?: string;
   sessionBreaksLineWidth?: string;
   sessionBreaksLineStyle?: string;
+  sessionBreaksWeeklyColor?: string;
+  sessionBreaksWeeklyLineWidth?: string;
+  sessionBreaksWeeklyLineStyle?: string;
 }
 
-const EQUITY_CATEGORY = /stock|equit|share|etf|index|indices/i;
-
 // Session breaks are intraday-only — on daily+ charts every bar is already a
-// full session. Equities/indices reset at 09:30 New York (RTH open); forex,
-// crypto and everything else reset at 00:00 UTC.
+// full session. The rule comes from the instrument's exchange calendar
+// (session-calendar.ts): forex/metals reset 00:00 UTC, US equities 09:30
+// New York, crypto every UTC midnight including weekends.
 function buildSessionBreaks(ctx: PluginBuildCtx): ISeriesPrimitive<Time> | null {
   const intervalMs = timeframeMs(ctx.timeframe) || 60_000;
   if (intervalMs >= 86_400_000) return null;
-  // Settings → Events → Session breaks: colour/width/style used to be
-  // ignored (the plugin always drew 1px dashed in the theme colour).
-  const style = ctx.sessionBreaksLineStyle ?? "dashed";
+  const dailyStyle = ctx.sessionBreaksLineStyle ?? "dashed";
+  const weeklyStyle = ctx.sessionBreaksWeeklyLineStyle ?? "solid";
+  const opacity = Math.max(0, Math.min(100, Number(ctx.sessionBreaksOpacity) || 50)) / 100;
   return new SessionBreaks({
     color:
       ctx.sessionBreaksColor ||
       (ctx.isDark ? "rgba(130, 150, 190, 0.5)" : "rgba(90, 110, 150, 0.45)"),
+    weeklyColor:
+      ctx.sessionBreaksWeeklyColor ||
+      (ctx.isDark ? "rgba(130, 150, 190, 0.85)" : "rgba(90, 110, 150, 0.8)"),
     width: Math.max(1, Math.min(4, Number(ctx.sessionBreaksLineWidth) || 1)),
-    dash: style === "solid" ? [] : style === "dotted" ? [1, 4] : [5, 5],
-    sessionStart: EQUITY_CATEGORY.test(ctx.symbolCategory ?? "") ? "ny-0930" : "utc-midnight",
+    weeklyWidth: Math.max(1, Math.min(4, Number(ctx.sessionBreaksWeeklyLineWidth) || 1)),
+    dash: dailyStyle === "solid" ? [] : dailyStyle === "dotted" ? [1, 4] : [5, 5],
+    weeklyDash: weeklyStyle === "solid" ? [] : weeklyStyle === "dotted" ? [1, 4] : [5, 5],
+    opacity,
+    showDaily: ctx.sessionBreaksDaily ?? true,
+    showWeekly: ctx.sessionBreaksWeekly ?? false,
+    showFuture: ctx.sessionBreaksFuture ?? true,
+    showLabels: true,
+    labelColor: ctx.isDark ? "rgba(148, 163, 184, 0.95)" : "rgba(100, 116, 139, 0.95)",
+    rule: ruleForSymbol(ctx.symbolCategory),
+    intervalSec: Math.max(1, Math.round(intervalMs / 1000)),
   });
 }
 
@@ -3769,8 +3788,9 @@ export function ChartPanel({
   // ── Chart plugin overlays ──────────────────────────────────
   // Re-runs when active plugins change or the chart is recreated (isDark /
   // symbol / timeframe), so primitives are always attached to the live series.
-  // The session-breaks style prefs are deps too — changing the Events-tab
-  // colour/width/style rebuilds the plugin live.
+  // The session-breaks prefs are deps too — changing the Session breaks
+  // section rebuilds the plugin live. "session-breaks" reaches activePlugins
+  // only via the sessionBreaks pref (terminal context synthesises it).
   const symbolCategory = symbolInfo?.category;
   useEffect(() => {
     if (!candleSeriesRef.current) return;
@@ -3784,13 +3804,20 @@ export function ChartPanel({
         isDark,
         timeframe,
         symbolCategory,
+        sessionBreaksDaily: chartPrefs.sessionBreaks,
+        sessionBreaksWeekly: chartPrefs.sessionBreaksWeekly,
+        sessionBreaksFuture: chartPrefs.sessionBreaksFuture,
+        sessionBreaksOpacity: chartPrefs.sessionBreaksOpacity,
         sessionBreaksColor: chartPrefs.sessionBreaksColor,
         sessionBreaksLineWidth: chartPrefs.sessionBreaksLineWidth,
         sessionBreaksLineStyle: chartPrefs.sessionBreaksLineStyle,
+        sessionBreaksWeeklyColor: chartPrefs.sessionBreaksWeeklyColor,
+        sessionBreaksWeeklyLineWidth: chartPrefs.sessionBreaksWeeklyLineWidth,
+        sessionBreaksWeeklyLineStyle: chartPrefs.sessionBreaksWeeklyLineStyle,
       },
       chartPluginsRef.current,
     );
-  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory, chartPrefs.sessionBreaksColor, chartPrefs.sessionBreaksLineWidth, chartPrefs.sessionBreaksLineStyle]);
+  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory, chartPrefs.sessionBreaks, chartPrefs.sessionBreaksWeekly, chartPrefs.sessionBreaksFuture, chartPrefs.sessionBreaksOpacity, chartPrefs.sessionBreaksColor, chartPrefs.sessionBreaksLineWidth, chartPrefs.sessionBreaksLineStyle, chartPrefs.sessionBreaksWeeklyColor, chartPrefs.sessionBreaksWeeklyLineWidth, chartPrefs.sessionBreaksWeeklyLineStyle]);
 
   // ── Live bid/ask price tracking lines ──────────────────────
   // applyBidAskLines moves the existing price lines in-place (applyOptions) or
