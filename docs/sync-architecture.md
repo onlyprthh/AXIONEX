@@ -109,18 +109,38 @@ per-scope merge. HLC as ordering metadata only. No CRDT library.**
   table is **not** exposed via PostgREST, so the RPC receipt echoes the
   first archived loser's `archived_content` / `archived_reason` /
   `archived_field_key` / `archived_id` for the client's preserved mirror;
-  the client pulls the full archive on refresh.
+  the client pulls the full archive on refresh via
+  `axionex_list_preserved` (see "Archive pull" below).
 
 ### Merge rules (in the RPC; mirrored in the client's pull-merge)
 
-- **Drawings and the other 13 tables, per row:** only one side changed
-  → take it. Both changed to identical content → take it, no conflict.
-  Both changed to different content → newer-HLC version becomes the live
-  row; the loser's full content + base + both revisions + HLC goes to
-  `sync_conflicts` (reason `same-row-both-edited`). Edit vs delete →
-  the tombstone wins, the edited version is archived (`edit-vs-delete`).
-  Delete vs delete → idempotent. A stale queued save never resurrects
-  a row deleted elsewhere (the merge path checks `deleted_at` first).
+- **Drawings, per field:** 3-way merge of the drawing JSONB against
+  `base_content` (the `mergeDrawingFields` logic, moved server-side
+  into `axionex_merge_drawing_fields`, modelled on the prefs helper):
+  per field, only one side changed → take it; neither → keep base;
+  both to the same value → take it; both to different values → the
+  newer-HLC side wins the live field and the loser's field value is
+  archived (`same-field-both-edited`, `field_key` = the field; the
+  archive row carries the FULL losing drawing, so Restore-as-copy can
+  re-insert it). Different fields union into one row, revision +1, no
+  conflict, nothing archived. If `base_content` is NULL
+  (`base_uncertain`): per-field LWW by HLC, union for one-sided
+  fields; a field the local side overwrote without ever seeing is
+  archived (`dead-letter-replay` provenance). The whole row is never
+  overwritten blindly. Edit vs delete → the tombstone wins, the
+  edited version is archived (`edit-vs-delete`) — including the
+  stale-base tombstone win path, where the displaced live version is
+  archived instead of deleted silently. Delete vs delete →
+  idempotent. A stale queued save never resurrects a row deleted
+  elsewhere.
+- **The other 13 tables, per row:** only one side changed → take it.
+  Both changed to identical content → take it, no conflict.
+  Both changed to different content → newer-HLC version becomes the
+  live row; the loser's full content + base + both revisions + HLC
+  goes to `sync_conflicts` (reason `same-row-both-edited`). Edit vs
+  delete → the tombstone wins, the edited version is archived
+  (`edit-vs-delete`). Delete vs delete → idempotent. A stale queued
+  save never resurrects a row deleted elsewhere.
 - **Chart preferences, per key:** 3-way merge against `base_content`
   (the `mergePreferenceSnapshots` logic, moved server-side into
   `axionex_merge_prefs_keys`): per key, only one side changed → take it;
@@ -137,6 +157,50 @@ per-scope merge. HLC as ordering metadata only. No CRDT library.**
   (reason `paper-diverged`, full envelope payload) and NOT applied.
   Partially applying a financial transaction is worse than not
   applying it. The envelope must still lead with its account mutation.
+
+### Archive pull
+
+`sync_conflicts` is not PostgREST-exposed, so a tab that never drained
+the winning op cannot see server archive rows — the receipt echo
+reaches only the tab that drained the op. `axionex_list_preserved()`
+(owner-gated, same owner check as the commit RPC) returns the owner's
+`sync_conflicts` rows with status `'preserved'`, newest first (capped
+at 500). The client pulls it on refresh — after every drawings pull
+(`useChartDrawings`) and on every diagnostics-panel refresh
+(`SyncDiagnosticsPanel`) — throttled to one RPC per 30 s
+(`pullPreservedArchive` in `src/services/supabase.ts`), and merges the
+rows into the local mirror via `syncPreservedFromServer`. The merge
+dedupes by server id and by identical losing content (a pull-merge
+archive made under a local id and the server row for the same
+displacement collapse to one entry, keeping the server id), and it
+never undoes a local review decision: a locally dismissed/restored
+entry stays dismissed/restored, because Dismiss/Restore are local-only
+today and the server rows always say `'preserved'`. Still open:
+Dismiss/Restore do not write back to the server, so a dismissed entry
+reappears as `'preserved'` for a tab that never recorded the dismissal
+— the pull keeps the local decision only in the tab that made it.
+
+### Client pull-merge (drawings)
+
+`mergeRemoteDrawings` (`src/hooks/useChartDrawings.ts`) runs the same
+per-field rule as the server merge when the remote row advanced past
+the local acked baseline: fields changed on only one side union into
+the shown drawing; a field changed on both sides goes to the newer
+HLC (the queued op's stamp when one exists — the stamp the server
+will use for the op's own merge — else a fresh stamp, matching the
+stamp the upload op will carry) and the loser's field value is
+archived. The baseline stays the server row: the merged union is
+local-ahead until the server acks it. When no journal op will carry
+the union (e.g. the local edit was made while signed out), the drawing
+is returned in `needsUpload` and the hook queues it via
+`supabaseDrawings.upsert`, so the union reaches the server instead of
+living only in this browser. With no baseline the merge falls back to
+per-field LWW by HLC (union for one-sided fields, `'dead-letter-replay'`
+archive), the same fallback the server uses. `loadFromCloud`
+(`src/services/persistence.ts`) does NOT do per-field merging:
+drawings never flow through `SyncedCollection` — the 13 collections it
+serves keep the per-row rule, because the per-field decision is
+drawings-only.
 
 ### Diagnostics and the preserved archive
 
@@ -240,15 +304,26 @@ shows one entry, not two.
   pre-existing rows byte-identical, the HLC backfill populates, and the
   guard trigger is gone. `supabase/tests/sync-v2.sql` passes:
   owner/non-owner/anonymous gating, duplicate receipts, op-id reuse
-  PT409, stale-base drawing merge (newer HLC wins, older HLC archived),
+  PT409, stale-base drawing merge (per-field: different fields union
+  with no archive, same field newer-HLC wins with a per-field archive,
+  older-HLC op archived as loser with the revision unchanged),
   identical-content no-op, tombstone + idempotent re-delete + edit-vs-
-  delete, prefs disjoint-key merge, same-key divergent merge with
-  per-key archive, base_uncertain merge with `dead-letter-replay`
-  archive, paper envelope with a stale account base archived whole
-  with balances unchanged, op-log population, the discard logger.
-  The scratch setup stubs `auth.uid()`/`auth.jwt()` from
-  `request.jwt.claims` and grants the PostgREST roles table access the
-  way a real Supabase project does by default.
+  delete, stale-base tombstone win archiving the displaced version
+  (current-base tombstone archives nothing), prefs disjoint-key merge,
+  same-key divergent merge with per-key archive, base_uncertain merge
+  with `dead-letter-replay` archive, paper envelope with a stale
+  account base archived whole with balances unchanged, op-log
+  population, the discard logger, and the archive-pull RPC
+  (`axionex_list_preserved`: owner-only, newest-first, returns the
+  same-field and tombstone losers). The scratch setup stubs
+  `auth.uid()`/`auth.jwt()` from `request.jwt.claims` and grants the
+  PostgREST roles table access the way a real Supabase project does by
+  default.
+  **Caveat (per-field pass): the new §A2/§B2/§G SQL assertions were
+  written carefully but NOT re-run against a real Postgres on this VM
+  (no Postgres binaries, no docker/podman) — they need a scratch
+  Postgres 16 run before the migration is ever applied, same as the
+  win-path assertions needed when they were added.**
 - **In TypeScript, against a fake server** (`src/__tests__/
   sync-v2-fake-server.ts`, which imports the TS mirror of the merge
   rules in `src/services/sync/merge.ts`): the brief's scenarios (1)–(11)
@@ -258,24 +333,34 @@ shows one entry, not two.
   offline-then-online catch-up of 10 edits, the existing-conflict
   cutover with 5 synthetic dead letters, delete-vs-edit, paper
   atomicity, HLC skew (+5 min clock), 50 alternating prefs writes with
-  zero 409s and zero dead letters, and diagnostics honesty. The full
-  suite is the gate (see below).
+  zero 409s and zero dead letters, and diagnostics honesty. Scenario
+  (1) now asserts the per-field union (different fields → one row,
+  revision +1, zero `sync_conflicts`); (1b) asserts the client
+  pull-merge unions the same way and reports the union for upload;
+  (2)/(2b) assert same-field newer-wins with the loser's field value
+  archived (`same-field-both-edited`, `field_key`); (2c) asserts the
+  stale-base tombstone archives the displaced version; (2d) asserts a
+  fresh tab pulls the server archive on refresh. The full suite is
+  the gate (see below).
 - **Not verified:** the RPC against the live Supabase project (no
   writes to the live project, by design), and the cutover against the
   owner's real browser state (the live rev123-vs-rev228 conflict and
   the 5 real dead letters can only be exercised on his machine).
 
-## Known design contradiction — needs the owner's decision
+## Per-field drawing merge — the owner's decision (1 Dec 2026)
 
 Brief scenario (1) says: "two tabs, same drawing, different fields →
-merged union, zero sync_conflicts". The approved design rule (implemented
-in `mergeRowContent` and in the RPC) is per-row HLC-LWW: both-changed-
-different → the newer-HLC version becomes the live row, the loser is
-archived. These contradict. **The design rule was followed** (the approved
-mechanism); scenario (1) in `src/__tests__/sync-v2.test.ts` asserts
-convergence plus the design's archive behavior. A per-field drawing
-merge is a follow-up decision for the parent/owner, not a silent
-redesign here.
+merged union, zero sync_conflicts". The original design rule was
+per-row HLC-LWW, which contradicted it. **Resolved by the owner's
+decision (1 Dec ~23:57 IST, under the standing authorization that
+merging is always allowed when it makes things more sufficient):**
+drawings merge per field — different fields union, same field newer
+HLC wins the field and the loser's field value is archived
+(`same-field-both-edited`). The rule is implemented in all three
+places that must agree: the SQL RPC (`axionex_merge_drawing_fields`),
+the TS mirror (`mergeDrawingFields` / `mergeRowContent` with
+`perField`), and the client pull-merge (`mergeRemoteDrawings`). The
+other 13 tables keep per-row HLC-LWW; prefs keep per-key 3-way.
 
 ## Real bugs found while building (all fixed in this branch)
 
@@ -344,14 +429,30 @@ redesign here.
   mirroring the lose path. The TS fake server always echoed it, so the
   TS suite never caught the divergence — `supabase/tests/sync-v2.sql`
   now asserts the win-path archive row + receipt echo, and scenario
-  (2b) pins the client half. Adjacent, NOT fixed here: a stale-base
-  tombstone deletes the live row with result `'applied'` and no archive
-  either, while the TS mirror (`mergeRowContent`) archives the displaced
-  live content on that path — same class of gap, needs a decision
-  before touching. Also still open: `syncPreservedFromServer` has no
-  callers, so a tab that never drained the winning op never sees
-  server archive rows in its own diagnostics (the table is not
-  PostgREST-exposed, so pulling it needs a new RPC, not a small fix).
+  (2b) pins the client half. (With the per-field drawing merge the
+  win-path archive is now per field — `same-field-both-edited` with
+  `field_key` — for drawings; the per-row win path remains for the
+  other 13 tables.)
+- **Adjacent gaps, both closed in the per-field pass:**
+  1. **Stale-base tombstone win path:** a tombstone deleted the live
+     row with result `'applied'` and no archive, while the TS mirror
+     (`mergeRowContent`) archived the displaced live content on that
+     path. The SQL side now archives it too (`edit-vs-delete`, full
+     displaced content, receipt echo) when the live content differs
+     from the op's base; a tombstone from a current base archives
+     nothing. `supabase/tests/sync-v2.sql` §B2 and scenario (2c) pin
+     both sides.
+  2. **Archive pull:** `syncPreservedFromServer` had no callers, so a
+     tab that never drained the winning op never saw server archive
+     rows in its own diagnostics. New RPC `axionex_list_preserved()`
+     returns the owner's preserved rows (the table is not
+     PostgREST-exposed); the client pulls it on refresh
+     (`pullPreservedArchive`, throttled to one RPC per 30 s) into the
+     local mirror, deduping by server id and by identical losing
+     content, and never undoing a local Dismiss/Restore. Scenario
+     (2d) pins the client half; `supabase/tests/sync-v2.sql` §G pins
+     the server half. Still open: Dismiss/Restore do not write back
+     to the server (see "Archive pull").
 
 ## SQL deviations from the brief (documented)
 
@@ -371,14 +472,16 @@ redesign here.
 ## Files
 
 - `supabase/migrations/20261201000000_sync_v2.sql` — the migration
-  (unapplied) + `axionex_commit_mutations_v2` + helpers.
+  (unapplied) + `axionex_commit_mutations_v2` + helpers
+  (`axionex_merge_prefs_keys`, `axionex_merge_drawing_fields`) +
+  `axionex_list_preserved` (archive pull) + `axionex_log_discarded_op`.
 - `supabase/tests/sync-v2.sql` — the real-Postgres test (scenario 12).
 - `src/services/sync/` — `hlc.ts`, `merge.ts`, `journal.ts`,
   `preserved.ts`, `rpc-v2.ts`, `cutover.ts`.
-- `src/services/revisions.ts`, `src/services/supabase.ts`,
-  `src/services/persistence.ts`, `src/services/syncDiagnostics.ts`,
-  `src/services/syncRecovery.ts`, `src/lib/diagnostics-presentation.ts`
-  — rewritten for v2.
+- `src/services/revisions.ts`, `src/services/supabase.ts`
+  (incl. `pullPreservedArchive`), `src/services/persistence.ts`,
+  `src/services/syncDiagnostics.ts`, `src/services/syncRecovery.ts`,
+  `src/lib/diagnostics-presentation.ts` — rewritten for v2.
 - `src/hooks/useChartDrawings.ts`, `src/hooks/useSupabasePrefsSync.ts`,
   `src/hooks/useSyncStatus.ts`, `src/components/SyncDiagnosticsPanel.tsx`,
   `src/components/MarketMonitor.tsx`, `src/pages/TradingPage.tsx` —

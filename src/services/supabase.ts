@@ -71,7 +71,7 @@ import {
   type RpcV2OpResult,
 } from "./sync/rpc-v2.ts";
 import { hlcNow } from "./sync/hlc.ts";
-import { recordPreserved } from "./sync/preserved.ts";
+import { recordPreserved, syncPreservedFromServer, type PreservedEntry } from "./sync/preserved.ts";
 
 /** Sync states. "conflict" and "stuck" were retired with sync v2 (see docs/sync-architecture.md). */
 export type SupabaseSyncState = "supabase" | "local" | "saving" | "offline" | "retrying" | "attention";
@@ -236,6 +236,62 @@ export async function readAtomicPaperRows(): Promise<unknown> {
   if (!owner) return null;
   const result = await postgrest<unknown>("/rpc/axionex_read_paper_snapshot", {method:"POST",body:"{}"});
   return result.ok && syncUserId() === owner ? result.data : null;
+}
+
+const PRESERVED_PULL_PATH = "/rpc/axionex_list_preserved";
+/** Min interval between server archive pulls (the diagnostics panel refreshes every 5 s; the RPC is small but need not fire that often). */
+let lastPreservedPullAt = 0;
+const PRESERVED_PULL_MIN_INTERVAL_MS = 30_000;
+
+/**
+ * Pull the server's preserved archive into the local mirror.
+ * `sync_conflicts` is not PostgREST-exposed, so a tab that never
+ * drained the winning op can only see server archive rows through this
+ * RPC — the receipt echo reaches only the tab that drained the op.
+ * Called on refresh (drawings pull + diagnostics panel); throttled to
+ * one RPC per 30 s unless `force` is set (tests). Non-fatal: a failed
+ * pull leaves the local mirror as-is and the next refresh retries.
+ * Returns false when nothing was pulled (signed out, throttled, or the
+ * RPC failed).
+ */
+export async function pullPreservedArchive(opts?: { force?: boolean }): Promise<boolean> {
+  const owner = syncUserId();
+  if (!owner) return false;
+  const now = Date.now();
+  if (!opts?.force && now - lastPreservedPullAt < PRESERVED_PULL_MIN_INTERVAL_MS) return false;
+  lastPreservedPullAt = now;
+  const result = await postgrest<unknown>(PRESERVED_PULL_PATH, { method: "POST", body: "{}" });
+  if (!result.ok || syncUserId() !== owner || !Array.isArray(result.data)) return false;
+  const rows: PreservedEntry[] = [];
+  for (const raw of result.data) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    if (
+      typeof row.id !== "string" ||
+      typeof row.table_name !== "string" ||
+      typeof row.row_key !== "string" ||
+      typeof row.reason !== "string" ||
+      typeof row.created_at !== "string"
+    ) {
+      continue;
+    }
+    rows.push({
+      id: row.id,
+      table: row.table_name,
+      row_key: row.row_key,
+      field_key: typeof row.field_key === "string" ? row.field_key : null,
+      local_content: row.local_content ?? null,
+      remote_content: row.remote_content ?? null,
+      base_content: row.base_content ?? null,
+      local_revision: typeof row.local_revision === "number" ? row.local_revision : null,
+      remote_revision: typeof row.remote_revision === "number" ? row.remote_revision : null,
+      reason: row.reason,
+      status: row.status === "restored" || row.status === "dismissed" ? row.status : "preserved",
+      created_at: row.created_at,
+      resolved_at: typeof row.resolved_at === "string" ? row.resolved_at : null,
+    });
+  }
+  return syncPreservedFromServer(rows);
 }
 
 /** A v2 mutation (one op of an envelope). `base_content` / HLC default from the scope baseline when omitted. */

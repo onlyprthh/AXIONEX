@@ -206,12 +206,20 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
   const cloudBlue = { drawing_id: "d1", drawing: { ...d1, color: "#0000ff" }, revision: 5, deleted_at: null };
 
   it("no baseline + differing content is a conflict, never a silent overwrite", () => {
-    const { merged, conflicts } = mergeRemoteDrawings([{ ...d1, color: "#ff0000" }], [cloudBlue], "FX:EURUSD", "1h");
+    // No baseline (base_uncertain): per-field LWW by HLC, union for
+    // one-sided fields. The local edit carries a fresh stamp, so it wins
+    // the colour field — exactly what the server's base_uncertain merge
+    // will do when the union uploads — and the remote blue is archived
+    // ('dead-letter-replay'), never silently dropped.
+    const { merged, conflicts, needsUpload } = mergeRemoteDrawings([{ ...d1, color: "#ff0000" }], [cloudBlue], "FX:EURUSD", "1h");
     expect(conflicts).toBe(1);
-    expect(merged).toEqual([{ ...d1, color: "#0000ff" }]);
+    expect(merged).toEqual([{ ...d1, color: "#ff0000" }]);
+    expect(needsUpload).toEqual([{ ...d1, color: "#ff0000" }]);
     const saved = listPreserved().find((e) => e.table === "drawings" && e.row_key === "drawing:FX:EURUSD:d1");
-    expect(saved?.local_content).toEqual({ ...d1, color: "#ff0000" });
-    expect(saved?.remote_content).toEqual({ ...d1, color: "#0000ff" });
+    expect(saved?.local_content).toEqual({ ...d1, color: "#0000ff" });
+    expect(saved?.remote_content).toEqual({ ...d1, color: "#ff0000" });
+    expect(saved?.reason).toBe("dead-letter-replay");
+    expect(saved?.field_key).toBe("color");
   });
 
   it("no baseline + identical content is not a conflict", () => {
@@ -263,9 +271,10 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
     expect(op).not.toBeNull();
     expect(persistJournalOp("user-123", op!)).toBe(true);
     expect(pendingOpsForScope(scope)).toHaveLength(1);
-    // Local edited AGAIN after the pending write: the server row is
-    // shown, but the queued op is NOT archived or counted here — the
-    // server archives the loser on drain and mirrors it from the receipt.
+    // Local edited AGAIN after the pending write: the per-field merge
+    // shows the union (the latest local colour, green) — the queued op
+    // is NOT archived or counted here; the server archives the loser
+    // on drain and mirrors it from the receipt.
     const { merged, conflicts } = mergeRemoteDrawings(
       [{ ...d1, color: "#00ff00" }],
       [{ ...cloudBlue, revision: 7 }],
@@ -273,7 +282,7 @@ describe("mergeRemoteDrawings baseline (H4)", () => {
       "1h",
     );
     expect(conflicts).toBe(0);
-    expect(merged).toEqual([{ ...d1, color: "#0000ff" }]);
+    expect(merged).toEqual([{ ...d1, color: "#00ff00" }]);
     expect(listPreserved()).toEqual([]);
     expect(pendingOpsForScope(scope)).toHaveLength(1);
     // A pending write under the cloud revision is stale cloud: keep local.
@@ -309,16 +318,23 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
     act(() => window.dispatchEvent(new CustomEvent("nexus-sync-remote", { detail: { table: "drawings" } })));
     await waitFor(() => expect(hook.result.current.drawings).toEqual([]));
     await waitFor(async () => expect(await api.chartDrawings.list("FX:EURUSD")).toEqual([]));
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    // No drawing write may fire while receiving remote rows. The
+    // preserved-archive pull is a read (POST to the list RPC), not an
+    // echo of the drawing, so it is excluded from this assertion.
+    expect(fetchMock.mock.calls.some(([url, init]) => init?.method === "POST" && !String(url).includes("/rpc/axionex_list_preserved"))).toBe(false);
     await teardown(hook);
   });
   it("M2: undo after a remote merge does not resurrect pre-merge local state", async () => {
     installLocksMock();
     signIn();
     const green = { ...d1, color: "#00ff00" };
+    // Real server rows always carry an HLC stamp; the green row is the
+    // newer cloud version (stamped ahead of the local edit), so the
+    // per-field pull-merge adopts it and archives the local red.
+    const greenHlc = Date.now() + 60_000;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "GET" && url.includes("/drawings?")) {
-        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: green, revision: 7, deleted_at: null }] };
+        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: green, revision: 7, deleted_at: null, hlc_ms: greenHlc, hlc_counter: 0, hlc_node: "tab-b" }] };
       }
       return { ok: true, json: async () => [] };
     });
@@ -335,7 +351,9 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
     const blue = { ...d1, color: "#0000ff" };
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (init?.method === "GET" && url.includes("/drawings?")) {
-        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: blue, revision: 9, deleted_at: null }] };
+        // Stamped ahead of the local edit queued just above, so the blue
+        // version is the newer side and the pull-merge adopts it.
+        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: blue, revision: 9, deleted_at: null, hlc_ms: Date.now() + 60_000, hlc_counter: 0, hlc_node: "tab-b" }] };
       }
       return { ok: true, json: async () => [] };
     });
@@ -358,7 +376,10 @@ describe("remote merge vs undo (M2) and conflict resolution refresh (L7)", () =>
     const red = { ...d1, color: "#ff0000" };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "GET" && url.includes("/drawings?")) {
-        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: blue, revision: 5, deleted_at: null }] };
+        // Real server rows always carry an HLC stamp; the blue row is the
+        // newer cloud version (stamped ahead of the local edit), so the
+        // per-field pull-merge adopts it and archives the local red.
+        return { ok: true, json: async () => [{ drawing_id: "d1", drawing: blue, revision: 5, deleted_at: null, hlc_ms: Date.now() + 60_000, hlc_counter: 0, hlc_node: "tab-b" }] };
       }
       return { ok: true, json: async () => [] };
     });

@@ -21,7 +21,8 @@
 
 import { contentForTableRow, scopeForTableRow } from "../services/revisions.ts";
 import { compareHlc, type HlcStamp } from "../services/sync/hlc.ts";
-import { mergePrefsKeys, mergeRowContent, sameJson } from "../services/sync/merge.ts";
+import { mergePrefsKeys, mergeRowContent, sameJson, type ArchivedLoser } from "../services/sync/merge.ts";
+import type { PreservedEntry } from "../services/sync/preserved.ts";
 import type { RpcV2Op, RpcV2OpResult } from "../services/sync/rpc-v2.ts";
 
 export interface FakeServerRow {
@@ -44,6 +45,9 @@ export class FakeSyncServer {
   private rows = new Map<string, FakeServerRow>();
   private receipts = new Map<string, RpcV2OpResult[]>();
   private failure: number | null = null;
+  /** Server-side sync_conflicts rows (the authority for axionex_list_preserved). */
+  private conflicts: PreservedEntry[] = [];
+  private conflictSeq = 0;
   /** Every request the fake saw, in order (for ordering assertions). */
   calls: Array<{ url: string; init?: RequestInit }> = [];
   /** RPC bodies received, in order (parsed). */
@@ -105,10 +109,57 @@ export class FakeSyncServer {
     return [...this.rows.values()].filter((e) => e.table === table).map((e) => e.row);
   }
 
+  /** Record one archived loser in the server-side conflicts store and return its id. */
+  private recordConflict(
+    op: RpcV2Op,
+    loser: ArchivedLoser,
+    liveContent: unknown,
+    liveRevision: number,
+  ): string {
+    this.conflictSeq += 1;
+    const entry: PreservedEntry = {
+      id: `fake-conflict-${op.table}-${this.conflictSeq}`,
+      table: op.table,
+      row_key: scopeForTableRow(op.table, op.row) ?? `${op.table}|unknown`,
+      field_key: loser.fieldKey ?? null,
+      local_content: loser.content,
+      remote_content: liveContent,
+      base_content: loser.baseContent,
+      local_revision: op.base_revision,
+      remote_revision: liveRevision,
+      reason: loser.reason,
+      status: "preserved",
+      created_at: nowIso(),
+      resolved_at: null,
+    };
+    this.conflicts.push(entry);
+    return entry.id;
+  }
+
+  /** All server-side preserved rows (what axionex_list_preserved returns). */
+  listConflicts(): PreservedEntry[] {
+    return [...this.conflicts];
+  }
+
   /** The fetch implementation to stub in place of the global fetch. */
   handle = async (url: string, init?: RequestInit): Promise<FetchResult> => {
     this.calls.push({ url, init });
     const method = init?.method ?? "GET";
+    if (url.includes("/rpc/axionex_list_preserved") && method === "POST") {
+      if (this.failure !== null) {
+        return this.failure === 0
+          ? Promise.reject(new Error("Network error (fake offline)"))
+          : { ok: false, status: this.failure, json: async () => ({ message: `fake HTTP ${this.failure}` }) };
+      }
+      // The real axionex_list_preserved() RPC returns the sync_conflicts
+      // columns, whose table column is named `table_name` — the stored
+      // entries keep the client-side `table` field (see listConflicts),
+      // so rename it here exactly like the SQL RPC's jsonb does.
+      const rows = this.conflicts
+        .filter((c) => c.status === "preserved")
+        .map(({ table, ...rest }) => ({ ...rest, table_name: table }));
+      return { ok: true, status: 200, json: async () => rows };
+    }
     if (url.includes("/rpc/axionex_commit_mutations_v2") && method === "POST") {
       const body = JSON.parse(String(init?.body ?? "{}")) as { p_operation_id: string; p_operations: RpcV2Op[] };
       this.rpcBodies.push(body);
@@ -161,17 +212,25 @@ export class FakeSyncServer {
       if (diverged) {
         return ops.map((op) => {
           const current = this.rows.get(this.key(op.table, op.row) ?? "");
+          const currentContent = current ? contentForTableRow(op.table, current.row) : null;
+          const loser: ArchivedLoser = {
+            content: ops.map((o) => ({ table: o.table, row: o.row })),
+            winnerContent: currentContent,
+            baseContent: null,
+            reason: "paper-diverged",
+          };
+          const id = this.recordConflict(op, loser, currentContent, current?.revision ?? 0);
           return {
             table: op.table,
             revision: current?.revision ?? 0,
             hlc_ms: current?.hlc.ms ?? 0,
             hlc_counter: current?.hlc.counter ?? 0,
             result: "archived-loser" as const,
-            content: current ? contentForTableRow(op.table, current.row) : null,
+            content: currentContent,
             archived: true,
-            archived_content: ops.map((o) => ({ table: o.table, row: o.row })),
+            archived_content: loser.content,
             archived_reason: "paper-diverged",
-            archived_id: `fake-conflict-${op.table}-${Date.now()}`,
+            archived_id: id,
           };
         });
       }
@@ -234,6 +293,7 @@ export class FakeSyncServer {
       const winnerHlc = compareHlc(opHlc, current.hlc) >= 0 ? opHlc : current.hlc;
       const row = { ...current.row, prefs: outcome.merged, revision: newRevision, deleted_at: null, hlc_ms: winnerHlc.ms, hlc_counter: winnerHlc.counter, hlc_node: winnerHlc.node, updated_at: stamp };
       this.rows.set(key, { table: op.table, row, revision: newRevision, hlc: winnerHlc });
+      const conflictIds = outcome.archived.map((loser) => this.recordConflict(op, loser, outcome.merged, newRevision));
       const loser = outcome.archived[0];
       return {
         table: op.table,
@@ -248,7 +308,7 @@ export class FakeSyncServer {
               archived_content: loser.content,
               archived_reason: loser.reason,
               archived_field_key: loser.fieldKey,
-              archived_id: `fake-conflict-prefs-${loser.fieldKey ?? "row"}-${Date.now()}`,
+              archived_id: conflictIds[0],
             }
           : {}),
       };
@@ -263,8 +323,24 @@ export class FakeSyncServer {
       current.hlc,
       op.kind === "tombstone",
       remoteDeleted,
+      op.table === "drawings",
     );
-    const loser = "archived" in outcome ? outcome.archived?.[0] : undefined;
+    const losers = "archived" in outcome ? outcome.archived ?? [] : [];
+    // The server is the only party that sees both versions at displacement
+    // time: every archived loser lands in the conflicts store, so a tab
+    // that never drained the winning op can pull it via axionex_list_preserved.
+    const liveRevision = outcome.result === "applied" || outcome.result === "merged" ? current.revision + 1 : current.revision;
+    const conflictIds = losers.map((loser) => this.recordConflict(op, loser, outcome.content, liveRevision));
+    const loser = losers[0];
+    const archivedEcho = loser
+      ? {
+          archived: true,
+          archived_content: loser.content,
+          archived_reason: loser.reason,
+          ...(loser.fieldKey ? { archived_field_key: loser.fieldKey } : {}),
+          archived_id: conflictIds[0],
+        }
+      : {};
     switch (outcome.result) {
       case "noop":
         return {
@@ -277,62 +353,57 @@ export class FakeSyncServer {
         };
       case "applied": {
         const newRevision = current.revision + 1;
+        // Per-field drawing merge: the live content is the merged union,
+        // not the op's row — and the row HLC is the winner's (max), not
+        // the op's, when the union carries remote fields.
+        const isUnion = op.table === "drawings" && !sameJson(outcome.content, localContent);
+        const winnerHlc = isUnion ? (compareHlc(opHlc, current.hlc) >= 0 ? opHlc : current.hlc) : opHlc;
         const row = {
           ...current.row,
           ...op.row,
           revision: newRevision,
           deleted_at: op.kind === "tombstone" ? stamp : null,
-          hlc_ms: opHlc.ms,
-          hlc_counter: opHlc.counter,
-          hlc_node: opHlc.node,
+          hlc_ms: winnerHlc.ms,
+          hlc_counter: winnerHlc.counter,
+          hlc_node: winnerHlc.node,
           updated_at: stamp,
         };
-        this.rows.set(key, { table: op.table, row, revision: newRevision, hlc: opHlc });
+        if (isUnion) (row as Record<string, unknown>).drawing = outcome.content;
+        this.rows.set(key, { table: op.table, row, revision: newRevision, hlc: winnerHlc });
         return {
           table: op.table,
           revision: newRevision,
-          hlc_ms: opHlc.ms,
-          hlc_counter: opHlc.counter,
+          hlc_ms: winnerHlc.ms,
+          hlc_counter: winnerHlc.counter,
           result: "applied",
-          content: op.kind === "tombstone" ? null : contentForTableRow(op.table, op.row),
-          ...(loser
-            ? {
-                archived: true,
-                archived_content: loser.content,
-                archived_reason: loser.reason,
-                archived_id: `fake-conflict-${op.table}-${Date.now()}`,
-              }
-            : {}),
+          content: op.kind === "tombstone" ? null : isUnion ? outcome.content : contentForTableRow(op.table, op.row),
+          ...archivedEcho,
         };
       }
       case "merged": {
         const newRevision = current.revision + 1;
+        const winnerHlc = compareHlc(opHlc, current.hlc) >= 0 ? opHlc : current.hlc;
         const row = {
           ...current.row,
           ...op.row,
           revision: newRevision,
           deleted_at: null,
-          hlc_ms: opHlc.ms,
-          hlc_counter: opHlc.counter,
-          hlc_node: opHlc.node,
+          hlc_ms: winnerHlc.ms,
+          hlc_counter: winnerHlc.counter,
+          hlc_node: winnerHlc.node,
           updated_at: stamp,
         };
-        this.rows.set(key, { table: op.table, row, revision: newRevision, hlc: opHlc });
+        // Per-field drawing merge: the live content is the merged union, not the op's row.
+        if (op.table === "drawings") (row as Record<string, unknown>).drawing = outcome.content;
+        this.rows.set(key, { table: op.table, row, revision: newRevision, hlc: winnerHlc });
         return {
           table: op.table,
           revision: newRevision,
-          hlc_ms: opHlc.ms,
-          hlc_counter: opHlc.counter,
+          hlc_ms: winnerHlc.ms,
+          hlc_counter: winnerHlc.counter,
           result: "merged",
-          content: contentForTableRow(op.table, op.row),
-          ...(loser
-            ? {
-                archived: true,
-                archived_content: loser.content,
-                archived_reason: loser.reason,
-                archived_id: `fake-conflict-${op.table}-${Date.now()}`,
-              }
-            : {}),
+          content: op.table === "drawings" ? outcome.content : contentForTableRow(op.table, op.row),
+          ...archivedEcho,
         };
       }
       case "archived-loser":
@@ -343,14 +414,7 @@ export class FakeSyncServer {
           hlc_counter: current.hlc.counter,
           result: "archived-loser",
           content: remoteContent,
-          ...(loser
-            ? {
-                archived: true,
-                archived_content: loser.content,
-                archived_reason: loser.reason,
-                archived_id: `fake-conflict-${op.table}-${Date.now()}`,
-              }
-            : {}),
+          ...archivedEcho,
         };
     }
   }

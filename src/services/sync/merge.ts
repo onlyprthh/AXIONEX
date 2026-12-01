@@ -10,14 +10,27 @@
  * (hlc_ms, hlc_counter, hlc_node) lexicographically.
  *
  * Rules, per scope:
- *  - DRAWINGS / OTHER 13 TABLES (one row per key): different rows never
- *    conflict. Same row, only one side changed vs the base → take the
- *    changed side. Both changed to identical content → take it, no
- *    conflict. Both changed to different content → the newer-HLC version
- *    becomes the live row; the loser's full content is archived.
- *    Edit vs delete: the tombstone wins, the edited version is archived.
- *    Delete vs delete: idempotent, no conflict. A stale queued save must
- *    never resurrect a row deleted elsewhere.
+ *  - DRAWINGS (one row per key): per-FIELD 3-way merge against the
+ *    base (the owner's decision — the more sufficient mechanism):
+ *    fields changed on only one side union into one row, revision +1,
+ *    no conflict, nothing archived. A field changed on both sides to
+ *    different values goes to the newer-HLC side, and the loser's
+ *    field value is archived (reason 'same-field-both-edited',
+ *    fieldKey = the field; the archive carries the full losing
+ *    drawing so Restore-as-copy can re-insert it). With no base
+ *    (base_uncertain): per-field LWW by HLC, union for one-sided
+ *    fields; a field the local side overwrote unseen is archived
+ *    with 'dead-letter-replay' (same provenance as prefs).
+ *    Edit vs delete: the tombstone wins, the edited version is
+ *    archived. Delete vs delete: idempotent, no conflict. A stale
+ *    queued save must never resurrect a row deleted elsewhere.
+ *  - THE OTHER 13 TABLES (one row per key): per-ROW HLC-LWW. Same
+ *    row, only one side changed vs the base → take the changed side.
+ *    Both changed to identical content → take it, no conflict. Both
+ *    changed to different content → the newer-HLC version becomes
+ *    the live row; the loser's full content is archived.
+ *    Edit vs delete: the tombstone wins, the edited version is
+ *    archived. Delete vs delete: idempotent, no conflict.
  *  - CHART PREFERENCES (one row per symbol; symbol '' = global): per-key
  *    3-way merge against the base. Per key, only one side changed →
  *    take it; neither → keep base; both changed to the same value →
@@ -73,14 +86,104 @@ export interface RowVersion {
   deleted: boolean;
 }
 
+export interface DrawingFieldsMergeOutcome {
+  merged: Record<string, unknown>;
+  /** One entry per field both sides changed to different values (the loser's full drawing, fieldKey names the field). */
+  archived: ArchivedLoser[];
+  /** True when any field differs on both sides and lost. */
+  hadConflict: boolean;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
 /**
- * Merge one non-prefs row (drawings + the other 12 tables).
+ * Per-field 3-way merge of a drawing's JSONB content against the base
+ * (the owner's decision — the more sufficient mechanism, modelled on
+ * mergePrefsKeys). Drawing fields are top-level keys of the drawing
+ * object; nested values (e.g. a path's points array) are atomic.
+ *
+ * The archive shape differs from prefs on purpose: a drawing loser is
+ * archived as the FULL losing drawing with fieldKey naming the
+ * diverged field (prefs archive the single key/value) because
+ * Restore-as-copy needs a whole drawing to re-insert.
+ *
+ * `base` null = base_uncertain (the op never saw the server row):
+ * per-field LWW by HLC, union for one-sided fields; a field the local
+ * side overwrote unseen is archived with 'dead-letter-replay'.
+ */
+export function mergeDrawingFields(
+  base: unknown,
+  local: unknown,
+  remote: unknown,
+  localHlc: HlcStamp,
+  remoteHlc: HlcStamp,
+): DrawingFieldsMergeOutcome {
+  const merged: Record<string, unknown> = {};
+  const archived: ArchivedLoser[] = [];
+  const localWins = compareHlc(localHlc, remoteHlc) >= 0;
+  const baseRec = isRecord(base) ? base : null;
+  const localRec = isRecord(local) ? local : {};
+  const remoteRec = isRecord(remote) ? remote : {};
+  for (const key of new Set([...Object.keys(baseRec ?? {}), ...Object.keys(localRec), ...Object.keys(remoteRec)])) {
+    const b = baseRec?.[key];
+    const l = localRec[key];
+    const r = remoteRec[key];
+    if (sameJson(l, r)) {
+      if (l !== undefined) merged[key] = l;
+      continue;
+    }
+    if (baseRec === null) {
+      // base_uncertain: one-sided fields union; both-sided → newer HLC wins the field.
+      if (l === undefined) {
+        merged[key] = r;
+        continue;
+      }
+      if (r === undefined) {
+        merged[key] = l;
+        continue;
+      }
+      if (localWins) {
+        merged[key] = l;
+        archived.push({ content: remote, winnerContent: local, baseContent: null, reason: "dead-letter-replay", fieldKey: key });
+      } else {
+        merged[key] = r;
+        archived.push({ content: local, winnerContent: remote, baseContent: null, reason: "dead-letter-replay", fieldKey: key });
+      }
+      continue;
+    }
+    if (sameJson(l, b)) {
+      if (r !== undefined) merged[key] = r;
+      continue;
+    }
+    if (sameJson(r, b)) {
+      if (l !== undefined) merged[key] = l;
+      continue;
+    }
+    // Both changed to different values → newer HLC wins the live field,
+    // the loser's whole version is archived (fieldKey names the field).
+    if (localWins) {
+      if (l !== undefined) merged[key] = l;
+      archived.push({ content: remote, winnerContent: local, baseContent: base, reason: "same-field-both-edited", fieldKey: key });
+    } else {
+      if (r !== undefined) merged[key] = r;
+      archived.push({ content: local, winnerContent: remote, baseContent: base, reason: "same-field-both-edited", fieldKey: key });
+    }
+  }
+  return { merged, archived, hadConflict: archived.length > 0 };
+}
+
+/**
+ * Merge one non-prefs row (drawings + the other 13 tables).
  *
  * @param base    The last-synced baseline content (null = row is new / base unknown).
  * @param local   The incoming op's new content (null when the op is a tombstone).
  * @param remote  The current server row content.
  * @param localHlc / remoteHlc  HLC stamps of the two versions.
  * @param localIsTombstone  The incoming op deletes the row.
+ * @param perField  Drawings only: merge per field (3-way) instead of
+ *   per-row LWW when both sides changed to different content.
  */
 export function mergeRowContent(
   base: unknown,
@@ -90,6 +193,7 @@ export function mergeRowContent(
   remoteHlc: HlcStamp,
   localIsTombstone: boolean,
   remoteDeleted: boolean,
+  perField = false,
 ): MergeOutcome {
   // A stale queued save must never resurrect a row deleted elsewhere.
   if (remoteDeleted && !localIsTombstone) {
@@ -128,6 +232,24 @@ export function mergeRowContent(
   if (sameJson(local, remote)) return { result: "noop", content: remote };
   if (sameJson(local, base)) return { result: "noop", content: remote };
   if (sameJson(remote, base)) return { result: "applied", content: local };
+  // Both changed to different content.
+  if (perField && isRecord(local) && isRecord(remote)) {
+    // Drawings: per-field 3-way merge — fields changed on only one side
+    // union, a field changed on both sides goes to the newer HLC and the
+    // loser's field value is archived. (Non-object content falls through
+    // to per-row LWW below; drawings are always objects.)
+    const fields = mergeDrawingFields(base, local, remote, localHlc, remoteHlc);
+    if (fields.archived.length === 0) {
+      if (sameJson(fields.merged, remote)) return { result: "noop", content: remote };
+      return { result: "applied", content: fields.merged };
+    }
+    if (sameJson(fields.merged, remote)) {
+      // The op lost every field it changed: nothing to write, but the
+      // losing field values are preserved for review.
+      return { result: "archived-loser", content: remote, archived: fields.archived };
+    }
+    return { result: "merged", content: fields.merged, archived: fields.archived };
+  }
   // Both changed to different content → newer HLC wins live, loser archived.
   if (compareHlc(localHlc, remoteHlc) >= 0) {
     return {

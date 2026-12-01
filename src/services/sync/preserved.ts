@@ -143,6 +143,34 @@ export function syncPreservedFromServer(rows: PreservedEntry[]): boolean {
   // Server rows win for ids the server knows; local-only rows (e.g. a
   // cutover archive not yet uploaded) are kept.
   const byId = new Map(entries.map((e) => [e.id, e]));
-  for (const row of rows) byId.set(row.id, row);
+  for (const row of rows) {
+    const existing = byId.get(row.id);
+    if (existing) {
+      // A local review decision (dismissed/restored) is never undone by
+      // a pull: Dismiss/Restore are local-only today and the server rows
+      // always say 'preserved'. Keep the local status.
+      if (existing.status !== "preserved") continue;
+      byId.set(row.id, row);
+      continue;
+    }
+    // The same displacement may already be mirrored locally under a
+    // local id (a pull-merge archive, or a receipt echo whose id the
+    // server never issued): the server row replaces it so the review
+    // list shows ONE entry, with the server id. A locally-resolved copy
+    // is kept as-is.
+    const dup = [...byId.values()].find(
+      (e) =>
+        e.table === row.table &&
+        e.row_key === row.row_key &&
+        e.field_key === row.field_key &&
+        e.reason === row.reason &&
+        sameJson(e.local_content, row.local_content),
+    );
+    if (dup) {
+      if (dup.status !== "preserved") continue;
+      byId.delete(dup.id);
+    }
+    byId.set(row.id, row);
+  }
   return writePreserved([...byId.values()]);
 }

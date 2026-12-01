@@ -37,6 +37,11 @@ BEGIN
         RAISE EXCEPTION 'nonowner RPC execution allowed';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
+    BEGIN
+        PERFORM public.axionex_list_preserved();
+        RAISE EXCEPTION 'nonowner list_preserved allowed';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
 END $$;
 SET request.jwt.claims TO '{"sub":"7d25ea41-6e15-4047-b12c-6aa4f4e17dd7","email":"cyberproggrame@gmail.com","app_metadata":{"nexus_owner":true}}';
 DO $$
@@ -106,6 +111,9 @@ BEGIN
         RAISE EXCEPTION 'drawing fast path failed: %', v_receipt;
     END IF;
     -- Stale base (1, row is at 2), newer HLC: the op wins, rev 3, merged.
+    -- A single-field drawing: the price field is the same field on both
+    -- sides, so this is a same-field win (reason
+    -- 'same-field-both-edited', field_key 'price'), not a whole-row win.
     v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
         jsonb_build_object('table','drawings','kind','upsert','base_revision',1,
             'base_content','{"type":"trendline","price":100}'::jsonb,
@@ -124,12 +132,14 @@ BEGIN
     -- silently on a NULL comparison.
     IF (v_receipt->0->>'archived') IS DISTINCT FROM 'true'
        OR (v_receipt->0->'archived_content') IS DISTINCT FROM '{"type":"trendline","price":110}'::jsonb
-       OR (v_receipt->0->>'archived_reason') IS DISTINCT FROM 'same-row-both-edited' THEN
+       OR (v_receipt->0->>'archived_reason') IS DISTINCT FROM 'same-field-both-edited'
+       OR (v_receipt->0->>'archived_field_key') IS DISTINCT FROM 'price' THEN
         RAISE EXCEPTION 'win-path merge did not echo the displaced version: %', v_receipt;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
                    WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d1'
-                   AND reason = 'same-row-both-edited'
+                   AND reason = 'same-field-both-edited'
+                   AND field_key = 'price'
                    AND local_content = '{"type":"trendline","price":110}'::jsonb
                    AND remote_content = '{"type":"trendline","price":120}'::jsonb
                    AND local_revision = 2 AND remote_revision = 3
@@ -149,7 +159,8 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
                    WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d1'
-                   AND reason = 'same-row-both-edited'
+                   AND reason = 'same-field-both-edited'
+                   AND field_key = 'price'
                    AND local_content = '{"type":"trendline","price":130}'::jsonb
                    AND status = 'preserved') THEN
         RAISE EXCEPTION 'drawing loser not archived';
@@ -163,6 +174,90 @@ BEGIN
                 'drawing','{"type":"trendline","price":120}'::jsonb,'deleted_at',NULL))));
     IF v_receipt->0->>'revision' <> '3' OR v_receipt->0->>'result' <> 'applied' THEN
         RAISE EXCEPTION 'identical-content merge bumped the revision: %', v_receipt;
+    END IF;
+
+    -- A2. Drawings, per-field 3-way merge: different fields union
+    -- (revision +1, no sync_conflicts row); same field newer-HLC wins
+    -- and the loser's field value is archived per field.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',0,'base_content',NULL,
+            'hlc_ms',1000,'hlc_counter',0,'hlc_node','tab-a',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d2',
+                'drawing','{"type":"trendline","price":100,"color":"red","width":1}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '1' THEN RAISE EXCEPTION 'per-field setup insert failed: %', v_receipt; END IF;
+    -- Tab A edits colour (green) from base rev 1: fast path, rev 2.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',1,
+            'base_content','{"type":"trendline","price":100,"color":"red","width":1}'::jsonb,
+            'hlc_ms',2000,'hlc_counter',0,'hlc_node','tab-a',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d2',
+                'drawing','{"type":"trendline","price":100,"color":"green","width":1}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '2' THEN RAISE EXCEPTION 'per-field setup fast path failed: %', v_receipt; END IF;
+    -- Tab B edits a DIFFERENT field (width → 2) from the same stale
+    -- base (rev 1): the union is the live row at rev 3, result
+    -- 'applied', no archive, no sync_conflicts row.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',1,
+            'base_content','{"type":"trendline","price":100,"color":"red","width":1}'::jsonb,
+            'hlc_ms',3000,'hlc_counter',0,'hlc_node','tab-b',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d2',
+                'drawing','{"type":"trendline","price":100,"color":"red","width":2}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '3' OR v_receipt->0->>'result' <> 'applied'
+       OR v_receipt->0->'content' <> '{"type":"trendline","price":100,"color":"green","width":2}'::jsonb
+       OR (v_receipt->0->>'archived') IS DISTINCT FROM 'false' THEN
+        RAISE EXCEPTION 'different-field drawing edits did not union: %', v_receipt;
+    END IF;
+    IF EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
+               WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d2') THEN
+        RAISE EXCEPTION 'different-field union archived a loser';
+    END IF;
+    -- Same field, both diverged from base: tab C edits colour → blue
+    -- from stale base rev 1 with a newer HLC (4000 > row HLC 3000):
+    -- blue wins the field, width stays 2, rev 4, result 'merged', and
+    -- the loser's green is archived per field.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',1,
+            'base_content','{"type":"trendline","price":100,"color":"red","width":1}'::jsonb,
+            'hlc_ms',4000,'hlc_counter',0,'hlc_node','tab-c',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d2',
+                'drawing','{"type":"trendline","price":100,"color":"blue","width":1}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '4' OR v_receipt->0->>'result' <> 'merged'
+       OR v_receipt->0->'content' <> '{"type":"trendline","price":100,"color":"blue","width":2}'::jsonb
+       OR (v_receipt->0->>'archived') IS DISTINCT FROM 'true'
+       OR (v_receipt->0->>'archived_reason') IS DISTINCT FROM 'same-field-both-edited'
+       OR (v_receipt->0->>'archived_field_key') IS DISTINCT FROM 'color'
+       OR (v_receipt->0->'archived_content') IS DISTINCT FROM '{"type":"trendline","price":100,"color":"green","width":2}'::jsonb THEN
+        RAISE EXCEPTION 'same-field drawing merge failed: %', v_receipt;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
+                   WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d2'
+                   AND field_key = 'color' AND reason = 'same-field-both-edited'
+                   AND local_content->>'color' = 'green'
+                   AND remote_content->>'color' = 'blue'
+                   AND base_content->>'color' = 'red'
+                   AND local_revision = 1 AND remote_revision = 3
+                   AND status = 'preserved') THEN
+        RAISE EXCEPTION 'same-field drawing loser not archived per field';
+    END IF;
+    -- Same field, OLDER HLC: tab D edits colour → yellow from stale
+    -- base rev 1 with HLC 1500 (row HLC is 4000): the op loses every
+    -- field it changed — result 'archived-loser', revision stays 4,
+    -- yellow archived.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',1,
+            'base_content','{"type":"trendline","price":100,"color":"red","width":1}'::jsonb,
+            'hlc_ms',1500,'hlc_counter',0,'hlc_node','tab-d',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d2',
+                'drawing','{"type":"trendline","price":100,"color":"yellow","width":1}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '4' OR v_receipt->0->>'result' <> 'archived-loser'
+       OR v_receipt->0->'content' <> '{"type":"trendline","price":100,"color":"blue","width":2}'::jsonb THEN
+        RAISE EXCEPTION 'older-HLC same-field op was not archived: %', v_receipt;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
+                   WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d2'
+                   AND field_key = 'color' AND reason = 'same-field-both-edited'
+                   AND local_content->>'color' = 'yellow') THEN
+        RAISE EXCEPTION 'older-HLC same-field loser not archived';
     END IF;
 
     -- B. Tombstones: delete, idempotent re-delete, edit-vs-delete.
@@ -202,6 +297,57 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM public.drawings WHERE symbol = 'V2_TEST' AND drawing_id = 'd1'
                    AND revision = 4 AND deleted_at IS NOT NULL) THEN
         RAISE EXCEPTION 'stale save resurrected a deleted row';
+    END IF;
+
+    -- B2. Stale-base tombstone WIN: deleting d2 (live at rev 4, blue /
+    -- width 2) from a stale base (rev 1, red / width 1) deletes the row
+    -- at rev 5 AND archives the displaced live version
+    -- (edit-vs-delete) — the mirror of the merge win path. Without the
+    -- archive, the displaced version would vanish: the receipt is the
+    -- only other place that sees both versions at once.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','tombstone','base_revision',1,
+            'base_content','{"type":"trendline","price":100,"color":"red","width":1}'::jsonb,
+            'hlc_ms',8000,'hlc_counter',0,'hlc_node','tab-a',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d2',
+                'drawing','{"type":"trendline","price":100,"color":"blue","width":2}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '5' OR v_receipt->0->>'result' <> 'applied'
+       OR (v_receipt->0->>'archived') IS DISTINCT FROM 'true'
+       OR (v_receipt->0->'archived_content') IS DISTINCT FROM '{"type":"trendline","price":100,"color":"blue","width":2}'::jsonb
+       OR (v_receipt->0->>'archived_reason') IS DISTINCT FROM 'edit-vs-delete' THEN
+        RAISE EXCEPTION 'stale-base tombstone did not archive the displaced version: %', v_receipt;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
+                   WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d2'
+                   AND reason = 'edit-vs-delete'
+                   AND local_content = '{"type":"trendline","price":100,"color":"blue","width":2}'::jsonb
+                   AND local_revision = 4 AND remote_revision = 5
+                   AND status = 'preserved') THEN
+        RAISE EXCEPTION 'tombstone displaced version not archived';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.drawings WHERE symbol = 'V2_TEST' AND drawing_id = 'd2'
+                   AND revision = 5 AND deleted_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'stale-base tombstone did not delete the row';
+    END IF;
+    -- Tombstone from a CURRENT base archives nothing: the deleter saw
+    -- the live version, so there is no displaced version to preserve.
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','upsert','base_revision',0,'base_content',NULL,
+            'hlc_ms',1000,'hlc_counter',0,'hlc_node','tab-a',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d3',
+                'drawing','{"type":"trendline","price":100}'::jsonb,'deleted_at',NULL))));
+    v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
+        jsonb_build_object('table','drawings','kind','tombstone','base_revision',1,
+            'base_content','{"type":"trendline","price":100}'::jsonb,
+            'hlc_ms',2000,'hlc_counter',0,'hlc_node','tab-a',
+            'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','timeframe','1h','drawing_id','d3',
+                'drawing','{"type":"trendline","price":100}'::jsonb,'deleted_at',NULL))));
+    IF v_receipt->0->>'revision' <> '2' OR v_receipt->0->>'result' <> 'applied' THEN
+        RAISE EXCEPTION 'current-base tombstone failed: %', v_receipt;
+    END IF;
+    IF EXISTS (SELECT 1 FROM axionex_private.sync_conflicts
+               WHERE table_name = 'drawings' AND row_key = 'drawing:V2_TEST:d3') THEN
+        RAISE EXCEPTION 'current-base tombstone archived a version nobody displaced';
     END IF;
 
     -- C. Prefs: disjoint keys merge, same-key divergent archives per key,
@@ -302,6 +448,40 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM axionex_private.sync_op_log WHERE result = 'discarded-by-owner') THEN
         RAISE EXCEPTION 'discard was not logged';
     END IF;
+
+    -- G. The archive-pull RPC returns the preserved rows, newest
+    -- first: a tab that never drained the winning op sees the
+    -- same-field loser for d2 and the tombstone-displaced version.
+    SELECT public.axionex_list_preserved() INTO v_row;
+    IF jsonb_array_length(v_row) < 2 THEN
+        RAISE EXCEPTION 'list_preserved returned too few rows: %', v_row;
+    END IF;
+    -- Newest first: the d2 tombstone archive (created after the d2
+    -- same-field archives) sorts before them.
+    IF (SELECT min(ord) FROM jsonb_array_elements(v_row) WITH ORDINALITY AS e(row, ord)
+        WHERE row->>'row_key' = 'drawing:V2_TEST:d2' AND row->>'reason' = 'edit-vs-delete')
+       >=
+       (SELECT min(ord) FROM jsonb_array_elements(v_row) WITH ORDINALITY AS e(row, ord)
+        WHERE row->>'row_key' = 'drawing:V2_TEST:d2' AND row->>'reason' = 'same-field-both-edited') THEN
+        RAISE EXCEPTION 'list_preserved is not newest-first: %', v_row;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_row) AS e(row)
+        WHERE row->>'row_key' = 'drawing:V2_TEST:d2'
+          AND row->>'field_key' = 'color'
+          AND row->>'reason' = 'same-field-both-edited'
+          AND row->'local_content'->>'color' = 'green'
+    ) THEN
+        RAISE EXCEPTION 'list_preserved missing the same-field loser: %', v_row;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM jsonb_array_elements(v_row) AS e(row)
+        WHERE row->>'row_key' = 'drawing:V2_TEST:d2'
+          AND row->>'reason' = 'edit-vs-delete'
+          AND row->'local_content'->>'color' = 'blue'
+    ) THEN
+        RAISE EXCEPTION 'list_preserved missing the tombstone loser: %', v_row;
+    END IF;
 END $$;
 RESET ROLE;
-SELECT 'PASS: sync v2 RPC (merge, tombstones, prefs, paper atomicity, op log, owner gating)' AS evidence;
+SELECT 'PASS: sync v2 RPC (per-field drawing merge, tombstone archive, prefs, paper atomicity, archive pull, op log, owner gating)' AS evidence;

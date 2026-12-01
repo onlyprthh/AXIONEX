@@ -11,9 +11,15 @@
 --    axionex_private.sync_conflicts (the preserve-BOTH store).
 --  * axionex_commit_mutations_v2 replaces the v1 "stale base → PT409"
 --    branch with a MERGE: per-key 3-way for chart_preferences,
---    per-row newer-HLC-wins (loser archived) for drawings and the other
---    tables, whole-envelope archival (nothing applied) for a diverged
+--    per-FIELD 3-way for drawings (different fields union, same field
+--    newer-HLC wins and the loser's field value is archived),
+--    per-row newer-HLC-wins (loser archived) for the other tables,
+--    whole-envelope archival (nothing applied) for a diverged
 --    paper transaction. A stale base NEVER rejects.
+--  * A stale-base tombstone archives the displaced live version
+--    (edit-vs-delete) instead of deleting it silently.
+--  * axionex_list_preserved lets a tab pull the server archive rows
+--    (sync_conflicts is not PostgREST-exposed) on refresh.
 --  * The nexus_guard_sync_revision trigger is dropped: it is the
 --    mechanism that turned drift into a 409, and the v2 RPC is the
 --    only write path.
@@ -342,12 +348,95 @@ BEGIN
 END;
 $$;
 
+-- Per-field 3-way merge for drawings (the client's
+-- mergeDrawingFields, mirrored). The owner's decision: fields changed
+-- on only one side union; a field changed on both sides to different
+-- values goes to the newer-HLC side, and the loser's field value is
+-- archived. Returns the merged drawing and a jsonb array of archived
+-- field losers:
+-- [{field_key, content: {key: losing value}, reason, local_lost}].
+-- `local_lost` tells the caller which full version lost the field, so
+-- the sync_conflicts row can carry the FULL losing drawing (with
+-- field_key naming the field): Restore-as-copy needs a whole drawing
+-- to re-insert, and the review UI shows both versions. The receipt
+-- echoes the first loser's full drawing, like the prefs branch echoes
+-- the first loser's key/value.
+-- p_base NULL means base_uncertain: per-field LWW by HLC, union for
+-- one-sided fields, and any field the local side overwrote unseen is
+-- archived with reason 'dead-letter-replay' (same provenance as prefs).
+CREATE OR REPLACE FUNCTION public.axionex_merge_drawing_fields(
+    p_base jsonb,
+    p_local jsonb,
+    p_remote jsonb,
+    p_local_ms bigint, p_local_counter integer, p_local_node text,
+    p_remote_ms bigint, p_remote_counter integer, p_remote_node text,
+    OUT o_merged jsonb,
+    OUT o_archived jsonb
+) LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE
+    v_key text;
+    v_b jsonb;
+    v_l jsonb;
+    v_r jsonb;
+    v_local_wins boolean;
+BEGIN
+    o_merged := '{}'::jsonb;
+    o_archived := '[]'::jsonb;
+    v_local_wins := (p_local_ms, p_local_counter, p_local_node) >= (p_remote_ms, p_remote_counter, p_remote_node);
+    FOR v_key IN
+        SELECT DISTINCT k FROM (
+            SELECT jsonb_object_keys(COALESCE(p_base, '{}'::jsonb)) AS k
+            UNION SELECT jsonb_object_keys(COALESCE(p_local, '{}'::jsonb))
+            UNION SELECT jsonb_object_keys(COALESCE(p_remote, '{}'::jsonb))
+        ) s
+    LOOP
+        v_b := CASE WHEN p_base IS NOT NULL AND (p_base ? v_key) THEN p_base->v_key ELSE NULL END;
+        v_l := CASE WHEN p_local ? v_key THEN p_local->v_key ELSE NULL END;
+        v_r := CASE WHEN p_remote ? v_key THEN p_remote->v_key ELSE NULL END;
+        IF v_l IS NOT DISTINCT FROM v_r THEN
+            IF v_l IS NOT NULL THEN o_merged := o_merged || jsonb_build_object(v_key, v_l); END IF;
+            CONTINUE;
+        END IF;
+        IF p_base IS NULL THEN
+            IF v_l IS NULL THEN
+                o_merged := o_merged || jsonb_build_object(v_key, v_r);
+            ELSIF v_r IS NULL THEN
+                o_merged := o_merged || jsonb_build_object(v_key, v_l);
+            ELSIF v_local_wins THEN
+                o_merged := o_merged || jsonb_build_object(v_key, v_l);
+                o_archived := o_archived || jsonb_build_array(jsonb_build_object('field_key', v_key, 'content', jsonb_build_object(v_key, v_r), 'reason', 'dead-letter-replay', 'local_lost', false));
+            ELSE
+                o_merged := o_merged || jsonb_build_object(v_key, v_r);
+                o_archived := o_archived || jsonb_build_array(jsonb_build_object('field_key', v_key, 'content', jsonb_build_object(v_key, v_l), 'reason', 'dead-letter-replay', 'local_lost', true));
+            END IF;
+            CONTINUE;
+        END IF;
+        IF v_l IS NOT DISTINCT FROM v_b THEN
+            IF v_r IS NOT NULL THEN o_merged := o_merged || jsonb_build_object(v_key, v_r); END IF;
+            CONTINUE;
+        END IF;
+        IF v_r IS NOT DISTINCT FROM v_b THEN
+            IF v_l IS NOT NULL THEN o_merged := o_merged || jsonb_build_object(v_key, v_l); END IF;
+            CONTINUE;
+        END IF;
+        IF v_local_wins THEN
+            IF v_l IS NOT NULL THEN o_merged := o_merged || jsonb_build_object(v_key, v_l); END IF;
+            o_archived := o_archived || jsonb_build_array(jsonb_build_object('field_key', v_key, 'content', jsonb_build_object(v_key, v_r), 'reason', 'same-field-both-edited', 'local_lost', false));
+        ELSE
+            IF v_r IS NOT NULL THEN o_merged := o_merged || jsonb_build_object(v_key, v_r); END IF;
+            o_archived := o_archived || jsonb_build_array(jsonb_build_object('field_key', v_key, 'content', jsonb_build_object(v_key, v_l), 'reason', 'same-field-both-edited', 'local_lost', true));
+        END IF;
+    END LOOP;
+END;
+$$;
+
 -- One transaction, server-assigned revisions, durable replay receipts.
 -- A stale base MERGES instead of raising PT409: per-key 3-way for
--- chart_preferences, per-row newer-HLC-wins (loser archived) for
--- drawings and the other tables, whole-envelope archival (nothing
--- applied) for a diverged paper transaction. The caller must capture
--- the base from the state actually edited, not from a local counter.
+-- chart_preferences, per-field 3-way for drawings, per-row
+-- newer-HLC-wins (loser archived) for the other tables,
+-- whole-envelope archival (nothing applied) for a diverged paper
+-- transaction. The caller must capture the base from the state
+-- actually edited, not from a local counter.
 -- Op shape (v2): {table, row, kind ('upsert'|'tombstone'),
 -- base_revision, base_content (NULL = base_uncertain), hlc_ms,
 -- hlc_counter, hlc_node}. The client never sends a revision to store
@@ -638,6 +727,43 @@ BEGIN
                          FROM jsonb_populate_record(NULL::public.%I, $1) AS r WHERE %s',
                         v_table, v_table, v_where)
                       USING v_row, v_new_revision, v_hlc_ms, v_hlc_counter, v_hlc_node, p_operation_id, v_hlc_node;
+                    -- The tombstone wins, but the displaced live version is
+                    -- the loser when it differs from the op's base: archive
+                    -- it like the merge win path (the TS mirror does the
+                    -- same — mergeRowContent archives on this path).
+                    -- remote_content is the tombstoned row's content, the
+                    -- same convention as the edit-vs-delete branch below
+                    -- (the winner is the deletion; the row still carries
+                    -- its last content) — and the same value the receipt
+                    -- mirror records, so the receipt echo and the server
+                    -- row agree.
+                    IF v_current_content IS DISTINCT FROM v_base_content THEN
+                        INSERT INTO axionex_private.sync_conflicts
+                            (user_id, table_name, row_key, field_key, local_content, remote_content, base_content,
+                             local_revision, remote_revision, hlc_ms, hlc_counter, hlc_node, reason)
+                          VALUES
+                            (v_owner, v_table, v_row_key, NULL, v_current_content, v_current_content, v_base_content,
+                             v_current_revision, v_new_revision, v_current_hlc_ms, v_current_hlc_counter, v_current_hlc_node, 'edit-vs-delete')
+                          RETURNING id INTO v_conflict_id;
+                        v_result_kind := 'applied';
+                        v_result_revision := v_new_revision;
+                        v_result_ms := v_hlc_ms;
+                        v_result_counter := v_hlc_counter;
+                        v_result_content := v_current_content;
+                        v_result := v_result || jsonb_build_array(jsonb_build_object(
+                            'table', v_table, 'revision', v_result_revision,
+                            'hlc_ms', v_result_ms, 'hlc_counter', v_result_counter,
+                            'result', v_result_kind, 'content', v_result_content,
+                            'archived', true, 'archived_content', v_current_content,
+                            'archived_reason', 'edit-vs-delete', 'archived_id', v_conflict_id::text));
+                        INSERT INTO axionex_private.sync_op_log
+                            (op_id, user_id, table_name, row_key, kind, base_revision, base_content, new_content,
+                             hlc_ms, hlc_counter, hlc_node, result_revision, result)
+                          VALUES
+                            (p_operation_id, v_owner, v_table, v_row_key, v_kind, v_base, v_base_content, v_new_content,
+                             v_hlc_ms, v_hlc_counter, v_hlc_node, v_result_revision, v_result_kind);
+                        CONTINUE;
+                    END IF;
                     v_result_kind := 'applied';
                     v_result_revision := v_new_revision;
                     v_result_ms := v_hlc_ms;
@@ -747,8 +873,86 @@ BEGIN
                         CONTINUE;
                     END IF;
                 ELSE
-                    -- Drawings and the other tables: per-row HLC-LWW.
-                    IF v_new_content IS NOT DISTINCT FROM v_current_content THEN
+                    -- Drawings: per-field 3-way merge against the base
+                    -- (the owner's decision: different fields union, same
+                    -- field newer-HLC wins and the loser's field value is
+                    -- archived). The other tables: per-row HLC-LWW.
+                    IF v_table = 'drawings' AND jsonb_typeof(v_new_content) = 'object' AND jsonb_typeof(v_current_content) = 'object' THEN
+                        SELECT * INTO v_merged, v_archived FROM public.axionex_merge_drawing_fields(
+                            v_base_content,
+                            v_new_content,
+                            v_current_content,
+                            v_hlc_ms, v_hlc_counter, v_hlc_node,
+                            v_current_hlc_ms, v_current_hlc_counter, v_current_hlc_node);
+                        IF v_merged IS NOT DISTINCT FROM v_current_content AND jsonb_array_length(v_archived) = 0 THEN
+                            -- The op's changes are already live: no-op ack.
+                            v_result_kind := 'applied';
+                            v_result_revision := v_current_revision;
+                            v_result_ms := v_current_hlc_ms;
+                            v_result_counter := v_current_hlc_counter;
+                            v_result_content := v_current_content;
+                        ELSE
+                            v_op_wins := (v_hlc_ms, v_hlc_counter, v_hlc_node) >= (v_current_hlc_ms, v_current_hlc_counter, v_current_hlc_node);
+                            v_winner_ms := CASE WHEN v_op_wins THEN v_hlc_ms ELSE v_current_hlc_ms END;
+                            v_winner_counter := CASE WHEN v_op_wins THEN v_hlc_counter ELSE v_current_hlc_counter END;
+                            v_winner_node := CASE WHEN v_op_wins THEN v_hlc_node ELSE v_current_hlc_node END;
+                            -- The live row is the merged union, not the op's row.
+                            v_row_clean := v_row_clean || jsonb_build_object('drawing', v_merged);
+                            IF v_merged IS DISTINCT FROM v_current_content THEN
+                                EXECUTE format(
+                                    'UPDATE public.%I AS t SET %s FROM jsonb_populate_record(NULL::public.%I, $1) AS r WHERE %s',
+                                    v_table, v_set, v_table, v_where)
+                                  USING v_row_clean, v_new_revision, v_winner_ms, v_winner_counter, v_winner_node, p_operation_id, v_winner_node;
+                            END IF;
+                            FOR v_loser IN SELECT value FROM jsonb_array_elements(v_archived) LOOP
+                                -- One archive row per diverged field, carrying
+                                -- the FULL losing drawing (field_key names the
+                                -- field): Restore-as-copy needs a whole
+                                -- drawing, and the receipt echoes the first
+                                -- loser's full drawing below.
+                                INSERT INTO axionex_private.sync_conflicts
+                                    (user_id, table_name, row_key, field_key, local_content, remote_content, base_content,
+                                     local_revision, remote_revision, hlc_ms, hlc_counter, hlc_node, reason)
+                                  VALUES
+                                    (v_owner, v_table, v_row_key, v_loser->>'field_key',
+                                     CASE WHEN (v_loser->>'local_lost')::boolean THEN v_new_content ELSE v_current_content END,
+                                     v_merged,
+                                     v_base_content,
+                                     v_base, v_current_revision, v_hlc_ms, v_hlc_counter, v_hlc_node, v_loser->>'reason')
+                                  RETURNING id INTO v_conflict_id;
+                                -- The receipt echoes the FIRST archived loser
+                                -- (the client pulls the full archive on refresh).
+                                IF v_first_conflict_id IS NULL THEN v_first_conflict_id := v_conflict_id; END IF;
+                            END LOOP;
+                            v_result_kind := CASE WHEN jsonb_array_length(v_archived) = 0 THEN 'applied'
+                                                 WHEN v_merged IS DISTINCT FROM v_current_content THEN 'merged'
+                                                 ELSE 'archived-loser' END;
+                            -- The op lost every field it changed: the live
+                            -- row is untouched, revision stays.
+                            v_result_revision := CASE WHEN v_merged IS DISTINCT FROM v_current_content THEN v_new_revision ELSE v_current_revision END;
+                            v_result_ms := CASE WHEN v_merged IS DISTINCT FROM v_current_content THEN v_winner_ms ELSE v_current_hlc_ms END;
+                            v_result_counter := CASE WHEN v_merged IS DISTINCT FROM v_current_content THEN v_winner_counter ELSE v_current_hlc_counter END;
+                            v_result_content := v_merged;
+                            v_result := v_result || jsonb_build_array(jsonb_build_object(
+                                'table', v_table, 'revision', v_result_revision,
+                                'hlc_ms', v_result_ms, 'hlc_counter', v_result_counter,
+                                'result', v_result_kind, 'content', v_result_content,
+                                'archived', jsonb_array_length(v_archived) > 0,
+                                'archived_content', CASE WHEN jsonb_array_length(v_archived) > 0
+                                    THEN (CASE WHEN (v_archived->0->>'local_lost')::boolean THEN v_new_content ELSE v_current_content END)
+                                    ELSE NULL END,
+                                'archived_reason', CASE WHEN jsonb_array_length(v_archived) > 0 THEN (v_archived->0->>'reason') ELSE NULL END,
+                                'archived_field_key', CASE WHEN jsonb_array_length(v_archived) > 0 THEN (v_archived->0->>'field_key') ELSE NULL END,
+                                'archived_id', v_first_conflict_id::text));
+                            INSERT INTO axionex_private.sync_op_log
+                                (op_id, user_id, table_name, row_key, kind, base_revision, base_content, new_content,
+                                 hlc_ms, hlc_counter, hlc_node, result_revision, result)
+                              VALUES
+                                (p_operation_id, v_owner, v_table, v_row_key, v_kind, v_base, v_base_content, v_new_content,
+                                 v_hlc_ms, v_hlc_counter, v_hlc_node, v_result_revision, v_result_kind);
+                            CONTINUE;
+                        END IF;
+                    ELSIF v_new_content IS NOT DISTINCT FROM v_current_content THEN
                         -- Both changed to identical content: take it, no conflict.
                         v_result_kind := 'applied';
                         v_result_revision := v_current_revision;
@@ -871,3 +1075,40 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.axionex_log_discarded_op(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.axionex_log_discarded_op(uuid) TO authenticated;
+
+-- Pull the preserved archive. sync_conflicts is NOT PostgREST-exposed,
+-- so a tab that never drained the winning op can only see server
+-- archive rows through this RPC — the receipt echo reaches only the
+-- tab that drained the op. Returns the owner's rows with status
+-- 'preserved', newest first (capped at 500). The client merges them
+-- into its local mirror on refresh (see syncPreservedFromServer); a
+-- locally dismissed/restored entry is never undone by a pull, because
+-- Dismiss/Restore are local-only today and the server rows always say
+-- 'preserved'.
+CREATE OR REPLACE FUNCTION public.axionex_list_preserved()
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+DECLARE
+    v_owner uuid := auth.uid();
+    v_claims jsonb := auth.jwt();
+BEGIN
+    IF v_owner IS DISTINCT FROM '7d25ea41-6e15-4047-b12c-6aa4f4e17dd7'::uuid
+       OR lower(v_claims->>'email') IS DISTINCT FROM 'cyberproggrame@gmail.com'
+       OR v_claims->'app_metadata'->'nexus_owner' IS DISTINCT FROM 'true'::jsonb THEN
+        RAISE EXCEPTION 'Verified workspace owner required' USING ERRCODE = '42501';
+    END IF;
+    RETURN COALESCE((
+        SELECT jsonb_agg(to_jsonb(t) ORDER BY t.created_at DESC)
+        FROM (
+            SELECT id, table_name, row_key, field_key, local_content, remote_content,
+                   base_content, local_revision, remote_revision, reason, status,
+                   created_at, resolved_at
+              FROM axionex_private.sync_conflicts
+             WHERE user_id = v_owner AND status = 'preserved'
+             ORDER BY created_at DESC
+             LIMIT 500
+        ) t
+    ), '[]'::jsonb);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.axionex_list_preserved() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.axionex_list_preserved() TO authenticated;

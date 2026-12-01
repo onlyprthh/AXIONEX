@@ -135,13 +135,18 @@ describe("stale-base merge without lost updates (M9)", () => {
     server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: remote }, 9, { ms: Date.now() + 60000, counter: 0, node: "other" });
     vi.stubGlobal("fetch", server.handle);
     // The op acks as archived-loser: the cloud row is NOT overwritten.
+    // No baseline (base_uncertain): the colour field goes to the newer
+    // HLC and the local red is archived with 'dead-letter-replay'
+    // provenance — the op overwrote a field it never saw. The full
+    // losing drawing is archived (field_key 'color'), so
+    // Restore-as-copy can re-insert it.
     expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(true);
     expect(pendingSupabaseWrites()).toBe(0);
     expect(server.getRow("drawings", "drawing:FX:EURUSD:d1")?.row.drawing).toEqual(remote);
     expect(getWritten(SCOPE)).toMatchObject({ revision: 9, hash: JSON.stringify(remote) });
     const preserved = listPreserved();
     expect(preserved).toHaveLength(1);
-    expect(preserved[0]).toMatchObject({ table: "drawings", reason: "same-row-both-edited", local_content: d1 });
+    expect(preserved[0]).toMatchObject({ table: "drawings", reason: "dead-letter-replay", field_key: "color", local_content: d1 });
   });
 
   it("an attention 409 keeps the op queued for review, never dropped", async () => {

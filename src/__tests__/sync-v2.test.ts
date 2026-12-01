@@ -7,14 +7,12 @@
  * directly to `server.handle` with its own HLC node id.
  *
  * NOTE on scenario (1): the brief's test list says "two tabs, same
- * drawing, different fields → merged union, zero sync_conflicts", but
- * the APPROVED design rule (per-row HLC-LWW, loser archived) says the
- * newer-HLC version becomes the live row and the loser is archived.
- * These contradict. This file follows the DESIGN (the approved
- * mechanism): both tabs converge to one server revision and the loser
- * is preserved for review, never silently dropped. See
- * docs/sync-architecture.md for the flag. A per-field drawing merge
- * would be a follow-up design decision, not a silent change here.
+ * drawing, different fields → merged union, zero sync_conflicts", and
+ * the per-field drawing merge implements exactly that (owner's
+ * decision, 1 Dec 2026: merge is the more sufficient mechanism).
+ * Same-field edits still archive the loser's field value
+ * ('same-field-both-edited'); the other 13 tables keep per-row
+ * HLC-LWW ('same-row-both-edited'). See docs/sync-architecture.md.
  *
  * Scenario (12) — the migration SQL against a real Postgres — lives in
  * supabase/tests/sync-v2.sql (run against a scratch Postgres 16, see
@@ -26,6 +24,7 @@ import {
   backoffDelayMs,
   getRetryState,
   pendingSupabaseWrites,
+  pullPreservedArchive,
   queueAtomicMutationsSync,
   resetRetryState,
   retrySupabaseWrites,
@@ -99,7 +98,7 @@ function laterHlc(msAhead = 5000): HlcStamp {
 }
 
 describe("sync v2 — brief scenarios", () => {
-  it("(1) two tabs, same drawing, different fields → both converge to one server revision, loser preserved", async () => {
+  it("(1) two tabs, same drawing, different fields → merged union, zero sync_conflicts", async () => {
     installLocksMock();
     signIn();
     const server = new FakeSyncServer();
@@ -124,13 +123,15 @@ describe("sync v2 — brief scenarios", () => {
     const pull = mergeRemoteDrawings([d1] as never, remote as never, SYMBOL, "1h");
     expect(pull.conflicts).toBe(0);
     expect(pull.merged).toEqual([bDrawing]);
+    expect(pull.needsUpload).toEqual([]);
     expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(2);
     expect(server.getRow("drawings", `drawing:${SYMBOL}:d1`)!.revision).toBe(2);
     expect(listPreserved()).toHaveLength(0);
 
     // Genuine both-changed case: A edits colour (red) from base rev 2,
-    // B edits width from the same base with a later HLC. Newer HLC wins
-    // live; the loser is archived, not silently dropped (design rule).
+    // B edits width from the same base with a later HLC. Different
+    // fields → the union is the live row (revision +1), no conflict,
+    // nothing archived.
     const aDrawing = mkDrawing("d1", { width: 2, color: "#ff0000" });
     const aOp = buildOp("drawings", drawingRow(aDrawing), aDrawing, "upsert");
     expect(aOp).not.toBeNull();
@@ -143,16 +144,57 @@ describe("sync v2 — brief scenarios", () => {
     expect(bReceipt2[0]!.revision).toBe(3);
     expect(await retrySupabaseWrites()).toBe(true);
     expect(pendingSupabaseWrites()).toBe(0);
-    // B's version is live; A's red version is preserved for review.
+    // Both edits survived: B's width 3 + A's red.
+    const union = mkDrawing("d1", { width: 3, color: "#ff0000" });
     const serverRow = server.getRow("drawings", `drawing:${SYMBOL}:d1`)!;
-    expect(serverRow.revision).toBe(3);
-    expect(serverRow.row.drawing).toEqual(bDrawing2);
-    expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(3);
-    expect(listPreserved()).toHaveLength(1);
-    expect(listPreserved()[0]).toMatchObject({ table: "drawings", reason: "same-row-both-edited", local_content: aDrawing });
+    expect(serverRow.revision).toBe(4);
+    expect(serverRow.row.drawing).toEqual(union);
+    expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(4);
+    expect(listPreserved()).toHaveLength(0);
     // A fresh tab reading the cloud converges to the same row.
     const fresh = mergeRemoteDrawings([], [serverRow.row] as never, SYMBOL, "1h");
-    expect(fresh.merged).toEqual([bDrawing2]);
+    expect(fresh.merged).toEqual([union]);
+    expect(fresh.needsUpload).toEqual([]);
+  });
+
+  it("(1b) pull-merge unions different-field edits against the baseline and reports the union for upload", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+
+    // Tab A writes the drawing (rev 1); tab B edits width (rev 2).
+    const d1 = mkDrawing("d1");
+    expect(await supabaseDrawings.upsert(SYMBOL, "1h", d1 as never)).toBe(true);
+    const bDrawing = mkDrawing("d1", { width: 2 });
+    const bHlc = laterHlc();
+    await deviceBOp(server, [
+      { table: "drawings", row: drawingRow(bDrawing), kind: "upsert", base_revision: 1, base_content: d1, hlc_ms: bHlc.ms, hlc_counter: bHlc.counter, hlc_node: bHlc.node },
+    ]);
+    // A pulls: baseline rev 2, local adopts B's width.
+    const remote1 = await supabaseDrawings.list(SYMBOL);
+    expect(mergeRemoteDrawings([d1] as never, remote1 as never, SYMBOL, "1h").merged).toEqual([bDrawing]);
+    expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(2);
+
+    // A edits colour locally (red) WITHOUT queueing an op (the signed-out
+    // edit case); B edits width to 3 from the same base (rev 3).
+    const localA = mkDrawing("d1", { width: 2, color: "#ff0000" });
+    const bDrawing2 = mkDrawing("d1", { width: 3 });
+    const bHlc2 = laterHlc();
+    await deviceBOp(server, [
+      { table: "drawings", row: drawingRow(bDrawing2), kind: "upsert", base_revision: 2, base_content: bDrawing, hlc_ms: bHlc2.ms, hlc_counter: bHlc2.counter, hlc_node: bHlc2.node },
+    ]);
+    const remote2 = await supabaseDrawings.list(SYMBOL);
+    const pull = mergeRemoteDrawings([localA] as never, remote2 as never, SYMBOL, "1h");
+    const union = mkDrawing("d1", { width: 3, color: "#ff0000" });
+    expect(pull.conflicts).toBe(0);
+    expect(pull.merged).toEqual([union]);
+    expect(listPreserved()).toHaveLength(0);
+    // The union is ahead of the server row and no journal op will carry
+    // it, so the caller must upload it.
+    expect(pull.needsUpload).toEqual([union]);
+    // The baseline stays the server row (rev 3), not the union.
+    expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(3);
   });
 
   it("(2) two tabs, same drawing, same field → newer HLC live, loser archived, Restore-as-copy + Dismiss", async () => {
@@ -180,7 +222,10 @@ describe("sync v2 — brief scenarios", () => {
     expect(server.getRow("drawings", `drawing:${SYMBOL}:d1`)!.row.drawing).toEqual(bDrawing);
     expect(listPreserved()).toHaveLength(1);
     const entry = listPreserved()[0]!;
-    expect(entry).toMatchObject({ table: "drawings", reason: "same-row-both-edited", local_content: aDrawing });
+    // Same field (colour): B's newer HLC wins the field; A's green is
+    // archived as the full losing drawing with field_key 'color', so
+    // Restore-as-copy can re-insert it.
+    expect(entry).toMatchObject({ table: "drawings", reason: "same-field-both-edited", field_key: "color", local_content: aDrawing });
 
     // Restore-as-copy hands the loser to the drawings hook as a new drawing.
     const restored = new Promise<unknown>((resolve) => {
@@ -196,13 +241,13 @@ describe("sync v2 — brief scenarios", () => {
       id: "dismiss-me",
       table: "drawings",
       row_key: `drawing:${SYMBOL}:d1`,
-      field_key: null,
+      field_key: "color",
       local_content: bDrawing,
       remote_content: aDrawing,
       base_content: d1,
       local_revision: 2,
       remote_revision: 1,
-      reason: "same-row-both-edited",
+      reason: "same-field-both-edited",
       created_at: new Date().toISOString(),
     });
     expect(dismissPreserved("dismiss-me")).toBe(true);
@@ -244,7 +289,84 @@ describe("sync v2 — brief scenarios", () => {
     // echoed it, so this pins the client half; supabase/tests/sync-v2.sql
     // pins the server half.)
     expect(listPreserved()).toHaveLength(1);
-    expect(listPreserved()[0]).toMatchObject({ table: "drawings", reason: "same-row-both-edited", local_content: bDrawing });
+    expect(listPreserved()[0]).toMatchObject({ table: "drawings", reason: "same-field-both-edited", field_key: "color", local_content: bDrawing });
+  });
+
+  it("(2c) a stale-base tombstone archives the displaced live version, not silently deletes it", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+
+    // A writes the drawing (rev 1); B edits width from the same base (rev 2).
+    const d1 = mkDrawing("d1");
+    expect(await supabaseDrawings.upsert(SYMBOL, "1h", d1 as never)).toBe(true);
+    const bDrawing = mkDrawing("d1", { width: 2 });
+    const bHlc = laterHlc();
+    await deviceBOp(server, [
+      { table: "drawings", row: drawingRow(bDrawing), kind: "upsert", base_revision: 1, base_content: d1, hlc_ms: bHlc.ms, hlc_counter: bHlc.counter, hlc_node: bHlc.node },
+    ]);
+    expect(server.getRow("drawings", `drawing:${SYMBOL}:d1`)!.revision).toBe(2);
+
+    // A deletes from the STALE base (rev 1): the tombstone wins and the
+    // row is deleted at rev 3 — but B's displaced live version is
+    // archived for review (edit-vs-delete), like the TS mirror has
+    // always done and the SQL side now does too.
+    expect(await supabaseDrawings.remove(SYMBOL, "d1", d1 as never, "1h")).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    const serverRow = server.getRow("drawings", `drawing:${SYMBOL}:d1`)!;
+    expect(serverRow.revision).toBe(3);
+    expect(serverRow.row.deleted_at).not.toBeNull();
+    expect(listPreserved()).toHaveLength(1);
+    expect(listPreserved()[0]).toMatchObject({ table: "drawings", reason: "edit-vs-delete", local_content: bDrawing });
+    expect(server.listConflicts()).toHaveLength(1);
+    expect(server.listConflicts()[0]).toMatchObject({ table: "drawings", reason: "edit-vs-delete", local_content: bDrawing });
+  });
+
+  it("(2d) a tab that never drained the winning op pulls the server archive on refresh", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+
+    // Tab A writes the drawing (rev 1), queues a colour→green edit,
+    // and tab B posts colour→blue with an EARLIER HLC (rev 2). A's op
+    // drains and WINS; B's displaced blue is archived server-side.
+    const d1 = mkDrawing("d1", { color: "#ff0000" });
+    expect(await supabaseDrawings.upsert(SYMBOL, "1h", d1 as never)).toBe(true);
+    const aDrawing = mkDrawing("d1", { color: "#00ff00" });
+    const aOp = buildOp("drawings", drawingRow(aDrawing), aDrawing, "upsert");
+    expect(aOp).not.toBeNull();
+    expect(persistJournalOp(USER, aOp!)).toBe(true);
+    const bDrawing = mkDrawing("d1", { color: "#0000ff" });
+    await deviceBOp(server, [
+      { table: "drawings", row: drawingRow(bDrawing), kind: "upsert", base_revision: 1, base_content: d1, hlc_ms: Date.now() - 60000, hlc_counter: 0, hlc_node: "tab-b" },
+    ]);
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(server.getRow("drawings", `drawing:${SYMBOL}:d1`)!.row.drawing).toEqual(aDrawing);
+    // Tab A saw the archive via its drain receipt.
+    expect(listPreserved()).toHaveLength(1);
+    const serverArchiveId = listPreserved()[0]!.id;
+
+    // A FRESH tab (no local mirror, no baselines) pulls the drawings
+    // and the archive: it converges to A's green row AND sees B's
+    // displaced blue in its own diagnostics — without ever draining
+    // the winning op. (Before the archive-pull RPC, this tab saw
+    // nothing: sync_conflicts is not PostgREST-exposed.)
+    localStorage.clear();
+    signIn();
+    vi.stubGlobal("fetch", server.handle);
+    const remote = await supabaseDrawings.list(SYMBOL);
+    expect(remote).not.toBeNull();
+    const pull = mergeRemoteDrawings([], remote as never, SYMBOL, "1h");
+    expect(pull.merged).toEqual([aDrawing]);
+    expect(listPreserved()).toHaveLength(0);
+    expect(await pullPreservedArchive({ force: true })).toBe(true);
+    expect(listPreserved()).toHaveLength(1);
+    expect(listPreserved()[0]).toMatchObject({ id: serverArchiveId, table: "drawings", reason: "same-field-both-edited", field_key: "color", local_content: bDrawing });
+    // A second pull does not duplicate the entry.
+    expect(await pullPreservedArchive({ force: true })).toBe(true);
+    expect(listPreserved()).toHaveLength(1);
   });
 
   it("(3) two tabs, prefs, disjoint keys → merged, no archive, no prompt", async () => {

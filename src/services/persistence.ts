@@ -177,12 +177,13 @@ export function archiveLoser(
   remote: unknown,
   base: unknown,
   reason: string,
+  fieldKey?: string | null,
 ): boolean {
   return recordPreserved({
     id: `local-${table}-${key}-${Date.now()}`,
     table,
     row_key: key,
-    field_key: null,
+    field_key: fieldKey ?? null,
     local_content: local,
     remote_content: remote,
     base_content: base,
@@ -521,6 +522,12 @@ export class SyncedCollection<T extends SyncRowBase> {
       // remote-only changes apply; both-changed adopts the server row —
       // the server already ran the same rule and archived the loser —
       // and a tombstone always wins over a stale live edit.
+      // NOTE: this is the per-ROW rule for the 13 collections served
+      // here. Drawings never flow through SyncedCollection — their
+      // pull-merge is mergeRemoteDrawings (useChartDrawings.ts), which
+      // merges per FIELD against the baseline under the owner's
+      // per-field decision. The per-field rule is drawings-only, so it
+      // is deliberately not applied to these tables here.
       const scope = scopeForTableRow(this.table, dbRow);
       const baseline = scope ? getBaseline(scope) : null;
       const baseContent = baseline?.content ?? null;

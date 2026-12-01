@@ -8,12 +8,14 @@ import {
   atomicDrawingsEnabled,
   dispatchSyncStatus,
   isSupabaseConfigured,
+  pullPreservedArchive,
   supabaseDrawings,
 } from "../services/supabase";
 import { drawingScope, getBaseline, getWritten, recordBaseline, recordWritten, symbolFromDrawingScope } from "../services/revisions";
 import { archiveLoser } from "../services/persistence";
 import { pendingOpsForScope } from "../services/supabase";
-import { hlcFromRow } from "../services/sync/hlc.ts";
+import { hlcFromRow, hlcNow } from "../services/sync/hlc.ts";
+import { mergeDrawingFields } from "../services/sync/merge.ts";
 import type { PreservedEntry } from "../services/sync/preserved.ts";
 import { uid } from "../lib/uid.ts";
 import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
@@ -60,17 +62,39 @@ function reportLocalWrite(write: Promise<boolean>): void {
 }
 
 /**
+ * After a drawings pull-merge: upload pull-merged unions that no
+ * journal op will carry (mergeRemoteDrawings returns them in
+ * `needsUpload`), and pull the server's preserved archive — a tab that
+ * never drained the winning op only learns about displaced versions
+ * this way. Both are fire-and-forget: the journal is durable and the
+ * archive pull retries on the next refresh.
+ */
+function syncMergedDrawings(symbol: string, timeframe: string, needsUpload: readonly DrawingLine[]): void {
+  for (const drawing of needsUpload) {
+    void supabaseDrawings.upsert(symbol, timeframe, drawing).catch(() => undefined);
+  }
+  void pullPreservedArchive();
+}
+
+/**
  * Merge cloud drawing rows (with revision + deleted_at) with a local set.
  * Sync v2 rules (mirror of the RPC merge):
  *  - a tombstone (deleted on another device) drops the local drawing.
  *    A differing local edit is archived for review (edit-vs-delete) —
  *    unless a journal op is queued for the drawing, in which case the
  *    server archives the loser on drain and the RPC receipt mirrors it;
- *  - a live cloud row wins when the local drawing is unchanged since
- *    the last server ack (the baseline); when BOTH sides changed with
- *    different content, the server row is adopted (the server already
- *    ran the same rule) and the local version is archived for review —
- *    never silently overwritten, never a forced Keep mine / Keep cloud;
+ *  - when the remote row advanced past the local acked baseline, the
+ *    drawing merges PER FIELD against the baseline (the owner's
+ *    decision, same rule as the server merge): fields changed on only
+ *    one side union into the shown drawing; a field changed on both
+ *    sides goes to the newer HLC and the loser's field value is
+ *    archived for review (reason 'same-field-both-edited', fieldKey =
+ *    the field) — never silently overwritten, never a forced Keep mine
+ *    / Keep cloud. The baseline stays the server row: the merged union
+ *    is local-ahead until it is acked. When no journal op will carry
+ *    the union (e.g. the local edit was made while signed out), the
+ *    drawing is returned in `needsUpload` so the caller can queue it —
+ *    otherwise the union would live only in this browser;
  *  - a local-only drawing is preserved and NOT uploaded automatically
  *    (do not push device-local data into whichever account happens to
  *    sign in).
@@ -79,7 +103,10 @@ function reportLocalWrite(write: Promise<boolean>): void {
  * When NEITHER a baseline nor a journal op exists (never wrote from
  * this browser: edits made while signed out, then sign-in; or a fresh
  * browser), the baseline is the cloud row itself — a local drawing
- * whose content differs from it counts as locally changed.
+ * whose content differs from it counts as locally changed. A merge
+ * with no baseline falls back to per-field LWW by HLC (union for
+ * one-sided fields; a field overwritten unseen is archived
+ * 'dead-letter-replay'), the same fallback the server uses.
  */
 export function mergeRemoteDrawings(
   local: DrawingLine[],
@@ -87,11 +114,12 @@ export function mergeRemoteDrawings(
   symbol: string,
   timeframe: string,
   staging: ReadonlySet<string> = new Set(),
-): { merged: DrawingLine[]; localOnly: DrawingLine[]; conflicts: number } {
+): { merged: DrawingLine[]; localOnly: DrawingLine[]; conflicts: number; needsUpload: DrawingLine[] } {
   void timeframe;
   const byId = new Map<string, DrawingLine>();
   for (const d of local) byId.set(d.id, d);
   let conflicts = 0;
+  const needsUpload: DrawingLine[] = [];
   for (const row of remote) {
     // A completed gesture still in the local batch must never be replaced
     // by an incoming poll before its revision is queued.
@@ -100,7 +128,8 @@ export function mergeRemoteDrawings(
     const baseline = getBaseline(scope);
     const baseRevision = baseline?.server_revision ?? 0;
     if (row.revision < baseRevision) continue;
-    const pendingOp = pendingOpsForScope(scope).length > 0;
+    const pending = pendingOpsForScope(scope);
+    const pendingOp = pending.length > 0;
     const localDrawing = byId.get(row.drawing_id);
     const rowHlc = hlcFromRow(row);
     if (row.deleted_at) {
@@ -133,12 +162,39 @@ export function mergeRemoteDrawings(
     const cloudChanged = pendingOp ? row.revision >= baseRevision : !written ||
       row.revision > written.revision || !matchesWrittenContent(row.drawing, written.hash);
     if (localChanged && cloudChanged) {
+      // Per-field 3-way merge against the acked baseline (same rule as
+      // the server merge). The local side's HLC is the queued op's
+      // stamp when one exists — the stamp the server will use for the
+      // op's own merge — and a fresh stamp otherwise (the clock already
+      // observed the remote row's HLC via recordBaseline, so a local
+      // edit made after the pull orders after it, matching the stamp
+      // the upload op will carry).
+      const firstPending = pending[0];
+      const localHlc = firstPending
+        ? { ms: firstPending.hlc_ms, counter: firstPending.hlc_counter, node: firstPending.hlc_node }
+        : hlcNow();
+      const fields = mergeDrawingFields(baseline?.content ?? null, localDrawing, row.drawing, localHlc, rowHlc);
       if (!pendingOp) {
-        archiveLoser("drawings", scope, localDrawing, row.drawing, baseline?.content ?? null, "same-row-both-edited");
-        conflicts += 1;
+        // The server archives the loser on drain when a journal op
+        // exists; archiving locally too would show the loser twice.
+        // (recordPreserved dedupes by table + row + field + reason +
+        // identical losing content, so a receipt echo, a pull-merge
+        // archive and the archive-pull RPC all converge to one entry.)
+        for (const loser of fields.archived) {
+          archiveLoser("drawings", scope, loser.content, loser.winnerContent, loser.baseContent, loser.reason, loser.fieldKey ?? null);
+        }
+        conflicts += fields.archived.length;
       }
-      byId.set(row.drawing_id, row.drawing); // server row shown, local preserved for review
+      const mergedDrawing = fields.merged as unknown as DrawingLine;
+      byId.set(row.drawing_id, mergedDrawing);
+      // The baseline stays the SERVER row: the merged union is
+      // local-ahead until the server acks it.
       recordBaseline(scope, { server_revision: row.revision, hlc_ms: rowHlc.ms, hlc_counter: rowHlc.counter, hlc_node: rowHlc.node, content: row.drawing });
+      if (!pendingOp && !drawingsEqual(mergedDrawing, row.drawing)) {
+        // No journal op will carry the union: queue it, or the merged
+        // fields would live only in this browser.
+        needsUpload.push(mergedDrawing);
+      }
     } else if (cloudChanged) {
       byId.set(row.drawing_id, row.drawing); // only the cloud changed: take it
       if (!pendingOp) recordWritten(scope, row.revision, row.drawing);
@@ -150,7 +206,7 @@ export function mergeRemoteDrawings(
   const merged = sortByZ([...byId.values()]);
   const activeRemoteIds=new Set(remote.filter(r=>!r.deleted_at).map(r=>r.drawing_id));
   const localOnly=merged.filter(d=>!activeRemoteIds.has(d.id));
-  return { merged, localOnly, conflicts };
+  return { merged, localOnly, conflicts, needsUpload };
 }
 
 export function useChartDrawings(symbol: string, timeframe: string) {
@@ -345,8 +401,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         );
         return;
       }
-      const { merged, localOnly, conflicts } = mergeRemoteDrawings(sortedLocal, remote, symbol, timeframeRef.current, new Set(getStagedDrawings(symbol).keys()));
+      const { merged, localOnly, conflicts, needsUpload } = mergeRemoteDrawings(sortedLocal, remote, symbol, timeframeRef.current, new Set(getStagedDrawings(symbol).keys()));
       rememberBases(remote,merged);
+      syncMergedDrawings(symbol, timeframeRef.current, needsUpload);
       const mergedById = new Map(merged.map(d => [d.id, d]));
       invalidateHistoryForIds(new Set(sortedLocal.filter(d => !mergedById.has(d.id) || !drawingsEqual(d, mergedById.get(d.id)!)).map(d => d.id)));
       drawingsRef.current = merged;
@@ -428,8 +485,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
         if (mutationRef.current !== version) { again = true; return; }
         const before = drawingsRef.current;
         if (getStagedDrawings(symbol).size) flushDrawingWrites();
-        const { merged, conflicts } = mergeRemoteDrawings(before, remote, symbol, timeframe, new Set(getStagedDrawings(symbol).keys()));
+        const { merged, conflicts, needsUpload } = mergeRemoteDrawings(before, remote, symbol, timeframe, new Set(getStagedDrawings(symbol).keys()));
         rememberBases(remote,merged);
+        syncMergedDrawings(symbol, timeframe, needsUpload);
         if (JSON.stringify(merged) === JSON.stringify(before)) return;
         // M2: a later undo must not resurrect the pre-merge local state
         // over the cloud version — drop the stale snapshots for every

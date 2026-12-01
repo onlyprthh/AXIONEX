@@ -119,7 +119,11 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     const sb=await import("../services/supabase.ts");
     const journal=await import("../services/sync/journal.ts");
     const owner=sb.getStoredSupabaseUserId();
-    setOps(owner?journal.listJournalOps(owner):[]);}catch{setVerifyError("Diagnostics could not be loaded. Your chart remains active.");}
+    setOps(owner?journal.listJournalOps(owner):[]);
+    // Pull the server's preserved archive into the local mirror (a tab
+    // that never drained the winning op only learns about displaced
+    // versions this way). Throttled inside; safe to call every refresh.
+    void sb.pullPreservedArchive();}catch{setVerifyError("Diagnostics could not be loaded. Your chart remains active.");}
   };
 
   useEffect(() => {
