@@ -3,7 +3,7 @@ import {
   calculateVolumeProfile,
   tickAlignedRows,
 } from "../lib/chart-plugins/drawing-tools/volume-profile.ts";
-import { ltfCappedLine, ltfTitle, selectLtfGranularity } from "../market/ltfProfile.ts";
+import { ltfCappedLine, ltfCompletenessLine, ltfTitle, selectLtfGranularity, verifyLtfCompleteness } from "../market/ltfProfile.ts";
 import { tickVolumeProfile } from "../market/tickVolume.ts";
 import { schemaDefaultsFor } from "../pages/trading/drawing-settings-schema.ts";
 
@@ -271,12 +271,125 @@ describe("lower-timeframe ladder selection (profile-depth P2)", () => {
       estimatedBars: 4776,
       capped: false,
       fetchedAt: 0,
+      complete: true,
+      missingBars: 0,
     };
     expect(ltfTitle(provenance)).toBe("Lower timeframe · 1h · 4,776 bars");
     expect(ltfCappedLine(provenance)).toBeNull();
+    expect(ltfCompletenessLine(provenance)).toBeNull();
+    expect(ltfCompletenessLine({ ...provenance, complete: false, missingBars: 6 })).toBe(
+      "Partial lower-timeframe history · 6 bars missing",
+    );
+    expect(ltfCompletenessLine({ ...provenance, complete: false, missingBars: 1 })).toBe(
+      "Partial lower-timeframe history · 1 bar missing",
+    );
     expect(ltfCappedLine({ ...provenance, capped: true })).toBe(
       "Range exceeds 5,000 bars even at 1D — oldest bars omitted",
     );
+  });
+});
+
+describe("lower-timeframe completeness verification (volume-profile estimate fix, 2 Dec 2026)", () => {
+  const T0 = 1_700_000_000;
+  const minuteBars = (count: number, start = T0) =>
+    Array.from({ length: count }, (_, i) => ({ time: start + i * 60 }));
+  const quarterBars = (count: number, start = T0) =>
+    Array.from({ length: count }, (_, i) => ({ time: start + i * 900 }));
+
+  it("the owner's case: 1,361 contiguous 1m bars are verified complete — no completeness line", () => {
+    // GBPUSD 1m FRVP, 2 Dec 2026: the tooltip read "Lower timeframe ·
+    // 1m · 1,361 bars / Lower-timeframe history completeness unverified
+    // / … / OHLCV estimate". The 1,361 bars were real and complete; only
+    // the labels were wrong. A contiguous series verifies complete.
+    const ltfBars = minuteBars(1361);
+    const chartBars = quarterBars(Math.ceil(1361 / 15));
+    const v = verifyLtfCompleteness({
+      ltfBars,
+      chartBars,
+      chartTimeframe: "15m",
+      granularitySec: 60,
+      rangeStart: T0,
+      rangeEnd: T0 + 1361 * 60 - 1,
+    });
+    expect(v.complete).toBe(true);
+    expect(v.missingBars).toBe(0);
+    expect(v.gaps).toEqual([]);
+  });
+
+  it("counts an internal hole the chart bars cover — 3 missing 1m bars", () => {
+    const ltfBars = [...minuteBars(60), ...minuteBars(57, T0 + 63 * 60)];
+    const v = verifyLtfCompleteness({
+      ltfBars,
+      chartBars: quarterBars(8),
+      chartTimeframe: "15m",
+      granularitySec: 60,
+      rangeStart: T0,
+      rangeEnd: T0 + 120 * 60 - 1,
+    });
+    expect(v.complete).toBe(false);
+    expect(v.missingBars).toBe(3);
+    expect(v.gaps).toEqual([{ from: T0 + 60 * 60, to: T0 + 63 * 60, missingBars: 3 }]);
+  });
+
+  it("a weekend-style gap the chart feed also lacks is a session break, not missing history", () => {
+    // Two blocks of 1m bars separated by two days, and the 15m chart
+    // bars jump the same gap: no chart bar covers the hole, so nothing
+    // is missing — the wall-clock span would have overcounted by ~2,880.
+    const block = minuteBars(60);
+    const ltfBars = [...block, ...minuteBars(60, T0 + 2 * 86400)];
+    const chartBars = [...quarterBars(4), ...quarterBars(4, T0 + 2 * 86400)];
+    const v = verifyLtfCompleteness({
+      ltfBars,
+      chartBars,
+      chartTimeframe: "15m",
+      granularitySec: 60,
+      rangeStart: T0,
+      rangeEnd: T0 + 2 * 86400 + 60 * 60 - 1,
+    });
+    expect(v.complete).toBe(true);
+    expect(v.missingBars).toBe(0);
+  });
+
+  it("counts a leading shortfall the chart bars cover, but not a trailing lag on the forming bar", () => {
+    // LTF bars start 5 minutes into the range while 15m chart bars
+    // cover the start: 5 bars provably missing.
+    const leading = verifyLtfCompleteness({
+      ltfBars: minuteBars(55, T0 + 5 * 60),
+      chartBars: quarterBars(4),
+      chartTimeframe: "15m",
+      granularitySec: 60,
+      rangeStart: T0,
+      rangeEnd: T0 + 60 * 60 - 1,
+    });
+    expect(leading.complete).toBe(false);
+    expect(leading.missingBars).toBe(5);
+    // LTF bars end one bar short of the range end, and only the final
+    // (forming) chart bar covers the shortfall: not missing history.
+    const trailing = verifyLtfCompleteness({
+      ltfBars: minuteBars(59),
+      chartBars: quarterBars(4),
+      chartTimeframe: "15m",
+      granularitySec: 60,
+      rangeStart: T0,
+      rangeEnd: T0 + 60 * 60 - 1,
+    });
+    expect(trailing.complete).toBe(true);
+    expect(trailing.missingBars).toBe(0);
+  });
+
+  it("a trailing shortfall covered by a settled chart bar is missing, not a live-edge lag", () => {
+    const v = verifyLtfCompleteness({
+      ltfBars: minuteBars(50),
+      chartBars: quarterBars(4),
+      chartTimeframe: "15m",
+      granularitySec: 60,
+      rangeStart: T0,
+      rangeEnd: T0 + 60 * 60 - 1,
+    });
+    expect(v.complete).toBe(false);
+    // The last 10 minutes are covered by the 4th chart bar; one of them
+    // is excused as the still-forming bar, so 9 are provably missing.
+    expect(v.missingBars).toBe(9);
   });
 });
 

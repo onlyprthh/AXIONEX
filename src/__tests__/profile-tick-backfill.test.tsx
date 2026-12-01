@@ -365,6 +365,10 @@ describe("useProfileTickBackfill (issue #20)", () => {
       barCount: 4776,
       estimatedBars: 4776,
       capped: false,
+      // Contiguous 1h bars over daily chart bars: verified complete, so
+      // the tooltip carries no completeness qualifier at all.
+      complete: true,
+      missingBars: 0,
     });
     // The profile is computed from the 1h bars: 4,776 × 1,000 volume, and
     // the POC sits inside the hourly bars' narrow band — not the daily
@@ -378,6 +382,39 @@ describe("useProfileTickBackfill (issue #20)", () => {
       expect(result.profile.pocPrice).toBeGreaterThanOrEqual(1.1004);
       expect(result.profile.pocPrice).toBeLessThanOrEqual(1.1006);
     }
+  });
+
+  it("an LTF profile with a hole the chart bars cover reports the missing bars (volume-profile estimate fix)", async () => {
+    const DAY = 86400;
+    const dailyBars = Array.from({ length: 199 }, (_, i) => ({
+      time: T0 + i * DAY,
+      open: 1.1,
+      high: 1.101,
+      low: 1.099,
+      close: 1.1005,
+      volume: 100,
+    }));
+    // The 1h LTF feed drops 6 hourly bars mid-range; the daily chart
+    // bars cover the hole, so those 6 bars are provably missing — the
+    // snapshot must say so instead of "completeness unverified".
+    const holeStart = T0 + 10 * DAY;
+    getCandles.mockImplementation(async (req: { timeframe?: string; fromMs?: number; toMs?: number }) =>
+      scriptedLtfBars(req).filter((b) => !(b.time >= holeStart && b.time < holeStart + 6 * 3600)),
+    );
+    const { ltfSnaps } = render({
+      drawings: [frvp("p1", T0, T0 + 199 * DAY - 1)],
+      candles: dailyBars,
+      timeframe: "1d",
+    });
+    await settle();
+
+    const snap = ltfSnaps.get("p1");
+    expect(snap?.status).toBe("ready");
+    expect(snap?.provenance?.complete).toBe(false);
+    expect(snap?.provenance?.missingBars).toBe(6);
+    expect(snap?.provenance?.barCount).toBe(4770);
+    // The profile still renders from the bars that did arrive.
+    expect(snap?.result?.kind).toBe("profile");
   });
 
   it("an LTF profile with an unresolved tick size still spans the full row count (never a one-row 0.01 grid)", async () => {
