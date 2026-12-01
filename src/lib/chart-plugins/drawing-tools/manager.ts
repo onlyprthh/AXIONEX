@@ -74,6 +74,10 @@ const DRAG_COMMIT_THRESHOLD_PX = 10;
 // the committing mousedown (H1). 350ms is the usual double-click window.
 const DBLCLICK_AFTER_COMMIT_MS = 350;
 
+/** Minimum drag distance before a Ctrl+drag shows the marquee
+ * (TradingView: a plain Ctrl+click selects nothing). */
+const MARQUEE_DRAG_THRESHOLD_PX = 4;
+
 /** 2-point point-tools that also commit on a real drag, as on TradingView:
  * FRVP and the three range tools — a drag is their primary gesture. A
  * press-release without movement still waits for the second click, and
@@ -127,6 +131,8 @@ function asOhlc(bar: object): OhlcBar | null {
 /** Minimal cross-input event surface shared by mouse and touch paths. */
 interface TakeoverEvt {
   shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
   preventDefault: () => void;
   stopPropagation: () => void;
 }
@@ -134,6 +140,10 @@ interface TakeoverEvt {
 function evtFromTouch(e: TouchEvent): TakeoverEvt {
   return {
     shiftKey: false,
+    // Touch has no Ctrl/Cmd: the Ctrl+click toggle-add and the drag
+    // marquee are mouse gestures only.
+    ctrlKey: false,
+    metaKey: false,
     preventDefault: () => e.preventDefault(),
     stopPropagation: () => e.stopPropagation(),
   };
@@ -255,6 +265,17 @@ export class DrawingToolsManager {
   private marquee: { anchor: Pt; current: Pt; el: HTMLDivElement } | null = null;
 
   /**
+   * Ctrl+drag marquee, armed on Ctrl/Cmd+mousedown on empty space:
+   * TradingView's primary multi-select (hold Ctrl and drag — the
+   * double-click path is only a touchpad fallback). The rectangle only
+   * appears once the pointer moves past the drag threshold with the
+   * button held; mouseup finalises it (rectangle hides, selection
+   * stays). A plain Ctrl+click arms and disarms it without selecting
+   * anything. Null when idle.
+   */
+  private marqueeDrag: { anchor: Pt } | null = null;
+
+  /**
    * Ctrl/Cmd pan lock: while Ctrl/Cmd is held the chart must not move.
    * lightweight-charts pans on drag and zooms on the wheel, and it reads
    * handleScroll / handleScale fresh on every mouse event, so flipping
@@ -369,6 +390,7 @@ export class DrawingToolsManager {
     window.removeEventListener("keydown", this.handleKeyDown);
     window.removeEventListener("keyup", this.handleKeyUp);
     window.removeEventListener("blur", this.handleWindowBlur);
+    this.marqueeDrag = null;
     this.endMarquee();
     this.releaseCtrlPanLock();
     this.container.removeEventListener("mouseleave", this.handleMouseLeave);
@@ -386,6 +408,7 @@ export class DrawingToolsManager {
   setTool(tool: DrawingTool): void {
     if (this.tool === tool) return;
     this.tool = tool;
+    this.marqueeDrag = null;
     this.endMarquee();
     this.cancelPendingTextEdit();
     this.cancelPlacement();
@@ -500,6 +523,21 @@ export class DrawingToolsManager {
 
   private eventPos(e: MouseEvent): Pt | null {
     return this.posFromClient(e.clientX, e.clientY);
+  }
+
+  /** Pointer position relative to the chart pane, clamped to its bounds
+   * (null only while the pane has no size): the drag marquee must keep
+   * following the pointer even when it leaves the pane. */
+  private clampedPanePos(clientX: number, clientY: number): Pt | null {
+    const rect = this.container.getBoundingClientRect();
+    const timeScale = this.chart.timeScale();
+    const paneWidth = timeScale.width();
+    const paneHeight = rect.height - timeScale.height();
+    if (paneWidth <= 0 || paneHeight <= 0) return null;
+    return {
+      x: Math.min(Math.max(clientX - rect.left, 0), paneWidth),
+      y: Math.min(Math.max(clientY - rect.top, 0), paneHeight),
+    };
   }
 
   private toPoint(p: Pt): DataPoint | null {
@@ -696,12 +734,13 @@ export class DrawingToolsManager {
 
   private handleMouseDown = (e: MouseEvent): void => {
     if (e.button !== 0) return;
-    const pos = this.eventPos(e);
-    if (!pos) return;
     // Ctrl/Cmd held on mousedown: lock the chart before any drag can
     // start (covers a keydown the window never saw, e.g. Ctrl pressed
-    // before this pane took focus).
+    // before this pane took focus). Engaged before the pane check so a
+    // Ctrl+mousedown on the axes locks the chart too.
     if (e.ctrlKey || e.metaKey) this.engageCtrlPanLock();
+    const pos = this.eventPos(e);
+    if (!pos) return;
     // A click while the marquee is open ends it (the selection stays) and
     // the click then proceeds as a normal click.
     if (this.marquee) this.endMarquee();
@@ -771,7 +810,9 @@ export class DrawingToolsManager {
     // had flushed the editor mount before the second mousedown).
     if (this.tool === "none") {
       const hit = hitTest(this.resolveAll(), pos);
-      if (hit && this.selectedIds.includes(hit.id) && this.inTextBox(hit.id, pos)) {
+      // A Ctrl+click is a selection gesture, not an edit gesture: the
+      // editor must not arm under it.
+      if (!e.ctrlKey && !e.metaKey && hit && this.selectedIds.includes(hit.id) && this.inTextBox(hit.id, pos)) {
         this.cancelPendingTextEdit();
         const id = hit.id;
         this.pendingTextEdit = {
@@ -781,6 +822,24 @@ export class DrawingToolsManager {
             this.cb.onEditText?.(id);
           }, 300),
         };
+        return;
+      }
+    }
+    // Ctrl/Cmd+mousedown on EMPTY space arms the drag marquee
+    // (TradingView: hold Ctrl and drag to select an area). The
+    // rectangle only appears once the pointer moves (see
+    // handleMouseMove); a plain Ctrl+click arms and disarms it without
+    // selecting anything. On a drawing, the click stays the drawing's
+    // own behaviour (Ctrl+click adds it to the selection). Taking the
+    // event over here also keeps both pan paths off the gesture: the
+    // chart's own drag never starts, and ChartPanel's free-pan
+    // mousedown (bubble phase, same element) never arms.
+    if ((e.ctrlKey || e.metaKey) && this.tool === "none") {
+      const hit = hitTest(this.resolveAll(), pos);
+      if (!hit) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.marqueeDrag = { anchor: pos };
         return;
       }
     }
@@ -809,6 +868,25 @@ export class DrawingToolsManager {
     if (this.drag) {
       this.hoverPosition = pos;
       if (pos) this.scheduleMove(pos, e.shiftKey);
+      return;
+    }
+    // Ctrl+drag marquee (armed on mousedown): the rectangle follows the
+    // pointer while the button is held, clamped to the pane even when
+    // the pointer leaves it; it only appears past the drag threshold.
+    if (this.marqueeDrag) {
+      // Button released without a mouseup reaching us (released outside
+      // the window): finalise — rectangle hides, selection stays.
+      if ((e.buttons & 1) === 0) {
+        this.finishMarqueeDrag();
+        return;
+      }
+      const p = pos ?? this.clampedPanePos(e.clientX, e.clientY);
+      if (p) {
+        if (!this.marquee && dist(p, this.marqueeDrag.anchor) >= MARQUEE_DRAG_THRESHOLD_PX) {
+          this.startMarquee(this.marqueeDrag.anchor);
+        }
+        if (this.marquee) this.updateMarquee(p);
+      }
       return;
     }
     if (!pos) {
@@ -900,14 +978,18 @@ export class DrawingToolsManager {
       return;
     }
     if (this.placing) this.maybeCommitPlacement(this.eventPos(e), e.shiftKey);
+    // A Ctrl+drag marquee ends on release: the rectangle hides, the
+    // selection stays (same as releasing Ctrl on the double-click path).
+    if (this.marqueeDrag) this.finishMarqueeDrag();
   };
 
   /** Secondary-click cancellation is separate from primary placement and
    * double-click editing. Never delete a committed drawing on cancellation. */
   cancelContextGesture(): boolean {
     const armed = this.tool !== "none" || !!this.placing || !!this.multi || !!this.brush || !!this.measure.startPoint();
-    if (!armed && !this.selectedIds.length && !this.marquee) return false;
+    if (!armed && !this.selectedIds.length && !this.marquee && !this.marqueeDrag) return false;
     this.tool = "none";
+    this.marqueeDrag = null;
     this.endMarquee();
     this.cancelPendingTextEdit();
     this.cancelPlacement();
@@ -1223,8 +1305,10 @@ export class DrawingToolsManager {
   private handleEscape(): void {
     this.clearMeasure();
     // Escape with the marquee open ends it and clears the selection
-    // (same as clicking empty canvas).
-    if (this.marquee) {
+    // (same as clicking empty canvas). An armed drag marquee that has
+    // not shown its rectangle yet counts the same way.
+    if (this.marquee || this.marqueeDrag) {
+      this.marqueeDrag = null;
       this.endMarquee();
       this.select([]);
       return;
@@ -1718,7 +1802,14 @@ export class DrawingToolsManager {
       this.gestureRect = null;
       return hit;
     }
-    if (!this.selectedIds.includes(hit.id)) this.select([hit.id]);
+    if (e.ctrlKey || e.metaKey) {
+      // TradingView: Ctrl+click adds a drawing to the selection one at
+      // a time (clicking an already-selected one removes it). The drag
+      // that may follow still moves the drawing (cloning is out of scope).
+      this.toggleSelection(hit.id);
+    } else if (!this.selectedIds.includes(hit.id)) {
+      this.select([hit.id]);
+    }
     const selectedEntry = entries.find(entry => entry.d.id === hit.id);
     if (selectedEntry?.d.type === "rectangle" && !selectedEntry.d.text && hit.region.kind === "body") {
       rememberRectangleTextClick(selectedEntry, pos);
@@ -2442,6 +2533,13 @@ export class DrawingToolsManager {
     m.el.remove();
   }
 
+  /** End an armed Ctrl+drag marquee (mouseup, or the button released
+   * outside the window): hide the rectangle, keep the selection. */
+  private finishMarqueeDrag(): void {
+    this.marqueeDrag = null;
+    this.endMarquee();
+  }
+
   private handleKeyUp = (e: KeyboardEvent): void => {
     // Releasing Ctrl/Cmd unlocks the chart — unless the other modifier
     // is still held. Ending the marquee does not unlock it: a click or
@@ -2450,6 +2548,10 @@ export class DrawingToolsManager {
     if ((e.key === "Control" && !e.metaKey) || (e.key === "Meta" && !e.ctrlKey)) {
       this.releaseCtrlPanLock();
     }
+    // Releasing Ctrl/Cmd also drops an armed drag marquee: further moves
+    // with the button still held must not re-select (the marquee is a
+    // Ctrl-held gesture; the selection made so far stays).
+    if (e.key === "Control" || e.key === "Meta") this.marqueeDrag = null;
     if (!this.marquee) return;
     // Releasing Ctrl/Cmd hides the rectangle; the selection stays.
     if (e.key === "Control" || e.key === "Meta") this.endMarquee();
@@ -2461,6 +2563,7 @@ export class DrawingToolsManager {
     this.releaseCtrlPanLock();
     // Ctrl released outside the window (or focus lost): the rectangle
     // must not stick around.
+    this.marqueeDrag = null;
     if (this.marquee) this.endMarquee();
   };
 

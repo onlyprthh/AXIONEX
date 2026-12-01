@@ -11,10 +11,11 @@ import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts"
 import { fromChartTime, toChartTime } from "../lib/chart-time.ts";
 import type { DrawingLine, DrawingTool } from "../pages/trading/constants.ts";
 
-// Marquee (swarm) selection: Ctrl+double-click opens a blue rectangle;
-// moving it over drawings selects them; releasing Ctrl hides the
-// rectangle but keeps the selection; Delete removes exactly the selected
-// set. Plain double-click still opens a drawing's settings.
+// Marquee (swarm) selection: hold Ctrl and drag to open a blue
+// rectangle; moving it over drawings selects them; releasing Ctrl (or
+// the mouse button) hides the rectangle but keeps the selection; Delete
+// removes exactly the selected set. Ctrl+double-click + move works too,
+// for touchpads. Plain double-click still opens a drawing's settings.
 
 const R = (left: number, top: number, right: number, bottom: number): MarqueeRect => ({
   left,
@@ -357,6 +358,8 @@ describe("marquee selection in the manager", () => {
     return calls.length ? calls[calls.length - 1]![0] : [];
   };
 
+  const marqueeEl = () => document.querySelector("[data-marquee]");
+
   /** applyOptions calls that flip the chart's pan/zoom handling (not crosshair). */
   const panLockCalls = () =>
     built!.applyOptions.mock.calls
@@ -496,5 +499,132 @@ describe("marquee selection in the manager", () => {
     mouse("mousedown", built.container, 700, 50);
     mouse("mouseup", window, 700, 50);
     expect(lastSelection()).toEqual([]);
+  });
+
+  it("Ctrl+mousedown+drag on empty space opens the marquee and sweep-selects; mouseup finalises it", () => {
+    built = buildManager();
+    built.manager.setDrawings([trend1, rect1, trendFar]);
+
+    // Ctrl down on empty space: the chart locks before any drag starts.
+    mouse("mousedown", built.container, 50, 50, { ctrlKey: true, buttons: 1 });
+    expect(panLockCalls()).toEqual([PAN_LOCKED]);
+    expect(marqueeEl()).toBeNull();
+    expect(lastSelection()).toEqual([]);
+
+    // A 2px wobble is below the threshold: still nothing.
+    mouse("mousemove", window, 52, 52, { ctrlKey: true, buttons: 1 });
+    expect(marqueeEl()).toBeNull();
+    expect(lastSelection()).toEqual([]);
+
+    // Past the threshold the rectangle appears and sweeps the trendline in.
+    mouse("mousemove", window, 350, 250, { ctrlKey: true, buttons: 1 });
+    expect(marqueeEl()).not.toBeNull();
+    expect(lastSelection()).toEqual(["t1"]);
+
+    // Growing the rectangle adds the rectangle; moving back off it does
+    // not remove it (union).
+    mouse("mousemove", window, 550, 350, { ctrlKey: true, buttons: 1 });
+    expect(lastSelection()).toEqual(["t1", "r1"]);
+    mouse("mousemove", window, 350, 250, { ctrlKey: true, buttons: 1 });
+    expect(lastSelection()).toEqual(["t1", "r1"]);
+
+    // Release: the rectangle hides, the selection stays, and the chart
+    // stays locked while Ctrl is still held.
+    mouse("mouseup", window, 350, 250, { ctrlKey: true });
+    expect(marqueeEl()).toBeNull();
+    expect(lastSelection()).toEqual(["t1", "r1"]);
+    expect(panLockCalls()).toEqual([PAN_LOCKED]);
+
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+    expect(panLockCalls()).toEqual([PAN_LOCKED, PAN_RESTORED]);
+  });
+
+  it("a plain Ctrl+click on empty space selects nothing and starts nothing", () => {
+    built = buildManager();
+    built.manager.setDrawings([trend1, rect1, trendFar]);
+
+    // Pre-select the trendline with a plain click on it.
+    mouse("mousedown", built.container, 200, 150);
+    mouse("mouseup", window, 200, 150);
+    expect(lastSelection()).toEqual(["t1"]);
+
+    // Ctrl+click on empty space with no movement: no rectangle, and the
+    // existing selection is untouched (not cleared, not replaced).
+    mouse("mousedown", built.container, 50, 50, { ctrlKey: true, buttons: 1 });
+    mouse("mouseup", window, 50, 50, { ctrlKey: true });
+    expect(marqueeEl()).toBeNull();
+    expect(lastSelection()).toEqual(["t1"]);
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+  });
+
+  it("Ctrl+click on a drawing adds it to the selection one at a time (no marquee)", () => {
+    built = buildManager();
+    built.manager.setDrawings([trend1, rect1, trendFar]);
+
+    mouse("mousedown", built.container, 200, 150, { ctrlKey: true, buttons: 1 });
+    mouse("mouseup", window, 200, 150, { ctrlKey: true });
+    expect(lastSelection()).toEqual(["t1"]);
+    expect(marqueeEl()).toBeNull();
+
+    mouse("mousedown", built.container, 450, 200, { ctrlKey: true, buttons: 1 });
+    mouse("mouseup", window, 450, 200, { ctrlKey: true });
+    expect(lastSelection()).toEqual(["t1", "r1"]);
+
+    // Ctrl+clicking an already-selected drawing removes it again.
+    mouse("mousedown", built.container, 200, 150, { ctrlKey: true, buttons: 1 });
+    mouse("mouseup", window, 200, 150, { ctrlKey: true });
+    expect(lastSelection()).toEqual(["r1"]);
+    expect(marqueeEl()).toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+  });
+
+  it("Ctrl+drag starting on a drawing never opens a marquee", () => {
+    built = buildManager();
+    built.manager.setDrawings([trend1, rect1, trendFar]);
+
+    mouse("mousedown", built.container, 200, 150, { ctrlKey: true, buttons: 1 });
+    mouse("mousemove", window, 300, 250, { ctrlKey: true, buttons: 1 });
+    mouse("mousemove", window, 400, 350, { ctrlKey: true, buttons: 1 });
+    expect(marqueeEl()).toBeNull();
+    // The drawing is still the (only) selection: the drag is the
+    // drawing's own move, not a marquee sweep.
+    expect(lastSelection()).toEqual(["t1"]);
+    mouse("mouseup", window, 400, 350, { ctrlKey: true });
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+  });
+
+  it("the drag marquee follows the pointer past the pane edge (clamped)", () => {
+    built = buildManager();
+    built.manager.setDrawings([trend1, rect1, trendFar]);
+
+    mouse("mousedown", built.container, 50, 50, { ctrlKey: true, buttons: 1 });
+    // Outside the 800x600 pane: the rectangle clamps to the pane edge,
+    // so it still covers every drawing.
+    mouse("mousemove", window, 900, 700, { ctrlKey: true, buttons: 1 });
+    expect(marqueeEl()).not.toBeNull();
+    expect(lastSelection()).toEqual(["t1", "r1", "t2"]);
+    mouse("mouseup", window, 900, 700, { ctrlKey: true });
+    expect(lastSelection()).toEqual(["t1", "r1", "t2"]);
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+  });
+
+  it("releasing Ctrl mid-drag ends the marquee and further moves do not re-select", () => {
+    built = buildManager();
+    built.manager.setDrawings([trend1, rect1, trendFar]);
+
+    mouse("mousedown", built.container, 50, 50, { ctrlKey: true, buttons: 1 });
+    mouse("mousemove", window, 350, 250, { ctrlKey: true, buttons: 1 });
+    expect(lastSelection()).toEqual(["t1"]);
+
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+    expect(marqueeEl()).toBeNull();
+    expect(lastSelection()).toEqual(["t1"]);
+
+    // The button is still held, but Ctrl is gone: no new marquee, and
+    // the rectangle is not re-swept over.
+    mouse("mousemove", window, 550, 350, { buttons: 1 });
+    expect(marqueeEl()).toBeNull();
+    expect(lastSelection()).toEqual(["t1"]);
+    mouse("mouseup", window, 550, 350);
   });
 });

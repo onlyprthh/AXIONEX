@@ -1,14 +1,15 @@
 /**
  * Marquee (swarm) selection: which drawings does a drag rectangle cover?
  *
- * The user Ctrl+double-clicks the chart, moves the blue rectangle over
- * drawings, and every drawing it touches joins the selection (releasing
- * Ctrl hides the rectangle but keeps the selection; Delete removes the
- * selected set). This module answers the geometry question — does a
- * drawing's RENDERED shape intersect the marquee rectangle — reusing the
- * same resolved pixel geometry the renderer strokes and the point hit
- * test consumes (`ResolvedEntry`), so what the marquee selects is what
- * the user sees on the chart.
+ * The user holds Ctrl and drags the blue rectangle over drawings (a
+ * Ctrl+double-click followed by a move works too, for touchpads), and
+ * every drawing it touches joins the selection (releasing Ctrl hides
+ * the rectangle but keeps the selection; Delete removes the selected
+ * set). This module answers the geometry question — does a drawing's
+ * RENDERED shape intersect the marquee rectangle — reusing the same
+ * resolved pixel geometry the renderer strokes and the point hit test
+ * consumes (`ResolvedEntry`), so what the marquee selects is what the
+ * user sees on the chart.
  *
  * Rules, in order:
  * 1. Segments — the drawn line(s): `seg` (trendline / arrow, including

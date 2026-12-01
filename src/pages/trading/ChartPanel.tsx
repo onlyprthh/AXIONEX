@@ -2963,7 +2963,12 @@ export function ChartPanel({
     };
     applyDefaultRangeRef.current = applyDefaultRange;
     const onPaneDown = (e: MouseEvent) => {
-      if (e.button !== 0 || !["none", "eraser", "measure"].includes(drawingToolRef.current)) return;
+      // Ctrl/Cmd held: the marquee owns the gesture (TradingView: hold
+      // Ctrl and drag to select). The c37fff8 lock only covers
+      // lightweight-charts' own pan — this free pan runs beside it, so
+      // it must refuse to arm under Ctrl too, or the chart still moves
+      // on Ctrl+drag (the live bug in the owner's video).
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || !["none", "eraser", "measure"].includes(drawingToolRef.current)) return;
       const rect = paneEl.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
@@ -2985,6 +2990,13 @@ export function ChartPanel({
     };
     const onPaneMove = (e: MouseEvent) => {
       if (!pan || (e.buttons & 1) === 0) return;
+      // Ctrl/Cmd pressed mid-drag pauses the price pan (the marquee
+      // owns the gesture while Ctrl is held): rebase the anchor so
+      // releasing Ctrl resumes without a jump.
+      if (e.ctrlKey || e.metaKey) {
+        pan = { ...pan, x: e.clientX, y: e.clientY };
+        return;
+      }
       const shift = (e.clientY - pan.y) * pan.perPx;
       // A drag freezes the price range while it runs, so the scale does
       // not jump under the pointer — but a sideways (time) pan must not
