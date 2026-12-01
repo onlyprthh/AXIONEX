@@ -82,9 +82,10 @@ describe("binance connect timeout", () => {
       );
     });
     const p = createBinanceProvider({ fetchImpl: fetchImpl as unknown as typeof fetch });
-    await expect(p.listSymbols()).rejects.toThrow();
+    const listSymbols = p.listSymbols!;
+    await expect(listSymbols()).rejects.toThrow();
     // The dead promise was cleared: the next call re-fetches and succeeds.
-    await expect(p.listSymbols()).resolves.toHaveLength(1);
+    await expect(listSymbols()).resolves.toHaveLength(1);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     p.dispose?.();
   }, 20_000);
