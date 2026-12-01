@@ -86,7 +86,11 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
   let infoExpires = 0;
   const exchangeInfo = () => {
     if (infoPromise && infoExpires && Date.now() >= infoExpires) infoPromise = null;
-    infoPromise ??= getJson<{ symbols: ExchangeSymbol[] }>(`${REST}/exchangeInfo?permissions=SPOT`)
+    // Bound the fetch: a hung exchangeInfo used to memoise a promise
+    // that never settled, so every later listSymbols/search/resolve
+    // hung with it. The timeout rejects it, and the catch below clears
+    // the memoised promise so the next call re-fetches.
+    infoPromise ??= getJson<{ symbols: ExchangeSymbol[] }>(`${REST}/exchangeInfo?permissions=SPOT`, AbortSignal.timeout(8000))
       .then((data) => { infoExpires = Date.now() + 3_600_000; return new Map(data.symbols.filter((s) => s.status === "TRADING").map((s) => [s.symbol, s])); })
       .catch((err: unknown) => {
         infoPromise = null;
@@ -109,6 +113,8 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
   let subscribed = new Set<string>();
   let emitTick: ((tick: LiveTick) => void) | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Fires when a handshake never completes (see open()). */
+  let connectTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
   let msgId = 1;
   const lastEmit = new Map<string, number>();
@@ -133,7 +139,25 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
     const ws = new SocketImpl(WS);
     socket = ws;
     subscribed = new Set();
+    // A handshake that never completes used to sit in CONNECTING
+    // forever: open() early-returns while a socket exists, onclose
+    // never fires, and the reconnect never runs — no ticks and no
+    // retry. Bound it like the relay: drop the socket after 10 s so
+    // onclose drives the reconnect like any other drop.
+    if (connectTimer) clearTimeout(connectTimer);
+    connectTimer = setTimeout(() => {
+      connectTimer = null;
+      if (socket === ws && ws.readyState !== 1) {
+        try {
+          ws.close();
+        } catch {
+          // Already gone; onclose (or its absence) decides the next step.
+        }
+      }
+    }, 10_000);
     ws.onopen = () => {
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimer = null;
       attempt = 0;
       sync();
     };
@@ -151,6 +175,8 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
       }
     };
     ws.onclose = () => {
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimer = null;
       if (socket !== ws) return;
       socket = null;
       if (wanted.size === 0) return;
@@ -163,6 +189,8 @@ export function createBinanceProvider(options: BinanceOptions = {}): MarketProvi
   const close = () => {
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;
+    if (connectTimer) clearTimeout(connectTimer);
+    connectTimer = null;
     const ws = socket;
     socket = null;
     ws?.close();

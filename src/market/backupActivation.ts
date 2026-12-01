@@ -6,13 +6,16 @@
  * connection as it loads, so the user can see every provider come online
  * (connecting → connected / failed) and know when backup is live.
  *
- * Each check is the provider's own `selftest` (the same check the health
- * prober runs), raced against the 10 s probe timeout. A failed check is
- * reported honestly for that provider — never faked as connected, never
- * silently fallen back to the relay: the phase ends "partial" and the
- * failed providers stay listed. The TV relay is already disconnected by
- * the time this runs (the composite flips the feed first), so the
- * either/or rule holds through the whole sequence.
+ * Each check is the provider's own lightweight `latencyProbe` when it
+ * has one (the same check the health prober uses for its lightweight
+ * pass), falling back to the full `selftest` — the staged switch-on is
+ * a connect check, not the periodic health probe, so it should not pay
+ * for a full symbol-list fetch the way the health probe does. A failed
+ * check is reported honestly for that provider — never faked as
+ * connected, never silently fallen back to the relay: the phase ends
+ * "partial" and the failed providers stay listed. The TV relay is
+ * already disconnected by the time this runs (the composite flips the
+ * feed first), so the either/or rule holds through the whole sequence.
  *
  * This is a display ceremony, not the routing: providers start serving
  * as soon as the composite subscribes them (applyInterest runs on the
@@ -108,8 +111,12 @@ export function runBackupActivation(providers: readonly MarketProvider[]): void 
       });
       let check: BackupProviderCheck;
       try {
-        if (!p.selftest) throw new Error("no health check available");
-        const result = await withTimeout(p.selftest.call(p), HEALTH_PROBE_TIMEOUT_MS);
+        // Connect check, mirroring the health prober's lightweight pass
+        // (health.ts): prefer the cheap latencyProbe when the provider
+        // has one; the full selftest stays the periodic health probe.
+        const probe = p.latencyProbe ?? p.selftest;
+        if (!probe) throw new Error("no health check available");
+        const result = await withTimeout(probe.call(p), HEALTH_PROBE_TIMEOUT_MS);
         check = result.ok ? { id: p.id, state: "ok" } : { id: p.id, state: "failed", msg: result.msg || "check failed" };
       } catch (err) {
         check = { id: p.id, state: "failed", msg: err instanceof Error ? err.message : "check failed" };
