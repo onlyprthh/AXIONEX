@@ -116,7 +116,11 @@ describe("technicalSummary", () => {
     const withoutForming = technicalSummary(complete, nowMs);
     expect(withForming).toEqual(withoutForming);
     expect(withForming!.rating).toBe("Strong sell");
-    expect(withForming!.oscillators).toEqual({ buy: 2, sell: 3, neutral: 5 });
+    // Re-pinned 1 Dec 2026 with the script's rules: Williams %R needs
+    // a rising WR (here it keeps falling, so neutral, not buy) and Bull
+    // Bear Power needs bull power positive (here negative, so neutral,
+    // not sell). CCI is the one buy; Momentum and MACD the two sells.
+    expect(withForming!.oscillators).toEqual({ buy: 1, sell: 2, neutral: 7 });
   });
 
   it("keeps a completed last bar — a bar stamped exactly one day ago counts", () => {
@@ -169,10 +173,20 @@ describe("technicalSummary", () => {
     // 1 buy · 3 sell · 7 neutral. The re-run had fetched OANDA:EURUSD
     // bars; the card computes from the app's own symbol id FX:EURUSD,
     // whose daily OHLC differ slightly — and every live row (RSI 29.1,
-    // Stochastic %K 6.2, CCI −105.6, ADX 42.4, Stochastic RSI Fast 32.6)
-    // matches the FX bars exactly. The only differing vote is Awesome
-    // Oscillator, a knife-edge local-peak test (see detailData.ts).
-    // The rating is "Strong sell" on both — what TradingView shows.
+    // CCI −105.6, ADX 42.4) matches the FX bars exactly. The only
+    // differing vote is Awesome Oscillator, a knife-edge local-peak test
+    // (see detailData.ts).
+    // Re-pinned 1 Dec 2026 with TradingView's own script rules
+    // (fix/sweep-correctness): the old pins — Stochastic %K 6.2,
+    // Stochastic RSI Fast 32.6, Bull Bear Power sell — captured the
+    // WRONG behaviour. The script smooths %K with SMA3, so the displayed
+    // K values are the smoothed ones (14.7 and 39.7, verified by an
+    // independent re-computation from the fixture bars); Bull Bear
+    // Power votes sell only while bull power is positive (here
+    // −0.004, so neutral); Williams %R votes buy only while rising
+    // (here −93.8 and falling, so neutral). The three sells are
+    // Awesome Oscillator, Momentum and MACD. The rating is
+    // "Strong sell" — what TradingView shows.
     const fixture = fxDailyFixture as {
       source: string;
       bars: [number, number, number, number, number, number | null][];
@@ -189,17 +203,17 @@ describe("technicalSummary", () => {
     const s = technicalSummary(bars, Date.parse("2026-11-30T23:23:00Z"));
     expect(s).not.toBeNull();
     expect(s!.rating).toBe("Strong sell");
-    expect(s!.oscillators).toEqual({ buy: 1, sell: 4, neutral: 6 });
+    expect(s!.oscillators).toEqual({ buy: 0, sell: 3, neutral: 8 });
     expect(s!.movingAverages).toEqual({ buy: 0, sell: 15, neutral: 0 });
     const vote = (name: string) => s!.signals.find((x) => x.name === name)?.signal;
     expect(vote("Awesome Oscillator")).toBe("sell");
     expect(vote("Momentum (10)")).toBe("sell");
     expect(vote("MACD Level (12, 26)")).toBe("sell");
-    expect(vote("Bull Bear Power")).toBe("sell");
-    expect(vote("Williams Percent Range (14)")).toBe("buy");
+    expect(vote("Bull Bear Power")).toBe("neutral");
+    expect(vote("Williams Percent Range (14)")).toBe("neutral");
     expect(s!.signals.find((x) => x.name === "RSI (14)")?.display).toBe("29.1");
-    expect(s!.signals.find((x) => x.name === "Stochastic %K (14, 3, 3)")?.display).toBe("6.2");
-    expect(s!.signals.find((x) => x.name === "Stochastic RSI Fast (3, 3, 14, 14)")?.display).toBe("32.6");
+    expect(s!.signals.find((x) => x.name === "Stochastic %K (14, 3, 3)")?.display).toBe("14.7");
+    expect(s!.signals.find((x) => x.name === "Stochastic RSI Fast (3, 3, 14, 14)")?.display).toBe("39.7");
   });
 });
 

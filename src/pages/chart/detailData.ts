@@ -183,9 +183,11 @@ export interface TechnicalSummary {
 // thresholds >0.5 Strong buy, >0.1 Buy, [−0.1, 0.1] Neutral, <−0.1 Sell,
 // <−0.5 Strong sell. A signal that cannot be computed from the bars is
 // skipped (na) and never counted — like TV's array.avg ignoring na.
-// The two rules that could not be pinned exactly from the public pages
-// are marked below: Stochastic RSI Fast (crossover rule, matching TV's
-// Stoch/ADX/AO pattern) and Bull Bear Power (both-signs rule).
+// One rule is deliberately NOT the script's: the Ultimate Oscillator
+// votes buy iff UO > 70 / sell iff UO < 30 in the script, which
+// contradicts the conventional reading (and the live pages) — it is
+// left as buy iff UO < 30 / sell iff UO > 70 until a live-TV check
+// settles it (see the fix report, 1 Dec 2026).
 
 /** EMA series, seeded with the first value (like the old ema helper). */
 function emaSeries(values: number[], period: number): (number | null)[] {
@@ -277,16 +279,21 @@ function stochSeries(
   kPeriod = 14,
   dPeriod = 3,
 ): { k: (number | null)[]; d: (number | null)[] } {
-  const k: (number | null)[] = [];
+  // The script smooths %K itself: kStoch = sma(ta.stoch(...), 3) and
+  // dStoch = sma(kStoch, 3) — the displayed %K is the SMA3-smoothed
+  // value, not the raw stochastic. (The raw %K used to be displayed
+  // and voted on, which pinned the wrong value.)
+  const rawK: (number | null)[] = [];
   for (let i = 0; i < closes.length; i++) {
     if (i < kPeriod - 1) {
-      k.push(null);
+      rawK.push(null);
       continue;
     }
     const hh = Math.max(...highs.slice(i - kPeriod + 1, i + 1));
     const ll = Math.min(...lows.slice(i - kPeriod + 1, i + 1));
-    k.push(hh === ll ? null : (100 * (closes[i]! - ll)) / (hh - ll));
+    rawK.push(hh === ll ? null : (100 * (closes[i]! - ll)) / (hh - ll));
   }
+  const k = smaOfNullable(rawK, dPeriod);
   return { k, d: smaOfNullable(k, dPeriod) };
 }
 
@@ -397,23 +404,28 @@ function macdSeries(closes: number[]): { macd: (number | null)[]; signal: (numbe
 }
 
 function stochRsiSeries(closes: number[]): { k: (number | null)[]; d: (number | null)[] } {
+  // The script's StochRSI(): K = sma(ta.stoch(rsi, rsi, rsi, 14), 3),
+  // D = sma(K, 3) — %K is itself SMA3-smoothed, so the displayed K is
+  // the smoothed value and D is the SMA3 of that. (The raw Stoch RSI
+  // used to be displayed as K, which pinned the wrong value.)
   const rsi = rsiSeries(closes, 14);
-  const k: (number | null)[] = [];
+  const rawK: (number | null)[] = [];
   for (let i = 0; i < closes.length; i++) {
     if (i < 13) {
-      k.push(null);
+      rawK.push(null);
       continue;
     }
     const w = rsi.slice(i - 13, i + 1);
     if (w.some((v) => v == null)) {
-      k.push(null);
+      rawK.push(null);
       continue;
     }
     const nums = w as number[];
     const mn = Math.min(...nums);
     const mx = Math.max(...nums);
-    k.push(mx === mn ? null : (100 * (rsi[i]! - mn)) / (mx - mn));
+    rawK.push(mx === mn ? null : (100 * (rsi[i]! - mn)) / (mx - mn));
   }
+  const k = smaOfNullable(rawK, 3);
   return { k, d: smaOfNullable(k, 3) };
 }
 
@@ -556,6 +568,13 @@ export function technicalSummary(bars: readonly DailyBarLike[], nowMs = Date.now
   const lows = complete.map((b) => b.low!);
   const volumes = complete.map((b) => b.volume ?? null);
   const last = closes[closes.length - 1]!;
+  // The script's trend filter for the Stochastic RSI and Bull Bear
+  // votes: PriceAvg = ta.ema(close, 50); UpTrend = close > PriceAvg;
+  // DownTrend = close < PriceAvg.
+  const ema50 = emaSeries(closes, 50);
+  const ema50Last = ema50[ema50.length - 1] ?? null;
+  const upTrend = ema50Last != null && last > ema50Last;
+  const downTrend = ema50Last != null && last < ema50Last;
   const signals: TechnicalSignal[] = [];
   const osc = { buy: 0, sell: 0, neutral: 0 };
   const ma = { buy: 0, sell: 0, neutral: 0 };
@@ -653,38 +672,59 @@ export function technicalSummary(bars: readonly DailyBarLike[], nowMs = Date.now
   const [srk1, srk] = lastTwo(stochRsi.k);
   const [srd1, srd] = lastTwo(stochRsi.d);
   if (srk != null && srd != null) {
-    // Crossover rule (not a threshold — both live TV pages show Neutral
-    // at high K with no crossover); matches TV's Stoch/ADX/AO pattern.
+    // The script's rule, verbatim: buy only in a downtrend with both
+    // lines oversold and K crossing up through D; sell only in an
+    // uptrend with both lines overbought and K crossing down through D.
     const s: TechnicalVote =
-      srk1 != null && srd1 != null && srk > srd && srk1 < srd1
+      downTrend && srk < 20 && srd < 20 && srk > srd && srk1 != null && srd1 != null && srk1 < srd1
         ? "buy"
-        : srk1 != null && srd1 != null && srk < srd && srk1 > srd1
+        : upTrend && srk > 80 && srd > 80 && srk < srd && srk1 != null && srd1 != null && srk1 > srd1
           ? "sell"
           : "neutral";
     add(osc, "Stochastic RSI Fast (3, 3, 14, 14)", srk.toFixed(1), s);
   }
 
   const wr = williamsSeries(highs, lows, closes, 14);
-  const [, wrLast] = lastTwo(wr);
+  const [wr1, wrLast] = lastTwo(wr);
   if (wrLast != null) {
-    const s: TechnicalVote = wrLast < -80 ? "buy" : wrLast > -20 ? "sell" : "neutral";
+    // The script's rule, verbatim: WR < −80 and rising buys, WR > −20
+    // and falling sells — the WR[1] direction condition, not the level
+    // alone (a flat −85 used to vote buy forever).
+    const s: TechnicalVote =
+      wrLast < -80 && wr1 != null && wrLast > wr1
+        ? "buy"
+        : wrLast > -20 && wr1 != null && wrLast < wr1
+          ? "sell"
+          : "neutral";
     add(osc, "Williams Percent Range (14)", wrLast.toFixed(1), s);
   }
 
   const bb = bullBearSeries(highs, lows, closes);
-  const [, bull] = lastTwo(bb.bull);
-  const [, bear] = lastTwo(bb.bear);
+  const [bull1, bull] = lastTwo(bb.bull);
+  const [bear1, bear] = lastTwo(bb.bear);
   if (bull != null && bear != null) {
-    // Both-signs rule (TV's one unexplained case: NYSE:SGHC shows Sell
-    // at 0.03 — a single signal that cannot flip a rating when the MA
-    // group is unanimous; see the fix report).
-    const s: TechnicalVote = bull > 0 && bear > 0 ? "buy" : bull < 0 && bear < 0 ? "sell" : "neutral";
+    // The script's rule, verbatim (BullPower = high − EMA13,
+    // BearPower = low − EMA13): buy only in an uptrend while bear
+    // power is negative and rising; sell only in a downtrend while
+    // bull power is positive and falling. This replaces the old
+    // both-signs rule, which voted sell whenever both powers were
+    // negative — the wrong behaviour the old fixture pinned.
+    const s: TechnicalVote =
+      upTrend && bear < 0 && bear1 != null && bear > bear1
+        ? "buy"
+        : downTrend && bull > 0 && bull1 != null && bull < bull1
+          ? "sell"
+          : "neutral";
     add(osc, "Bull Bear Power", sig(bull + bear), s);
   }
 
   const uo = uoSeries(highs, lows, closes);
   const [, uoLast] = lastTwo(uo);
   if (uoLast != null) {
+    // Deliberately NOT the script's rule: the script votes buy iff
+    // UO > 70 / sell iff UO < 30, which contradicts the conventional
+    // reading (oversold < 30 buys, overbought > 70 sells) — left as-is
+    // until a live-TV check settles which one the Technicals gauge uses.
     const s: TechnicalVote = uoLast < 30 ? "buy" : uoLast > 70 ? "sell" : "neutral";
     add(osc, "Ultimate Oscillator (7, 14, 28)", uoLast.toFixed(1), s);
   }
