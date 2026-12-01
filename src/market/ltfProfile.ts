@@ -25,9 +25,19 @@
  * backfill (issue #20). Nothing here fabricates volume: LTF bars are
  * real provider candles, and a failed or empty fetch falls back to the
  * chart bars with an honest label, never to invented values.
+ *
+ * Completeness is VERIFIED, not declared (2 Dec 2026, owner's GBPUSD 1m
+ * FRVP: the tooltip used to say "Lower-timeframe history completeness
+ * unverified" on every LTF profile, because nothing ever checked the
+ * fetched series). verifyLtfCompleteness walks the fetched bars and
+ * counts a gap as missing only where the chart's own bars prove data
+ * should exist there: a gap no chart bar covers is a session/weekend
+ * break, not missing history. Only provably missing bars are labelled
+ * partial — a complete series carries no completeness line at all.
  */
 
 import type { VolumeProfileResult } from "../lib/chart-plugins/drawing-tools/volume-profile.ts";
+import { barEndSec } from "./timeframes.ts";
 
 /** TradingView's bar-count ceiling for one LTF step. */
 export const LTF_MAX_BARS = 5000;
@@ -130,6 +140,92 @@ export interface LtfProvenance {
   estimatedBars: number;
   capped: boolean;
   fetchedAt: number;
+  /** Result of verifyLtfCompleteness over the fetched bars: true only
+   * when the series was actually checked and no bar is provably missing. */
+  complete: boolean;
+  /** Bars provably missing (see verifyLtfCompleteness); 0 when complete. */
+  missingBars: number;
+}
+
+/** One run of provably missing LTF bars: [from, to) in epoch seconds. */
+export interface LtfGap {
+  from: number;
+  to: number;
+  missingBars: number;
+}
+
+export interface LtfCompleteness {
+  complete: boolean;
+  missingBars: number;
+  gaps: LtfGap[];
+}
+
+/**
+ * Verify a fetched lower-timeframe series against the chart's own bars.
+ *
+ * A gap in the LTF series is "missing" only where a chart bar proves
+ * data should exist: the missing seconds are intersected with the chart
+ * bars' spans, so a weekend/session break — where the chart feed itself
+ * has no bar — counts as nothing, while a hole inside a covered session
+ * counts its bars. The range edges are checked the same way, except the
+ * trailing edge excuses exactly one bar: the range's last LTF bar may
+ * still be forming when the fetch runs, so a one-bar trailing shortfall
+ * is a live-edge lag, not missing history — a longer shortfall is
+ * provably missing minus that one bar.
+ *
+ * Wall-clock `estimatedBars` is never used here: it overcounts across
+ * session breaks, so comparing bar counts would cry "partial" over
+ * every weekend.
+ */
+export function verifyLtfCompleteness(args: {
+  ltfBars: readonly { time: number }[];
+  chartBars: readonly { time: number }[];
+  chartTimeframe: string;
+  granularitySec: number;
+  rangeStart: number;
+  rangeEnd: number;
+}): LtfCompleteness {
+  const g = args.granularitySec;
+  const gaps: LtfGap[] = [];
+  let missingBars = 0;
+  if (!(g > 0) || args.rangeEnd < args.rangeStart) return { complete: false, missingBars: 0, gaps };
+  const times = [...new Set(args.ltfBars.map((b) => b.time).filter((t) => Number.isFinite(t) && t >= args.rangeStart && t <= args.rangeEnd))].sort((a, b) => a - b);
+  if (times.length === 0) return { complete: false, missingBars: 0, gaps };
+  // Chart-bar spans, ascending.
+  const spans = [...args.chartBars.map((b) => b.time).filter((t) => Number.isFinite(t))].sort((a, b) => a - b)
+    .map((t) => ({ start: t, end: barEndSec(t, args.chartTimeframe) }));
+  /** Seconds of [a, b) covered by chart bars. */
+  const coveredSeconds = (a: number, b: number): number => {
+    if (b <= a) return 0;
+    let total = 0;
+    for (const s of spans) {
+      if (s.start >= b) break;
+      if (s.end <= a) continue;
+      total += Math.min(s.end, b) - Math.max(s.start, a);
+    }
+    return total;
+  };
+  const record = (a: number, b: number, trailing: boolean): void => {
+    const covered = coveredSeconds(a, b);
+    // Floor, not round: a range starting mid-bar leaves a fractional
+    // first bar unfetched, and that fraction is not a missing bar.
+    // Trailing excuses exactly one forming bar (see the doc comment).
+    const missing = Math.max(0, Math.floor(covered / g) - (trailing ? 1 : 0));
+    if (missing <= 0) return;
+    missingBars += missing;
+    gaps.push({ from: a, to: b, missingBars: missing });
+  };
+  // Leading edge: range start to the first fetched bar.
+  record(args.rangeStart, times[0]!, false);
+  // Internal gaps between consecutive fetched bars.
+  for (let i = 1; i < times.length; i++) {
+    const prevEnd = times[i - 1]! + g;
+    if (times[i]! > prevEnd) record(prevEnd, times[i]!, false);
+  }
+  // Trailing edge: end of the last fetched bar to the range end
+  // (rangeEnd is the inclusive last second), excusing one forming bar.
+  record(times[times.length - 1]! + g, args.rangeEnd + 1, true);
+  return { complete: missingBars === 0, missingBars, gaps };
 }
 
 /** What the renderer holds per profile drawing: the LTF-computed profile plus its provenance. */
@@ -148,4 +244,16 @@ export function ltfTitle(provenance: LtfProvenance): string {
 export function ltfCappedLine(provenance: LtfProvenance): string | null {
   if (!provenance.capped) return null;
   return "Range exceeds 5,000 bars even at 1D — oldest bars omitted";
+}
+
+/**
+ * The completeness line for an LTF profile: null when the fetched
+ * series was verified complete — a complete profile carries no
+ * completeness qualifier at all. Only provably missing bars (see
+ * verifyLtfCompleteness) are labelled partial, with the count.
+ */
+export function ltfCompletenessLine(provenance: LtfProvenance): string | null {
+  if (provenance.missingBars <= 0) return null;
+  const n = provenance.missingBars;
+  return `Partial lower-timeframe history · ${n.toLocaleString("en-US")} bar${n === 1 ? "" : "s"} missing`;
 }

@@ -563,9 +563,16 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
         annotations.unshift(...tickLines);
       } else {
         if (vp.coveredBars < vp.rangeBars) annotations.push(`Partial volume · ${vp.coveredBars}/${vp.rangeBars} bars`);
-        // D10: the OHLCV estimate note is always on — an overlap-allocated
-        // estimate must never look like traded volume at rest.
-        annotations.push("OHLCV estimate");
+        // No "OHLCV estimate" note: the volume is the provider's real
+        // per-bar volume — TradingView's own tick volume on forex (a
+        // count of price updates, per TV's volume-profile help page),
+        // traded volume elsewhere — passed through verbatim by the
+        // relay, and the per-row split is the same overlap allocation
+        // TradingView itself uses to build a profile from LTF bars.
+        // Labelling that real volume an "estimate" on every profile
+        // was the defect (owner's GBPUSD 1m FRVP, 2 Dec 2026). The
+        // tick-derived path above still says "Tick volume" explicitly,
+        // and a range with no volume at all still shows N/A, never 0.
       }
       // LTF-derived: which timeframe fed the profile, first in the box.
       if (ltfLines) annotations.unshift(...ltfLines);

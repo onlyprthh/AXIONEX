@@ -4,7 +4,7 @@ import type { LiveMarketData } from "../../market/composite.ts";
 import { isAbortError } from "../../market/abort.ts";
 import { toDerivSymbol } from "../../market/feeds/deriv.ts";
 import { profileTickCache } from "../../market/tickCache.ts";
-import { selectLtfGranularity, type LtfProfileSnapshot, type LtfProvenance, type LtfSelection } from "../../market/ltfProfile.ts";
+import { selectLtfGranularity, verifyLtfCompleteness, type LtfCompleteness, type LtfProfileSnapshot, type LtfProvenance, type LtfSelection } from "../../market/ltfProfile.ts";
 import { timeframeSeconds } from "../../market/timeframes.ts";
 import {
   backfillTicks,
@@ -221,7 +221,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         limit: 5000,
         signal,
       });
-    const ltfProvenance = (job: LtfJob, barCount: number): LtfProvenance => ({
+    const ltfProvenance = (job: LtfJob, barCount: number, verification?: LtfCompleteness): LtfProvenance => ({
       source: "ltf-candles",
       provider: activeProvider ?? "deriv",
       symbol: job.symbol,
@@ -234,6 +234,14 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       estimatedBars: job.selection.estimatedBars,
       capped: job.selection.capped,
       fetchedAt: Date.now(),
+      // Verified against the chart's own bars (see verifyLtfCompleteness):
+      // complete only when the fetched series was actually checked and no
+      // bar is provably missing. Unverifiable paths (empty fetch, thrown
+      // fetch) report complete: false with no missing count — the
+      // renderer only ever prints the partial line when missingBars > 0,
+      // so no "unverified" qualifier can leak into the tooltip.
+      complete: verification?.complete ?? false,
+      missingBars: verification?.missingBars ?? 0,
     });
 
     const jobs: Job[] = [];
@@ -373,6 +381,17 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: "no lower-timeframe bars returned" });
               return;
             }
+            // Verify the fetched series against the chart's own bars before
+            // it is ever labelled: a gap the chart feed also lacks is a
+            // session break, not missing history (see ltfProfile).
+            const verification = verifyLtfCompleteness({
+              ltfBars: gridBars,
+              chartBars: bars,
+              chartTimeframe: timeframe,
+              granularitySec: ltfJob.selection.granularitySec,
+              rangeStart: ltfJob.start,
+              rangeEnd: ltfJob.end,
+            });
             // An unknown tick size degrades to equal slices (tickAlignedRows
             // returns null for NaN) — never a fabricated 0.01 grid, which
             // collapsed five-decimal forex profiles to a single row.
@@ -381,10 +400,10 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               rowSize: ltfJob.rowSize,
             });
             if (result.kind !== "profile") {
-              setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, gridBars.length), error: "lower-timeframe bars carry no volume" });
+              setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, gridBars.length, verification), error: "lower-timeframe bars carry no volume" });
               return;
             }
-            setLtf(ltfJob.id, { status: "ready", result, provenance: ltfProvenance(ltfJob, gridBars.length) });
+            setLtf(ltfJob.id, { status: "ready", result, provenance: ltfProvenance(ltfJob, gridBars.length, verification) });
           } catch (err) {
             if (isAbortError(err) || controller.signal.aborted) return;
             setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: (err as Error)?.message ?? "lower-timeframe fetch failed" });

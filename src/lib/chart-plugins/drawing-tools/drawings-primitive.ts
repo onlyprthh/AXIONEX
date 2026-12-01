@@ -16,7 +16,7 @@ import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolv
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
 import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, type TimedVolumeBar } from "./volume-profile";
 import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickCoveredSpanLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
-import { ltfCappedLine, ltfTitle, type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
+import { ltfCappedLine, ltfCompletenessLine, ltfTitle, type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
 
 class DrawingsPaneRenderer implements ISeriesPrimitivePaneRenderer {
   private readonly _entries: ResolvedEntry[];
@@ -593,7 +593,15 @@ export class DrawingsPrimitive extends PluginBase {
       if (result.kind === "profile" && !tickLines && ltfSnap?.result?.kind === "profile") {
         result = ltfSnap.result;
         if (ltfSnap.provenance) {
-          ltfLines = [ltfTitle(ltfSnap.provenance), "Lower-timeframe history completeness unverified"];
+          // Completeness is verified over the fetched series (see
+          // verifyLtfCompleteness): a complete profile carries no
+          // completeness line at all, and only provably missing bars
+          // are labelled partial. The old hardcoded "completeness
+          // unverified" line is gone — it cried wolf on every profile,
+          // including complete ones (owner's GBPUSD 1m FRVP, 2 Dec 2026).
+          ltfLines = [ltfTitle(ltfSnap.provenance)];
+          const completeness = ltfCompletenessLine(ltfSnap.provenance);
+          if (completeness) ltfLines.push(completeness);
           const capped = ltfCappedLine(ltfSnap.provenance);
           if (capped) ltfLines.push(capped);
         }
