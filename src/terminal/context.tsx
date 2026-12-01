@@ -14,7 +14,7 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/indicators.ts";
 import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api.ts";
 import { api } from "../services/api.ts";
-import { loadIndicatorSettings, saveIndicatorSettings } from "../services/persistence.ts";
+import { loadIndicatorSettings, saveIndicatorSettings, SYNC_REMOTE_EVENT } from "../services/persistence.ts";
 import { prefsScope, recordWritten } from "../services/revisions.ts";
 import { canSyncToSupabase, supabasePrefs } from "../services/supabase.ts";
 import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
@@ -241,24 +241,29 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     selectedSymbolRef.current = selectedSymbol;
   });
+  const applySavedIndicators = useCallback(
+    (saved: { type: string; settings: Record<string, unknown>; hidden?: boolean }[]) => {
+      if (!saved.length) return;
+      setIndicators(
+        saved.map((s) => {
+          const params: Record<string, number> = {};
+          for (const [k, v] of Object.entries(s.settings)) {
+            if (typeof v === "number") params[k] = v;
+          }
+          return {
+            type: s.type as IndicatorType,
+            settings: { params, hidden: s.hidden } satisfies IndicatorSettings,
+          };
+        }),
+      );
+    },
+    [],
+  );
   useEffect(() => {
     let cancelled = false;
     void loadIndicatorSettings(selectedSymbol).then((saved) => {
       if (cancelled) return;
-      if (saved.length) {
-        setIndicators(
-          saved.map((s) => {
-            const params: Record<string, number> = {};
-            for (const [k, v] of Object.entries(s.settings)) {
-              if (typeof v === "number") params[k] = v;
-            }
-            return {
-              type: s.type as IndicatorType,
-              settings: { params, hidden: s.hidden } satisfies IndicatorSettings,
-            };
-          }),
-        );
-      }
+      applySavedIndicators(saved);
       indicatorsLoadedRef.current = true;
     });
     return () => {
@@ -268,6 +273,21 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     // one list across symbol switches (like TradingView).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // A mount-only load goes stale when another tab (or device, via sync)
+  // changes the indicator settings: re-read them on remote-change events
+  // instead of keeping the first load forever.
+  useEffect(() => {
+    const onRemote = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
+      if (detail?.table !== "indicator_settings" && !detail?.poll) return;
+      if (!indicatorsLoadedRef.current) return;
+      void loadIndicatorSettings(selectedSymbolRef.current).then((saved) => {
+        applySavedIndicators(saved);
+      });
+    };
+    window.addEventListener(SYNC_REMOTE_EVENT, onRemote);
+    return () => window.removeEventListener(SYNC_REMOTE_EVENT, onRemote);
+  }, [applySavedIndicators]);
   useEffect(() => {
     if (!indicatorsLoadedRef.current) return;
     const symbol = selectedSymbolRef.current;
@@ -300,18 +320,16 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   }, []);
   const clearIndicators = useCallback(() => setIndicators([]), []);
 
-  const [activePlugins, setActivePlugins] = useState<string[]>(
-    () => getChartPreferencesFromStorage().activePlugins,
-  );
+  // Active plugins are read through the live chart preferences, not a
+  // mount-once snapshot: another tab (or a template apply) that changes
+  // them must show up here instead of reverting on the next render.
+  const activePlugins = chartPrefs.activePlugins;
   const togglePlugin = useCallback((id: string) => {
-    setActivePlugins((prev) => {
-      const next = prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id];
-      updateChartPreferences({ activePlugins: next });
-      return next;
-    });
+    const latest = getChartPreferencesFromStorage().activePlugins;
+    const next = latest.includes(id) ? latest.filter((p) => p !== id) : [...latest, id];
+    updateChartPreferences({ activePlugins: next });
   }, []);
   const setPlugins = useCallback((ids: string[]) => {
-    setActivePlugins(ids);
     updateChartPreferences({ activePlugins: ids });
   }, []);
   const cycleMagnetMode = useCallback(() => {
