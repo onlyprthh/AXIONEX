@@ -138,7 +138,7 @@ export function PaperTradingPanel({
           <IconBtn title="Export data" onClick={() => notAvailable("Exporting trading data")}><Download className="h-[18px] w-[18px]" strokeWidth={1.25} /></IconBtn>
         </div>
 
-        <div key={tab} className="axionex-panel-page tv-scroll min-h-0 flex-1 overflow-x-auto pb-2">
+        <div key={tab} className="axionex-panel-page tv-scroll tv-scroll-x min-h-0 flex-1 pb-2">
           {tab === "positions" && <PositionsTable positions={positions} onClose={onClosePosition} onEdit={onEditPosition} onBuy={onBuy} onSell={onSell} />}
           {tab === "orders" && <OrdersTable orders={orders.filter((o) => o.status === "PENDING" || o.status === "NEW")} onCancel={onCancelOrder} onEdit={onEditOrder} />}
           {tab === "orderHistory" && <OrderHistoryTable orders={orders.filter((o) => o.status !== "PENDING" && o.status !== "NEW")} />}
