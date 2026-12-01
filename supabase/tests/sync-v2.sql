@@ -130,6 +130,14 @@ BEGIN
     -- a merge-displacement from a plain newer remote edit). IS DISTINCT
     -- FROM, not <>, so a MISSING archived key fails instead of passing
     -- silently on a NULL comparison.
+    -- Revision columns follow the MERGE convention (same as the prefs
+    -- branch, the TS fake server, and the client): local_revision is
+    -- the op's base revision, remote_revision the live revision at
+    -- merge time, hlc the op's HLC — i.e. the conflict's coordinates,
+    -- not the displaced row's identity (that is in local_content and
+    -- the op log). The old values here (2/3/2000/tab-a) were the
+    -- per-row-LWW displacement convention, superseded by the per-field
+    -- merge: the displaced row is now the merge's local side.
     IF (v_receipt->0->>'archived') IS DISTINCT FROM 'true'
        OR (v_receipt->0->'archived_content') IS DISTINCT FROM '{"type":"trendline","price":110}'::jsonb
        OR (v_receipt->0->>'archived_reason') IS DISTINCT FROM 'same-field-both-edited'
@@ -142,8 +150,8 @@ BEGIN
                    AND field_key = 'price'
                    AND local_content = '{"type":"trendline","price":110}'::jsonb
                    AND remote_content = '{"type":"trendline","price":120}'::jsonb
-                   AND local_revision = 2 AND remote_revision = 3
-                   AND hlc_ms = 2000 AND hlc_node = 'tab-a'
+                   AND local_revision = 1 AND remote_revision = 2
+                   AND hlc_ms = 3000 AND hlc_node = 'tab-b'
                    AND status = 'preserved') THEN
         RAISE EXCEPTION 'win-path displaced version not archived';
     END IF;

@@ -110,7 +110,21 @@ per-scope merge. HLC as ordering metadata only. No CRDT library.**
   first archived loser's `archived_content` / `archived_reason` /
   `archived_field_key` / `archived_id` for the client's preserved mirror;
   the client pulls the full archive on refresh via
-  `axionex_list_preserved` (see "Archive pull" below).
+  `axionex_list_preserved` (see "Archive pull" below). Revision columns
+  on a `sync_conflicts` row follow TWO conventions, deliberately:
+  merge-path archives (prefs per-key, drawings per-field, per-row lose,
+  edit-vs-delete) record the conflict's coordinates —
+  `local_revision` = the op's base revision, `remote_revision` = the
+  live revision at merge time, `hlc_*` = the op's HLC — the same
+  convention the TS fake server and the client prefs sync use, so the
+  SQL and the mirror agree. Displacement archives (per-row win path,
+  stale-base tombstone win) record the displaced row itself —
+  `local_revision`/`hlc_*` = the displaced live row's, `remote_revision`
+  = the new revision. The displaced row's identity is always in
+  `local_content` + the op log either way; do not "fix" one convention
+  into the other without updating both the RPC and the SQL test's §A/§B2
+  expectations (a stale §A expectation from the per-row-LWW era cost a
+  real debugging round in Dec 2026).
 
 ### Merge rules (in the RPC; mirrored in the client's pull-merge)
 
