@@ -4,7 +4,7 @@ import type { LiveMarketData } from "../../market/composite.ts";
 import { isAbortError } from "../../market/abort.ts";
 import { toDerivSymbol } from "../../market/feeds/deriv.ts";
 import { profileTickCache } from "../../market/tickCache.ts";
-import { selectLtfGranularity, verifyLtfCompleteness, type LtfCompleteness, type LtfProfileSnapshot, type LtfProvenance, type LtfSelection } from "../../market/ltfProfile.ts";
+import { selectLtfGranularity, verifyLtfCompleteness, resolveLtfFetchSnapshot, ltfErrorSnapshot, type LtfCompleteness, type LtfProfileSnapshot, type LtfProvenance, type LtfSelection } from "../../market/ltfProfile.ts";
 import { timeframeSeconds } from "../../market/timeframes.ts";
 import {
   backfillTicks,
@@ -133,8 +133,6 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
 
   /** LTF snapshots per profile drawing (profile-depth P2). */
   const ltfSnapsRef = useRef(new Map<string, LtfProfileSnapshot>());
-  /** Last LTF selection key per drawing id, for clear-on-range-change. */
-  const ltfKeysRef = useRef(new Map<string, string>());
   const setLtf = useCallback((id: string, snap: LtfProfileSnapshot | null): void => {
     if (snap === null) ltfSnapsRef.current.delete(id);
     else ltfSnapsRef.current.set(id, snap);
@@ -152,7 +150,6 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       manager?.clearTickProfiles();
       profileTickCache.clear();
       ltfSnapsRef.current.clear();
-      ltfKeysRef.current.clear();
       manager?.clearLtfProfiles();
     }
     prevViewRef.current = view;
@@ -282,13 +279,17 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         ltfSelection != null && ltfSelection.granularitySec > 1
           ? JSON.stringify([activeProvider, selectedSymbol, rangeBars.start, clampedEnd, ltfSelection.granularitySec, d.profileRows, d.profileValueArea, d.profileRowLayout, d.profileRowSize, tickSize])
           : null;
-      // A stale LTF snapshot belongs to the previous range: clear it
-      // before any refetch, so the chart-bar profile shows meanwhile.
-      if (ltfKey == null || ltfKeysRef.current.get(d.id) !== ltfKey) {
+      // A stale LTF snapshot belongs to the previous range only when LTF
+      // no longer applies at all (selection null): clear it then, so the
+      // chart-bar profile shows. When the range merely moved on — a new
+      // bar for an anchored profile, a drag, a settings change — the
+      // previous snapshot stays visible while the refetch runs (the tick
+      // path's rule), instead of flashing the coarser chart-bar profile
+      // for a fetch: the owner's AVP top row flipped 329×292 (1m) to
+      // 647×647 (15m fallback) on exactly that clear.
+      if (ltfKey == null) {
         setLtf(d.id, null);
       }
-      if (ltfKey != null) ltfKeysRef.current.set(d.id, ltfKey);
-      else ltfKeysRef.current.delete(d.id);
       if (rangeHasTradedVolume(rangeBars.rangeBars)) {
         // Traded range: refine the profile from finer bars. No tick
         // fetch ever runs for a range that already carries traded volume.
@@ -378,7 +379,9 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             if (controller.signal.aborted) return;
             const gridBars = normalizedProfileBars(fetched).filter(b => b.time >= ltfJob.start && b.time <= ltfJob.end);
             if (gridBars.length === 0) {
-              setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: "no lower-timeframe bars returned" });
+              // A failed/empty refetch keeps the last good snapshot (see
+              // ltfErrorSnapshot) instead of dropping to chart bars.
+              setLtf(ltfJob.id, ltfErrorSnapshot(ltfSnapsRef.current.get(ltfJob.id) ?? null, ltfProvenance(ltfJob, 0), "no lower-timeframe bars returned"));
               return;
             }
             // Verify the fetched series against the chart's own bars before
@@ -400,13 +403,15 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               rowSize: ltfJob.rowSize,
             });
             if (result.kind !== "profile") {
-              setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, gridBars.length, verification), error: "lower-timeframe bars carry no volume" });
+              setLtf(ltfJob.id, ltfErrorSnapshot(ltfSnapsRef.current.get(ltfJob.id) ?? null, ltfProvenance(ltfJob, gridBars.length, verification), "lower-timeframe bars carry no volume"));
               return;
             }
-            setLtf(ltfJob.id, { status: "ready", result, provenance: ltfProvenance(ltfJob, gridBars.length, verification) });
+            // A thinner re-fetch never displaces a fuller snapshot for
+            // the same-or-wider window (see resolveLtfFetchSnapshot).
+            setLtf(ltfJob.id, resolveLtfFetchSnapshot(ltfSnapsRef.current.get(ltfJob.id) ?? null, result, ltfProvenance(ltfJob, gridBars.length, verification)));
           } catch (err) {
             if (isAbortError(err) || controller.signal.aborted) return;
-            setLtf(ltfJob.id, { status: "error", result: null, provenance: ltfProvenance(ltfJob, 0), error: (err as Error)?.message ?? "lower-timeframe fetch failed" });
+            setLtf(ltfJob.id, ltfErrorSnapshot(ltfSnapsRef.current.get(ltfJob.id) ?? null, ltfProvenance(ltfJob, 0), (err as Error)?.message ?? "lower-timeframe fetch failed"));
           }
         })();
       }

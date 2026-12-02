@@ -236,6 +236,60 @@ export interface LtfProfileSnapshot {
   error?: string;
 }
 
+/**
+ * Resolve the snapshot to store when an LTF fetch succeeds.
+ *
+ * A refetch for the same-or-wider window can only gain bars over time —
+ * settled history is never deleted — so a successful fetch that returns
+ * FEWER bars than the snapshot it would replace is a truncated/partial
+ * fetch, not new information: keep the fuller snapshot and let the next
+ * refresh retry. (Owner's AVP, 2 Dec 2026: the top row flipped
+ * 329×292 → 647×647 → 289×292 across refetches while the total stayed
+ * ~506K — the 647×647 reading was the 15m chart-bar fallback shown
+ * while the LTF snapshot was cleared, and a thinner re-fetch must never
+ * displace a fuller one.) A narrower window legitimately holds fewer
+ * bars, so the guard only applies when the new window contains the old
+ * one.
+ */
+export function resolveLtfFetchSnapshot(
+  prev: LtfProfileSnapshot | null,
+  result: VolumeProfileResult,
+  provenance: LtfProvenance,
+): LtfProfileSnapshot {
+  // A kept-stale snapshot (status "error" after a failed refresh) still
+  // holds the good result and provenance: it counts as the previous
+  // snapshot for the guard, not just a "ready" one.
+  const prevProv = prev?.result?.kind === "profile" ? prev.provenance : null;
+  if (
+    prev?.result?.kind === "profile" &&
+    prevProv != null &&
+    provenance.rangeStart <= prevProv.rangeStart &&
+    provenance.rangeEnd >= prevProv.rangeEnd &&
+    provenance.barCount < prevProv.barCount
+  ) {
+    return prev;
+  }
+  return { status: "ready", result, provenance };
+}
+
+/**
+ * Resolve the snapshot to store when an LTF fetch fails or returns no
+ * bars. A previous good snapshot stays visible, flagged as stale, so a
+ * failed refresh never drops the chart to the coarser chart-bar profile
+ * (the 647×647 flip in the owner's AVP). With no previous snapshot the
+ * error stands on its own and the renderer falls back to chart bars.
+ */
+export function ltfErrorSnapshot(
+  prev: LtfProfileSnapshot | null,
+  provenance: LtfProvenance,
+  error: string,
+): LtfProfileSnapshot {
+  if (prev?.result?.kind === "profile" && prev.provenance != null) {
+    return { status: "error", result: prev.result, provenance: prev.provenance, error };
+  }
+  return { status: "error", result: null, provenance, error };
+}
+
 /** Exact labels. An LTF profile says which timeframe fed it — never just "Volume". */
 export function ltfTitle(provenance: LtfProvenance): string {
   return `Lower timeframe · ${provenance.timeframe} · ${provenance.barCount.toLocaleString("en-US")} bars`;

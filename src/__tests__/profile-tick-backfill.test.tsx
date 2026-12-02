@@ -372,7 +372,7 @@ describe("useProfileTickBackfill (issue #20)", () => {
     });
     // The profile is computed from the 1h bars: 4,776 × 1,000 volume, and
     // the POC sits inside the hourly bars' narrow band — not the daily
-    // bars' 19,900 total. (The total is approximate: the body/wick split
+    // bars' 19,900 total. (The total is approximate: the uniform overlap
     // allocates fractional volumes, so float sums drift by ~1e-6.)
     const result = snap?.result;
     expect(result?.kind).toBe("profile");
@@ -582,15 +582,21 @@ describe("useProfileTickBackfill (issue #20)", () => {
     expect(getCandles).toHaveBeenCalledTimes(1);
 
     rerender({ ...props, activeProvider: "biquote" });
+    // The stale snapshot was dropped by the view-change clear
+    // (clearLtfProfiles) before any refetch — a provider switch must
+    // never show another provider's snapshot. But the drop is NOT a
+    // per-drawing setLtfProfile(null): a range change alone no longer
+    // clears the snapshot, so a refetch never flashes the coarser
+    // chart-bar profile meanwhile (owner's AVP top row flipped 329×292
+    // to 647×647 on exactly that flash).
+    expect(ltfSnaps.get("p1")).toBeUndefined();
+    expect(manager.setLtfProfile).not.toHaveBeenCalledWith("p1", null);
     await settle();
-    // The stale snapshot was dropped before any refetch (setLtfProfile
-    // with null), and the view-change clear ran. Unlike the tick path —
-    // Biquote serves no tick history — the LTF path refetches through the
+    // Unlike the tick path — Biquote serves no tick history — the LTF path refetches through the
     // adapter, so a fresh snapshot is already back by settle time, labelled
     // with the new active provider. (In this test the composite still
     // serves via the Deriv stub; in production activeProvider is the
     // provider actually serving the symbol.)
-    expect(manager.setLtfProfile).toHaveBeenCalledWith("p1", null);
     expect(manager.clearLtfProfiles).toHaveBeenCalled();
     expect(ltfSnaps.get("p1")?.status).toBe("ready");
     expect(ltfSnaps.get("p1")?.provenance?.provider).toBe("biquote");

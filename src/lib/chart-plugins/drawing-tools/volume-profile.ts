@@ -101,9 +101,26 @@ export function profileRange(
 }
 
 /**
- * Approximate volume at price from OHLCV candles by allocating each candle's
- * volume in proportion to its overlapping price ranges. Up/down means
- * close above open versus close at/below open, as in existing drawings.
+ * Volume at price from OHLCV candles, following TradingView: each
+ * candle's volume is spread uniformly across every price row its
+ * [low, high] range touches, proportional to the overlap length. The
+ * up/down split uses close vs open — close > open is up, close < open
+ * is down — with a stateful doji rule: a doji (close == open) inherits
+ * the direction of the previous non-doji bar, so a flat stretch does
+ * not flip the split bar-by-bar; a leading doji defaults to down.
+ *
+ * Verified against live TradingView FX:GBPUSD, 1 Dec 2026 01:00–23:30
+ * UTC (91 15m bars, 1,363 1m bars, total 258,554): uniform overlap +
+ * stateful doji gives per-row totals within ±8 of TV's 24 rows on 22
+ * rows and per-row up volume within ±5 (TV's display rounds to K).
+ * The previous body/wick segmentation (after the LonesomeTheBlue
+ * volume-profile reference: body 1×, each wick 2×, wick volume 50/50)
+ * put the POC on the wrong row (1.30150 vs TV 1.30500) and was up to
+ * ~6,000 out on rows 1/9. Two rows remain unexplained by ANY
+ * range-confined allocation: TV's rows 1 and 9 read 12,620 each, but
+ * row 9's total reachable volume is only 9,886 (the volume of all
+ * bars touching that row), so the difference is a data/read difference,
+ * not an allocation one. See volume-profile-tv-rows.test.ts.
  */
 export function calculateVolumeProfile(
   bars: readonly VolumeBar[],
@@ -161,28 +178,6 @@ export function calculateVolumeProfile(
   const up = new Array<number>(rows).fill(0);
   const down = new Array<number>(rows).fill(0);
   const index = (price: number) => Math.max(0, Math.min(rows - 1, Math.floor((price - lo) / rowH)));
-  // LonesomeTheBlue's body/wick split (MPL-2.0, "Volume Profile / Fixed
-  // Range"): a bar's volume is split between its body and its two wicks
-  // by weight (body 1×, each wick 2×); body volume goes entirely to the
-  // candle's direction, wick volume splits 50/50. Each segment is
-  // allocated overlap-proportionally across the rows it spans, so the bar
-  // total is conserved exactly. A bar with no wicks allocates exactly as
-  // before; ticks are unaffected (they are counted by exact price).
-  const addSegment = (amount: number, segLow: number, segHigh: number, upShare: number) => {
-    if (!(amount > 0) || !(segHigh > segLow)) return;
-    const first = index(segLow);
-    const last = Math.max(first, Math.min(rows - 1, Math.ceil((segHigh - lo) / rowH) - 1));
-    let remaining = amount;
-    for (let row = first; row <= last; row++) {
-      const lower = Math.max(segLow, lo + row * rowH);
-      const upper = Math.min(segHigh, lo + (row + 1) * rowH);
-      const overlap = Math.max(0, upper - lower);
-      const share = row === last ? remaining : Math.min(remaining, amount * (overlap / (segHigh - segLow)));
-      up[row]! += share * upShare;
-      down[row]! += share * (1 - upShare);
-      remaining -= share;
-    }
-  };
   const developing: DevelopingProfileLevel[] = [];
   const stride = Math.max(1, Math.ceil(valid.length / 256));
   const snapshot = (i: number, time: number | undefined) => {
@@ -190,35 +185,39 @@ export function calculateVolumeProfile(
     const level = developingProfileLevel(up, down, vaPercent, lo, rowH, time);
     if (level) developing.push(level);
   };
+  // Up/down direction per bar. Dojis inherit the last non-doji direction
+  // (state carried across the window in time order); a leading doji
+  // defaults to down (TV's own pages conflict on dojis — basic concepts
+  // says close >= open is up, the tool pages say close <= open is down —
+  // and the live FX:GBPUSD row split pins the stateful rule).
+  let lastDirection: "up" | "down" | null = null;
   for (const [i, bar] of valid.entries()) {
     if (bar.volume === 0) { snapshot(i, bar.time); continue; }
-    const bodyLow = Math.min(bar.open, bar.close);
-    const bodyHigh = Math.max(bar.open, bar.close);
-    const body = bodyHigh - bodyLow;
-    const topWick = bar.high - bodyHigh;
-    const bottomWick = bodyLow - bar.low;
-    const weight = body + 2 * topWick + 2 * bottomWick;
-    const isUp = bar.close > bar.open;
-    if (!(weight > 0)) {
+    const direction: "up" | "down" =
+      bar.close > bar.open ? "up" : bar.close < bar.open ? "down" : (lastDirection ?? "down");
+    if (bar.close !== bar.open) lastDirection = direction;
+    const target = direction === "up" ? up : down;
+    const barRange = bar.high - bar.low;
+    if (!(barRange > 0)) {
       // Zero-range bar: the whole volume lands in its single row.
-      (isUp ? up : down)[index(bar.low)]! += bar.volume;
+      target[index(bar.low)]! += bar.volume;
       snapshot(i, bar.time);
       continue;
     }
-    if (body === 0) {
-      // Zero-body bar (doji): there is no body to direct, so the split
-      // would put half the volume each way. Keep the pre-existing
-      // directional rule (close > open ? up : down) for the whole volume
-      // instead — TradingView's own pages conflict on dojis (basic
-      // concepts says close >= open is up, the tool pages say close <=
-      // open is down), and the split must not silently reclassify them.
-      addSegment(bar.volume, bar.low, bar.high, isUp ? 1 : 0);
-      snapshot(i, bar.time);
-      continue;
+    // Uniform overlap: the bar's volume is spread across every row its
+    // [low, high] range touches, proportional to the overlap length, so
+    // the bar total is conserved exactly (the last row takes the remainder).
+    const first = index(bar.low);
+    const last = Math.max(first, Math.min(rows - 1, Math.ceil((bar.high - lo) / rowH) - 1));
+    let remaining = bar.volume;
+    for (let row = first; row <= last; row++) {
+      const lower = Math.max(bar.low, lo + row * rowH);
+      const upper = Math.min(bar.high, lo + (row + 1) * rowH);
+      const overlap = Math.max(0, upper - lower);
+      const share = row === last ? remaining : Math.min(remaining, bar.volume * (overlap / barRange));
+      target[row]! += share;
+      remaining -= share;
     }
-    addSegment((bar.volume * body) / weight, bodyLow, bodyHigh, isUp ? 1 : 0);
-    addSegment((bar.volume * 2 * topWick) / weight, bodyHigh, bar.high, 0.5);
-    addSegment((bar.volume * 2 * bottomWick) / weight, bar.low, bodyLow, 0.5);
     snapshot(i, bar.time);
   }
 

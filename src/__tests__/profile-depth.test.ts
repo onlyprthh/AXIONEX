@@ -10,8 +10,8 @@ import { schemaDefaultsFor } from "../pages/trading/drawing-settings-schema.ts";
 /**
  * Volume-profile depth pass (profile-depth P2, P4–P7): TradingView's
  * lower-timeframe profile calculation, POC default black, Number-of-Rows
- * tick-rounding, LonesomeTheBlue's body/wick volume split, and
- * independent rows-layout values.
+ * tick-rounding, uniform overlap allocation with the stateful doji rule,
+ * and independent rows-layout values.
  */
 describe("POC default colour (profile-depth P4)", () => {
   it("defaults the POC line to black, TradingView's default — not gold", () => {
@@ -81,11 +81,12 @@ describe("Number-of-Rows tick-rounding (profile-depth P5)", () => {
   });
 });
 
-describe("body/wick volume split (profile-depth P6)", () => {
-  it("splits a wicky bar's volume by body/wick weight, conserving the total", () => {
-    // Body [2,3] weight 1, top wick [3,5] weight 2×2, bottom wick [1,2]
-    // weight 2×1: body 100/7 up, top wick 400/7 split 50/50 over rows
-    // 2–3, bottom wick 200/7 split 50/50 in row 0.
+describe("uniform volume split (profile-depth P6)", () => {
+  it("spreads a wicky bar's volume uniformly across its whole range, conserving the total", () => {
+    // Bar [1,5], open 2 close 3 (up), volume 100, 4 rows: uniform
+    // overlap puts 25 in every row, all up — the body/wick split used
+    // to weight the body 1x and each wick 2x, which put the POC on the
+    // wrong row against live TradingView (FX:GBPUSD 1 Dec 2026).
     const result = calculateVolumeProfile(
       [{ low: 1, high: 5, open: 2, close: 3, volume: 100 }],
       4, 70, 0.01,
@@ -93,20 +94,15 @@ describe("body/wick volume split (profile-depth P6)", () => {
     expect(result.kind).toBe("profile");
     if (result.kind !== "profile") return;
     const { up, down } = result.profile;
-    for (const v of up) expect(v).toBeCloseTo(100 / 7, 5);
-    expect(down[0]).toBeCloseTo(100 / 7, 5);
-    expect(down[1]).toBe(0);
-    expect(down[2]).toBeCloseTo(100 / 7, 5);
-    expect(down[3]).toBeCloseTo(100 / 7, 5);
+    expect(up).toEqual([25, 25, 25, 25]);
+    expect(down).toEqual([0, 0, 0, 0]);
     const totals = up.map((u, i) => u + down[i]!);
     expect(totals.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 5);
-    // The body row carries the least total (body only); wick rows carry more.
-    expect(totals[1]).toBeLessThan(totals[0]!);
   });
 
   it("keeps a zero-body bar fully directional instead of splitting it 50/50", () => {
-    // Doji with an upper wick: close == open, so the old directional rule
-    // (close > open ? up : down) puts the whole volume down.
+    // Doji with an upper wick: close == open and no previous non-doji
+    // bar, so the stateful doji rule defaults it down (whole volume down).
     const result = calculateVolumeProfile(
       [{ low: 2, high: 3, open: 2, close: 2, volume: 80 }],
       2, 70, 0.01,
@@ -115,6 +111,22 @@ describe("body/wick volume split (profile-depth P6)", () => {
     if (result.kind !== "profile") return;
     expect(result.profile.up).toEqual([0, 0]);
     expect(result.profile.down).toEqual([40, 40]);
+  });
+
+  it("a doji inherits the previous non-doji direction", () => {
+    // Up bar then a doji then a down bar: the doji's volume goes up.
+    const result = calculateVolumeProfile(
+      [
+        { low: 1, high: 2, open: 1, close: 2, volume: 60 },
+        { low: 1, high: 2, open: 1.5, close: 1.5, volume: 60 },
+        { low: 1, high: 2, open: 2, close: 1, volume: 60 },
+      ],
+      1, 70, 0.01,
+    );
+    expect(result.kind).toBe("profile");
+    if (result.kind !== "profile") return;
+    expect(result.profile.up).toEqual([120]);
+    expect(result.profile.down).toEqual([60]);
   });
 
   it("allocates a wickless bar exactly as before", () => {

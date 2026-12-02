@@ -586,8 +586,11 @@ export class DrawingsPrimitive extends PluginBase {
       // computed the profile from them. It refines the same instrument
       // and range — never replaces either — and only applies over a
       // chart-bar profile (a tick snapshot, when present, already won
-      // above). A stale snapshot is cleared by the hook on every range
-      // change before the refetch, so the chart-bar profile shows meanwhile.
+      // above). A stale snapshot stays visible across refetches (the
+      // hook only clears it when LTF stops applying): clearing it on
+      // every range change flashed the coarser chart-bar profile
+      // meanwhile, and the owner's AVP top row flipped 329×292 (1m) to
+      // 647×647 (15m fallback) on exactly that flash.
       let ltfLines: string[] | undefined;
       const ltfSnap = this._ltfProfiles.get(drawing.id) ?? null;
       if (result.kind === "profile" && !tickLines && ltfSnap?.result?.kind === "profile") {
@@ -604,6 +607,10 @@ export class DrawingsPrimitive extends PluginBase {
           if (completeness) ltfLines.push(completeness);
           const capped = ltfCappedLine(ltfSnap.provenance);
           if (capped) ltfLines.push(capped);
+          // A failed refresh keeps the last good snapshot visible (never
+          // drops to the coarser chart-bar profile), but says so: the
+          // rows are the previous fetch's, not the latest.
+          if (ltfSnap.status === "error") ltfLines.push("Lower timeframe unavailable — showing last fetch");
         }
       } else if (result.kind === "profile" && ltfSnap?.status === "error") {
         ltfLines = ["Lower timeframe unavailable — using chart bars", (ltfSnap.error ?? "fetch failed").slice(0, 60)];
