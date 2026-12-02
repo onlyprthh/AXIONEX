@@ -27,7 +27,12 @@ export function describeProvider(enabled:boolean, status:FeedStatus|undefined, m
   const evidence={recent,reachable};
   if (status?.state==="offline") return {...evidence,reachable:false,label:"Connection failed",detail:status.msg || metrics?.lastError || "Provider reported a connection failure.",tone:"bad"};
   if (status?.state==="reconnecting") return {...evidence,label:"Reconnecting",detail:status.msg || "Trying to restore the connection.",tone:"warn"};
-  if (metrics?.lastProbeOk===false) return {...evidence,reachable:recent,label:"Check failed",detail:metrics.lastError || "Last health check did not succeed.",tone:"warn"};
+  // A failed probe never hides a feed that is still ticking (same rule as
+  // isRelayDown in backupFailover.ts): a fresh accepted tick proves the
+  // connection delivers, so the probe — one instant's /health answer —
+  // must not outrank it. With no fresh tick the failed probe still reads
+  // "Check failed" honestly.
+  if (metrics?.lastProbeOk===false && !recent) return {...evidence,reachable:recent,label:"Check failed",detail:metrics.lastError || "Last health check did not succeed.",tone:"warn"};
   if (status?.state==="cached" && /market closed/i.test(status.msg)) return {...evidence,label:"Market closed",detail:"Provider reports a closed market; no live price expected.",tone:"neutral"};
   if (status?.state==="cached" && /REST poll|via poll|recent trades via REST/i.test(status.msg)) return {...evidence,label:"HTTP updates",detail:recent?"Recent price events received by polling.":"Polling for new price events; none accepted recently.",tone:recent?"good":"neutral"};
   if (recent) return {...evidence,label:"Receiving prices",detail:"Accepted price event within the last 30 seconds.",tone:"good"};

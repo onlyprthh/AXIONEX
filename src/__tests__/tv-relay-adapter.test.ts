@@ -307,6 +307,47 @@ describe("tvRelay live stream", () => {
     expect(sockets[1]!.sent).toContain(JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "15m" }));
     p.dispose?.();
   });
+
+  it("unsubscribes symbols that leave the interest, and old timeframes on a switch", async () => {
+    // The relay keeps a subscription until it hears `unsubscribe` (or the
+    // socket dies): without this, every bar of a dropped symbol keeps
+    // arriving and the composite rejects it ("symbol no longer in view"),
+    // and the stale feeds count toward the relay's 32-subscribe cap.
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; this.onclose?.(); }
+    }
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+    const fetchImpl = vi.fn(async () => jsonResponse({ symbol: "FX:EURUSD", timeframe: "1h", bars: [] }));
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const ticks: Array<{ symbol: string }> = [];
+    p.setInterest(["FX:EURUSD", "FX:GBPUSD"], (t) => ticks.push(t));
+    sockets[0]!.onopen?.();
+    expect(sockets[0]!.sent).toContain(JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "15m" }));
+    expect(sockets[0]!.sent).toContain(JSON.stringify({ type: "subscribe", symbol: "FX:GBPUSD", timeframe: "15m" }));
+    // GBPUSD leaves the view: the relay must hear `unsubscribe`; EURUSD
+    // stays subscribed (and is not re-subscribed).
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    expect(sockets[0]!.sent).toContain(JSON.stringify({ type: "unsubscribe", symbol: "FX:GBPUSD", timeframe: "15m" }));
+    expect(sockets[0]!.sent).not.toContain(JSON.stringify({ type: "unsubscribe", symbol: "FX:EURUSD", timeframe: "15m" }));
+    expect(sockets[0]!.sent.filter((s) => s === JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "15m" }))).toHaveLength(1);
+    // A timeframe switch unsubscribes the old resolution before
+    // subscribing the new one.
+    await p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 100 });
+    expect(sockets[0]!.sent).toContain(JSON.stringify({ type: "unsubscribe", symbol: "FX:EURUSD", timeframe: "15m" }));
+    expect(sockets[0]!.sent).toContain(JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "1h" }));
+    p.dispose?.();
+  });
 });
 
 describe("tvRelay tick spread (A-007)", () => {

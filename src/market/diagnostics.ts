@@ -45,7 +45,10 @@ export const diagnostics = {
       // /quotes poll can lag behind the stream. Count it, but never let it
       // become lastError: otherwise the monitor shows "Check failed" with
       // this detail while prices are ticking fine.
-      if (reason !== "duplicate or out-of-order tick") m.lastError = reason;
+      // Same for a tick of a symbol no longer in view: the relay keeps
+      // streaming a dropped symbol until it hears `unsubscribe`, so those
+      // bars are routine routing, not a dead connection.
+      if (reason !== "duplicate or out-of-order tick" && reason !== "symbol no longer in view") m.lastError = reason;
       return;
     }
     m.accepted++; m.lastTickAt = Date.now();

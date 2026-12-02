@@ -64,4 +64,54 @@ describe("plain language diagnostics",()=>{
     expect(m.lastError).toBeUndefined();
     expect(describeProvider(true,{state:"online",msg:"trade",updatedAt:Date.now()},m,Date.now())).toMatchObject({label:"Receiving prices",recent:true});
   });
+  it("does not report a dropped symbol's ticks as a provider failure",()=>{
+    // The relay keeps streaming a symbol the app dropped from its interest
+    // until it hears `unsubscribe`, so those ticks are routine routing:
+    // counted in `rejected`, but they must never become the provider's last
+    // error — otherwise the monitor shows "Check failed" with this detail
+    // while prices are ticking fine.
+    const id="dropped-symbol-regression";
+    diagnostics.tick(id,"FX:EURUSD",1000,false,"symbol no longer in view");
+    let m=diagnostics.snapshot().providers[id]!;
+    expect(m.rejected).toBe(1);
+    expect(m.lastError).toBeUndefined();
+    // A real rejection still records the failure...
+    diagnostics.tick(id,"FX:EURUSD",1000,false,"stale tick");
+    m=diagnostics.snapshot().providers[id]!;
+    expect(m.rejected).toBe(2);
+    expect(m.lastError).toBe("stale tick");
+    // ...and a later dropped-symbol tick must not overwrite it.
+    diagnostics.tick(id,"FX:EURUSD",1000,false,"symbol no longer in view");
+    m=diagnostics.snapshot().providers[id]!;
+    expect(m.rejected).toBe(3);
+    expect(m.lastError).toBe("stale tick");
+  });
+  it("keeps the real probe error visible after dropped-symbol ticks",()=>{
+    const id="dropped-symbol-probe-regression";
+    diagnostics.probe(id,2,false,"relay health check failed");
+    diagnostics.tick(id,"FX:EURUSD",1000,false,"symbol no longer in view");
+    const m=diagnostics.snapshot().providers[id]!;
+    expect(m.lastProbeOk).toBe(false);
+    expect(m.lastError).toBe("relay health check failed");
+    expect(describeProvider(true,{state:"online",msg:"trade",updatedAt:now},m,now)).toMatchObject({label:"Check failed",detail:"relay health check failed"});
+  });
+  it("does not report Check failed while prices are still flowing",()=>{
+    // The owner's report, 3 Dec 2026: the dialog showed TV Relay "Check
+    // failed" while 1/1 services were receiving prices and Bid/Ask
+    // streamed. A failed probe never hides a feed that is still ticking
+    // (same rule as isRelayDown in backupFailover.ts): with a fresh
+    // accepted tick the provider is receiving prices, whatever the last
+    // probe said.
+    const id="probe-failed-but-ticking-regression";
+    diagnostics.probe(id,2,false,"relay health check failed");
+    diagnostics.tick(id,"FX:GBPUSD",1000,true);
+    const m=diagnostics.snapshot().providers[id]!;
+    expect(m.lastProbeOk).toBe(false);
+    expect(describeProvider(true,{state:"online",msg:"trade",updatedAt:now},{...m,lastTickAt:now-1000},now)).toMatchObject({label:"Receiving prices",recent:true});
+    // ...but with no fresh tick the failed probe still reads Check failed.
+    const staleId="probe-failed-no-tick-regression";
+    diagnostics.probe(staleId,2,false,"relay health check failed");
+    const stale=diagnostics.snapshot().providers[staleId]!;
+    expect(describeProvider(true,{state:"online",msg:"trade",updatedAt:now},stale,now)).toMatchObject({label:"Check failed",detail:"relay health check failed"});
+  });
 });

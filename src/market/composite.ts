@@ -334,7 +334,15 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
   const emit = (tick: LiveTick, source: string) => {
     const reject = (reason: string) => diagnostics.tick(source, tick.symbol, tick.timestamp, false, reason);
-    if (!streamEnabled || !interest.includes(tick.symbol) || providerFor(tick.symbol)?.id !== source) { reject("inactive source or subscription"); return; }
+    // A tick for a symbol that left the view is routine routing, not a
+    // provider failure: the relay keeps streaming a dropped symbol until
+    // it hears `unsubscribe`, so its bars keep arriving after the app
+    // stopped watching. It gets its own reason (see diagnostics.tick) so
+    // it can never pose as a connection failure; a tick from the wrong
+    // feed, or with the stream disabled, keeps the "inactive source"
+    // reason below and still surfaces.
+    if (!interest.includes(tick.symbol)) { reject("symbol no longer in view"); return; }
+    if (!streamEnabled || providerFor(tick.symbol)?.id !== source) { reject("inactive source or subscription"); return; }
     if (![tick.bid, tick.ask, tick.timestamp].every(Number.isFinite) || tick.bid <= 0 || tick.ask < tick.bid || tick.timestamp < 0 || (options.hybrid && (tick.timestamp <= 0 || tick.timestamp > Date.now() + 5000))) { reject("invalid or future quote"); return; }
     // A tick older than 60 s is not live, whatever the provider's own
     // freshness line says (Biquote allows 300 s). Same 60 s line as the

@@ -255,10 +255,45 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     }
   };
 
+  /**
+   * (symbol, timeframe) pairs actually subscribed on the live socket. The
+   * relay keeps a subscription until it hears `unsubscribe` or the socket
+   * dies, so dropping a symbol (or changing its timeframe) without telling
+   * the server leaves a stale feed streaming — and every one of its bars
+   * lands in the composite as a rejected tick ("symbol no longer in
+   * view"). Stale feeds also count toward the relay's 32-subscribe cap.
+   * Cleared whenever the socket dies; a reconnect re-subscribes only the
+   * current interest.
+   */
+  const subscribed = new Map<string, Set<string>>();
+
+  const sendSubscribe = (symbol: string, timeframe: string) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const tfs = subscribed.get(symbol);
+    if (tfs?.has(timeframe)) return; // Already live on the server.
+    ws.send(JSON.stringify({ type: "subscribe", symbol, timeframe }));
+    const next = tfs ?? new Set<string>();
+    next.add(timeframe);
+    subscribed.set(symbol, next);
+  };
+
+  /** Unsubscribe every tracked timeframe for a symbol, except `except`. */
+  const sendUnsubscribe = (symbol: string, except?: string) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const tfs = subscribed.get(symbol);
+    if (!tfs || tfs.size === 0) return;
+    for (const tf of [...tfs]) {
+      if (tf === except) continue;
+      ws.send(JSON.stringify({ type: "unsubscribe", symbol, timeframe: tf }));
+      tfs.delete(tf);
+    }
+    if (tfs.size === 0) subscribed.delete(symbol);
+  };
+
   const sendSubscriptions = () => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     for (const symbol of interest) {
-      ws.send(JSON.stringify({ type: "subscribe", symbol, timeframe: timeframes.get(symbol) ?? DEFAULT_STREAM_TIMEFRAME }));
+      sendSubscribe(symbol, timeframes.get(symbol) ?? DEFAULT_STREAM_TIMEFRAME);
     }
   };
 
@@ -420,6 +455,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     socket.onclose = () => {
       if (ws !== socket) return;
       ws = null;
+      subscribed.clear(); // Server drops every subscription with the socket.
       stopTimers();
       if (interest.length > 0) scheduleReconnect();
     };
@@ -430,6 +466,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
 
   const disconnect = () => {
     stopTimers();
+    subscribed.clear();
     if (ws) {
       const socket = ws;
       ws = null;
@@ -515,9 +552,12 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     async getCandles(req: CandleRequest): Promise<Candle[]> {
       timeframes.set(req.symbol, req.timeframe);
       // A timeframe switch must re-subscribe the live stream at the new
-      // resolution even when the symbol interest itself did not change.
+      // resolution even when the symbol interest itself did not change —
+      // and unsubscribe the old resolution, or the relay keeps streaming
+      // both and the stale feed counts toward the 32-subscribe cap.
       if (ws?.readyState === WebSocket.OPEN && interest.includes(req.symbol)) {
-        ws.send(JSON.stringify({ type: "subscribe", symbol: req.symbol, timeframe: req.timeframe }));
+        sendUnsubscribe(req.symbol, req.timeframe);
+        sendSubscribe(req.symbol, req.timeframe);
       }
       const params: Record<string, string | number | undefined> = {
         symbol: req.symbol,
@@ -557,6 +597,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     setInterest(ids, emit) {
       emitTick = emit;
       const next = [...new Set(ids.filter(Boolean))];
+      const removed = interest.filter((id) => !next.includes(id));
       const changed = next.length !== interest.length || next.some((id, i) => id !== interest[i]);
       interest = next;
       if (interest.length === 0) {
@@ -566,6 +607,13 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       }
       if (!ws || ws.readyState === WebSocket.CLOSED) connect();
       else if (changed) sendSubscriptions();
+      // Tell the relay what left the view: it keeps a subscription until
+      // it hears `unsubscribe` (or the socket dies), so without this every
+      // bar of a dropped symbol keeps arriving and the composite rejects
+      // it — and the stale feeds count toward the 32-subscribe cap.
+      // No-op while the socket is still connecting: nothing was ever
+      // subscribed on it, and onopen subscribes only the current interest.
+      for (const id of removed) sendUnsubscribe(id);
     },
 
     dispose() {
