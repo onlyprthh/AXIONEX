@@ -9,6 +9,7 @@ import {
   setBackupEnabled,
 } from "../market/backupFailover.ts";
 import { createCompositeMarketData } from "../market/composite.ts";
+import { isAbortError } from "../market/abort.ts";
 import { feedStatus } from "../market/feeds/status.ts";
 import { makeSymbol } from "../market/symbols.ts";
 import { useFeedMode } from "../market/hooks.ts";
@@ -148,8 +149,64 @@ describe("composite feed switch", () => {
     }
   });
 
-  it("never delivers a tick from the inactive feed", async () => {
+  it("A-006: a feed flip mid-load never re-pins or re-subscribes the outgoing relay", async () => {
+    // Validator's scenario: slow relay (300 ms) vs fast Deriv (10 ms),
+    // flip via the real setBackupEnabled at 50 ms, symbol in interest.
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const relaySetInterest = vi.fn(() => undefined);
+    const derivSetInterest = vi.fn(() => undefined);
     let relayEmit: ((tick: LiveTick) => void) | null = null;
+    let derivEmit: ((tick: LiveTick) => void) | null = null;
+    const relay = fakeProvider("tvrelay", {
+      getCandles: async () => { await sleep(300); return [candle(60, 1)]; },
+      setInterest: (ids, emit) => { relaySetInterest(ids, emit); relayEmit = emit; },
+    });
+    const deriv = fakeProvider("deriv", {
+      getCandles: async () => { await sleep(10); return [candle(60, 2)]; },
+      setInterest: (ids, emit) => { derivSetInterest(ids, emit); derivEmit = emit; },
+    });
+    const md = createCompositeMarketData([relay, deriv], { hybrid: true, backupProviders: ["deriv"] });
+    const seen: Array<{ symbol: string; source?: string }> = [];
+    md.subscribe((event) => {
+      if (event.type === "tick") seen.push({ symbol: event.symbol, source: event.source });
+    });
+    feedStatus.tick("tvrelay", "streaming FX:EURUSD");
+    md.connect?.();
+    try {
+      md.setSymbolInterest?.(["FX:EURUSD"]);
+      expect(md.getFeedMode()).toBe("relay");
+      // The chart load starts on the relay; flip mid-load.
+      const load = md.getCandles(req());
+      setTimeout(() => setBackupEnabled(true), 50);
+      // The in-flight load is aborted by the flip — it must never deliver
+      // the outgoing feed's bars late.
+      const err = await load.catch((e) => e);
+      expect(isAbortError(err)).toBe(true);
+      expect(md.getFeedMode()).toBe("backup");
+      // The relay was subscribed once (before the flip) and only ever
+      // unsubscribed afterwards — never re-subscribed by the late resolve.
+      const relaySubscribes = relaySetInterest.mock.calls.filter(([ids]) => ids.length > 0);
+      expect(relaySubscribes).toHaveLength(1);
+      expect(relaySetInterest).toHaveBeenCalledWith([], expect.any(Function));
+      // Deriv holds the interest now and serves the next load.
+      expect(derivSetInterest).toHaveBeenCalledWith(["FX:EURUSD"], expect.any(Function));
+      expect(await md.getCandles(req())).toEqual([candle(60, 2)]);
+      // Ticks follow the mode, not the late resolve: relay ticks are
+      // dropped, Deriv ticks arrive.
+      const tick = (over: Partial<LiveTick> = {}): LiveTick => ({
+        symbol: "FX:EURUSD", bid: 1.0871, ask: 1.0872, timestamp: Date.now(), ...over,
+      });
+      relayEmit!(tick());
+      expect(seen).toHaveLength(0);
+      derivEmit!(tick());
+      expect(seen).toEqual([{ symbol: "FX:EURUSD", source: "deriv" }]);
+    } finally {
+      md.disconnect?.();
+      setBackupEnabled(false);
+    }
+  });
+
+  it("never delivers a tick from the inactive feed", async () => {    let relayEmit: ((tick: LiveTick) => void) | null = null;
     let derivEmit: ((tick: LiveTick) => void) | null = null;
     const relay = fakeProvider("tvrelay", {
       setInterest: (_ids, emit) => { relayEmit = emit; },

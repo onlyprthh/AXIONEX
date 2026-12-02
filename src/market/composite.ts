@@ -470,8 +470,9 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   const hasBackup = backupIds.size > 0;
   const modeListeners = new Set<(mode: FeedMode) => void>();
   let feedMode: FeedMode = hasBackup ? getFeedMode() : "relay";
-  const modeAllows = (p: MarketProvider): boolean =>
-    !hasBackup || (feedMode === "backup" ? backupIds.has(p.id) : !backupIds.has(p.id));
+  const modeAllowsId = (id: string): boolean =>
+    !hasBackup || (feedMode === "backup" ? backupIds.has(id) : !backupIds.has(id));
+  const modeAllows = (p: MarketProvider): boolean => modeAllowsId(p.id);
   const applyModeSwitch = (next: FeedMode) => {
     if (!hasBackup || next === feedMode) return;
     const prev = feedMode;
@@ -481,6 +482,11 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     quoteSources.clear();
     statsCache.clear();
     shortfalls.clear();
+    // A-006: a flip cancels every in-flight candle load. Without this, a
+    // history load started on the outgoing feed resolves after the flip
+    // and its post-await setActive re-pins (and re-subscribes) the feed
+    // the user just left — relay prices under a Backup label.
+    abortAllCandleLoads();
     // The outgoing feed goes clean immediately: its last-tick clock stays
     // "recent" for 30 s otherwise, so the monitor would show BOTH feeds
     // "Receiving prices" after the flip. Only the diagnostics recency is
@@ -565,6 +571,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   };
 
   const setActive = (id: string, provider: string) => {
+    // A-006: never pin a provider the current mode does not allow. A late
+    // resolve for the outgoing feed must not re-pin it — the toggle alone
+    // chooses the feed, and a pin is only ever written for the serving
+    // feed. (The mode switch also aborts in-flight loads; this is the
+    // backstop for a load that completes despite the abort.)
+    if (!modeAllowsId(provider)) return;
     if (active.get(id) === provider) return;
     active.set(id, provider);
     if (options.hybrid) {
@@ -686,7 +698,14 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
 
   const providerFor = (id: string): MarketProvider | undefined => {
     const name = active.get(id);
-    return (name ? providers.find((p) => p.id === name && p.canHandle(id)) : undefined) ?? route(id)[0];
+    // A-006: a pin for a provider the current mode does not allow is stale
+    // (a flip clears pins, but a late resolve must never resurrect one) —
+    // ignore it and fall through to the mode-filtered route, so ticks and
+    // interest can never flow to the outgoing feed.
+    const pinned = name && modeAllowsId(name)
+      ? providers.find((p) => p.id === name && p.canHandle(id))
+      : undefined;
+    return pinned ?? route(id)[0];
   };
 
   function applyInterest(only?: readonly MarketProvider[]) {
@@ -783,6 +802,19 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     }
   };
 
+  // A-006: every in-flight candle load, for the mode switch only (see the
+  // registration in compositeGetHistoryPage). A feed flip aborts all of
+  // them so a load started on the outgoing feed can never deliver its
+  // bars late — the race rejects with AbortError and the post-await
+  // setActive never runs for it.
+  const inFlightCandleLoads = new Set<{ controller: AbortController; symbol: string; timeframe: string }>();
+  const abortAllCandleLoads = () => {
+    for (const entry of [...inFlightCandleLoads]) {
+      entry.controller.abort();
+      inFlightCandleLoads.delete(entry);
+    }
+  };
+
   async function compositeGetHistoryPage(req: CandleRequest, opts?: { background?: boolean }): Promise<HistoryPage & { provider?: string }> {
     if (!opts?.background && req.fromMs == null && req.toMs == null) lastTf.set(req.symbol, req.timeframe);
     // Charting a symbol is reason enough to know its metadata.
@@ -803,6 +835,12 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       abortStaleCandleLoads(req.symbol, req.timeframe, false);
       candleSideLoads.add(entry);
     }
+    // A-006: every in-flight candle load registers here (both modes) so a
+    // feed flip can abort them all. This is deliberately separate from the
+    // latest-load-wins slot above: hybrid mode leaves that slot alone so
+    // independent charts can load concurrently, but a mode switch is
+    // global — no load started on the outgoing feed may deliver late.
+    inFlightCandleLoads.add(entry);
     try {
       // The signal goes to the providers (so their fetches stop promptly)
       // and the race is the backstop: a provider that ignores its signal
@@ -864,6 +902,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       throw error;
     } finally {
       unlink();
+      inFlightCandleLoads.delete(entry);
       if (primary) {
         if (candleLoad === entry) candleLoad = null;
       } else {
