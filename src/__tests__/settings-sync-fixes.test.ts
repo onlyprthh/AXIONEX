@@ -581,6 +581,93 @@ describe("prefs drain waits for hydration (A-021)",()=>{
   });
 });
 
+// A-025: the A-021 drain gate's flag was set as soon as the mount pull's
+// lookup RETURNED — before the pull merged anything. A fresh boot whose
+// local prefs kept changing left the pull early-returning forever while
+// the flag was already true, so base-uncertain all-defaults ops drained
+// (proven live 3 Dec 2026 ~01:39 IST: the gate-fix build still flipped
+// sessionBreaks/showVolume/style/margins). The flag now opens only
+// after the merge actually lands, and the early-return retry
+// reschedules with backoff until it does.
+describe("prefs hydration waits for the merge to land (A-025)", () => {
+  it("the flag stays false through a lookup-return + early-return and opens only after the merge lands", async () => {
+    installLocksMock();
+    signIn();
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_PREFS", "1");
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    const original = getChartPreferencesFromStorage();
+    const presetPrefs = { ...original, colorBackground: "#9092aa", candleUpColor: "#90bff926", topMargin: "10", bottomMargin: "10", cursorMode: "dot" };
+    let resolveLoad!: (value: unknown) => void;
+    const loadGate = new Promise<unknown>((resolve) => { resolveLoad = resolve; });
+    const load = vi.spyOn(sync.supabasePrefs, "lookup").mockImplementation(() => loadGate as Promise<{ prefs: Record<string, unknown>; revision: number; deleted_at: null }>);
+    const hook = renderHook(() => useSupabasePrefsSync());
+    try {
+      await waitFor(() => expect(load).toHaveBeenCalled());
+      expect(sync.isPrefsHydrated()).toBe(false);
+      // Local prefs change while the first load is still in flight.
+      act(() => updateChartPreferences({ stayInDrawingMode: true }));
+      resolveLoad({ prefs: presetPrefs, revision: 7, deleted_at: null });
+      // The lookup has returned, but the pull early-returned on the
+      // stale snapshot — the merge has NOT landed, so the flag must
+      // still be closed. (The old code set it at lookup return.)
+      await new Promise((r) => setTimeout(r, 200));
+      expect(sync.isPrefsHydrated()).toBe(false);
+      // The retry (500 ms after the stale attempt) re-loads — the same
+      // gate, already resolved — and the merge lands.
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2), { timeout: 5000 });
+      await waitFor(() => expect(getChartPreferencesFromStorage().colorBackground).toBe("#9092aa"), { timeout: 5000 });
+      expect(sync.isPrefsHydrated()).toBe(true);
+    } finally { hook.unmount(); }
+  });
+
+  it("an early-return on the retry reschedules again until the merge lands", async () => {
+    installLocksMock();
+    signIn();
+    const remoteRow = [{ prefs: { stayInDrawingMode: false, cursorMode: "dot" }, revision: 5, deleted_at: null }];
+    let resolveLoad1!: (value: unknown) => void;
+    let resolveLoad2!: (value: unknown) => void;
+    const loadGate1 = new Promise<unknown>((resolve) => { resolveLoad1 = resolve; });
+    const loadGate2 = new Promise<unknown>((resolve) => { resolveLoad2 = resolve; });
+    let loadCalls = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && url.includes("/chart_preferences?")) {
+        loadCalls += 1;
+        if (loadCalls === 1) return loadGate1;
+        if (loadCalls === 2) return loadGate2;
+        return { ok: true, json: async () => remoteRow };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = renderHook(() => useSupabasePrefsSync());
+    try {
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      // Local prefs change while the first load is still in flight.
+      act(() => updateChartPreferences({ stayInDrawingMode: true }));
+      expect(sync.isPrefsHydrated()).toBe(false);
+      resolveLoad1({ ok: true, json: async () => remoteRow });
+      // The first attempt early-returns on the stale snapshot; the
+      // retry re-loads after ~500 ms.
+      await waitFor(() => expect(loadCalls).toBe(2), { timeout: 5000 });
+      // The local prefs change AGAIN while the retry's load is in
+      // flight, so the retry ALSO early-returns. The old code
+      // scheduled nothing further here — the pull would never land.
+      act(() => updateChartPreferences({ cursorMode: "arrow" }));
+      resolveLoad2({ ok: true, json: async () => remoteRow });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(loadCalls).toBe(2);
+      expect(sync.isPrefsHydrated()).toBe(false);
+      // The second retry (backoff ~1 s) re-loads and the merge lands.
+      await waitFor(() => expect(loadCalls).toBe(3), { timeout: 8000 });
+      await waitFor(() => expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(false), { timeout: 5000 });
+      expect(getChartPreferencesFromStorage().cursorMode).toBe("dot");
+      expect(sync.isPrefsHydrated()).toBe(true);
+      expect(listPreserved()).toEqual([]);
+    } finally { hook.unmount(); }
+  });
+});
+
 describe("independent preference edits",()=>{
   it("merges independent settings and drawing tool defaults without a conflict",()=>{
     const base={cursorMode:"cross",showGrid:true,drawingDefaults:JSON.stringify({trendline:{width:1},rectangle:{width:1}})};

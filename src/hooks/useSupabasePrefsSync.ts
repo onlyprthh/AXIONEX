@@ -207,10 +207,15 @@ export function useSupabasePrefsSync(enabled=true): void {
     if(!enabled)return;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    // A-025: backoff counter for the early-return retry (below).
+    // Consecutive stale-snapshot retries double the delay (500 ms …
+    // 10 s cap); it resets once an attempt proceeds past the
+    // staleness check, i.e. a merge is about to land.
+    let retryCount = 0;
     const owner = workspaceScope();
     let inFlight = false;
     let again = false;
-    const attempt = (isRetry: boolean) => {
+    const attempt = () => {
       // A-021: a staged local edit must never block the mount pull —
       // the pull is what opens the upload gate (markPrefsHydrated),
       // and a pre-pull edit used to deadlock the load (pending set →
@@ -224,18 +229,30 @@ export function useSupabasePrefsSync(enabled=true): void {
       void (async () => {
         const remote = await supabasePrefs.lookup("");
         if (cancelled || owner !== workspaceScope()) return;
-        // A-021: the server row has been seen (or confirmed absent) —
-        // uploads may proceed from here. A failed lookup (undefined)
-        // leaves the gate closed. The flag is module-level and never
-        // cleared on unmount, so the drain gate stays armed across
-        // the pre-mount and post-unmount gaps (see supabase.ts).
-        if (remote !== undefined) markPrefsHydrated();
+        // A-025: the hydration flag is NOT set here. The old code set
+        // it as soon as the lookup returned — before the pull merged
+        // anything — so a fresh boot whose local prefs kept changing
+        // left the pull early-returning forever while the flag was
+        // already true, and base-uncertain all-defaults ops drained
+        // (proven live 3 Dec 2026 ~01:39 IST: the gate-fix build
+        // still flipped sessionBreaks/showVolume/style/margins).
+        // The flag is set only in the completing branches below,
+        // after the merge has actually landed in local state (or
+        // the cloud row was confirmed absent / tombstoned). A failed
+        // lookup (undefined) leaves the gate closed. The flag is
+        // module-level and never cleared on unmount, so the drain
+        // gate stays armed across the pre-mount and post-unmount
+        // gaps (see supabase.ts).
         if (remote === null && before === JSON.stringify(getChartPreferencesFromStorage())) {
           observedPrefs.current={owner,revision:0,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
           const migration = legacyFavoritePatch({});
           if (Object.keys(migration).length) updateChartPreferences(migration);
           const settingsMigration = legacyCloudSettingsPatch({});
           if (Object.keys(settingsMigration).length) updateChartPreferences(settingsMigration);
+          // The cloud holds no row, so there is nothing this upload
+          // could blank — the local prefs ARE the first row. The
+          // baseline is established; the gate may open.
+          markPrefsHydrated();
           return;
         }
         if (pendingPrefsRef.current || before !== JSON.stringify(getChartPreferencesFromStorage()) || !remote) {
@@ -247,16 +264,36 @@ export function useSupabasePrefsSync(enabled=true): void {
             const settingsMigration = legacyCloudSettingsPatch({});
             if (Object.keys(settingsMigration).length) updateChartPreferences(settingsMigration);
           }
-          // L6: the local prefs changed mid-load, so the snapshot is
-          // stale — retry the merge once after the change settles
-          // instead of aborting with no retry.
-          if (!isRetry) { if (retryTimer) clearTimeout(retryTimer); retryTimer = setTimeout(() => attempt(true), 500); }
+          // L6/A-025: the local prefs changed mid-load, so the
+          // snapshot is stale — retry the merge after the change
+          // settles instead of aborting. The old code retried ONCE
+          // (only when !isRetry): a retry that also early-returned
+          // scheduled nothing further, so a fresh boot whose local
+          // prefs kept changing left the pull unlanded forever while
+          // the (then early-set) flag was already true. The retry
+          // now RESCHEDULES until the merge lands, with bounded
+          // backoff (500 ms, doubling to a 10 s cap) — persistent,
+          // never a silent stall, and the timer is cleared on
+          // unmount. The hydration flag is NOT set on this path.
+          if (retryTimer) clearTimeout(retryTimer);
+          const delay = Math.min(500 * 2 ** retryCount, 10000);
+          retryCount += 1;
+          retryTimer = setTimeout(() => attempt(), delay);
           return;
         }
+        // The snapshot is fresh: this attempt will land a merge (or
+        // a no-change / tombstone resolution) — reset the retry
+        // backoff for any later stall.
+        retryCount = 0;
         // A tombstoned cloud row means the prefs were deleted on another
         // device: keep the local copy (it re-uploads on the next change).
         if (remote.deleted_at) {
           observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
+          // A-025: the pull resolved — the row was seen and the
+          // decision (keep local) is made. Without the flag, a
+          // tombstoned row would leave the gate closed forever and
+          // the local re-upload could never drain.
+          markPrefsHydrated();
           return;
         }
         const scope = prefsScope("");
@@ -278,11 +315,20 @@ export function useSupabasePrefsSync(enabled=true): void {
             content: remote.prefs,
           });
           observedPrefs.current={owner,revision:remote.revision,prefs:snapshotPrefs(remote.prefs)};
+          // A-025: the baseline is recorded — the merge landed
+          // (nothing to apply). The gate may open.
+          markPrefsHydrated();
           return;
         }
         // Only the local side changed: keep it — the journal op uploads
         // it and the server merges on ack. Never revert it here.
-        if (!cloudChanged) return;
+        if (!cloudChanged) {
+          // A-025: the cloud row equals the known base, so the local
+          // state has already seen the server row (via the base) —
+          // the baseline is established even though nothing merged.
+          markPrefsHydrated();
+          return;
+        }
         const patch: Partial<ChartPreferences> = {};
         for (const [key, value] of Object.entries(remote.prefs)) {
           const hydrateFavorite = (FAVORITE_FIELDS as readonly string[]).includes(key) &&
@@ -312,6 +358,9 @@ export function useSupabasePrefsSync(enabled=true): void {
           }
           migrateFavorites();
           migrateLegacySettings();
+          // A-025: the pull resolved — local and remote agree on every
+          // applicable key. The gate may open.
+          markPrefsHydrated();
           return;
         }
         // Both sides changed: per-key 3-way merge against the base.
@@ -352,6 +401,10 @@ export function useSupabasePrefsSync(enabled=true): void {
               observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
             }
           } finally { applyingRemoteRef.current = false; }
+          // A-025: the merged row is applied to local state — the
+          // merge landed. The gate may open (the merged upload, if
+          // any, drains from the converged snapshot).
+          markPrefsHydrated();
           return;
         }
         // Only the cloud changed: apply the patch.
@@ -364,20 +417,25 @@ export function useSupabasePrefsSync(enabled=true): void {
             recordWritten(scope, remote.revision, applied);
             observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
           }
+          // A-025: the patch is confirmed in local state — the merge
+          // landed. (When unconfirmed, a concurrent local edit raced
+          // the apply; the flag stays closed until a later attempt
+          // lands the merge.)
+          if (confirmed) markPrefsHydrated();
         } finally { applyingRemoteRef.current = false; }
         migrateFavorites();
         migrateLegacySettings();
       })().catch(() => undefined).finally(() => {
         inFlight = false;
-        if (again && !cancelled) { again = false; attempt(false); }
+        if (again && !cancelled) { again = false; attempt(); }
       });
     };
     const onRemote = (ev: Event) => {
       const detail = (ev as CustomEvent<{ table?: string | null; poll?: boolean }>).detail;
-      if (detail?.table === "chart_preferences" || detail?.poll) attempt(false);
+      if (detail?.table === "chart_preferences" || detail?.poll) attempt();
     };
     window.addEventListener("nexus-sync-remote", onRemote);
-    attempt(false);
+    attempt();
     return () => {
       cancelled = true;
       window.removeEventListener("nexus-sync-remote", onRemote);

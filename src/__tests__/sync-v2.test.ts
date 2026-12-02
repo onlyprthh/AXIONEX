@@ -1003,19 +1003,23 @@ describe("uncertain-base prefs merge never blanks stored values (A-021)", () => 
     expect(outcome.archived.every((a) => (a.content as Record<string, unknown>)[a.fieldKey!] === "")).toBe(true);
   });
 
-  it("a non-empty local value still beats an empty remote one", () => {
+  it("a non-empty local value does NOT beat a stored empty one (A-025: the stored value wins unseen keys)", () => {
     const outcome = mergePrefsKeysUncertainBase(
       { colorBackground: "#000000" },
       { colorBackground: "" },
       newer,
       older,
     );
-    expect(outcome.merged).toEqual({ colorBackground: "#000000" });
-    // The losing "" is archived like any other LWW loser.
+    // A-025: with no observed base the client cannot have observed ANY
+    // stored value — including "" — so the stored value wins and the
+    // local value is archived, exactly like the A-021 ""-vs-string
+    // case in reverse. (A deliberate set with a known base still wins
+    // via the 3-way merge; see the test below.)
+    expect(outcome.merged).toEqual({ colorBackground: "" });
     expect(outcome.archived).toHaveLength(1);
     expect(outcome.archived[0]).toMatchObject({
       fieldKey: "colorBackground",
-      content: { colorBackground: "" },
+      content: { colorBackground: "#000000" },
       reason: "dead-letter-replay",
     });
   });
@@ -1031,5 +1035,61 @@ describe("uncertain-base prefs merge never blanks stored values (A-021)", () => 
       older,
     );
     expect(outcome.merged).toEqual({ colorBackground: "" });
+  });
+});
+
+// A-025: the A-021 guard only covered ""-vs-string, so plain LWW in
+// the base-NULL branch flipped the non-string keys (sessionBreaks,
+// showVolume, sessionBreaksLineStyle, margins) when a fresh browser's
+// newer HLC beat the stored row (proven live 3 Dec 2026 ~01:39 IST).
+// Now the stored value wins every key both sides hold with different
+// values; only keys the stored row lacks are genuinely new information.
+describe("uncertain-base prefs merge never overwrites an unseen stored value (A-025)", () => {
+  const stored = {
+    sessionBreaks: true,
+    showVolume: true,
+    sessionBreaksLineStyle: "solid",
+    colorBackground: "#9092aa",
+    topMargin: "10",
+  };
+  const newer: HlcStamp = { ms: 200, counter: 0, node: "fresh-browser" };
+  const older: HlcStamp = { ms: 100, counter: 0, node: "server" };
+
+  it("archives a local boolean / non-empty-string loser and keeps the remote value, even with a newer local HLC", () => {
+    const local = {
+      sessionBreaks: false,
+      showVolume: false,
+      sessionBreaksLineStyle: "dashed",
+      colorBackground: "",
+      topMargin: "10",
+    };
+    const outcome = mergePrefsKeysUncertainBase(local, stored, newer, older);
+    expect(outcome.merged).toEqual(stored);
+    expect(outcome.archived.map((a) => a.fieldKey).sort()).toEqual([
+      "colorBackground",
+      "sessionBreaks",
+      "sessionBreaksLineStyle",
+      "showVolume",
+    ]);
+    expect(outcome.archived.every((a) => a.reason === "dead-letter-replay")).toBe(true);
+    expect(outcome.archived.find((a) => a.fieldKey === "sessionBreaks")).toMatchObject({
+      content: { sessionBreaks: false },
+      winnerContent: { sessionBreaks: true },
+    });
+    expect(outcome.archived.find((a) => a.fieldKey === "sessionBreaksLineStyle")).toMatchObject({
+      content: { sessionBreaksLineStyle: "dashed" },
+      winnerContent: { sessionBreaksLineStyle: "solid" },
+    });
+  });
+
+  it("a key the stored row lacks is genuinely new information and still wins from the local side", () => {
+    const outcome = mergePrefsKeysUncertainBase(
+      { cursorMode: "arrow", colorBackground: "" },
+      { colorBackground: "#9092aa" },
+      newer,
+      older,
+    );
+    expect(outcome.merged).toEqual({ cursorMode: "arrow", colorBackground: "#9092aa" });
+    expect(outcome.archived.map((a) => a.fieldKey)).toEqual(["colorBackground"]);
   });
 });

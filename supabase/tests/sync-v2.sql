@@ -417,7 +417,8 @@ BEGIN
     END IF;
 
     -- C. Prefs: disjoint keys merge, same-key divergent archives per key,
-    -- base_uncertain falls back to per-key LWW + union.
+    -- base_uncertain: the stored value wins every key the local side
+    -- overwrote unseen (A-025), union for one-sided keys.
     v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
         jsonb_build_object('table','chart_preferences','kind','upsert','base_revision',0,'base_content',NULL,
             'hlc_ms',1000,'hlc_counter',0,'hlc_node','tab-a',
@@ -459,17 +460,19 @@ BEGIN
     END IF;
     -- base_uncertain: base_content NULL with a STALE base_revision
     -- (3, row is at 4) → the merge path runs with the helper's
-    -- base-NULL logic: per-key LWW + union, loser archived
-    -- 'dead-letter-replay'.
+    -- base-NULL logic (A-025): the stored value wins every key the
+    -- local side overwrote unseen — a=99 stays, the local a=7 is
+    -- archived 'dead-letter-replay' — and a key the stored row lacks
+    -- (c=3) is genuinely new information, so it still wins.
     v_receipt := public.axionex_commit_mutations_v2(gen_random_uuid(), jsonb_build_array(
         jsonb_build_object('table','chart_preferences','kind','upsert','base_revision',3,
             'base_content',NULL,
             'hlc_ms',4000,'hlc_counter',0,'hlc_node','tab-b',
             'row', jsonb_build_object('user_id',v_owner,'symbol','V2_TEST','prefs','{"a":7,"b":2,"c":3}'::jsonb,'deleted_at',NULL))));
     IF v_receipt->0->>'revision' <> '5' OR v_receipt->0->>'result' <> 'merged'
-       OR v_receipt->0->'content' <> '{"a":7,"b":2,"c":3}'::jsonb
+       OR v_receipt->0->'content' <> '{"a":99,"b":2,"c":3}'::jsonb
        OR v_receipt->0->>'archived_field_key' <> 'a'
-       OR v_receipt->0->'archived_content' <> '{"a":99}'::jsonb
+       OR v_receipt->0->'archived_content' <> '{"a":7}'::jsonb
        OR v_receipt->0->>'archived_reason' <> 'dead-letter-replay' THEN
         RAISE EXCEPTION 'base-uncertain prefs merge failed: %', v_receipt;
     END IF;

@@ -696,6 +696,15 @@ export function registerPrefsSnapshotProvider(fn: (() => Record<string, unknown>
  * prefs op until the flag is set, no matter when the op was enqueued
  * or whether the hook is mounted (see drainJournal).
  *
+ * A-025 (3 Dec 2026): the flag is set ONLY after the mount pull's
+ * merge has actually landed in local state (or the cloud row was
+ * confirmed absent / tombstoned) — never when the lookup merely
+ * returns. The earlier version set it at lookup return, so a fresh
+ * boot whose local prefs kept changing left the pull early-returning
+ * forever while the flag was already true, and base-uncertain
+ * all-defaults ops drained (proven live ~01:39 IST). The early-return
+ * retry now reschedules with backoff until the merge lands.
+ *
  * No-deadlock note: every path that can enqueue a prefs op runs on
  * the trading page, where the hook always mounts (TradingPage, and
  * ChartPanel when workspace services are on) and its mount pull
@@ -738,6 +747,13 @@ export function resetPrefsHydratedForTests(): void {
  * persisted copy is untouched, so the next drain refreshes it again. */
 function refreshPrefsOp(op: SyncOp): SyncOp {
   if (op.table !== "chart_preferences" || op.kind !== "upsert" || !prefsSnapshotProvider) return op;
+  // A-025: never refresh from a local snapshot that has not merged the
+  // baseline yet — a fresh boot's snapshot is all defaults, and
+  // refreshing a known-base op from it would send the same
+  // never-observed defaults the drain gate (and the A-021 server
+  // guard) exist to stop. The op goes out as queued; once the pull
+  // lands, the next drain refreshes it from the converged snapshot.
+  if (!isPrefsHydrated()) return op;
   const snapshot = prefsSnapshotProvider();
   if (!snapshot) return op;
   const prefs = JSON.parse(JSON.stringify(snapshot)) as Record<string, unknown>;

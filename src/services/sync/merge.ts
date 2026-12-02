@@ -360,9 +360,10 @@ export function mergePrefsKeys(
 
 /**
  * Base-uncertain prefs merge (no baseline: the client never saw the
- * server row). Per-key LWW by HLC for keys on both sides, union for
- * one-sided keys; a key the local side would overwrite unseen is
- * archived with dead-letter-replay provenance.
+ * server row). The stored value wins every key the local side would
+ * overwrite unseen (archived 'dead-letter-replay'); union for
+ * one-sided keys. A key the stored row lacks is genuinely new
+ * information and still wins from the local side.
  */
 export function mergePrefsKeysUncertainBase(
   local: Record<string, unknown>,
@@ -372,7 +373,8 @@ export function mergePrefsKeysUncertainBase(
 ): PrefsMergeOutcome {
   const merged: Record<string, unknown> = {};
   const archived: ArchivedLoser[] = [];
-  const localWins = compareHlc(localHlc, remoteHlc) >= 0;
+  void localHlc;
+  void remoteHlc;
   for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
     const l = local[key];
     const r = remote[key];
@@ -388,45 +390,29 @@ export function mergePrefsKeysUncertainBase(
       merged[key] = l;
       continue;
     }
-    // A-021: an "unset" ("") from a client that never saw the server
-    // row must never blank a stored value. "" means "not set / use the
-    // theme default", and a client with no observed base cannot have
-    // deliberately cleared the key — its "" is ignorance, not an edit
-    // (proven 2 Dec 2026 ~23:05 IST: a fresh browser's first prefs op,
-    // base NULL, blanked the stored preset #9092aa / #90bff926 via
-    // per-key LWW). The stored value wins; the "" is archived as the
-    // loser. A deliberate clear is only possible with a known base,
-    // where the 3-way merge in mergePrefsKeys still lets "" win.
-    if (l === "" && typeof r === "string" && r !== "") {
-      merged[key] = r;
-      archived.push({
-        content: { [key]: l },
-        winnerContent: { [key]: r },
-        baseContent: null,
-        reason: "dead-letter-replay",
-        fieldKey: key,
-      });
-      continue;
-    }
-    if (localWins) {
-      merged[key] = l;
-      archived.push({
-        content: { [key]: r },
-        winnerContent: { [key]: l },
-        baseContent: null,
-        reason: "dead-letter-replay",
-        fieldKey: key,
-      });
-    } else {
-      merged[key] = r;
-      archived.push({
-        content: { [key]: l },
-        winnerContent: { [key]: r },
-        baseContent: null,
-        reason: "dead-letter-replay",
-        fieldKey: key,
-      });
-    }
+    // A-025: a client with no observed base cannot have observed ANY
+    // stored value, so for every key both sides hold with different
+    // values the stored value wins and the local value is archived
+    // as the loser (dead-letter-replay). This subsumes the A-021
+    // ""-vs-string rule (proven 2 Dec 2026 ~23:05 IST: a fresh
+    // browser's first prefs op, base NULL, blanked the stored preset
+    // #9092aa / #90bff926) and the A-025 extension (proven live
+    // 3 Dec 2026 ~01:39 IST: plain LWW flipped the non-string keys
+    // — sessionBreaks, showVolume, sessionBreaksLineStyle, margins
+    // — because the fresh browser's newer HLC beat the stored row).
+    // A deliberate overwrite is only possible with a known base,
+    // where the 3-way merge in mergePrefsKeys still lets the newer
+    // HLC win. (HLC is unused here now: the rule is remote-wins
+    // whenever both sides hold the key. The parameters stay so the
+    // signature — and the SQL mirror's — does not change.)
+    merged[key] = r;
+    archived.push({
+      content: { [key]: l },
+      winnerContent: { [key]: r },
+      baseContent: null,
+      reason: "dead-letter-replay",
+      fieldKey: key,
+    });
   }
   return { merged, archived, hadConflict: archived.length > 0 };
 }

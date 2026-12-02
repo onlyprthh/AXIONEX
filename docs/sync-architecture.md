@@ -174,11 +174,14 @@ per-scope merge. HLC as ordering metadata only. No CRDT library.**
   neither → keep base; both to the same value → take it; both to
   different values → newer-HLC side wins the live key, the loser's
   key/value is archived (`same-prefs-key-both-edited`, `field_key` =
-  the key). If `base_content` is NULL (`base_uncertain`): per-key LWW
-  by HLC for keys on both sides, union for one-sided keys; a key the
-  local side overwrote without ever seeing is archived
-  (`dead-letter-replay` provenance). The whole row is never overwritten
-  blindly.
+  the key). If `base_content` is NULL (`base_uncertain`): the stored
+  value wins every key both sides hold with different values — a
+  client with no observed base cannot have observed ANY stored value
+  (A-025; the A-021 ""-vs-string rule is subsumed) — and the local
+  value is archived (`dead-letter-replay` provenance); union for
+  one-sided keys, so a key the stored row lacks is genuinely new
+  information and still wins from the local side. The whole row is
+  never overwritten blindly.
 - **Paper tables:** a multi-row envelope is atomic. If ANY op in the
   envelope diverges from its base, the WHOLE envelope is archived
   (reason `paper-diverged`, full envelope payload) and NOT applied.
