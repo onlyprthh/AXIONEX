@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SessionBreaks, applyOpacity } from "../lib/chart-plugins/session-breaks/session-breaks.ts";
-import { ruleForSessionSpec, ruleForSymbol } from "../lib/chart-plugins/session-breaks/session-calendar.ts";
+import { ruleForSessionSpec, ruleForSymbol } from "../lib/session-calendar.ts";
 import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../lib/chart-time.ts";
 
 const DAY = 86_400;

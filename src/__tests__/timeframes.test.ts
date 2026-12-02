@@ -11,6 +11,7 @@ import {
   sessionOpenOffsets,
   timeframeSeconds,
 } from "../market/timeframes.ts";
+import { ruleForSessionSpec } from "../lib/session-calendar.ts";
 import { buildChartUrl, intervalToTimeframe, timeframeToInterval } from "../routing.ts";
 import { parseIntervalInput } from "../market/intervalInput.ts";
 import type { Candle } from "../services/schemas.ts";
@@ -61,6 +62,8 @@ describe("timeframes", () => {
   });
 
   it("aggregates 7D from daily bars on Thursday boundaries", () => {
+    // No-rule fallback only: without a session rule the epoch grid
+    // applies. With a rule, 7D is the session week (see the A-010 tests).
     // 14 consecutive daily bars starting Thu 1 Jan 2026.
     const day = 86_400;
     const start = Date.UTC(2026, 0, 1) / 1000; // a Thursday
@@ -93,6 +96,176 @@ describe("timeframes", () => {
       [0, 2],
       [3, 5],
     ]);
+  });
+});
+
+describe("session-anchored multi-day buckets (A-010)", () => {
+  // Real FX:GBPUSD 1d bars from the relay (live fetch, 2 Dec 2026): every
+  // bar opens at the FX session open, 22:00 UTC (21:00 UTC before the
+  // 1 Nov DST change). Times are the session opens; a Sunday 22:00 bar is
+  // MONDAY's session. [time, open, high, low, close, volume].
+  const fxDaily: Array<[number, number, number, number, number, number]> = [
+    [1794175200, 1.33413, 1.34438, 1.33399, 1.34405, 206418], // Sun 8 Nov — Mon session
+    [1794261600, 1.34405, 1.34593, 1.3312, 1.33431, 232475], // Mon 9 Nov — Tue
+    [1794348000, 1.33431, 1.33556, 1.32663, 1.32727, 198918], // Tue 10 Nov — Wed
+    [1794434400, 1.32727, 1.32824, 1.32212, 1.32339, 494536], // Wed 11 Nov — Thu
+    [1794520800, 1.32339, 1.3251, 1.32009, 1.32028, 240669], // Thu 12 Nov — Fri
+    [1794780000, 1.32106, 1.32245, 1.31771, 1.31845, 234382], // Sun 15 Nov — Mon
+    [1794866400, 1.31845, 1.3228, 1.31687, 1.32069, 254609], // Mon 16 Nov — Tue
+    [1794952800, 1.32069, 1.32086, 1.31358, 1.31473, 244251], // Tue 17 Nov — Wed
+    [1795039200, 1.31473, 1.31729, 1.30809, 1.3087, 537904], // Wed 18 Nov — Thu
+    [1795125600, 1.3087, 1.31293, 1.30727, 1.30814, 323802], // Thu 19 Nov — Fri
+    [1795384800, 1.30896, 1.31437, 1.30104, 1.30301, 340810], // Sun 22 Nov — Mon
+    [1795471200, 1.30301, 1.3124, 1.30242, 1.31141, 282593], // Mon 23 Nov — Tue
+    [1795557600, 1.31141, 1.31292, 1.30459, 1.31127, 357462], // Tue 24 Nov — Wed
+    [1795644000, 1.31127, 1.31232, 1.30956, 1.3105, 402252], // Wed 25 Nov — Thu
+    [1795730400, 1.3105, 1.31349, 1.30891, 1.30926, 278462], // Thu 26 Nov — Fri
+    [1795989600, 1.30989, 1.31021, 1.30148, 1.30398, 292785], // Sun 29 Nov — Mon
+  ];
+  const fxRows: Candle[] = fxDaily.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume }));
+  const fxRule = ruleForSessionSpec({ session: "1700-1700", timezone: "America/New_York" });
+  const ohlcv = (c: Candle): [number, number, number, number, number, number | undefined] => [c.time, c.open, c.high, c.low, c.close, c.volume];
+
+  it("2D groups sessions in week-anchored pairs at the session open", () => {
+    const out = aggregateTimeframe(fxRows, "2d", fxRule);
+    expect(out.map(ohlcv)).toEqual([
+      [1794175200, 1.33413, 1.34593, 1.3312, 1.33431, 438893], // Mon+Tue, opens Sun 22:00
+      [1794348000, 1.33431, 1.33556, 1.32212, 1.32339, 693454], // Wed+Thu, opens Tue 22:00
+      [1794520800, 1.32339, 1.3251, 1.32009, 1.32028, 240669], // Fri alone, opens Thu 22:00
+      [1794780000, 1.32106, 1.3228, 1.31687, 1.32069, 488991],
+      [1794952800, 1.32069, 1.32086, 1.30809, 1.3087, 782155],
+      [1795125600, 1.3087, 1.31293, 1.30727, 1.30814, 323802],
+      [1795384800, 1.30896, 1.31437, 1.30104, 1.31141, 623403],
+      [1795557600, 1.31141, 1.31292, 1.30459, 1.3105, 759714],
+      [1795730400, 1.3105, 1.31349, 1.30891, 1.30926, 278462],
+      [1795989600, 1.30989, 1.31021, 1.30148, 1.30398, 292785], // Mon alone (next week)
+    ]);
+  });
+
+  it("3D groups (Mon,Tue,Wed) and (Thu,Fri) at the session open", () => {
+    const out = aggregateTimeframe(fxRows, "3d", fxRule);
+    expect(out.map(ohlcv)).toEqual([
+      [1794175200, 1.33413, 1.34593, 1.32663, 1.32727, 637811],
+      [1794434400, 1.32727, 1.32824, 1.32009, 1.32028, 735205],
+      [1794780000, 1.32106, 1.3228, 1.31358, 1.31473, 733242],
+      [1795039200, 1.31473, 1.31729, 1.30727, 1.30814, 861706],
+      [1795384800, 1.30896, 1.31437, 1.30104, 1.31127, 980865],
+      [1795644000, 1.31127, 1.31349, 1.30891, 1.30926, 680714],
+      [1795989600, 1.30989, 1.31021, 1.30148, 1.30398, 292785],
+    ]);
+  });
+
+  it("5D is the week: one bar per session-week, stamped at the Monday session open", () => {
+    const out = aggregateTimeframe(fxRows, "5d", fxRule);
+    expect(out.map(ohlcv)).toEqual([
+      [1794175200, 1.33413, 1.34593, 1.32009, 1.32028, 1373016],
+      [1794780000, 1.32106, 1.3228, 1.30727, 1.30814, 1594948],
+      [1795384800, 1.30896, 1.31437, 1.30104, 1.30926, 1661579],
+      [1795989600, 1.30989, 1.31021, 1.30148, 1.30398, 292785],
+    ]);
+    // The first two weeks reproduce TradingView's own 1W bars exactly
+    // (relay /history?timeframe=1w): same open, high, low, close, volume.
+    // The Nov 23 week is the exception that proves the weekly series is
+    // tick-built, not daily-derived — TV's own 1W bar there reads
+    // H 1.31435 / L 1.30107 / V 1,859,317 against the daily aggregation's
+    // H 1.31437 / L 1.30104 / V 1,661,579 — so only the first two weeks
+    // are asserted against the relay's weekly bars.
+  });
+
+  it("7D is the week too", () => {
+    const out = aggregateTimeframe(fxRows, "7d", fxRule);
+    expect(out.map((c) => c.time)).toEqual([1794175200, 1794780000, 1795384800, 1795989600]);
+    expect(out.map((c) => c.close)).toEqual([1.32028, 1.30814, 1.30926, 1.30398]);
+  });
+
+  it("1D with a rule is the session bar itself", () => {
+    const out = aggregateTimeframe(fxRows, "1d", fxRule);
+    expect(out.map((c) => c.time)).toEqual(fxRows.map((c) => c.time));
+    expect(out.map(ohlcv)).toEqual(fxRows.map(ohlcv));
+  });
+
+  it("2W groups consecutive weeks at the session-week start", () => {
+    // Real relay 1W bars (live fetch, 2 Dec 2026), each opening Sunday
+    // 22:00 UTC — the Monday session open.
+    const weekly: Candle[] = [
+      { time: 1792962000, open: 1.33658, high: 1.34339, low: 1.32724, close: 1.33869, volume: 1683463 },
+      { time: 1793570400, open: 1.33862, high: 1.35031, low: 1.33408, close: 1.33425, volume: 1824787 },
+      { time: 1794175200, open: 1.33413, high: 1.34593, low: 1.32009, close: 1.32028, volume: 1373016 },
+      { time: 1794780000, open: 1.32106, high: 1.3228, low: 1.30727, close: 1.30814, volume: 1594948 },
+      { time: 1795384800, open: 1.30896, high: 1.31435, low: 1.30107, close: 1.30926, volume: 1859317 },
+      { time: 1795989600, open: 1.30989, high: 1.31021, low: 1.30099, close: 1.3021, volume: 642735 },
+    ];
+    const out = aggregateTimeframe(weekly, "2w", fxRule);
+    expect(out.map(ohlcv)).toEqual([
+      [1792962000, 1.33658, 1.35031, 1.32724, 1.33425, 3508250],
+      [1794175200, 1.33413, 1.34593, 1.30727, 1.30814, 2967964],
+      [1795384800, 1.30896, 1.31435, 1.30099, 1.3021, 2502052],
+    ]);
+    // The same 2W buckets from the daily bars carry the same timestamps
+    // (two groups in this window: Nov 9+16 and Nov 23+30).
+    const fromDaily = aggregateTimeframe(fxRows, "2w", fxRule);
+    expect(fromDaily.map((c) => c.time)).toEqual([1794175200, 1795384800]);
+    expect(fromDaily[0]!.open).toBe(1.33413);
+  });
+
+  it("the session open moves 21:00 to 22:00 UTC across the autumn DST change", () => {
+    // Real relay 1d bars spanning the 1 Nov 2026 EDT→EST change: opens
+    // 21:00 UTC before, 22:00 UTC after.
+    const dst: Candle[] = [
+      { time: 1792962000, open: 1.33658, high: 1.33875, low: 1.3327, close: 1.33412, volume: 248644 },
+      { time: 1793048400, open: 1.33412, high: 1.3349, low: 1.33029, close: 1.33047, volume: 208634 },
+      { time: 1793134800, open: 1.33047, high: 1.33387, low: 1.32724, close: 1.33257, volume: 262091 },
+      { time: 1793221200, open: 1.33257, high: 1.33844, low: 1.32959, close: 1.3375, volume: 637454 },
+      { time: 1793307600, open: 1.3375, high: 1.34339, low: 1.33688, close: 1.33869, volume: 326640 },
+      { time: 1793570400, open: 1.33862, high: 1.34482, low: 1.33792, close: 1.34055, volume: 259744 },
+      { time: 1793656800, open: 1.34055, high: 1.34327, low: 1.33961, close: 1.34137, volume: 249335 },
+    ];
+    const out = aggregateTimeframe(dst, "2d", fxRule);
+    expect(out.map((c) => c.time)).toEqual([
+      1792962000, // Sun 25 Oct 21:00 UTC (EDT)
+      1793134800, // Tue 27 Oct 21:00 UTC
+      1793307600, // Thu 29 Oct 21:00 UTC
+      1793570400, // Sun 1 Nov 22:00 UTC (EST) — the open moved, the group did not
+    ]);
+  });
+
+  it("an 18:00 New York open (XAUUSD) stamps 2D at 23:00 UTC", () => {
+    const xauRule = ruleForSessionSpec({ session: "1800-1700", timezone: "America/New_York" });
+    const day = 86_400;
+    const sun = Date.UTC(2026, 10, 8, 23) / 1000; // Sun 8 Nov 23:00 UTC
+    const rows = [0, 1, 2, 3, 4].map((i) => bar(sun + i * day, 10 + i));
+    const out = aggregateTimeframe(rows, "2d", xauRule);
+    expect(out.map((c) => c.time)).toEqual([sun, sun + 2 * day, sun + 4 * day]);
+    expect(out[0]!.close).toBe(11);
+  });
+
+  it("crypto 24x7 groups calendar days from Monday 00:00 UTC", () => {
+    const cryptoRule = ruleForSessionSpec({ session: "24x7" });
+    const mon = Date.UTC(2026, 10, 9) / 1000; // Mon 9 Nov 2026
+    const rows = Array.from({ length: 7 }, (_, i) => bar(mon + i * 86_400, i));
+    const out = aggregateTimeframe(rows, "2d", cryptoRule);
+    expect(out.map((c) => [c.time, c.close])).toEqual([
+      [mon, 1],
+      [mon + 2 * 86_400, 3],
+      [mon + 4 * 86_400, 5],
+      [mon + 6 * 86_400, 6],
+    ]);
+  });
+
+  it("without a rule the epoch grid is kept (old behaviour)", () => {
+    const out = aggregateTimeframe(fxRows, "2d");
+    // First bucket is the epoch 2-day floor, Saturday 7 Nov 00:00 UTC —
+    // not the 22:00 session open.
+    expect(out[0]!.time).toBe(Date.UTC(2026, 10, 7) / 1000);
+  });
+
+  it("liveBucket puts a tick in the session bucket for 2D and 1W", () => {
+    // Wednesday 11 Nov 12:00 UTC is inside the (Wed,Thu) 2D group.
+    const wed = Date.UTC(2026, 10, 11, 12) / 1000;
+    expect(liveBucket(wed, "2d", 0, undefined, fxRule)).toBe(1794348000);
+    expect(liveBucket(wed, "1w", 0, undefined, fxRule)).toBe(1794175200);
+    // Without the rule the tick lands in the epoch bucket instead.
+    expect(liveBucket(wed, "2d")).toBe(Math.floor(wed / (2 * 86_400)) * 2 * 86_400);
   });
 });
 

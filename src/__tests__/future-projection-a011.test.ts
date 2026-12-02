@@ -4,7 +4,7 @@ import {
   SessionBreaks,
   futureBreakLogicalIndex,
 } from "../lib/chart-plugins/session-breaks/session-breaks.ts";
-import { ruleForSymbol } from "../lib/chart-plugins/session-breaks/session-calendar.ts";
+import { ruleForSymbol } from "../lib/session-calendar.ts";
 import { setChartTimeShift, setChartTimezone, toChartTime } from "../lib/chart-time.ts";
 
 // A-011: the future time-axis projection repeated only the elapsed hours

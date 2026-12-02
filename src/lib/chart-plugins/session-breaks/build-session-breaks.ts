@@ -1,7 +1,7 @@
 import type { ISeriesPrimitive, Time } from "lightweight-charts";
 import { timeframeSeconds, type Timeframe } from "../../../market/timeframes.ts";
 import { SessionBreaks } from "./session-breaks.ts";
-import { ruleForSessionSpec } from "./session-calendar.ts";
+import { ruleForSessionSpec } from "../../session-calendar.ts";
 
 export interface PluginBuildCtx {
   isDark: boolean;

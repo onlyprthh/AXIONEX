@@ -18,7 +18,7 @@ import {
   weekStartUtc,
   type SessionRule,
   type SessionStartRule,
-} from "./session-calendar.ts";
+} from "../../session-calendar.ts";
 
 export type { SessionStartRule };
 

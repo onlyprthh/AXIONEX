@@ -52,6 +52,7 @@ import { DrawingToolsManager } from "../../lib/chart-plugins/drawing-tools/manag
 import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import { CrosshairHighlightPrimitive } from "../../lib/chart-plugins/highlight-bar-crosshair/highlight-bar-crosshair.ts";
 import { buildSessionBreaks, type PluginBuildCtx } from "../../lib/chart-plugins/session-breaks/build-session-breaks.ts";
+import { ruleForSessionSpec, type SessionRule } from "../../lib/session-calendar.ts";
 import { SessionHighlighting } from "../../lib/chart-plugins/session-highlighting/session-highlighting.ts";
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
 import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
@@ -582,6 +583,8 @@ interface RtCtx {
   colorByPreviousClose: boolean;
   sessionOffset: Ref<number>;
   sessionOpenByDay?: Ref<Map<number, number>>;
+  /** The symbol's session rule, for live multi-day / multi-week bucketing. */
+  sessionRule: Ref<SessionRule | undefined>;
   liveCandleTs: Ref<number>;
   legendVol: Ref<number | null>;
   /** The volume axis label: flipped to its empty text when the newest bar has no volume. */
@@ -743,7 +746,7 @@ function applyTick(tick: TickData, ctx: RtCtx): void {
   // A quote with no price (0 / 0, or not a number) is no trade: never paint it.
   if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
   const mid = (tick.bid + tick.ask) / 2;
-  const bucketTime = chartClockFor(ctx.series).to(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current, ctx.sessionOpenByDay?.current)) as Time;
+  const bucketTime = chartClockFor(ctx.series).to(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current, ctx.sessionOpenByDay?.current, ctx.sessionRule.current)) as Time;
   const isContinuation = prev.time === bucketTime;
   const bar = buildTickBar(prev, isContinuation, bucketTime, mid, ctx);
   if (!bar) return;
@@ -3545,6 +3548,12 @@ export function ChartPanel({
   // Where the history's intraday bars start each day, for live bucketing.
   const sessionOffsetRef = useRef(0);
   const sessionOpenByDayRef = useRef<Map<number, number>>(new Map());
+  // The symbol's session rule, for live multi-day / multi-week bucketing
+  // (a tick on a 2D chart must land in the session bucket, not the epoch
+  // one). Same source as session breaks: the symbol spec first, the
+  // countdown sessions as fallback. A ref, not state: ticks read it on
+  // every arrival and must not re-render the chart when it resolves.
+  const sessionRuleRef = useRef<SessionRule | undefined>(undefined);
   // Symbol of the last data load that got the default range fit. The fit
   // runs only for a new symbol (or the first load) — TradingView carries
   // the price scale across timeframe changes, so an interval switch for
@@ -3580,6 +3589,7 @@ export function ChartPanel({
       colorByPreviousClose: chartPrefs.colorByPreviousClose,
       sessionOffset: sessionOffsetRef,
       sessionOpenByDay: sessionOpenByDayRef,
+      sessionRule: sessionRuleRef,
       liveCandleTs: liveCandleTsRef,
       legendVol: legendVolRef,
       volumeLabel: volumeLabelRef,
@@ -3595,6 +3605,20 @@ export function ChartPanel({
     }),
     [colors, timeframe, selectedSymbol, queryClient, chartPrefs.colorByPreviousClose, setLegendCoalesced],
   );
+
+  // Keep the session rule current for live multi-day bucketing: the
+  // symbol spec first (symbolInfo), the countdown sessions as fallback —
+  // the same source session breaks use, so a tick and the breaks agree
+  // on where a session starts. Runs whenever either source resolves.
+  useEffect(() => {
+    sessionRuleRef.current = ruleForSessionSpec(
+      {
+        session: symbolInfo?.session ?? countdownSessions?.session ?? undefined,
+        timezone: symbolInfo?.sessionTimezone ?? countdownSessions?.timezone ?? undefined,
+      },
+      symbolInfo?.category ?? countdownCategory,
+    );
+  }, [symbolInfo, countdownSessions, countdownCategory]);
 
   // Keep latest live candle in a ref (avoids stale closure in setData effect)
   useEffect(() => {

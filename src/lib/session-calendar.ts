@@ -37,7 +37,7 @@
  *   a holiday simply has no bars, so no break is detected from data, and
  *   future projection follows the scheduled weekly pattern.
  */
-import { zoneOffsetSec } from "../../chart-time.ts";
+import { zoneOffsetSec } from "./chart-time.ts";
 
 export type SessionStartRule = "utc-midnight" | "ny-0930" | "ny-1700" | "tz-open";
 
@@ -258,18 +258,7 @@ export function sessionKey(utcSec: number, rule: SessionRule): number {
 
 /** Start (real UTC seconds) of the session containing `utcSec`. */
 export function sessionStartUtc(utcSec: number, rule: SessionRule): number {
-  if (rule.kind === "utc-midnight") return Math.floor(utcSec / DAY_SEC) * DAY_SEC;
-  const zone = ruleTimezone(rule);
-  const key = sessionKey(utcSec, rule);
-  const { hour, minute } = ruleOpenHourMinute(rule);
-  if (!isOvernightRule(rule)) {
-    const d = new Date(key * DAY_SEC * 1000);
-    return tzWallToUtc(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), hour, minute, zone);
-  }
-  // The overnight session named by `key` opened at the open on the
-  // previous day (Monday's session opens Sunday 17:00).
-  const prev = new Date((key - 1) * DAY_SEC * 1000);
-  return tzWallToUtc(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate(), hour, minute, zone);
+  return sessionStartForKey(sessionKey(utcSec, rule), rule);
 }
 
 /** Whether a session starting at `dayStartUtc` (a UTC midnight / zone open) trades. */
@@ -290,6 +279,27 @@ function tradesOn(startUtc: number, rule: SessionRule): boolean {
   const next = new Date(Date.UTC(p.year, p.month - 1, p.day) + DAY_SEC * 1000);
   const dow = next.getUTCDay();
   return dow !== 0 && dow !== 6;
+}
+
+/** Start (real UTC seconds) of the session whose name-day ordinal is `key`. */
+export function sessionStartForKey(key: number, rule: SessionRule): number {
+  if (rule.kind === "utc-midnight") return key * DAY_SEC;
+  const zone = ruleTimezone(rule);
+  const { hour, minute } = ruleOpenHourMinute(rule);
+  if (!isOvernightRule(rule)) {
+    const d = new Date(key * DAY_SEC * 1000);
+    return tzWallToUtc(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), hour, minute, zone);
+  }
+  // The overnight session named by `key` opened at the open on the
+  // previous day (Monday's session opens Sunday 17:00).
+  const prev = new Date((key - 1) * DAY_SEC * 1000);
+  return tzWallToUtc(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate(), hour, minute, zone);
+}
+
+/** Monday name-day ordinal of the week containing session `key`. */
+export function weekMondayKey(key: number): number {
+  const dow = new Date(key * DAY_SEC * 1000).getUTCDay();
+  return key - ((dow + 6) % 7);
 }
 
 /** Start of the next session after `utcSec` (strictly later), skipping non-trading days. */
@@ -314,20 +324,7 @@ function nextZoneOpen(utcSec: number, rule: SessionRule): number {
 
 /** Monday session start (real UTC) of the week containing `utcSec`'s session. */
 export function weekStartUtc(utcSec: number, rule: SessionRule): number {
-  const key = sessionKey(utcSec, rule);
-  const dow = new Date(key * DAY_SEC * 1000).getUTCDay();
-  const mondayKey = key - ((dow + 6) % 7);
-  if (rule.kind === "utc-midnight") return mondayKey * DAY_SEC;
-  const zone = ruleTimezone(rule);
-  const { hour, minute } = ruleOpenHourMinute(rule);
-  if (!isOvernightRule(rule)) {
-    const d = new Date(mondayKey * DAY_SEC * 1000);
-    return tzWallToUtc(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), hour, minute, zone);
-  }
-  // Monday's overnight session opened at the open on the previous day
-  // (Sunday 17:00 New York).
-  const prev = new Date((mondayKey - 1) * DAY_SEC * 1000);
-  return tzWallToUtc(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate(), hour, minute, zone);
+  return sessionStartForKey(weekMondayKey(sessionKey(utcSec, rule)), rule);
 }
 
 /** Weekday name ("Monday" … "Sunday") of the session containing `utcSec`. */
