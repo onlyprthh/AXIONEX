@@ -523,6 +523,19 @@ describe("spread-aware paper fills", () => {
     expect(engine.getClosedPositions()[0]).toMatchObject({ exitPrice: 49_990, realizedPnl: -20 });
   });
 
+  it("sells at the bid and closes the short at the ask (A-007: relay ticks now carry the spread)", () => {
+    // A round trip across the spread loses the spread both ways: the
+    // short fills at the bid and buys back at the ask.
+    engine.markBidAsk(SYMBOL, 49_990, 50_010);
+    const sell = engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "SELL", type: "MARKET", quantity: 1 });
+    const [position] = engine.getPositions();
+    expect(sell.avgFillPrice).toBe(49_990);
+    expect(position?.side).toBe("SHORT");
+    expect(position?.unrealizedPnl).toBe(-20);
+    engine.closePosition(position!.id);
+    expect(engine.getClosedPositions()[0]).toMatchObject({ exitPrice: 50_010, realizedPnl: -20 });
+  });
+
   it("waits for the ask to reach a buy limit even when the bid crosses first", () => {
     engine.markBidAsk(SYMBOL, 49_990, 50_010);
     const pending = engine.placeOrder({ accountId: "demo", symbol: SYMBOL, side: "BUY", type: "LIMIT", quantity: 1, price: 50_000 });
