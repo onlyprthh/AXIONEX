@@ -7,7 +7,7 @@ import {
   sessionStartUtc,
   weekdayName,
   weekStartUtc,
-} from "../lib/chart-plugins/session-breaks/session-calendar.ts";
+} from "../lib/session-calendar.ts";
 
 const DAY = 86_400;
 // Monday 2026-12-07 00:00 UTC (verified with `date`: a Monday).

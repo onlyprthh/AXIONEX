@@ -10,7 +10,8 @@ import type {
 } from "../adapter/types.ts";
 import type { Candle, Symbol } from "../services/schemas.ts";
 import { cleanCandles, parseId, windowCandles } from "./symbols.ts";
-import { aggregateTimeframe, baseTimeframe, timeframeSeconds } from "./timeframes.ts";
+import { aggregateTimeframe, baseTimeframe, parseTimeframe, timeframeSeconds } from "./timeframes.ts";
+import { ruleForSessionSpec, type SessionRule } from "../lib/session-calendar.ts";
 import { type LiveTick, type MarketProvider, ProviderError, type QuoteStats, type SymbolSearchResult } from "./types.ts";
 import { abortError, isAbortError, raceWithSignal } from "./abort.ts";
 import { feedStatus, type FeedState } from "./feeds/status.ts";
@@ -81,6 +82,8 @@ function enrichShortfall(
 export async function candlesFromMeta(
   p: MarketProvider,
   req: CandleRequest,
+  /** The symbol's session rule (or a thunk resolving it) for multi-day / multi-week aggregation. */
+  sessionRule?: SessionRule | (() => SessionRule | undefined | Promise<SessionRule | undefined>),
 ): Promise<HistoryPage> {
   const base = baseTimeframe(req.timeframe, p.timeframes);
   if (!base) return { candles: [], shortfall: null };
@@ -104,7 +107,14 @@ export async function candlesFromMeta(
   const original = await p.getCandles({ ...req, timeframe: base, limit: baseRequested || req.limit });
   let providerRows = original;
   let rows = cleanCandles(original);
-  let candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+  // The session rule is resolved lazily, after the base fetch returns:
+  // the symbol resolve runs concurrently with the fetch, so by now the
+  // record (and its session spec) is usually in hand. It is resolved once
+  // and reused by the retry loop. Without a rule the multi-day buckets
+  // fall back to the epoch grid (the old behaviour) — never a fabricated
+  // session open.
+  const rule = await resolveSessionRule(sessionRule, req.timeframe);
+  let candles = windowCandles(aggregateTimeframe(rows, req.timeframe, rule), req);
   if (p.id === "deriv" && req.fromMs == null && req.toMs == null && req.limit != null && req.limit > 0 && rows.length >= baseRequested) {
     for (let attempt = 0; attempt < 2 && candles.length < req.limit && rows.length < DERIV_HISTORY_BAR_LIMIT; attempt++) {
       req.signal?.throwIfAborted();
@@ -118,7 +128,7 @@ export async function candlesFromMeta(
         const older = cleanCandles(earlier).filter(bar => bar.time < oldest);
         if (!older.length) break;
         rows = [...older.slice(-extra), ...rows];
-        candles = windowCandles(aggregateTimeframe(rows, req.timeframe), req);
+        candles = windowCandles(aggregateTimeframe(rows, req.timeframe, rule), req);
       } catch {
         req.signal?.throwIfAborted();
         break;
@@ -130,6 +140,22 @@ export async function candlesFromMeta(
         baseTimeframe: base, baseRequested, baseLoaded: rows.length, baseLimit: p.id === "deriv" ? DERIV_HISTORY_BAR_LIMIT : null }, candles, providerRows)
     : null;
   return { candles, shortfall };
+}
+
+/**
+ * The session rule for multi-day / multi-week aggregation, resolved only
+ * when the target actually needs it (a day- or week-based custom
+ * interval). Any other interval returns undefined without touching the
+ * thunk, so native and intraday loads pay nothing.
+ */
+async function resolveSessionRule(
+  source: SessionRule | (() => SessionRule | undefined | Promise<SessionRule | undefined>) | undefined,
+  timeframe: string,
+): Promise<SessionRule | undefined> {
+  const p = parseTimeframe(timeframe);
+  if (!p || (p.unit !== "d" && p.unit !== "w")) return undefined;
+  if (typeof source === "function") return (await source()) ?? undefined;
+  return source;
 }
 
 /**
@@ -756,6 +782,31 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
   }
 
   /**
+   * The session rule for a symbol, from its resolved record when present.
+   * Otherwise joins the in-flight resolve (kicked off at the top of the
+   * load) — bounded, so a slow relay cannot stall the chart: after 1.5 s
+   * the caller falls back to the epoch grid for this load, and the next
+   * load (the resolve is cached by then) aggregates on the session.
+   */
+  async function sessionRuleFor(id: string): Promise<SessionRule | undefined> {
+    const known = resolved.get(id);
+    if (known) return ruleForSessionSpec({ session: known.session, timezone: known.sessionTimezone }, known.category);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const raced = await Promise.race([
+        resolveSymbol(id).catch(() => null),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 1500);
+        }),
+      ]);
+      if (!raced) return undefined;
+      return ruleForSessionSpec({ session: raced.session, timezone: raced.sessionTimezone }, raced.category);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  /**
    * Cancellation for candle loads (Phase 6 issue 3): the latest primary
    * load wins. A primary load is a fresh chart load for a symbol/timeframe
    * (no fromMs/toMs window); starting one aborts the previous primary and
@@ -824,10 +875,10 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
           (p, attemptSignal) =>
             history
               ? history.read(p.id, { ...req, signal: attemptSignal ?? signal }, async (upstreamSignal) => {
-                  const m = await candlesFromMeta(p, { ...req, signal: upstreamSignal });
+                  const m = await candlesFromMeta(p, { ...req, signal: upstreamSignal }, () => sessionRuleFor(req.symbol));
                   return m;
                 })
-              : candlesFromMeta(p, { ...req, signal: attemptSignal ?? signal }),
+              : candlesFromMeta(p, { ...req, signal: attemptSignal ?? signal }, () => sessionRuleFor(req.symbol)),
           (page) => page.candles.length > 0 || scrollBack,
           "history",
           candidates,

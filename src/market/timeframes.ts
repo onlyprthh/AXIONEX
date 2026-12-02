@@ -1,4 +1,10 @@
 import type { Candle } from "../services/schemas.ts";
+import {
+  sessionKey,
+  sessionStartForKey,
+  weekMondayKey,
+  type SessionRule,
+} from "../lib/session-calendar.ts";
 
 /**
  * Bar intervals, TradingView's way: any count of minutes, hours, days, weeks
@@ -102,13 +108,21 @@ export function baseTimeframe(tf: string, native: readonly string[] | undefined)
 /**
  * Merge finer bars into `tf` bars. Intraday buckets restart at each day's
  * session open (the usual first bar of the day), as TradingView's do, so a
- * 45-minute NASDAQ chart runs 09:30, 10:15, …; days and weeks count from the
- * epoch (weeks from Monday); months group by calendar month.
+ * 45-minute NASDAQ chart runs 09:30, 10:15, …; months group by calendar
+ * month. Multi-day / multi-week bars need the symbol's session rule
+ * (`rule`, from the symbol's own session spec — the same source session
+ * breaks use): with it, day groups start at the week's first session and
+ * never cross a week boundary (so 5D is the week and 7D is the week), and
+ * week groups start at the session-week start (Sunday 22:00 UTC for FX),
+ * so a 2D bar opens at the 22:00 UTC session start and carries that
+ * timestamp. Without a rule the old epoch grid applies (days from the
+ * epoch, weeks from Monday) — callers that aggregate without a resolved
+ * symbol keep the previous behaviour.
  */
-export function aggregateTimeframe(rows: Candle[], tf: string): Candle[] {
+export function aggregateTimeframe(rows: Candle[], tf: string, rule?: SessionRule): Candle[] {
   const p = parseTimeframe(tf);
   if (!p || rows.length === 0) return rows;
-  const bucketOf = bucketer(rows, p);
+  const bucketOf = bucketer(rows, p, rule);
   const out: Candle[] = [];
   let cur: Candle | null = null;
   for (const c of rows) {
@@ -128,7 +142,7 @@ export function aggregateTimeframe(rows: Candle[], tf: string): Candle[] {
   return out;
 }
 
-function bucketer(rows: Candle[], p: { n: number; unit: TimeframeUnit }): (t: number) => number {
+function bucketer(rows: Candle[], p: { n: number; unit: TimeframeUnit }, rule?: SessionRule): (t: number) => number {
   if (p.unit === "M") {
     return (t) => {
       const d = new Date(t * 1000);
@@ -137,11 +151,14 @@ function bucketer(rows: Candle[], p: { n: number; unit: TimeframeUnit }): (t: nu
     };
   }
   const size = p.n * UNIT_SECONDS[p.unit];
-  if (p.unit === "w") {
-    const monday = 4 * 86_400; // 1970-01-05 was a Monday
-    return (t) => monday + Math.floor((t - monday) / size) * size;
+  if (p.unit === "d" || p.unit === "w") {
+    if (rule) return (t) => sessionBucket(t, p, rule);
+    if (p.unit === "w") {
+      const monday = 4 * 86_400; // 1970-01-05 was a Monday
+      return (t) => monday + Math.floor((t - monday) / size) * size;
+    }
+    return (t) => Math.floor(t / size) * size;
   }
-  if (p.unit === "d") return (t) => Math.floor(t / size) * size;
   const fallbackOpen = sessionOpenOffset(rows);
   // First-bar UTC offset per UTC day: the session open in local time is a
   // fixed wall-clock time, but its UTC offset moves by 1h at a DST change,
@@ -158,6 +175,35 @@ function bucketer(rows: Candle[], p: { n: number; unit: TimeframeUnit }): (t: nu
     const anchor = t < dayStart ? dayStart - 86_400 : dayStart;
     return anchor + Math.floor((t - anchor) / size) * size;
   };
+}
+
+/**
+ * Session-anchored bucket start for a multi-day / multi-week bar: the
+ * session open of the first session in the bar's group.
+ *
+ * Days group N consecutive sessions starting at the week's first session,
+ * so a group never crosses a week boundary (a Friday never pairs with the
+ * following Monday) and the last group of a week may be short — 5D is the
+ * week, 7D is the week. The timestamp is the group's first session open
+ * (22:00 UTC for FX), never a UTC-midnight epoch floor. A holiday Monday
+ * still stamps the group at Monday's session open even when the group's
+ * first bar is Tuesday's, because the stamp is the period start.
+ *
+ * Weeks group N consecutive session-weeks, anchored at the epoch's Monday
+ * (day ordinals ≡ 4 mod 7), so the grouping never depends on the loaded
+ * window — the first week of a group is a fixed calendar week.
+ */
+function sessionBucket(t: number, p: { n: number; unit: TimeframeUnit }, rule: SessionRule): number {
+  const key = sessionKey(t, rule);
+  const monday = weekMondayKey(key);
+  if (p.unit === "d") {
+    const pos = key - monday; // 0 = Monday session … 6 = Sunday session
+    return sessionStartForKey(monday + Math.floor(pos / p.n) * p.n, rule);
+  }
+  // Monday ordinals are ≡ 4 (mod 7): the week index counts Mondays from
+  // the epoch, so consecutive weeks differ by exactly 1.
+  const weekIndex = Math.floor(monday / 7);
+  return sessionStartForKey(Math.floor(weekIndex / p.n) * p.n * 7 + 4, rule);
 }
 
 /** Per-UTC-day session-open offset (first bar of the day), accepted only
@@ -194,10 +240,14 @@ export function sessionOpenOffset(rows: readonly { time: number }[]): number {
 /**
  * The bar a live tick at `sec` falls in. `openOffset` is the history's
  * sessionOpenOffset, so live buckets line up with the session-anchored ones.
+ * For multi-day / multi-week bars the tick needs the same session rule as
+ * the historical aggregation, or it lands in an epoch bucket while the
+ * history sits in session buckets (a stray live bar on 2D charts).
  */
-export function liveBucket(sec: number, tf: string, openOffset = 0, openByDay?: Map<number, number>): number {
+export function liveBucket(sec: number, tf: string, openOffset = 0, openByDay?: Map<number, number>, rule?: SessionRule): number {
   const p = parseTimeframe(tf);
   if (!p) return sec;
+  if (rule && (p.unit === "d" || p.unit === "w")) return sessionBucket(sec, p, rule);
   if (openByDay && p.unit !== "M" && p.unit !== "w" && p.unit !== "d") {
     const day = Math.floor(sec / 86_400);
     const open = openByDay.get(day) ?? openOffset;
