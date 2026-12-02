@@ -2,9 +2,12 @@
  * TradingView's Number-of-Rows rule (FRVP help page): ticks per row is
  * the range in ticks divided by the requested rows, rounded to a whole
  * number of ticks; additional rows cover the remainder, so the total may
- * exceed the request (100 ticks, Rows 30 → 3 ticks/row → 34 rows). The
- * row height is the rounded ticks-per-row in price units, so rows are
- * tick-aligned instead of exact equal slices. Returns null when the tick
+ * exceed the request. Whether the value is rounded up or down depends on
+ * which one results in a total number of rows closer to the requested
+ * "Row Size" — e.g. 100 ticks, Rows 30 → 3 ticks/row → 34 rows (3 is
+ * closer to 30 than the 25 rows that 4 ticks/row would give), while
+ * 825 ticks, Rows 24 → 35 ticks/row → 24 rows (24 is closer to 24 than
+ * the 25 rows that 34 ticks/row would give). Returns null when the tick
  * size is unknown — the caller then keeps exact equal slices.
  */
 export function tickAlignedRows(
@@ -15,10 +18,19 @@ export function tickAlignedRows(
 ): { rows: number; rowH: number } | null {
   if (!(Number.isFinite(tickSize) && tickSize > 0) || !(hi > lo) || !(rows > 0)) return null;
   const totalTicks = (hi - lo) / tickSize;
-  // Increase the row step before capping the count, otherwise the final
-  // bin silently swallows all prices beyond the grid's upper boundary.
-  const ticksPerRow = Math.max(1, Math.round(totalTicks / rows), Math.ceil(totalTicks / 500 - 1e-9));
-  const aligned = Math.max(1, Math.min(500, Math.ceil(totalTicks / ticksPerRow - 1e-9)));
+  // Minimum ticks per row so the count never exceeds the 500-row cap.
+  const cap = Math.max(1, Math.ceil(totalTicks / 500 - 1e-9));
+  const base = totalTicks / rows;
+  const down = Math.max(cap, Math.floor(base));
+  const up = Math.max(cap, Math.ceil(base));
+  const rowsFor = (ticksPerRow: number) => Math.max(1, Math.ceil(totalTicks / ticksPerRow - 1e-9));
+  const downRows = rowsFor(down);
+  const upRows = rowsFor(up);
+  let ticksPerRow: number;
+  if (Math.abs(downRows - rows) < Math.abs(upRows - rows)) ticksPerRow = down;
+  else if (Math.abs(upRows - rows) < Math.abs(downRows - rows)) ticksPerRow = up;
+  else ticksPerRow = Math.max(cap, Math.round(base));
+  const aligned = Math.max(1, Math.min(500, rowsFor(ticksPerRow)));
   return { rows: aligned, rowH: ticksPerRow * tickSize };
 }
 

@@ -27,8 +27,13 @@ describe("volume profile validation (frvp recon 09)", () => {
 const bar = (low: number, volume: number, up = true) => ({
   low,
   high: low + 1,
-  open: low,
-  close: low + (up ? 1 : 0),
+  // A genuine down bar: open at the high, close at the low. The old
+  // helper set close = open for up=false (a doji), which the previous
+  // doji-goes-down rule silently sent down; under TradingView's
+  // stateful doji rule a doji inherits the previous bar's direction,
+  // so a down bar must actually close below its open.
+  open: up ? low : low + 1,
+  close: up ? low + 1 : low,
   volume,
 });
 
