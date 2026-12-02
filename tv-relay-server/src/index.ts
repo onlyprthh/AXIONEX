@@ -158,7 +158,13 @@ function applyCors(req: IncomingMessage, res: ServerResponse): void {
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  // X-Relay-Secret must be listed: the app sends the shared secret as a
+  // custom header, which triggers a CORS preflight, and the browser
+  // refuses the real request when the preflight does not allow the
+  // header (the app then reports "relay unreachable (Failed to fetch)"
+  // even though curl works fine). Found live 2 Dec 2026 after
+  // enforcement was switched on.
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Relay-Secret");
 }
 
 // ── timeframes ───────────────────────────────────────────────
