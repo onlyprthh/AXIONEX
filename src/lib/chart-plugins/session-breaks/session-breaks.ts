@@ -8,6 +8,7 @@ import type {
   Time,
 } from "lightweight-charts";
 import { PluginBase } from "../plugin-base";
+import { futureBarTimes, secondsToTimeframe } from "../../../market/timeframes.ts";
 import { chartClockFor } from "../../chart-time.ts";
 import {
   nextSessionStartUtc,
@@ -114,7 +115,49 @@ export interface DayLabelRange {
   lastTime: number;
 }
 
-/** Apply an opacity (0..1) to a CSS colour: hex and rgb()/rgba() are rewritten, anything else passes through. */
+/**
+ * Fractional logical index of a future session start, mapped by
+ * projected-bar time (all times in the same base — chart times here):
+ * the break sits on the projected bar at its time (fraction 1, like a
+ * historical break on the first bar of a new session), or
+ * time-proportionally between the two adjacent projected bars when the
+ * start falls inside a bar or a gap (weekend). Mapping by projected-bar
+ * time is what keeps weekend breaks at their true position: the old
+ * continuous-time arithmetic assumed one bar per interval and put them
+ * days too far right once the projection went sparse (A-011). Falls back
+ * to continuous-time arithmetic when the projection is empty or the
+ * break lies beyond it (far off-screen).
+ */
+export function futureBreakLogicalIndex(
+  breakTime: number,
+  projectedTimes: readonly number[],
+  lastIndex: number,
+  lastBarTime: number,
+  intervalSec: number,
+): number {
+  if (projectedTimes.length === 0 || intervalSec <= 0) {
+    return lastIndex + (breakTime - lastBarTime) / Math.max(1, intervalSec);
+  }
+  let lo = 0;
+  let hi = projectedTimes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (projectedTimes[mid]! < breakTime) lo = mid + 1;
+    else hi = mid;
+  }
+  const i = lo;
+  if (i < projectedTimes.length && projectedTimes[i] === breakTime) return lastIndex + 1 + i;
+  if (i < projectedTimes.length) {
+    const prevTime = i > 0 ? projectedTimes[i - 1]! : lastBarTime;
+    const prevIndex = i > 0 ? lastIndex + i : lastIndex;
+    const nextTime = projectedTimes[i]!;
+    const span = nextTime - prevTime;
+    const frac = span > 0 ? Math.max(0, Math.min(1, (breakTime - prevTime) / span)) : 1;
+    return prevIndex + frac;
+  }
+  const lastProjected = projectedTimes[projectedTimes.length - 1]!;
+  return lastIndex + projectedTimes.length + (breakTime - lastProjected) / intervalSec;
+}
 export function applyOpacity(color: string, opacity: number): string {
   const a = Math.max(0, Math.min(1, opacity));
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
@@ -436,12 +479,24 @@ export class SessionBreaks extends PluginBase {
     const rule = this._options.rule;
     const data = this.series.data();
     const lastIndex = data.length - 1;
+    // Projected future bar times in the same (chart-time) base as the
+    // whitespace series, so each break maps to the projected bar at its
+    // true time (futureBreakLogicalIndex) instead of by continuous-time
+    // index arithmetic, which assumed one bar per interval and put
+    // weekend breaks days too far right (A-011).
+    const projected = this._futureBarChartTimes();
     let t = nextSessionStartUtc(this._lastBarUtc, rule);
     let count = 0;
     while (count < MAX_FUTURE_BREAKS) {
       const isWeekStart = t === weekStartUtc(t, rule);
       const kind = isWeekStart ? "weekly" : "daily";
-      const logical = lastIndex + (t - this._lastBarUtc) / this._options.intervalSec;
+      const logical = futureBreakLogicalIndex(
+        clock.to(t),
+        projected,
+        lastIndex,
+        this._lastBarChartTime,
+        this._options.intervalSec,
+      );
       if (kind === "weekly" && !this._options.showWeekly) {
         // Weekly off: Monday is still a daily break.
         if (this._options.showDaily) this._pushBreak(this._breaks, clock.to(t), t, "daily", true, logical);
@@ -453,6 +508,24 @@ export class SessionBreaks extends PluginBase {
       count++;
       t = nextSessionStartUtc(t, rule);
     }
+  }
+
+  /** Projected future bar times (chart times), sized to cover the future breaks. */
+  private _futureBarChartTimes(): number[] {
+    const tf = secondsToTimeframe(this._options.intervalSec);
+    if (!tf) return [];
+    const data = this.series.data();
+    // One session holds at most 86400/intervalSec intraday bars; cover
+    // every projected break (plus margin) so the mapping never has to
+    // extrapolate past the projection for a visible break.
+    const perSession =
+      this._options.intervalSec >= 86_400 ? 1 : Math.max(1, Math.ceil(86_400 / this._options.intervalSec));
+    const count = Math.min((MAX_FUTURE_BREAKS + 2) * perSession, 250_000);
+    return futureBarTimes(
+      data.map((b) => b.time as number),
+      tf,
+      count,
+    );
   }
 
   /** O(1) handling of live bar updates — only the newest bar can add a break. */

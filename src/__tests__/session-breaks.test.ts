@@ -133,7 +133,12 @@ describe("SessionBreaks", () => {
     expect(future.length).toBeGreaterThan(0);
     expect(future[0]!.utc).toBe(NEXT_MON_START); // Sunday 22:00 UTC, weekend skipped
     expect(future[0]!.kind).toBe("daily"); // weekly off → Monday is a daily break
-    expect(future[0]!.logical).toBe(119 + 49); // last bar index + 49 hourly steps
+    // A-011: the break lands on the projected bar at its time — the first
+    // projected bar after Friday 21:00 UTC is Sunday 22:00 UTC (index
+    // 120). The old continuous-time arithmetic gave 119 + 49 (49 hourly
+    // steps), which pointed at a projected bar days later once the
+    // projection went sparse.
+    expect(future[0]!.logical).toBe(120);
     expect(bars).toHaveLength(120); // no bars were fabricated
   });
 
@@ -167,7 +172,7 @@ describe("SessionBreaks", () => {
     const positions = primitive.positions();
     // Tuesday's session starts at the Monday 22:00 UTC bar, index 24.
     expect(positions).toContainEqual({ x: 24 * 60, kind: "daily" });
-    expect(positions).toContainEqual({ x: (119 + 49) * 60, kind: "daily" }); // next Monday, projected
+    expect(positions).toContainEqual({ x: 120 * 60, kind: "daily" }); // next Monday, projected (A-011)
   });
 
   it("places a coarse-interval break at the true session start inside the bar", () => {
