@@ -498,6 +498,27 @@ function liveBarAt(last: CandlestickData<Time>, prevClose: number | null, volume
   };
 }
 
+/**
+ * The bar the Data window reports when the crosshair is not hovering an
+ * older bar. The tick-built live bar counts whenever it is at least as new
+ * as the last history bar — a continuation of the current bar as well as a
+ * fresh bucket. (A-017: the old `live.time > last.time` test hid the live
+ * bar behind the frozen history snapshot, so the Data window's OHLC never
+ * moved while ticks flowed, even though the series and legend updated.)
+ * Returns null when there is no live bar at least as new as history, so
+ * the caller falls back to the last history bar.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- exported for the A-017 tests
+export function pickLiveBarForDataWindow(
+  lastHist: CandlestickData<Time> | undefined,
+  live: CandlestickData<Time> | null,
+  legendVol: number | null,
+): CrosshairBar | null {
+  if (!lastHist || !live) return null;
+  if (Number(live.time) < Number(lastHist.time)) return null;
+  return liveBarAt(live, lastHist.close, legendVol);
+}
+
 /** Window event that resets the chart view (Alt + R). */
 export const RESET_VIEW_EVENT = "tvclone:reset-view";
 
@@ -644,7 +665,10 @@ function paintServerVolume(live: LiveCandleData, barTime: Time, ctx: RtCtx): voi
 }
 
 // Primary: server-aggregated CandleUpdate (authoritative OHLCV).
-function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
+// Exported for the A-017 live-candle tests (the tick path is verified
+// against the same fake series/ctx).
+// eslint-disable-next-line react-refresh/only-export-components -- exported for the A-017 tests
+export function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
   const ts = toUnixSeconds(live.timestamp);
   if (!Number.isFinite(ts) || ts <= 0 || !ctx.lastCandle.current) return;
   if (ts < chartClockFor(ctx.series).from(ctx.lastCandle.current.time as number)) return;
@@ -737,7 +761,9 @@ function paintTickVolume(
 }
 
 // Secondary: tick smoothing between server CandleUpdate pulses.
-function applyTick(tick: TickData, ctx: RtCtx): void {
+// Exported for the A-017 live-candle tests.
+// eslint-disable-next-line react-refresh/only-export-components -- exported for the A-017 tests
+export function applyTick(tick: TickData, ctx: RtCtx): void {
   if (!Number.isFinite(tick.timestamp) || tick.timestamp <= 0) return;
   const tickMs = toUnixMs(tick.timestamp);
   if (ctx.liveCandleTs.current && tickMs <= ctx.liveCandleTs.current) return;
@@ -2437,7 +2463,15 @@ export function ChartPanel({
   }, [handleObjectTreeSelect,paneActive]);
 
   // Report the bar under the crosshair (the last bar when it leaves) for the
-  // Data window.
+  // Data window — and keep reporting the live bar as ticks arrive, so the
+  // Data window's OHLC moves with the price like real TradingView. (A-017:
+  // this used to run only on history loads and only reported the live bar
+  // for a fresh bucket, so a tick-updated current bar showed the frozen
+  // history snapshot.) While the crosshair hovers an older bar the Data
+  // window stays on it — the hover handler below reports on every move.
+  // The callback is only wired while the Object Tree / Data window panel
+  // is open, so this costs nothing otherwise.
+  const crosshairHoverTimeRef = useRef<number | null>(null);
   const onCrosshairBarRef = useRef(onCrosshairBar);
   useEffect(() => {
     onCrosshairBarRef.current = onCrosshairBar;
@@ -2448,16 +2482,18 @@ export function ChartPanel({
     if (!onCrosshairBar) return;
     const last = chartData.at(-1);
     const live = lastCandleRef.current;
-    if (last && live && Number(live.time) > Number(last.time)) {
-      onCrosshairBar(liveBarAt(live, last.close, legendVolRef.current));
-    } else {
-      onCrosshairBar(last ? barAt(chartData, volumeData, chartData.length - 1) : null);
-    }
-  }, [chartData, volumeData, onCrosshairBar]);
+    const hovered = crosshairHoverTimeRef.current;
+    if (hovered != null && (live == null || hovered < Number(live.time))) return;
+    onCrosshairBar(
+      pickLiveBarForDataWindow(last, live, legendVolRef.current) ??
+        (last ? barAt(chartData, volumeData, chartData.length - 1) : null),
+    );
+  }, [chartData, volumeData, onCrosshairBar, tick]);
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
     const onMove = (param: MouseEventParams<Time>) => {
+      crosshairHoverTimeRef.current = param.time != null ? Number(param.time) : null;
       const { data, volume } = chartDataRef.current;
       if (data.length === 0) return;
       const lastHist = data[data.length - 1]!;
@@ -2466,8 +2502,10 @@ export function ChartPanel({
       // the empty future space right of it, while it exists) must report
       // it, with its volume (null when the feed carries none, so the Data
       // window shows N/A instead of the last closed bar's volume).
+      // A continuation of the current bar counts too (A-017): hovering the
+      // last bar must report the live bar, not the frozen history snapshot.
       const live = lastCandleRef.current;
-      if (live && Number(live.time) > Number(lastHist.time)) {
+      if (live && Number(live.time) >= Number(lastHist.time)) {
         const t = param.time != null ? Number(param.time) : Number(live.time);
         if (t >= Number(live.time)) {
           onCrosshairBarRef.current?.(liveBarAt(live, lastHist.close, legendVolRef.current));
