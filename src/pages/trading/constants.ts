@@ -607,6 +607,13 @@ export interface DrawingLine {
 
 export const DRAWING_WIDTHS = [0.5, 0.75, 2] as const;
 export const DEFAULT_DRAWING_STROKE = 2;
+/** A-022: a new drawing's line colour — black. The owner's drawings are
+ * black; TradingView's blue (#2962ff) must never come back as the
+ * default. One central literal, pinned by tests (see
+ * engine-core-fixes.test.ts), never a scattered hex. A saved per-type
+ * style default still wins over this factory default (see
+ * DrawingToolsManager.makeNew). */
+export const DEFAULT_DRAWING_COLOR = "#000000";
 export const MAX_DRAWING_STROKE = DEFAULT_DRAWING_STROKE;
 export const DRAWING_SELECTION_ACCENT = "#527d89";
 export function drawingWidthsFor(type: string): readonly number[] {

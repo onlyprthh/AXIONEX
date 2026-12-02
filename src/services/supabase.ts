@@ -673,6 +673,18 @@ export function registerPrefsSnapshotProvider(fn: (() => Record<string, unknown>
   prefsSnapshotProvider = fn;
 }
 
+/** A-021: whether the mount pull has seen the server prefs row (or
+ * confirmed there is none). Registered by useSupabasePrefsSync; null =
+ * no provider (the hook never mounted) — the drain treats that as
+ * hydrated, so paths that never hydrate keep today's behaviour and
+ * the server-side uncertain-base guard is their backstop. While the
+ * hook is mounted, the drain defers base-uncertain prefs ops until
+ * this is true (see drainJournal). */
+let prefsHydratedProvider: (() => boolean) | null = null;
+export function registerPrefsHydratedProvider(fn: (() => boolean) | null): void {
+  prefsHydratedProvider = fn;
+}
+
 /** A-018: refresh a queued chart_preferences op from the latest local
  * state before it is sent. A journaled op carries the snapshot from
  * when it was enqueued; when the drain was stuck (A-016's 291
@@ -735,6 +747,24 @@ async function drainJournal(userId: string): Promise<boolean> {
       return false;
     }
     const groupId = group[0]!.group_id ?? group[0]!.id;
+    // A-021: a base-uncertain prefs op (base_content null — this
+    // browser never observed the server row) must not leave the
+    // machine before the mount pull has seen the row. Its snapshot is
+    // the browser's defaults, and the server's uncertain-base LWW
+    // would let it overwrite stored values it never saw (proven 2 Dec
+    // 2026 ~23:05 IST: the fresh profile's first op blanked the stored
+    // preset #9092aa / #90bff926). Defer the group — the backoff retry
+    // re-kicks the drain once hydrated — and leave the ops queued.
+    // Ops with an observed base are unaffected: the 3-way merge
+    // protects them. No provider registered means the hook never
+    // mounted, so the drain proceeds as before.
+    const hasUncertainPrefsOp = group.some(
+      (op) => op.table === "chart_preferences" && op.base_content == null,
+    );
+    if (hasUncertainPrefsOp && prefsHydratedProvider && !prefsHydratedProvider()) {
+      notifyDrainResult(false, "waiting for cloud preferences to load");
+      return false;
+    }
     // A-018: a stuck queue drains stale snapshots — refresh any prefs
     // op from the latest local state before it is sent (see
     // `refreshPrefsOp`). The persisted journal copy is untouched.

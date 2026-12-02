@@ -8,6 +8,7 @@ import type {
 } from "lightweight-charts";
 import {
   DEFAULT_FILL_OPACITY,
+  DEFAULT_DRAWING_COLOR,
   DEFAULT_DRAWING_STROKE,
   normalizeDrawingStrokeWidths,
   type CursorMode,
@@ -576,8 +577,11 @@ export class DrawingToolsManager {
     }
     const base = {
       id: uid(),
-      // TradingView's line tools start in its blue at 2px.
-      color: "#2962ff",
+      // A-022: the owner's drawings are black — a new line tool starts
+      // in DEFAULT_DRAWING_COLOR, not TradingView's blue. A saved
+      // per-type style default still wins (see makeNew). Arrow, shapes,
+      // position and brush keep their own deliberate colours below.
+      color: DEFAULT_DRAWING_COLOR,
       width: DEFAULT_DRAWING_STROKE,
       createdTf: this.timeframe,
     };

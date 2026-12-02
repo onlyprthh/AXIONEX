@@ -71,6 +71,28 @@ describe("chart settings and indicator library", () => {
     expect(mergeChartColors(CHART_COLORS.dark, { ...DEFAULT_CHART_PREFS, colorBackground: "#9d9fb6", colorScaleText: "#000000" }).background).toBe("#9d9fb6");
   });
 
+  // A-021: the stored preset must render exactly as stored — no
+  // transform, no re-parse, no precision loss. The live check that
+  // failed on colours was a clobbered server row (see the hydration
+  // guard test), not a rendering transform; this pins the render side
+  // so a future refactor cannot silently shift the values.
+  it("renders the stored preset colours exactly as stored", () => {
+    const colors = mergeChartColors(CHART_COLORS.dark, {
+      ...DEFAULT_CHART_PREFS,
+      colorBackground: "#9092aa",
+      candleUpColor: "#90bff926",
+      candleBorderUpColor: "#000000",
+      candleWickUpColor: "#000000",
+    });
+    expect(colors.background).toBe("#9092aa");
+    expect(colors.candles.upColor).toBe("#90bff926");
+    expect(colors.candles.borderUpColor).toBe("#000000");
+    expect(colors.candles.wickUpColor).toBe("#000000");
+    // The bearish colour stays the theme default (owner order, 2 Dec
+    // 2026: no need to recover it, do not invent a value).
+    expect(colors.candles.downColor).toBe("#ce7a82");
+  });
+
   it("preserves the legacy grid setting and live-applies new controls", () => {
     localStorage.setItem("trader_prefs", JSON.stringify({ showGrid: "false", topMargin: "999" }));
     const noop = () => {};

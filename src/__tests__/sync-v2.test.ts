@@ -36,6 +36,7 @@ import { getBaselineRevision, prefsScope, recordBaseline } from "../services/rev
 import { attentionOps, buildOp, deadLetterPrefix, listJournalOps, persistJournalOp, readDeadLetterEntries } from "../services/sync/journal.ts";
 import { dismissPreserved, listPreserved, recordPreserved } from "../services/sync/preserved.ts";
 import { compareHlc, hlcNow } from "../services/sync/hlc.ts";
+import { mergePrefsKeys, mergePrefsKeysUncertainBase } from "../services/sync/merge.ts";
 import { CUTOVER_QUARANTINE_PREFIX, reconcileLivePrefsConflict, runSyncV2Cutover } from "../services/sync/cutover.ts";
 import { mergeRemoteDrawings } from "../hooks/useChartDrawings.ts";
 import { mergePreferenceSnapshots } from "../hooks/useSupabasePrefsSync.ts";
@@ -973,3 +974,53 @@ describe("sync v2 — brief scenarios", () => {
 // byte-identical, backfilled HLC populated, guard trigger gone); see
 // docs/sync-architecture.md for what was verified against real Postgres
 // vs the TypeScript mirror only.
+
+// A-021: an "unset" ("") from a client that never saw the server row
+// must never blank a stored value. Proven 2 Dec 2026 ~23:05 IST: a
+// fresh browser's first prefs op (base NULL, all-defaults snapshot)
+// blanked the stored preset (colorBackground #9092aa, candleUpColor
+// #90bff926) via per-key LWW because its HLC was newer.
+describe("uncertain-base prefs merge never blanks stored values (A-021)", () => {
+  const stored = { colorBackground: "#9092aa", candleUpColor: "#90bff926", topMargin: "10" };
+  const newer: HlcStamp = { ms: 200, counter: 0, node: "fresh-browser" };
+  const older: HlcStamp = { ms: 100, counter: 0, node: "server" };
+
+  it("an empty-string local loses to a stored non-empty string even with a newer HLC", () => {
+    const local = { colorBackground: "", candleUpColor: "", topMargin: "10" };
+    const outcome = mergePrefsKeysUncertainBase(local, stored, newer, older);
+    expect(outcome.merged).toEqual(stored);
+    expect(outcome.archived.map((a) => a.fieldKey).sort()).toEqual(["candleUpColor", "colorBackground"]);
+    expect(outcome.archived.every((a) => a.reason === "dead-letter-replay")).toBe(true);
+    expect(outcome.archived.every((a) => (a.content as Record<string, unknown>)[a.fieldKey!] === "")).toBe(true);
+  });
+
+  it("a non-empty local value still beats an empty remote one", () => {
+    const outcome = mergePrefsKeysUncertainBase(
+      { colorBackground: "#000000" },
+      { colorBackground: "" },
+      newer,
+      older,
+    );
+    expect(outcome.merged).toEqual({ colorBackground: "#000000" });
+    // The losing "" is archived like any other LWW loser.
+    expect(outcome.archived).toHaveLength(1);
+    expect(outcome.archived[0]).toMatchObject({
+      fieldKey: "colorBackground",
+      content: { colorBackground: "" },
+      reason: "dead-letter-replay",
+    });
+  });
+
+  it("a deliberate clear with a known base still wins (the guard only covers unseen values)", () => {
+    // The sender observed #9092aa and cleared it: base == remote, local
+    // changed the key to "" — the 3-way merge lets the clear win.
+    const outcome = mergePrefsKeys(
+      { colorBackground: "#9092aa" },
+      { colorBackground: "" },
+      { colorBackground: "#9092aa" },
+      newer,
+      older,
+    );
+    expect(outcome.merged).toEqual({ colorBackground: "" });
+  });
+});
