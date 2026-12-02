@@ -90,8 +90,8 @@ describe("composite feed switch", () => {
   it("switches to backup on the toggle alone and back on toggle off, disconnecting the old feed", async () => {
     const relayCandles = vi.fn(async () => [candle(60, 1)]);
     const derivCandles = vi.fn(async () => [candle(60, 2)]);
-    const relaySetInterest = vi.fn(() => undefined);
-    const derivSetInterest = vi.fn(() => undefined);
+    const relaySetInterest = vi.fn((_ids: string[], _emit: (tick: LiveTick) => void) => undefined);
+    const derivSetInterest = vi.fn((_ids: string[], _emit: (tick: LiveTick) => void) => undefined);
     const derivDispose = vi.fn(() => undefined);
     const relay = fakeProvider("tvrelay", { getCandles: relayCandles, setInterest: relaySetInterest });
     const deriv = fakeProvider("deriv", { getCandles: derivCandles, setInterest: derivSetInterest, dispose: derivDispose });
@@ -153,8 +153,8 @@ describe("composite feed switch", () => {
     // Validator's scenario: slow relay (300 ms) vs fast Deriv (10 ms),
     // flip via the real setBackupEnabled at 50 ms, symbol in interest.
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    const relaySetInterest = vi.fn(() => undefined);
-    const derivSetInterest = vi.fn(() => undefined);
+    const relaySetInterest = vi.fn((_ids: string[], _emit: (tick: LiveTick) => void) => undefined);
+    const derivSetInterest = vi.fn((_ids: string[], _emit: (tick: LiveTick) => void) => undefined);
     let relayEmit: ((tick: LiveTick) => void) | null = null;
     let derivEmit: ((tick: LiveTick) => void) | null = null;
     const relay = fakeProvider("tvrelay", {

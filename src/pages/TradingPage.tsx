@@ -1130,8 +1130,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       />}
       {indicatorsOpen && <IndicatorsDialog
         open={indicatorsOpen}
-        active={t.activeIndicators}
-        onToggle={t.toggleIndicator}
+        sessionBreaksActive={t.chartPrefs.sessionBreaks}
+        onToggleSessionBreaks={() => updateChartPreferences({ sessionBreaks: !t.chartPrefs.sessionBreaks })}
         onSelectProfile={(type) => {
           t.setDrawingTool(type);
           setIndicatorsOpen(false);
