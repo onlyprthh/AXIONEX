@@ -1,4 +1,7 @@
 import {
+  ArrowLeftRight,
+  Bell,
+  CalendarDays,
   CandlestickChart,
   ChevronDown,
   Layers3,
@@ -83,6 +86,9 @@ const SECTIONS = [
   { id: "status", label: "Status line", Icon: List },
   { id: "scales", label: "Scales and lines", Icon: Layers3 },
   { id: "canvas", label: "Canvas", Icon: Paintbrush },
+  { id: "trading", label: "Trading", Icon: ArrowLeftRight },
+  { id: "alerts", label: "Alerts", Icon: Bell },
+  { id: "events", label: "Events", Icon: CalendarDays },
   { id: "session-breaks", label: "Session breaks", Icon: SeparatorVertical },
 ] as const;
 type Section = (typeof SECTIONS)[number]["id"];
@@ -1161,9 +1167,11 @@ const WATERMARK_MENU_OPTIONS = [
   { value: "Replay mode", label: "Replay mode" },
 ];
 
-function SettingsSection({ section, prefs, set, setLocal, isDark }: SettingsFields & {
+function SettingsSection({ section, prefs, set, setLocal, isDark, onOpenNewsConfig }: SettingsFields & {
   section: Section;
   isDark: boolean;
+  /** Opens the news/economic-events overlay config (Events tab). */
+  onOpenNewsConfig?: () => void;
 }) {
   const fields: SettingsFields = { prefs, set, setLocal };
   const theme = isDark ? CHART_COLORS.dark : CHART_COLORS.light;
@@ -1425,6 +1433,85 @@ function SettingsSection({ section, prefs, set, setLocal, isDark }: SettingsFiel
           </Group>
         </>
       );
+    case "trading":
+      return (
+        <>
+          <Group title="General">
+            <Toggle {...fields} pref="tradingBuySellButtons" label="Buy/sell buttons" />
+            <Toggle {...fields} pref="terminalOneClick" label="One-click trading" />
+          </Group>
+          <Group title="Appearance">
+            <div className={rowClass}>
+              <div className="col-span-2">
+                {/*
+                  ChartPanel draws the overlay only when BOTH prefs are on
+                  (see the "Positions and orders" comment there), so one
+                  checkbox flips both together — like the Status-line
+                  buy/sell row, which sets showQuoteButtons and
+                  tradingBuySellButtons as a pair.
+                */}
+                <Check
+                  label="Positions and orders"
+                  checked={prefs.overlayPositionsOnChart && prefs.showPositionsAndOrders}
+                  onChange={(checked) => set({ overlayPositionsOnChart: checked, showPositionsAndOrders: checked })}
+                />
+              </div>
+            </div>
+          </Group>
+        </>
+      );
+    case "alerts":
+      return (
+        <>
+          <Group title="Notifications">
+            <Toggle {...fields} pref="showAlertToasts" label="Show alert notifications" />
+            <Toggle {...fields} pref="playAlertSound" label="Play alert sound" />
+          </Group>
+        </>
+      );
+    case "events":
+      return (
+        <>
+          <Group title="Economic events">
+            <Toggle {...fields} pref="showEconomicEvents" label="Show economic events" />
+            <Toggle {...fields} pref="onlyFutureEvents" label="Only future events" disabled={!prefs.showEconomicEvents} />
+          </Group>
+          <Group title="News">
+            <Toggle {...fields} pref="showLatestNews" label="Show latest news" />
+            {onOpenNewsConfig && (
+              <div className={rowClass}>
+                <span className={labelClass}>News overlay</span>
+                <button
+                  type="button"
+                  onClick={onOpenNewsConfig}
+                  className="h-9 w-[240px] max-w-full rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-left text-[14px] text-[var(--settings-ink)] hover:bg-white/5"
+                >
+                  Configure…
+                </button>
+              </div>
+            )}
+          </Group>
+          <Group title="Event breaks">
+            <Toggle {...fields} pref="eventsBreaks" label="Event separators" />
+            <div className={rowClass}>
+              <span className={labelClass}>Line</span>
+              <Swatch
+                label="Event separator color"
+                color={prefs.eventsBreaksColor}
+                // Empty = per-event impact colour; high-impact events draw
+                // #ef4444 (useNewsOverlay), so the picker shows that.
+                fallback="#ef4444"
+                variant="line"
+                disabled={!prefs.eventsBreaks}
+                line={{ width: prefs.eventsBreaksLineWidth, style: prefs.eventsBreaksLineStyle }}
+                onPick={(color) => set({ eventsBreaksColor: color })}
+                onLineChange={(line) => set({ eventsBreaksLineWidth: line.width, eventsBreaksLineStyle: line.style })}
+                showLineSample
+              />
+            </div>
+          </Group>
+        </>
+      );
     case "session-breaks":
       return (
         <>
@@ -1481,9 +1568,11 @@ function SettingsSection({ section, prefs, set, setLocal, isDark }: SettingsFiel
 const TEMPLATES_KEY = "opencharts_chart_templates";
 const LEGACY_PRESET_KEY = "opencharts_chart_settings_preset";
 type SavedTemplates = Record<string, Partial<ChartPreferences>>;
-// Only chart settings visible in this dialog belong to its presets. Hidden
-// alert, event and trading preferences must not be reset by a visual template.
-const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","navigationButtons","paneButtons","topMargin","bottomMargin","rightMargin","sessionBreaks","sessionBreaksWeekly","sessionBreaksFuture","sessionBreaksOpacity","sessionBreaksColor","sessionBreaksLineWidth","sessionBreaksLineStyle","sessionBreaksWeeklyColor","sessionBreaksWeeklyLineWidth","sessionBreaksWeeklyLineStyle"] as const satisfies readonly (keyof ChartPreferences)[];
+// Only chart settings visible in this dialog belong to its presets. The
+// still-hidden alert, event and trading preferences (execution sounds,
+// alert lines, ideas, …) must not be reset by a visual template — but the
+// Trading/Alerts/Events prefs below ARE visible now, so they belong here.
+const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","navigationButtons","paneButtons","topMargin","bottomMargin","rightMargin","sessionBreaks","sessionBreaksWeekly","sessionBreaksFuture","sessionBreaksOpacity","sessionBreaksColor","sessionBreaksLineWidth","sessionBreaksLineStyle","sessionBreaksWeeklyColor","sessionBreaksWeeklyLineWidth","sessionBreaksWeeklyLineStyle","terminalOneClick","overlayPositionsOnChart","showPositionsAndOrders","showAlertToasts","playAlertSound","showEconomicEvents","onlyFutureEvents","showLatestNews","eventsBreaks","eventsBreaksColor","eventsBreaksLineWidth","eventsBreaksLineStyle"] as const satisfies readonly (keyof ChartPreferences)[];
 function visibleTemplate(patch: Patch): Patch {
   return Object.fromEntries(SETTINGS_TEMPLATE_KEYS.flatMap(key => typeof patch[key] === typeof DEFAULT_CHART_PREFS[key] ? [[key, patch[key]]] : [])) as Patch;
 }
@@ -1651,7 +1740,7 @@ export function ChartSettingsDialog(props: ChartSettingsDialogProps) {
   return props.open ? <SettingsEditor {...props} /> : null;
 }
 
-function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSettingsDialogProps) {
+function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConfig }: ChartSettingsDialogProps) {
   const drag = useDragOffset();
   const [section, setSection] = useState<Section>(SECTIONS.some(s => s.id === initialSection) ? initialSection! : "symbol");
   const [draft, setDraft] = useState<Patch>({});
@@ -1791,6 +1880,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection }: ChartSetting
                 set={set}
                 setLocal={setLocal}
                 isDark={isDark}
+                onOpenNewsConfig={onOpenNewsConfig}
               />
             </div>
           </div>

@@ -336,3 +336,101 @@ describe("session breaks line style default", () => {
     expect(getChartPreferencesFromStorage({ sessionBreaksWeeklyLineStyle: "dashed" }).sessionBreaksWeeklyLineStyle).toBe("dashed");
   });
 });
+
+describe("settings sections: Trading, Alerts, Events (A-001)", () => {
+  const noop = () => {};
+  function renderDialog() {
+    render(<ChartSettingsDialog open prefs={getChartPreferencesFromStorage()} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
+  }
+
+  it("lists all eight sections in the owner's order, Session breaks last", () => {
+    renderDialog();
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    const labels = within(nav).getAllByRole("button").map((b) => b.textContent);
+    expect(labels).toEqual(["Symbol", "Status line", "Scales and lines", "Canvas", "Trading", "Alerts", "Events", "Session breaks"]);
+    expect(screen.getByRole("button", { name: "Symbol" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("Trading tab shows the wired controls with screenshot defaults, live-applies and persists on Apply", () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Trading" }));
+    // Defaults match Prtha's TradingView screenshots: General unchecked,
+    // Positions and orders on.
+    expect(screen.getByRole("checkbox", { name: "Buy/sell buttons" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "One-click trading" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Positions and orders" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Buy/sell buttons" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "One-click trading" }));
+    expect(getChartPreferencesFromStorage().tradingBuySellButtons).toBe(false);
+    expect(getChartPreferencesFromStorage().terminalOneClick).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(getChartPreferencesFromStorage()).toMatchObject({
+      tradingBuySellButtons: true,
+      terminalOneClick: true,
+      showPositionsAndOrders: true,
+      overlayPositionsOnChart: true,
+    });
+  });
+
+  it("Trading tab turns Positions and orders off as a pair and Cancel reverts it", () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Trading" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Positions and orders" }));
+    expect(getChartPreferencesFromStorage().showPositionsAndOrders).toBe(true);
+    expect(getChartPreferencesFromStorage().overlayPositionsOnChart).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(getChartPreferencesFromStorage().showPositionsAndOrders).toBe(true);
+    expect(getChartPreferencesFromStorage().overlayPositionsOnChart).toBe(true);
+  });
+
+  it("Alerts tab shows the wired notification controls and persists them", () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    expect(screen.getByRole("checkbox", { name: "Show alert notifications" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Play alert sound" })).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Play alert sound" }));
+    expect(getChartPreferencesFromStorage().playAlertSound).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(getChartPreferencesFromStorage().playAlertSound).toBe(false);
+  });
+
+  it("Events tab shows the wired event controls, disables Only-future with the master off, and persists", () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Events" }));
+    expect(screen.getByRole("checkbox", { name: "Show economic events" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Only future events" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Show latest news" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Event separators" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Event separator color" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show economic events" }));
+    expect(screen.getByRole("checkbox", { name: "Only future events" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show economic events" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only future events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(getChartPreferencesFromStorage()).toMatchObject({
+      showEconomicEvents: true,
+      onlyFutureEvents: true,
+      showLatestNews: true,
+      eventsBreaks: true,
+    });
+  });
+
+  it("Events tab Configure button opens the news overlay config", () => {
+    const onOpenNewsConfig = vi.fn();
+    render(<ChartSettingsDialog open prefs={getChartPreferencesFromStorage()} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={onOpenNewsConfig} />);
+    fireEvent.click(screen.getByRole("button", { name: "Events" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure…" }));
+    expect(onOpenNewsConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("templates now include the visible Trading/Alerts/Events prefs", () => {
+    localStorage.setItem("trader_prefs", JSON.stringify({ tradingBuySellButtons: "true", playAlertSound: "false" }));
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Template" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply defaults" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const stored = JSON.parse(localStorage.getItem("trader_prefs")!);
+    expect(stored.tradingBuySellButtons).toBe("false");
+    expect(stored.playAlertSound).toBe("true");
+  });
+});
