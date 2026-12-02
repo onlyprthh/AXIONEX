@@ -38,6 +38,7 @@ import {
 } from "./drawing-settings-schema.ts";
 import { FILLABLE_TYPES } from "./drawing-settings-schema.ts";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
+import { VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import { resolveRangeStatsFields } from "../../lib/chart-plugins/drawing-tools/range-stats.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { ColorPicker } from "../chart/ColorPicker.tsx";
@@ -680,7 +681,11 @@ function ProfileInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
       else patch({ profileRows: Math.round(v) });
     }} />
     <SettingsRow label="Volume"><select aria-label="Volume" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profileVolumeMode ?? "upDown"} onChange={(e) => patch({ profileVolumeMode: e.target.value as "upDown" | "total" | "delta" })}><option value="upDown">Up/Down</option><option value="total">Total</option><option value="delta">Delta</option></select></SettingsRow>
-    <NumRow label="Value area volume" value={drawing.profileValueArea ?? 70} min={1} max={100} onChange={(v) => patch({ profileValueArea: v })} />
+    {/* The display must use the shared computation default (60): a stored
+        drawing with no profileValueArea computes its VA at 60, so a stale
+        literal here (it used to read 70) showed a value the profile never
+        used. VOLUME_PROFILE_DEFAULTS is the single source of truth. */}
+    <NumRow label="Value area volume" value={drawing.profileValueArea ?? VOLUME_PROFILE_DEFAULTS.valueArea} min={1} max={100} onChange={(v) => patch({ profileValueArea: v })} />
     {/* TV's AVP help page lists no Extend Right input (an anchored profile
         always grows to the last bar) — the toggle is FRVP-only. */}
     {drawing.type !== "avp" && <ToggleRow label="Extend right" checked={drawing.profileExtendRight ?? false} onChange={(profileExtendRight) => patch({ profileExtendRight })} />}

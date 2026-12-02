@@ -922,6 +922,16 @@ describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
     );
   });
 
+  it("shows the effective value area (60), not 70, for a drawing with no stored value area", () => {
+    // Premise correction (2 Dec 2026): the live drawings store NO
+    // profileValueArea, and both computation paths fall back to the shared
+    // 60% default — but the dialog used to display a stale literal 70
+    // (`drawing.profileValueArea ?? 70`). It must display the effective
+    // value, i.e. VOLUME_PROFILE_DEFAULTS.valueArea (60).
+    renderDialog(frvp);
+    expect((screen.getByLabelText("Value area volume") as HTMLInputElement).value).toBe("60");
+  });
+
   it("shows Row size in ticks in ticks-per-row mode, converting through the tick size", async () => {
     const { onUpdate } = renderDialog(frvp, undefined, 0.01);
     fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "ticksPerRow" } });
