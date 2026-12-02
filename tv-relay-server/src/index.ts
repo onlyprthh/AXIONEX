@@ -19,6 +19,19 @@
  *                  -> { type: "bar", symbol, timeframe, bar }
  *                     + 25 s heartbeat ping/pong
  *
+ *   Auth (B-001) is optional and off by default: set TV_RELAY_SECRET and
+ *   the relay accepts it as the X-Relay-Secret header (REST) or a
+ *   {"type":"auth","secret":...} message (WS), and rate-limits
+ *   unauthenticated traffic. Nothing is rejected for lacking the secret
+ *   until TV_RELAY_ENFORCE_AUTH=1 is also set (separate follow-up step,
+ *   after the app is confirmed sending it); /health is always open.
+ *
+ *   Live bars carry the latest bid/ask book (A-007): the relay holds a
+ *   quote session for every subscribed symbol and attaches its latest
+ *   bid/ask to each bar message, so ticks carry the real spread instead
+ *   of bid=ask=bar close. The book is the live quote at broadcast time,
+ *   not the bar's own tick.
+ *
  * Timeframes accept the app's form ("1m", "15m", "1h", "4h", "1d", "1w",
  * "1M") and TradingView's bare-minute form ("15", "60").
  *
@@ -40,9 +53,22 @@ import {
   type ChartSession,
   type Credentials,
   type MarketType,
+  type QuoteSession,
+  type QuoteSubscription,
   type Timeframe,
 } from "@mathieuc/tradingview";
 import { WebSocket, WebSocketServer } from "ws";
+import {
+  AUTHENTICATED_REST_LIMITER,
+  MAX_SUBSCRIBES_PER_CONNECTION,
+  UNAUTHENTICATED_REST_LIMITER,
+  WS_CONNECT_LIMITER,
+  clientIp,
+  isAuthenticatedRequest,
+  isValidSecret,
+  readRelayAuthConfig,
+  relayAuthMode,
+} from "./relay-auth.js";
 
 // ── config ───────────────────────────────────────────────────
 
@@ -67,6 +93,22 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ??
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+
+// ── relay auth + rate limiting (B-001) ───────────────────────────
+// Optional shared secret (TV_RELAY_SECRET); enforcement is a separate
+// follow-up step (TV_RELAY_ENFORCE_AUTH=1). Until then, unauthenticated
+// traffic is served but rate-limited; /health is always exempt.
+const RELAY_AUTH = readRelayAuthConfig();
+const unauthRestLimiter = UNAUTHENTICATED_REST_LIMITER();
+const authRestLimiter = AUTHENTICATED_REST_LIMITER();
+const wsConnectLimiter = WS_CONNECT_LIMITER();
+// Bound the limiter maps: prune idle buckets every 10 minutes.
+const limiterPrune = setInterval(() => {
+  unauthRestLimiter.prune();
+  authRestLimiter.prune();
+  wsConnectLimiter.prune();
+}, 600_000);
+limiterPrune.unref();
 
 const HEARTBEAT_MS = 25_000;
 const HISTORY_TIMEOUT_MS = 30_000;
@@ -154,6 +196,13 @@ export interface RelayBar {
   low: number;
   close: number;
   volume?: number; // omitted when the feed carries none — never invented as 0
+  /**
+   * Latest live bid/ask for the symbol at broadcast time (A-007), from
+   * the relay's quote session — NOT the bar's own tick. Omitted when no
+   * quote has arrived yet; the app then falls back to its cached book.
+   */
+  bid?: number;
+  ask?: number;
 }
 
 function toRelayBar(c: Candle): RelayBar | null {
@@ -211,12 +260,104 @@ interface Feed {
 
 const feeds = new Map<string, Feed>();
 
+// ── live quote books (A-007) ─────────────────────────────────────
+// One shared quote session on the same TV client holds the latest
+// bid/ask per subscribed symbol; each bar broadcast carries the book, so
+// ticks have a real spread. Chart candles carry OHLCV only — the book
+// never comes from a candle. Subscriptions are refcounted per symbol
+// (several timeframes of one symbol share one quote subscription).
+let quoteSession: QuoteSession | null = null;
+let quoteClient: TradingViewClient | null = null;
+const quoteBooks = new Map<string, { bid: number; ask: number }>();
+const quoteSubs = new Map<string, QuoteSubscription>();
+const quoteRefCounts = new Map<string, number>();
+
+function getQuoteSession(): QuoteSession | null {
+  const client = getClient();
+  if (quoteSession && quoteClient === client) return quoteSession;
+  // The TV client rotated (close/reopen): the old session died with it.
+  // Keep the cached books (stale but better than none) and re-subscribe.
+  try {
+    quoteSession?.delete();
+  } catch {
+    // Already gone.
+  }
+  quoteSession = null;
+  quoteSubs.clear();
+  let session: QuoteSession;
+  try {
+    session = client.createQuoteSession({ fields: ["lp", "bid", "ask", "lp_time"] });
+  } catch (err) {
+    warn("[relay] could not create quote session:", (err as Error)?.message ?? err);
+    return null;
+  }
+  quoteSession = session;
+  quoteClient = client;
+  session.on("error", (err) => warn("[relay] quote session error:", (err as Error)?.message ?? err));
+  for (const symbol of quoteRefCounts.keys()) subscribeQuote(symbol);
+  return session;
+}
+
+function subscribeQuote(symbol: string): void {
+  const session = getQuoteSession();
+  if (!session || quoteSubs.has(symbol)) return;
+  let sub: QuoteSubscription;
+  try {
+    sub = session.subscribe(symbol);
+  } catch (err) {
+    warn(`[relay] quote subscribe failed for ${symbol}:`, (err as Error)?.message ?? err);
+    return;
+  }
+  quoteSubs.set(symbol, sub);
+  sub.on("data", (quote) => {
+    if (
+      Number.isFinite(quote.bid) &&
+      Number.isFinite(quote.ask) &&
+      (quote.bid as number) > 0 &&
+      (quote.ask as number) >= (quote.bid as number)
+    ) {
+      quoteBooks.set(symbol, { bid: quote.bid as number, ask: quote.ask as number });
+    }
+  });
+  sub.on("error", (err) => warn(`[relay] quote ${symbol} error:`, (err as Error)?.message ?? err));
+}
+
+function ensureQuote(symbol: string): void {
+  quoteRefCounts.set(symbol, (quoteRefCounts.get(symbol) ?? 0) + 1);
+  subscribeQuote(symbol);
+}
+
+function releaseQuote(symbol: string): void {
+  const refs = (quoteRefCounts.get(symbol) ?? 0) - 1;
+  if (refs > 0) {
+    quoteRefCounts.set(symbol, refs);
+    return;
+  }
+  quoteRefCounts.delete(symbol);
+  try {
+    quoteSubs.get(symbol)?.close();
+  } catch {
+    // Already gone.
+  }
+  quoteSubs.delete(symbol);
+  quoteBooks.delete(symbol);
+}
+
+function barMessage(feed: Feed, bar: RelayBar): string {
+  const book = quoteBooks.get(feed.symbol);
+  const full: RelayBar =
+    book && Number.isFinite(book.bid) && Number.isFinite(book.ask) && book.bid > 0 && book.ask >= book.bid
+      ? { ...bar, bid: book.bid, ask: book.ask }
+      : bar;
+  return JSON.stringify({ type: "bar", symbol: feed.symbol, timeframe: feed.timeframe, bar: full });
+}
+
 function feedKey(symbol: string, timeframe: string): string {
   return `${symbol}|${timeframe}`;
 }
 
 function broadcast(feed: Feed, bar: RelayBar): void {
-  const payload = JSON.stringify({ type: "bar", symbol: feed.symbol, timeframe: feed.timeframe, bar });
+  const payload = barMessage(feed, bar);
   for (const ws of [...feed.refs]) {
     if (ws.readyState === WebSocket.OPEN) ws.send(payload);
   }
@@ -262,6 +403,7 @@ function ensureFeed(symbol: string, timeframe: string): Feed {
   if (existing) return existing;
   const feed: Feed = { key, symbol, timeframe, refs: new Set(), chart: null, lastBar: null };
   feeds.set(key, feed);
+  ensureQuote(symbol);
   openChart(feed);
   log(`[relay] live feed opened: ${key} (active feeds: ${feeds.size})`);
   return feed;
@@ -270,7 +412,10 @@ function ensureFeed(symbol: string, timeframe: string): Feed {
 function reopenFeeds(): void {
   reopenTimer = null;
   for (const feed of feeds.values()) {
-    if (feed.refs.size > 0) openChart(feed);
+    if (feed.refs.size > 0) {
+      ensureQuote(feed.symbol);
+      openChart(feed);
+    }
   }
 }
 
@@ -283,6 +428,7 @@ function releaseFeed(feed: Feed, ws: WebSocket): void {
     // Already gone.
   }
   feeds.delete(feed.key);
+  releaseQuote(feed.symbol);
   log(`[relay] live feed closed: ${feed.key} (active feeds: ${feeds.size})`);
 }
 
@@ -393,6 +539,9 @@ const server = http.createServer((req, res) => {
   }
   const url = new URL(req.url ?? "/", "http://localhost");
   const route = url.pathname.replace(/\/$/, "") || "/";
+  // /health is always open: Render's health check needs it, and the
+  // UptimeRobot keep-alive points at it once enforcement is on.
+  const authenticated = isAuthenticatedRequest(req, RELAY_AUTH);
 
   const run = async (): Promise<unknown> => {
     if (route === "/health") {
@@ -402,7 +551,23 @@ const server = http.createServer((req, res) => {
         feeds: feeds.size,
         clients: wss.clients.size,
         authenticated: Boolean(CREDENTIALS),
+        relayAuth: relayAuthMode(RELAY_AUTH),
       };
+    }
+    // Enforcement (follow-up step, off until TV_RELAY_ENFORCE_AUTH=1):
+    // TV-backed routes require the shared secret.
+    if (RELAY_AUTH.enforce && !authenticated) {
+      throw Object.assign(new Error("relay auth required"), { status: 401 });
+    }
+    // Rate limit every TV-backed route. Authenticated traffic gets the
+    // high bucket; unauthenticated traffic the low one — the app's own
+    // traffic fits either (see relay-auth.ts for the measured numbers).
+    const limiter = authenticated ? authRestLimiter : unauthRestLimiter;
+    const ip = clientIp(req);
+    const verdict = limiter.allow(`${authenticated ? "auth" : "ip"}:${ip}`);
+    if (!verdict.allowed) {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))));
+      throw Object.assign(new Error("rate limited — retry later"), { status: 429 });
     }
     if (route === "/symbols") return handleSymbols(url);
     if (route === "/symbol") return handleSymbol(url);
@@ -429,6 +594,8 @@ const wss = new WebSocketServer({ noServer: true });
 interface ClientSocket extends WebSocket {
   isAlive?: boolean;
   subs?: Set<Feed>;
+  /** True once the socket proved the shared secret (WS "auth" message). */
+  relayAuthenticated?: boolean;
 }
 
 server.on("upgrade", (req, socket, head) => {
@@ -440,6 +607,13 @@ server.on("upgrade", (req, socket, head) => {
   const origin = req.headers.origin;
   if (origin && !isOriginAllowed(origin)) {
     socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  // Bound connection floods per IP (reconnect storms still fit).
+  const wsVerdict = wsConnectLimiter.allow(`ws:${clientIp(req)}`);
+  if (!wsVerdict.allowed) {
+    socket.write("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\n\r\n");
     socket.destroy();
     return;
   }
@@ -464,7 +638,7 @@ wss.on("connection", (rawWs: WebSocket) => {
   ws.on("close", cleanup);
 
   ws.on("message", (data) => {
-    let msg: { type?: string; symbol?: string; timeframe?: string };
+    let msg: { type?: string; symbol?: string; timeframe?: string; secret?: unknown };
     try {
       msg = JSON.parse(String(data)) as typeof msg;
     } catch {
@@ -473,6 +647,19 @@ wss.on("connection", (rawWs: WebSocket) => {
     }
     if (msg.type === "ping") {
       ws.send(JSON.stringify({ type: "pong" }));
+      return;
+    }
+    // WS auth (B-001): browsers cannot set headers on a WebSocket
+    // upgrade, so the app proves the shared secret with this message
+    // right after open. Unknown to old servers it is just an error reply
+    // and is ignored; a wrong secret is never acknowledged as such.
+    if (msg.type === "auth") {
+      if (isValidSecret(msg.secret, RELAY_AUTH)) {
+        ws.relayAuthenticated = true;
+        ws.send(JSON.stringify({ type: "authenticated" }));
+      } else {
+        ws.send(JSON.stringify({ type: "error", message: "auth failed" }));
+      }
       return;
     }
     if (msg.type === "subscribe" || msg.type === "unsubscribe") {
@@ -489,11 +676,22 @@ wss.on("connection", (rawWs: WebSocket) => {
         return;
       }
       if (msg.type === "subscribe") {
+        // Enforcement (follow-up step, off until TV_RELAY_ENFORCE_AUTH=1):
+        // subscribes require the secret.
+        if (RELAY_AUTH.enforce && !ws.relayAuthenticated) {
+          ws.send(JSON.stringify({ type: "error", message: "relay auth required" }));
+          ws.close();
+          return;
+        }
+        if ((ws.subs?.size ?? 0) >= MAX_SUBSCRIBES_PER_CONNECTION) {
+          ws.send(JSON.stringify({ type: "error", message: "too many subscriptions" }));
+          return;
+        }
         const feed = ensureFeed(symbol, timeframe);
         feed.refs.add(ws);
         ws.subs?.add(feed);
         if (feed.lastBar) {
-          ws.send(JSON.stringify({ type: "bar", symbol: feed.symbol, timeframe: feed.timeframe, bar: feed.lastBar }));
+          ws.send(barMessage(feed, feed.lastBar));
         }
         ws.send(JSON.stringify({ type: "subscribed", symbol, timeframe }));
       } else {
@@ -534,11 +732,13 @@ heartbeat.unref();
 
 server.listen(PORT, () => {
   log(`[relay] listening on :${PORT} (authenticated: ${Boolean(CREDENTIALS)})`);
+  log(`[relay] relay auth: ${relayAuthMode(RELAY_AUTH)} (secret ${RELAY_AUTH.secret ? "set" : "unset"})`);
   log(`[relay] allowed origins: ${ALLOWED_ORIGINS.join(", ")}`);
 });
 
 const shutdown = () => {
   clearInterval(heartbeat);
+  clearInterval(limiterPrune);
   for (const feed of [...feeds.values()]) {
     try {
       feed.chart?.delete();

@@ -35,6 +35,8 @@ and TradingView's bare-minute form (`15`, `60`).
 | `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:4173,https://*.vercel.app` | Comma list; `*` allows all. Wildcards like `https://*.vercel.app` supported |
 | `TV_SESSION` | — | Optional TradingView `sessionid` cookie for account entitlements |
 | `TV_SIGNATURE` | — | Optional TradingView `sessionid_sign` cookie |
+| `TV_RELAY_SECRET` | — | Optional shared secret (B-001). When set, the relay accepts it as the `X-Relay-Secret` header (REST) or an `{"type":"auth"}` message (WS) and rate-limits unauthenticated traffic. Nothing is rejected for lacking it until enforcement is flipped on |
+| `TV_RELAY_ENFORCE_AUTH` | — | Set to `1` (with `TV_RELAY_SECRET` set) to reject unauthenticated TV-backed requests and WS subscribes. Separate follow-up step, only after the app is confirmed sending the secret |
 | `NODE_ENV` | — | `production` on Render |
 
 Without `TV_SESSION` the server runs in anonymous public mode: it works

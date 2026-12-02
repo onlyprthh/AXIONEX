@@ -308,3 +308,181 @@ describe("tvRelay live stream", () => {
     p.dispose?.();
   });
 });
+
+describe("tvRelay tick spread (A-007)", () => {
+  const realWebSocket = globalThis.WebSocket;
+  afterEach(() => {
+    globalThis.WebSocket = realWebSocket;
+    vi.useRealTimers();
+  });
+
+  function fakeSocketClass(sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }>) {
+    return class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; }
+    };
+  }
+
+  const bar = (overrides: Record<string, unknown> = {}) => JSON.stringify({
+    type: "bar", symbol: "FX:EURUSD", timeframe: "15m",
+    bar: { time: 1796021100, open: 1.0858, high: 1.0859, low: 1.0857, close: 1.08588, volume: 10, ...overrides },
+  });
+
+  it("emits a bid-ask tick when the bar carries the relay's book", async () => {
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    globalThis.WebSocket = fakeSocketClass(sockets) as unknown as typeof WebSocket;
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    const ticks: Array<{ symbol: string; bid: number; ask: number; priceBasis?: string }> = [];
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    sockets[0]!.onopen?.();
+    sockets[0]!.onmessage?.({ data: bar({ bid: 1.08587, ask: 1.08589 }) });
+    expect(ticks).toHaveLength(1);
+    expect(ticks[0]).toMatchObject({ symbol: "FX:EURUSD", bid: 1.08587, ask: 1.08589, priceBasis: "bid-ask" });
+    p.dispose?.();
+  });
+
+  it("merges the cached /quotes book when the bar carries none", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ "FX:EURUSD": { lp: 1.08588, lp_time: nowSec, bid: 1.08587, ask: 1.08589 } }),
+    );
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    globalThis.WebSocket = fakeSocketClass(sockets) as unknown as typeof WebSocket;
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    // The batched /quotes call seeds the book before any bar arrives.
+    const stats = await p.getStats("FX:EURUSD");
+    expect(stats?.bid).toBe(1.08587);
+    expect(stats?.ask).toBe(1.08589);
+    const ticks: Array<{ symbol: string; bid: number; ask: number; priceBasis?: string }> = [];
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    sockets[0]!.onopen?.();
+    sockets[0]!.onmessage?.({ data: bar() });
+    expect(ticks).toHaveLength(1);
+    expect(ticks[0]).toMatchObject({ bid: 1.08587, ask: 1.08589, priceBasis: "bid-ask" });
+    p.dispose?.();
+  });
+
+  it("falls back to bid=ask=close only when no book is known at all", async () => {
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    globalThis.WebSocket = fakeSocketClass(sockets) as unknown as typeof WebSocket;
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    const ticks: Array<{ symbol: string; bid: number; ask: number; priceBasis?: string }> = [];
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    sockets[0]!.onopen?.();
+    // An invalid book (ask below bid) is not a book — it must not leak through.
+    sockets[0]!.onmessage?.({ data: bar({ bid: 1.08589, ask: 1.08587 }) });
+    expect(ticks).toHaveLength(1);
+    expect(ticks[0]).toMatchObject({ bid: 1.08588, ask: 1.08588, priceBasis: "last" });
+    p.dispose?.();
+  });
+
+  it("ignores a stale cached book (older than 60 s)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-02T04:00:00.000Z"));
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ "FX:EURUSD": { lp: 1.08588, lp_time: nowSec, bid: 1.08587, ask: 1.08589 } }),
+    );
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    globalThis.WebSocket = fakeSocketClass(sockets) as unknown as typeof WebSocket;
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    await p.getStats("FX:EURUSD");
+    vi.setSystemTime(new Date("2026-12-02T04:01:01.000Z")); // 61 s later
+    const ticks: Array<{ symbol: string; bid: number; ask: number; priceBasis?: string }> = [];
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    sockets[0]!.onopen?.();
+    sockets[0]!.onmessage?.({ data: bar() });
+    expect(ticks).toHaveLength(1);
+    expect(ticks[0]).toMatchObject({ bid: 1.08588, ask: 1.08588, priceBasis: "last" });
+    p.dispose?.();
+  });
+});
+
+describe("tvRelay secret (B-001)", () => {
+  const realWebSocket = globalThis.WebSocket;
+  afterEach(() => {
+    globalThis.WebSocket = realWebSocket;
+  });
+
+  it("sends X-Relay-Secret on REST calls when a secret is configured", async () => {
+    const seen: Array<Record<string, string> | undefined> = [];
+    const fetchImpl = vi.fn(async (_url: string, init?: { headers?: Record<string, string> }) => {
+      seen.push(init?.headers);
+      return jsonResponse({ "FX:EURUSD": { lp: 1.09, lp_time: Math.floor(Date.now() / 1000) } });
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, secret: "s3cr3t", fetchImpl: fetchImpl as unknown as typeof fetch });
+    await p.getStats("FX:EURUSD");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual({ "X-Relay-Secret": "s3cr3t" });
+    p.dispose?.();
+  });
+
+  it("sends no secret header when none is configured", async () => {
+    const seen: Array<Record<string, string> | undefined> = [];
+    const fetchImpl = vi.fn(async (_url: string, init?: { headers?: Record<string, string> }) => {
+      seen.push(init?.headers);
+      return jsonResponse({ "FX:EURUSD": { lp: 1.09, lp_time: Math.floor(Date.now() / 1000) } });
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    await p.getStats("FX:EURUSD");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBeUndefined();
+    p.dispose?.();
+  });
+
+  it("proves the secret with an auth message first on socket open, before subscribing", async () => {
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; readyState: number; close: () => void }> = [];
+    class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; }
+    }
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+    const p = createTvRelayProvider({ baseUrl: BASE, secret: "s3cr3t" });
+    p.setInterest(["FX:EURUSD"], () => undefined);
+    sockets[0]!.onopen?.();
+    expect(sockets[0]!.sent[0]).toBe(JSON.stringify({ type: "auth", secret: "s3cr3t" }));
+    expect(sockets[0]!.sent[1]).toBe(JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "15m" }));
+    p.dispose?.();
+  });
+
+  it("sends no auth message when no secret is configured", async () => {
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; readyState: number; close: () => void }> = [];
+    class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; }
+    }
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    p.setInterest(["FX:EURUSD"], () => undefined);
+    sockets[0]!.onopen?.();
+    expect(sockets[0]!.sent).toEqual([JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "15m" })]);
+    p.dispose?.();
+  });
+});

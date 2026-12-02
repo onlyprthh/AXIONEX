@@ -16,6 +16,19 @@
  * Base URL comes from `VITE_TV_RELAY_URL` (default http://localhost:8787
  * in local dev). `https://` becomes `wss://` and `http://` becomes `ws://`
  * for the stream. No price data is ever sent to Supabase.
+ *
+ * Auth (B-001): when `VITE_TV_RELAY_SECRET` is set, every REST call
+ * carries it as the `X-Relay-Secret` header and the stream proves it
+ * with a {"type":"auth"} message right after open (browsers cannot set
+ * headers on a WebSocket upgrade). Unset, the adapter sends nothing and
+ * the relay serves it as an unauthenticated client, as today.
+ *
+ * Spread (A-007): live bars carry the relay's latest bid/ask book, so
+ * ticks are emitted with priceBasis "bid-ask" and the paper engine fills
+ * BUY at ask / SELL at bid. When a bar arrives without a book, the
+ * adapter merges the latest /quotes book cached from getStats (fresh
+ * < 60 s); only when no book is known at all does it fall back to
+ * bid=ask=close ("last"), as before.
  */
 
 import type { CandleRequest } from "../../adapter/types.ts";
@@ -67,6 +80,13 @@ export interface RelayBar {
   low: number;
   close: number;
   volume?: number;
+  /**
+   * Latest live bid/ask for the symbol at broadcast time (A-007), from
+   * the relay's quote session — NOT the bar's own tick. Absent until the
+   * relay's first quote arrives; the adapter then uses its cached book.
+   */
+  bid?: number;
+  ask?: number;
 }
 
 /** A relay bar is already in the app's candle shape (time in seconds); never invent volume. */
@@ -160,11 +180,26 @@ export interface TvRelayOptions {
   fetchImpl?: typeof fetch;
   /** Override the base URL (tests); defaults to VITE_TV_RELAY_URL. */
   baseUrl?: string;
+  /** Override the shared secret (tests); defaults to VITE_TV_RELAY_SECRET. */
+  secret?: string;
 }
+
+/** A usable bid/ask book, or null when either side is missing/invalid. */
+export function validBook(bid: unknown, ask: unknown): { bid: number; ask: number } | null {
+  if (typeof bid !== "number" || typeof ask !== "number") return null;
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return null;
+  return { bid, ask };
+}
+
+/** Books are fresh for 60 s — the watchlist /quotes poll refreshes them every 10 s. */
+export const BOOK_FRESH_MS = 60_000;
 
 export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvider {
   const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const base = relayBaseUrl(options.baseUrl);
+  // B-001: the shared secret, when configured. Never logged; sent only
+  // to the relay (header on REST, auth message on WS).
+  const relaySecret = (options.secret ?? import.meta.env.VITE_TV_RELAY_SECRET ?? "").trim() || undefined;
 
   let ws: WebSocket | null = null;
   let interest: string[] = [];
@@ -177,13 +212,28 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
   let lastPongAt = 0;
   /** Timeframe per symbol, from the most recent getCandles call. */
   const timeframes = new Map<string, string>();
+  /**
+   * Latest known bid/ask per symbol (A-007 fallback). Fed by bar books
+   * and by the batched /quotes results in flushStatsBatch; a tick merges
+   * the freshest entry when its own bar carries no book.
+   */
+  const latestBook = new Map<string, { bid: number; ask: number; atMs: number }>();
+  const freshBook = (symbol: string): { bid: number; ask: number } | null => {
+    const book = latestBook.get(symbol);
+    if (!book || Date.now() - book.atMs > BOOK_FRESH_MS) return null;
+    return { bid: book.bid, ask: book.ask };
+  };
 
   const relayGet = async <T>(path: string, params: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<T> => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, String(v));
     let res: Response;
     try {
-      res = await doFetch(`${base}${path}?${q.toString()}`, { signal, redirect: "error" });
+      res = await doFetch(`${base}${path}?${q.toString()}`, {
+        signal,
+        redirect: "error",
+        ...(relaySecret ? { headers: { "X-Relay-Secret": relaySecret } } : {}),
+      });
     } catch (err) {
       if ((err as Error).name === "AbortError") throw err;
       throw new ProviderError(TV_RELAY_PROVIDER_ID, `relay unreachable (${(err as Error).message})`);
@@ -263,6 +313,10 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       (quotes) => {
         for (const [id, waiters] of batch.waiters) {
           const stat = toQuoteStats(id, quotes[id]);
+          // A-007: every batched quote refreshes the cached book the tick
+          // stream merges when a bar arrives without one.
+          const book = stat ? validBook(stat.bid, stat.ask) : null;
+          if (book) latestBook.set(id, { ...book, atMs: Date.now() });
           for (const waiter of waiters) waiter.resolve(stat);
         }
       },
@@ -310,6 +364,16 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       if (connectTimer) clearTimeout(connectTimer);
       connectTimer = null;
       reconnectDelayMs = 1000;
+      // B-001: prove the shared secret first (browsers cannot set
+      // headers on a WebSocket upgrade). An old relay answers with an
+      // "unknown message type" error and carries on — harmless.
+      if (relaySecret) {
+        try {
+          socket.send(JSON.stringify({ type: "auth", secret: relaySecret }));
+        } catch {
+          // Socket closing; onclose drives the reconnect.
+        }
+      }
       sendSubscriptions();
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       heartbeatTimer = setInterval(() => {
@@ -337,11 +401,21 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       if (msg.type !== "bar" || !msg.bar || !msg.symbol) return;
       const close = msg.bar.close;
       if (!Number.isFinite(close) || close <= 0) return;
+      // A-007: prefer the book the bar itself carries (live quote at
+      // broadcast time); else merge the latest cached /quotes book; only
+      // when no book is known at all fall back to bid=ask=close ("last").
       // The bar's close is the last price; timestamped on arrival so the
       // composite's 60 s freshness check sees a live tick, not a bar-open
       // time that can be up to a whole timeframe old.
+      const barBook = validBook(msg.bar.bid, msg.bar.ask);
+      if (barBook) latestBook.set(msg.symbol, { ...barBook, atMs: Date.now() });
+      const book = barBook ?? freshBook(msg.symbol);
       feedStatus.tick(TV_RELAY_PROVIDER_ID, `streaming ${msg.symbol}`);
-      emitTick?.({ symbol: msg.symbol, bid: close, ask: close, timestamp: Date.now(), priceBasis: "last" });
+      if (book) {
+        emitTick?.({ symbol: msg.symbol, bid: book.bid, ask: book.ask, timestamp: Date.now(), priceBasis: "bid-ask" });
+      } else {
+        emitTick?.({ symbol: msg.symbol, bid: close, ask: close, timestamp: Date.now(), priceBasis: "last" });
+      }
     };
     socket.onclose = () => {
       if (ws !== socket) return;
