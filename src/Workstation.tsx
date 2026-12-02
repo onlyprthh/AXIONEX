@@ -47,7 +47,7 @@ export function Workstation() {
   const report = useContext(StartupPhaseContext);
   const onBootError = useCallback(() => report?.(null), [report]);
   return (
-    <OpenChartsProvider adapter={adapter} onBootError={onBootError} className={import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? "nexus-hosted" : undefined} fallback={<StartupStage phase="Connecting to market data…" />}>
+    <OpenChartsProvider adapter={adapter} onBootError={onBootError} className={import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? "nexus-hosted" : undefined}>
       {import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? <TerminalProvider><HostedChartStartup /></TerminalProvider>  : <><StartupStage phase={null} /><Terminal /></>}
     </OpenChartsProvider>
   );

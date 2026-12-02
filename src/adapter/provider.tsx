@@ -32,7 +32,11 @@ import type { OpenChartsAdapter } from "./types.ts";
 export interface OpenChartsProviderProps {
   adapter: OpenChartsAdapter;
   children: ReactNode;
-  /** Shown while the adapter's instruments and accounts load. */
+  /**
+   * @deprecated Retained for API compatibility; no longer displayed. The
+   * provider now renders `children` while the adapter boots (A-019) instead
+   * of a loading fallback, so a hung boot cannot leave a loading page up.
+   */
   fallback?: ReactNode;
   /** Optional notification when adapter initialization fails. */
   onBootError?: () => void;
@@ -72,6 +76,11 @@ const LOCAL_USER = {
 
 type BootState = { status: "loading" } | { status: "ready" } | { status: "error"; error: Error };
 
+/** A-019: adapter boot must never hang the terminal open — a load that does
+ * not settle within this bound fails into BootError (with retry) instead
+ * of leaving a loading screen up indefinitely. */
+const BOOT_TIMEOUT_MS = 20_000;
+
 /**
  * Connect the stream and load what every panel needs before rendering them.
  * Re-runs when the adapter changes.
@@ -96,7 +105,21 @@ function useBoot(adapter: OpenChartsAdapter, attempt: number): BootState {
 
     const load = async () => {
       const { loadSymbols, loadAccounts } = useTradingStore.getState();
-      await Promise.all([loadSymbols(), adapter.trading ? loadAccounts() : undefined]);
+      // A-019: a hung instrument/account load used to leave the loading
+      // fallback up forever (a hard refresh could sit for over a minute
+      // with no result). Bound it: on timeout the boot fails into
+      // BootError with a retry instead of hanging.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.all([loadSymbols(), adapter.trading ? loadAccounts() : undefined]),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Market data adapter timed out while loading.")), BOOT_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
     };
 
     load()
@@ -120,14 +143,6 @@ function useBoot(adapter: OpenChartsAdapter, attempt: number): BootState {
   return state.adapter === adapter && state.attempt === attempt ? state.boot : { status: "loading" };
 }
 
-function DefaultFallback() {
-  return (
-    <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
-      Loading OpenCharts…
-    </div>
-  );
-}
-
 function BootError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
     <div
@@ -149,12 +164,10 @@ function BootError({ error, onRetry }: { error: Error; onRetry: () => void }) {
 
 function Runtime({
   adapter,
-  fallback,
   children,
   onBootError,
 }: {
   adapter: OpenChartsAdapter;
-  fallback: ReactNode;
   children: ReactNode;
   onBootError?: () => void;
 }) {
@@ -165,14 +178,16 @@ function Runtime({
   if (boot.status === "error") {
     return <BootError error={boot.error} onRetry={() => setAttempt((n) => n + 1)} />;
   }
-  if (boot.status === "loading") return <>{fallback}</>;
+  // A-019: the terminal renders during boot loading instead of behind a
+  // loading fallback — panels own their own loading states (TradingPage
+  // owns chart loading), so a slow or hung adapter load never leaves the
+  // user staring at a loading page. A failed boot still surfaces BootError.
   return <>{children}</>;
 }
 
 export function OpenChartsProvider({
   adapter,
   children,
-  fallback = <DefaultFallback />,
   onBootError,
   className,
   style,
@@ -207,7 +222,7 @@ export function OpenChartsProvider({
             <>
               <MarketDataBridge />
               <ErrorBoundary>
-                <Runtime adapter={adapter} fallback={fallback} onBootError={onBootError}>
+                <Runtime adapter={adapter} onBootError={onBootError}>
                   {children}
                 </Runtime>
               </ErrorBoundary>
