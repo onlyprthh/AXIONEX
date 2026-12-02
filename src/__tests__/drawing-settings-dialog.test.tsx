@@ -1439,7 +1439,10 @@ describe("Horizontal ray inspector", () => {
     await user.click(toggle);
     await user.click(screen.getByRole("button",{name:"Line appearance"}));
     await user.click(screen.getByRole("button",{name:"0.5px"}));
-    expect(screen.queryByRole("button",{name:"1.5px"})).toBeNull();
+    expect(screen.getByRole("button",{name:"0.5px"})).toHaveAttribute("aria-pressed","true");
+    // Owner order (2 Dec 2026): the width range 0.75–2 covers 1 and 1.5,
+    // so the 1.5px button exists — unpressed, since 0.5px was just picked.
+    expect(screen.getByRole("button",{name:"1.5px"})).toHaveAttribute("aria-pressed","false");
     await user.click(screen.getByRole("button",{name:"Ok"}));
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({showPriceLabels:false,width:0.5}));
     expect(getStyleDefaults().horzray).toMatchObject({showPriceLabels:false,width:0.5});

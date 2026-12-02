@@ -475,7 +475,10 @@ describe("position Style tab zone opacities (live-TV settings test, 29 Nov 2026)
     // the owner's 2px default governs here.
     expect(screen.getByRole("button", { name: "2px" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByTitle("solid")).toBeNull();
-    expect(screen.queryByRole("button", { name: "1px" })).toBeNull();
+    // Owner order (2 Dec 2026): the width range 0.75–2 covers 1 and 1.5,
+    // so both buttons now exist — unpressed, since the 2px default governs.
+    expect(screen.getByRole("button", { name: "1px" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "1.5px" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "0.5px" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "#00bcd4" }));
     expect(screen.getByRole("button", { name: "#00bcd4" })).toHaveAttribute("aria-pressed", "true");

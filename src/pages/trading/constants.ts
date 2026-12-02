@@ -605,7 +605,12 @@ export interface DrawingLine {
   alertMessage?: string;
 }
 
-export const DRAWING_WIDTHS = [0.5, 0.75, 2] as const;
+/** Owner order (2 Dec 2026): the drawing line-width range runs 0.75–2
+ * INCLUDING the intermediate steps 1 and 1.5 — not just the endpoints.
+ * 0.5 stays a valid option (9 existing drawings sit at 0.5); the default
+ * stroke is still DEFAULT_DRAWING_STROKE = 2. Pinned by tests (see
+ * drawing-settings-schema.test.ts). */
+export const DRAWING_WIDTHS = [0.5, 0.75, 1, 1.5, 2] as const;
 export const DEFAULT_DRAWING_STROKE = 2;
 /** A-022: a new drawing's line colour — black. The owner's drawings are
  * black; TradingView's blue (#2962ff) must never come back as the

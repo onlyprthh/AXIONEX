@@ -9,14 +9,32 @@ import {
   validateStylePatch,
 } from "../pages/trading/drawing-settings-schema.ts";
 import { deleteTemplate, getTemplates, getTemplatesFor, pickStyle, saveTemplate, setTypeDefault, getStyleDefaults } from "../pages/trading/drawingStyles.ts";
-import { drawingWidthsFor, type DrawingLine } from "../pages/trading/constants.ts";
+import { drawingWidthsFor, sharpDrawingWidth, type DrawingLine } from "../pages/trading/constants.ts";
+import { validateDrawing } from "../lib/chart-plugins/drawing-tools/validate.ts";
 
 describe("drawing settings schemas", () => {
-  it("ordinary drawing menus expose the three approved fine widths", () => {
+  it("ordinary drawing menus expose the five approved fine widths", () => {
+    // Owner order (2 Dec 2026): the range 0.75–2 covers the intermediate
+    // steps 1 and 1.5 too, not just the endpoints. 0.5 stays (existing
+    // drawings sit at 0.5); the default stroke is still 2.
     for (const tool of ["trendline", "rectangle", "curve", "position", "fibonacci", "brush", "datepricerange"]) {
-      expect(drawingWidthsFor(tool)).toEqual([0.5, 0.75, 2]);
+      expect(drawingWidthsFor(tool)).toEqual([0.5, 0.75, 1, 1.5, 2]);
     }
     expect(drawingWidthsFor("highlighter")).toEqual([2, 5, 10, 20, 30]);
+  });
+  it("widths 1 and 1.5 survive a set -> save -> reload round-trip", () => {
+    // Every layer a picked width passes through is a RANGE clamp [0.5, 2],
+    // never a snap back to the old [0.5, 0.75, 2] options: the settings
+    // patch (validateStylePatch), the repair-on-load (validateDrawing)
+    // and the renderer clamp (sharpDrawingWidth) must all return 1 / 1.5
+    // unchanged, and a JSON round-trip must not lose them either.
+    for (const w of [0.5, 0.75, 1, 1.5, 2]) {
+      expect(validateStylePatch("trendline", { width: w })).toEqual({ width: w });
+      expect(sharpDrawingWidth(w, "trendline")).toBe(w);
+      const line = { id: "t1", type: "trendline", price: 1, points: [{ time: 0, price: 1 }], width: w } as DrawingLine;
+      expect(validateDrawing(line).width).toBe(w);
+      expect(validateDrawing(JSON.parse(JSON.stringify(line)) as DrawingLine).width).toBe(w);
+    }
   });
   it("every schema field names a renderer consumer", () => {
     for (const [tool, schema] of Object.entries(TOOL_SCHEMAS)) {
