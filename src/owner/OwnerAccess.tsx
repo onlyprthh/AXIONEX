@@ -13,6 +13,26 @@ import { serverOwnerSession } from "./session-token.ts";
 
 type AccessState = "checking" | "authorized" | "required" | "denied" | "error";
 
+/** A-019: restoring the saved session must never hang startup — a hung auth
+ * call used to leave the loading page up indefinitely (a hard refresh could
+ * sit for over a minute with no result). After this bound the sign-in card
+ * appears with a retry; the gate stays intact. */
+const SESSION_RESTORE_TIMEOUT_MS = 12_000;
+
+/** Race a promise against a timeout that rejects; the timer is cleared when
+ * the promise settles, so a fast success leaves no lingering timer. */
+async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 function createOwnerAuth(): OwnerAuthClient | null {
   if (serverOwnerSession) return createServerOwnerAuth();
   const url = import.meta.env.VITE_SUPABASE_URL?.replace(/\/$/, "");
@@ -103,7 +123,11 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
         scheduled = undefined;
         void (async () => {
           try {
-            const { data, error } = await client.getUser(session.access_token);
+            const { data, error } = await withTimeout(
+              client.getUser(session.access_token),
+              SESSION_RESTORE_TIMEOUT_MS,
+              "Session verification timed out.",
+            );
             if (!active || seq !== generation) return;
             if (error) {
               clearAccess(error.status === 401 || error.status === 403 ? "denied" : "error",
@@ -134,8 +158,19 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       }
       verifySession(session, event === "TOKEN_REFRESHED");
     });
-    void client.getSession().then(({ data, error }) => {
+    // A-019: bound the restore — a hung getSession() used to leave the
+    // loading page up indefinitely. On timeout the sign-in card appears
+    // with a retry; a late resolution is ignored.
+    let restoreTimedOut = false;
+    const restoreTimer = setTimeout(() => {
+      restoreTimedOut = true;
       if (!active) return;
+      restored = true;
+      clearAccess("error", "Your saved session could not be restored. Retry before signing in again.");
+    }, SESSION_RESTORE_TIMEOUT_MS);
+    void client.getSession().then(({ data, error }) => {
+      clearTimeout(restoreTimer);
+      if (!active || restoreTimedOut) return;
       restored = true;
       if (error) {
         if (error.status === 403 && serverOwnerSession) clearAccess("denied");
@@ -144,13 +179,15 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       }
       verifySession(data.session);
     }).catch(() => {
-      if (!active) return;
+      clearTimeout(restoreTimer);
+      if (!active || restoreTimedOut) return;
       restored = true;
       clearAccess("error", "Session verification is temporarily unavailable. Retry when connected.");
     });
     return () => {
       active = false;
       generation += 1;
+      clearTimeout(restoreTimer);
       if (scheduled !== undefined) clearTimeout(scheduled);
       subscription.unsubscribe();
     };
