@@ -388,6 +388,26 @@ export function mergePrefsKeysUncertainBase(
       merged[key] = l;
       continue;
     }
+    // A-021: an "unset" ("") from a client that never saw the server
+    // row must never blank a stored value. "" means "not set / use the
+    // theme default", and a client with no observed base cannot have
+    // deliberately cleared the key — its "" is ignorance, not an edit
+    // (proven 2 Dec 2026 ~23:05 IST: a fresh browser's first prefs op,
+    // base NULL, blanked the stored preset #9092aa / #90bff926 via
+    // per-key LWW). The stored value wins; the "" is archived as the
+    // loser. A deliberate clear is only possible with a known base,
+    // where the 3-way merge in mergePrefsKeys still lets "" win.
+    if (l === "" && typeof r === "string" && r !== "") {
+      merged[key] = r;
+      archived.push({
+        content: { [key]: l },
+        winnerContent: { [key]: r },
+        baseContent: null,
+        reason: "dead-letter-replay",
+        fieldKey: key,
+      });
+      continue;
+    }
     if (localWins) {
       merged[key] = l;
       archived.push({

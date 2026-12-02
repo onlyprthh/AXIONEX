@@ -4,6 +4,7 @@ import { validateDrawing } from "../lib/chart-plugins/drawing-tools/validate.ts"
 import { snapAngle } from "../lib/chart-plugins/drawing-tools/geometry.ts";
 import { fromChartTime, toChartTime } from "../lib/chart-time.ts";
 import type { DrawingLine, DrawingTool } from "../pages/trading/constants.ts";
+import { DEFAULT_DRAWING_COLOR } from "../pages/trading/constants.ts";
 
 // Engine-core audit fixes (Phase 1, 29 Nov 2026): H1 double-click races,
 // H2 touch eraser/measure phantoms, H3 highlighter width clamp, H4
@@ -604,5 +605,35 @@ describe("L3 — object snapping from derived anchors", () => {
     expect(d.price).toBe(px(200, 100).price);
     built.manager.destroy();
     built.container.remove();
+  });
+});
+
+// A-022 — a new trendline must default to black, not TradingView's blue
+// (#2962ff). The default lives in one central place
+// (DEFAULT_DRAWING_COLOR, src/pages/trading/constants.ts); a saved
+// per-type style default still wins over it (see makeNew), and
+// arrow / shapes / position / brush keep their own deliberate colours.
+describe("A-022 — new drawing default colour", () => {
+  let built: ReturnType<typeof buildManager> | null = null;
+  afterEach(() => {
+    vi.useRealTimers();
+    built?.manager.destroy();
+    built?.container.remove();
+    built = null;
+  });
+
+  it("pins the factory default colour to black in one central place", () => {
+    expect(DEFAULT_DRAWING_COLOR).toBe("#000000");
+  });
+
+  it("a newly drawn trendline is black at the default width", () => {
+    built = buildManager("trendline");
+    click(built, 100, 100);
+    click(built, 200, 150);
+    expect(built.onAdd).toHaveBeenCalledTimes(1);
+    const d = built.onAdd.mock.calls[0]![0];
+    expect(d.type).toBe("trendline");
+    expect(d.color).toBe("#000000");
+    expect(d.width).toBe(2);
   });
 });

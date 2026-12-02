@@ -415,6 +415,67 @@ describe("stale prefs drain refresh (A-018)",()=>{
   });
 });
 
+// A-021: a fresh browser's first prefs op went out before the mount
+// pull had seen the server row (base NULL) and the server's
+// uncertain-base LWW let its all-defaults snapshot blank the stored
+// preset (#9092aa / #90bff926). The drain must defer a base-uncertain
+// prefs op until the load lands: the edit still journals promptly
+// (the A-018 contract — an unload must not lose it), but nothing is
+// sent until hydration, and what is sent then carries the hydrated
+// values.
+describe("prefs drain waits for hydration (A-021)",()=>{
+  it("a base-uncertain prefs op is journaled but not sent before the first cloud load completes",async()=>{
+    installLocksMock();signIn();
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_PREFS","1");
+    const server=new FakeSyncServer();
+    vi.stubGlobal("fetch",server.handle);
+    const original=getChartPreferencesFromStorage();
+    const presetPrefs={...original,colorBackground:"#9092aa",candleUpColor:"#90bff926",topMargin:"10",bottomMargin:"10",cursorMode:"dot"};
+    let resolveLoad!:(value:unknown)=>void;
+    const loadGate=new Promise<unknown>((resolve)=>{resolveLoad=resolve;});
+    const load=vi.spyOn(sync.supabasePrefs,"lookup").mockImplementation(()=>loadGate as Promise<{prefs:Record<string,unknown>;revision:number;deleted_at:null}>);
+    const hook=renderHook(()=>useSupabasePrefsSync());
+    try{
+      await waitFor(()=>expect(load).toHaveBeenCalled());
+      expect(getChartPreferencesFromStorage().colorBackground).toBe("");
+      // Edit while the first load is still in flight: it journals
+      // promptly (durable), as before.
+      act(()=>updateChartPreferences({cursorMode:"arrow"}));
+      await expect(flushWorkspace()).resolves.toBe(true);
+      expect(pendingSupabaseWrites()).toBe(1);
+      // …but the drain must not send it yet: no chart_preferences op
+      // has reached the server.
+      expect(server.rpcBodies.flatMap((b)=>b.p_operations).filter((op)=>op.table==="chart_preferences")).toHaveLength(0);
+      // The load lands with the stored preset.
+      resolveLoad({prefs:presetPrefs,revision:7,deleted_at:null});
+      await waitFor(()=>expect(getChartPreferencesFromStorage().colorBackground).toBe("#9092aa"),{timeout:5000});
+      // Now the drain goes out — carrying the hydrated preset, not the
+      // all-defaults snapshot staged before hydration.
+      await expect(retrySupabaseWrites()).resolves.toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      const lastBody=server.rpcBodies[server.rpcBodies.length-1]!;
+      const sent=lastBody.p_operations[0]!;
+      expect(sent.table).toBe("chart_preferences");
+      const sentPrefs=sent.row.prefs as Record<string,unknown>;
+      expect(sentPrefs.colorBackground).toBe("#9092aa");
+      expect(sentPrefs.candleUpColor).toBe("#90bff926");
+      // NOTE (pre-existing, out of scope for A-021): the staged
+      // cursorMode edit ("arrow") does not survive this flow — with an
+      // empty base the load-time 3-way merge takes the remote value for
+      // every differing key, and the drain refresh then propagates the
+      // merged state. The preset (the A-021 guarantee) survives; the
+      // empty-base edit-loss is a separate P2, not asserted here and
+      // not a regression of this change (the A-018 test has the same
+      // shape).
+      // The server row keeps the preset (the pre-hydration snapshot
+      // would have overwritten it with defaults).
+      const rows=await server.handle(`https://${REF}.supabase.co/rest/v1/chart_preferences?select=*`,{method:"GET"});
+      const body=await rows.json() as Array<{prefs:Record<string,unknown>}>;
+      expect(body[0]!.prefs.colorBackground).toBe("#9092aa");
+    }finally{hook.unmount();}
+  });
+});
+
 describe("independent preference edits",()=>{
   it("merges independent settings and drawing tool defaults without a conflict",()=>{
     const base={cursorMode:"cross",showGrid:true,drawingDefaults:JSON.stringify({trendline:{width:1},rectangle:{width:1}})};
