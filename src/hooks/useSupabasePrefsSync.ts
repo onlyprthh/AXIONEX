@@ -13,6 +13,7 @@ import {
   getStoredSupabaseUserId,
   pendingOpsForScope,
   queueAtomicMutationsSync,
+  registerPrefsSnapshotProvider,
   type AtomicMutation,
   startSyncRetryLoop,
   supabasePrefs,
@@ -149,6 +150,12 @@ export function useSupabasePrefsSync(enabled=true): void {
   // preserved store (one-time, guarded — see services/sync/cutover.ts).
   useEffect(() => {
     if(!enabled)return;
+    // A-018: let the journal drain refresh a queued prefs op from the
+    // latest local state before sending it (see `refreshPrefsOp` in
+    // services/supabase.ts) — a stuck queue must not drain a stale
+    // all-defaults snapshot over the stored preset. The store is
+    // localStorage-backed, so the provider stays valid after unmount.
+    registerPrefsSnapshotProvider(() => snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string, unknown>));
     void runSyncV2Cutover().catch(() => undefined);
     // The live chart_preferences conflict (local rev123 vs cloud rev228)
     // reconciles by per-key merge — no owner pick, no whole-row overwrite.

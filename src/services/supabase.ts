@@ -660,6 +660,40 @@ const ATTENTION_STATUSES = new Set([400, 401, 403, 404, 409, 413, 422, 42501]);
  * SKIPPED for ordering — one malformed op can never stall the queue —
  * while staying listed as pending until resolved.
  */
+/** A-018: a provider for the current chart-preference snapshot, so a
+ * queued prefs op can be refreshed from the latest local state at
+ * drain time (see `refreshPrefsOp`). Registered by
+ * useSupabasePrefsSync — a callback, not an import, because the
+ * prefs hook imports this module and the reverse would cycle. The
+ * store is localStorage-backed, so the provider stays valid even
+ * after the hook unmounts. Null = no provider registered (the op
+ * goes out as queued, the pre-A-018 behaviour). */
+let prefsSnapshotProvider: (() => Record<string, unknown> | null) | null = null;
+export function registerPrefsSnapshotProvider(fn: (() => Record<string, unknown> | null) | null): void {
+  prefsSnapshotProvider = fn;
+}
+
+/** A-018: refresh a queued chart_preferences op from the latest local
+ * state before it is sent. A journaled op carries the snapshot from
+ * when it was enqueued; when the drain was stuck (A-016's 291
+ * retrying writes), that snapshot is hours stale — a fresh browser's
+ * all-defaults snapshot — and the server's per-key merge lets it
+ * overwrite the stored preset, because the op's HLC is newer than
+ * the row's. The local store is hydrated from the server on mount,
+ * so the latest snapshot preserves the stored values for every key
+ * the user never touched. The op stays a FULL row (the RPC contract:
+ * a partial prefs op would delete the keys it omits, and the fast
+ * path applies the row wholesale) — only the values refresh. The
+ * base stays as staged (it is the true merge base); the journal's
+ * persisted copy is untouched, so the next drain refreshes it again. */
+function refreshPrefsOp(op: SyncOp): SyncOp {
+  if (op.table !== "chart_preferences" || op.kind !== "upsert" || !prefsSnapshotProvider) return op;
+  const snapshot = prefsSnapshotProvider();
+  if (!snapshot) return op;
+  const prefs = JSON.parse(JSON.stringify(snapshot)) as Record<string, unknown>;
+  return { ...op, row: { ...op.row, prefs }, new_content: prefs };
+}
+
 async function drainJournal(userId: string): Promise<boolean> {
   while (syncUserId() === userId) {
     const ops = listJournalOps(userId);
@@ -701,7 +735,10 @@ async function drainJournal(userId: string): Promise<boolean> {
       return false;
     }
     const groupId = group[0]!.group_id ?? group[0]!.id;
-    const rpcOps = group.map(opToRpc);
+    // A-018: a stuck queue drains stale snapshots — refresh any prefs
+    // op from the latest local state before it is sent (see
+    // `refreshPrefsOp`). The persisted journal copy is untouched.
+    const rpcOps = group.map((op) => opToRpc(refreshPrefsOp(op)));
     const body = rpcV2Body(groupId, rpcOps);
     if (!body) {
       // Malformed envelope (client bug): attention, never a spin.

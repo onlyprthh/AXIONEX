@@ -605,8 +605,8 @@ export interface DrawingLine {
   alertMessage?: string;
 }
 
-export const DRAWING_WIDTHS = [0.5, 0.75] as const;
-export const DEFAULT_DRAWING_STROKE = 0.75;
+export const DRAWING_WIDTHS = [0.5, 0.75, 2] as const;
+export const DEFAULT_DRAWING_STROKE = 2;
 export const MAX_DRAWING_STROKE = DEFAULT_DRAWING_STROKE;
 export const DRAWING_SELECTION_ACCENT = "#527d89";
 export function drawingWidthsFor(type: string): readonly number[] {

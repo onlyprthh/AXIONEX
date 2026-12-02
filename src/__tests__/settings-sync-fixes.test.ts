@@ -355,6 +355,66 @@ describe("atomic preference origins",()=>{
   });
 });
 
+// A-018: a journaled prefs op carries the snapshot from when it was
+// enqueued. When the drain was stuck (A-016's 291 retrying writes),
+// that snapshot was hours stale — a fresh browser's all-defaults
+// snapshot — and the server's per-key merge let it overwrite the
+// stored preset (background #9092aa, candle colours, margins) that
+// had never reached the cloud. The drain must refresh a queued prefs
+// op from the latest local state (hydrated from the server on mount)
+// before sending it, so it can only ever carry values the local
+// state actually holds now.
+describe("stale prefs drain refresh (A-018)",()=>{
+  it("a stuck prefs op drains with the latest local state, not its stale snapshot",async()=>{
+    installLocksMock();signIn();
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_PREFS","1");
+    const server=new FakeSyncServer();
+    vi.stubGlobal("fetch",server.handle);
+    const original=getChartPreferencesFromStorage();
+    // The cloud row holds the owner's preset.
+    const presetPrefs={...original,colorBackground:"#9092aa",candleUpColor:"#90bff926",topMargin:"10",bottomMargin:"10",cursorMode:"dot"};
+    // Gate the mount pull so the local change is staged BEFORE the
+    // preset hydrates the local state (the incident shape: the op is
+    // enqueued against an all-defaults snapshot).
+    let resolveLoad!:(value:unknown)=>void;
+    const loadGate=new Promise<unknown>((resolve)=>{resolveLoad=resolve;});
+    const load=vi.spyOn(sync.supabasePrefs,"lookup").mockImplementation(()=>loadGate as Promise<{prefs:Record<string,unknown>;revision:number;deleted_at:null}>);
+    server.fail(503);
+    const hook=renderHook(()=>useSupabasePrefsSync());
+    try{
+      await waitFor(()=>expect(load).toHaveBeenCalled());
+      // Staged before hydration: the snapshot is all defaults.
+      expect(getChartPreferencesFromStorage().colorBackground).toBe("");
+      act(()=>updateChartPreferences({cursorMode:"arrow"}));
+      await expect(flushWorkspace()).resolves.toBe(true);
+      // The op is journaled but the drain cannot send it (503): the
+      // stuck outbox. (Failed attempts are still recorded in
+      // rpcBodies by the fake server — the op itself stays queued.)
+      expect(pendingSupabaseWrites()).toBe(1);
+      // Now the pull resolves and the preset hydrates the local state.
+      resolveLoad({prefs:presetPrefs,revision:7,deleted_at:null});
+      await waitFor(()=>expect(getChartPreferencesFromStorage().colorBackground).toBe("#9092aa"),{timeout:5000});
+      // Heal and drain: the sent op must carry the hydrated preset,
+      // not the stale all-defaults snapshot it was staged with.
+      server.heal();
+      await expect(retrySupabaseWrites()).resolves.toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      const lastBody=server.rpcBodies[server.rpcBodies.length-1]!;
+      const sent=lastBody.p_operations[0]!;
+      expect(sent.table).toBe("chart_preferences");
+      const sentPrefs=sent.row.prefs as Record<string,unknown>;
+      expect(sentPrefs.colorBackground).toBe("#9092aa");
+      expect(sentPrefs.topMargin).toBe("10");
+      expect(sentPrefs.bottomMargin).toBe("10");
+      // The server row keeps the preset (the stale snapshot would have
+      // overwritten it with defaults).
+      const rows=await server.handle(`https://${REF}.supabase.co/rest/v1/chart_preferences?select=*`,{method:"GET"});
+      const body=await rows.json() as Array<{prefs:Record<string,unknown>}>;
+      expect(body[0]!.prefs.colorBackground).toBe("#9092aa");
+    }finally{hook.unmount();}
+  });
+});
+
 describe("independent preference edits",()=>{
   it("merges independent settings and drawing tool defaults without a conflict",()=>{
     const base={cursorMode:"cross",showGrid:true,drawingDefaults:JSON.stringify({trendline:{width:1},rectangle:{width:1}})};
