@@ -39,7 +39,9 @@ const bar = (low: number, volume: number, up = true) => ({
 
 describe("volume profile row values (frvp recon 09)", () => {
   it("reports per-row up/down/total/delta and value-area membership", () => {
-    // Totals [35, 45, 35, 25]; rows 1–2 are the value area under TV's rule.
+    // Totals [35, 45, 35, 25]; rows 0–2 are the value area under TV's
+    // overshoot rule at the 60% default (target 84: 45 + 35 = 80 is
+    // still below it, so row 0 joins and the total overshoots to 115).
     // Same reference bars as volume-profile-coverage: the 100-volume bar
     // spans all four rows (25 each, up), the 40-volume bar spans rows 0–2
     // (down 10/20/10).
@@ -53,7 +55,7 @@ describe("volume profile row values (frvp recon 09)", () => {
     expect(scale).toBe(45);
     expect(rows.map((r) => r.total)).toEqual([35, 45, 35, 25]);
     expect(rows.map((r) => r.delta)).toEqual([15, 5, 15, 25]);
-    expect(rows.map((r) => r.inValueArea)).toEqual([false, true, true, false]);
+    expect(rows.map((r) => r.inValueArea)).toEqual([true, true, true, false]);
   });
 
   it("scales delta bars by the largest absolute delta", () => {

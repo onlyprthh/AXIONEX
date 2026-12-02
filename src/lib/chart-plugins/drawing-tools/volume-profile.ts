@@ -3,7 +3,7 @@ import type { DataPoint } from "./types";
 import { developingProfileLevel, fixedSizeRows, profileLevelIndices, tickAlignedRows, type DevelopingProfileLevel } from "../../../market/profileRows.ts";
 export { tickAlignedRows } from "../../../market/profileRows.ts";
 
-export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 70 };
+export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 60 };
 
 
 interface VolumeBar {
@@ -111,16 +111,21 @@ export function profileRange(
  *
  * Verified against live TradingView FX:GBPUSD, 1 Dec 2026 01:00–23:30
  * UTC (91 15m bars, 1,363 1m bars, total 258,554): uniform overlap +
- * stateful doji gives per-row totals within ±8 of TV's 24 rows on 22
- * rows and per-row up volume within ±5 (TV's display rounds to K).
- * The previous body/wick segmentation (after the LonesomeTheBlue
- * volume-profile reference: body 1×, each wick 2×, wick volume 50/50)
- * put the POC on the wrong row (1.30150 vs TV 1.30500) and was up to
- * ~6,000 out on rows 1/9. Two rows remain unexplained by ANY
- * range-confined allocation: TV's rows 1 and 9 read 12,620 each, but
- * row 9's total reachable volume is only 9,886 (the volume of all
- * bars touching that row), so the difference is a data/read difference,
- * not an allocation one. See volume-profile-tv-rows.test.ts.
+ * stateful doji gives all 24 per-row totals within ±10 of TV's rows
+ * and the per-row up split within ±15 (TV's display rounds to K).
+ * The re-read (2 Dec ~07:05 IST, two reads 6 min apart, stable)
+ * corrected the first reading's two misread Up values (top-down row
+ * 23: 8.98K → 14.98K; row 15: 9.02K → 3.02K); the corrected rows sum
+ * exactly to 258,554. See volume-profile-tv-rows.test.ts.
+ *
+ * POC limitation (known, honest): the POC here is the max row's
+ * centre (1.301515 for this window). TV's POC is 1.30500 (row 11) —
+ * a tick-level price peak, NOT the max row (TV's max row is row 1,
+ * 30.55K) — and no 1m-derived rule recovers it on both windows:
+ * fresh FRVPs drawn at 1h and 5m over the same window also read POC
+ * 1.30500 (probe 2 Dec ~07:40 IST). The POC price needs tick data;
+ * do not fake it with a fitted coincidence. The value area uses the
+ * overshoot rule at TV's 60% default (see profileLevelIndices).
  */
 export function calculateVolumeProfile(
   bars: readonly VolumeBar[],

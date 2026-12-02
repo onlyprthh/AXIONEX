@@ -124,7 +124,7 @@ export function validateDrawing(d: DrawingLine): DrawingLine {
   }
   if (out.profileValueArea != null && (!Number.isFinite(out.profileValueArea) || out.profileValueArea < 1 || out.profileValueArea > 100)) {
     warn(`profileValueArea ${out.profileValueArea} clamped to 1–100`);
-    out = { ...out, profileValueArea: clampNum(out.profileValueArea, 1, 100, 70) };
+    out = { ...out, profileValueArea: clampNum(out.profileValueArea, 1, 100, 60) };
   }
   if (out.profileVolumeMode != null && !["upDown", "total", "delta"].includes(out.profileVolumeMode)) {
     warn(`profileVolumeMode ${out.profileVolumeMode} dropped`);

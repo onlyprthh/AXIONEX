@@ -441,7 +441,7 @@ export function tickVolumeProfile(input: TickProfileInput): {
   const vaPercent =
     Number.isFinite(input.valueArea) && input.valueArea != null
       ? Math.max(1, Math.min(100, input.valueArea))
-      : 70;
+      : 60;
   const valid = input.bars.filter(
     (b) =>
       [b.open, b.high, b.low, b.close].every(Number.isFinite) &&

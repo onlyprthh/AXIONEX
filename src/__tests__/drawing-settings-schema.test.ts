@@ -476,7 +476,7 @@ describe("per-tool defaults and templates", () => {
     expect(s.fields.map((f) => f.key)).not.toContain("color");
     expect(s.fields.map((f) => f.key)).not.toContain("width");
     expect(schemaDefaultsFor("frvp")).toMatchObject({
-      profileRows: 24, profileValueArea: 70, profileVolumeMode: "upDown", profileExtendRight: false,
+      profileRows: 24, profileValueArea: 60, profileVolumeMode: "upDown", profileExtendRight: false,
       profileShowValues: true, profileShowHistogram: true, profileShowVah: true, profileShowVal: true, profileShowPoc: true,
       profileShowPriceScaleLabels: true,
     });

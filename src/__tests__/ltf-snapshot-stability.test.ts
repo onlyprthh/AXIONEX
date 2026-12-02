@@ -87,7 +87,7 @@ function provenance(over: Partial<LtfProvenance>): LtfProvenance {
 
 function readySnapshot(over: Partial<LtfProvenance> = {}): LtfProfileSnapshot {
   const prov = provenance(over);
-  const computed = calculateVolumeProfile(gapsFixture().bars1m, 24, 70, 0.00001);
+  const computed = calculateVolumeProfile(gapsFixture().bars1m, 24, 60, 0.00001);
   if (computed.kind !== "profile") throw new Error("fixture bars must produce a profile");
   return { status: "ready", result: computed, provenance: prov };
 }
@@ -167,7 +167,7 @@ describe("deterministic FRVP numbers for the 1 Dec window", () => {
   it("computes the same POC/VAH/VAL/total on every run over the relay 1m series", () => {
     const m1 = fixture("fx-gbpusd-1m-2026-12-01.json").bars;
     const run = () => {
-      const r = calculateVolumeProfile(m1, 24, 70, 0.00001);
+      const r = calculateVolumeProfile(m1, 24, 60, 0.00001);
       if (r.kind !== "profile") throw new Error(`expected a profile, got ${r.kind}`);
       const total = r.profile.up.reduce((a, b) => a + b, 0) + r.profile.down.reduce((a, b) => a + b, 0);
       return { poc: r.profile.pocPrice, vah: r.profile.vaHighPrice, val: r.profile.vaLowPrice, total, rows: r.profile.up };
@@ -176,21 +176,21 @@ describe("deterministic FRVP numbers for the 1 Dec window", () => {
     const second = run();
     expect(second).toEqual(first);
     // Uniform overlap on TradingView's 24-row grid (rowH 0.00035):
-    // POC row 1 (1.301515), VAH row 12 (1.30554), VAL row 0 (1.30099).
-    // TV's FRVP POC is 1.30500 (row 11) — the difference is entirely
-    // the rows 1/9 anomaly pinned in volume-profile-tv-rows.test.ts
-    // (row 1 reads 30,550 vs TV 24,550, row 9 reads 6,616 vs TV
-    // 12,620); with TV's row values row 11's 27,270 would be the max.
+    // POC row 1 (1.301515), VAH row 11 (1.30519), VAL row 0 (1.30099)
+    // under the overshoot rule at TV's 60% default. TV's FRVP POC is
+    // 1.30500 (row 11) — a tick-level price peak, not the max row, so
+    // our max-row POC differs; the rows themselves match TV exactly
+    // (see volume-profile-tv-rows.test.ts).
     expect(first.poc).toBeCloseTo(1.301515, 5);
-    expect(first.vah).toBeCloseTo(1.30554, 5);
+    expect(first.vah).toBeCloseTo(1.30519, 5);
     expect(first.val).toBeCloseTo(1.30099, 5);
     expect(first.total).toBeCloseTo(258554, 6);
   });
 
   it("the 1m LTF profile and the 15m chart-bar profile are different displays — flipping between them is visible", () => {
     const f = gapsFixture();
-    const ltf = calculateVolumeProfile(f.bars1m, 24, 70, 0.00001);
-    const chart = calculateVolumeProfile(f.bars15m, 24, 70, 0.00001);
+    const ltf = calculateVolumeProfile(f.bars1m, 24, 60, 0.00001);
+    const chart = calculateVolumeProfile(f.bars15m, 24, 60, 0.00001);
     if (ltf.kind !== "profile" || chart.kind !== "profile") throw new Error("expected profiles");
     const ltfTop = profileRowValues(ltf.profile).rows.at(-1)!;
     const chartTop = profileRowValues(chart.profile).rows.at(-1)!;
@@ -205,7 +205,7 @@ describe("LTF snapshot transitions keep the good snapshot", () => {
   it("a thinner re-fetch for the same-or-wider window keeps the fuller snapshot", () => {
     const prev = readySnapshot();
     const thin = provenance({ barCount: 900, fetchedAt: 2 });
-    const result = calculateVolumeProfile(gapsFixture().bars1m.slice(0, 30), 24, 70, 0.00001);
+    const result = calculateVolumeProfile(gapsFixture().bars1m.slice(0, 30), 24, 60, 0.00001);
     expect(resolveLtfFetchSnapshot(prev, result, thin)).toBe(prev);
     // A wider window that also gained bars replaces it.
     const wider = provenance({ rangeEnd: 1796169600, barCount: 1400, fetchedAt: 2 });

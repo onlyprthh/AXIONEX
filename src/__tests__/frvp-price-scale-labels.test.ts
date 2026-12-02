@@ -94,7 +94,7 @@ describe("FRVP price-scale labels", () => {
     // profile range; mirror that here for the expected values.
     const utcBars = data.map((b) => ({ ...b, time: fromChartTime(b.time) }));
     const range = profileRange(utcBars, T0 + 10 * HOUR, T0 + 50 * HOUR, 3600);
-    const expected = calculateVolumeProfile(range.bars, 24, 70, 0.01);
+    const expected = calculateVolumeProfile(range.bars, 24, 60, 0.01);
     expect(expected.kind).toBe("profile");
     if (expected.kind !== "profile") return;
     expect(views.map((v) => v.text()).sort()).toEqual(

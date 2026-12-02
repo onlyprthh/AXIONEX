@@ -116,7 +116,7 @@ describe("avp schema (avp recon 10)", () => {
     expect(getToolSchema("frvp").fields.map((f) => f.key)).toContain("profileExtendRight");
     expect(s.fields.map((f) => f.key)).not.toContain("text");
     expect(schemaDefaultsFor("avp")).toMatchObject({
-      profileRows: 24, profileValueArea: 70, profileVolumeMode: "upDown",
+      profileRows: 24, profileValueArea: 60, profileVolumeMode: "upDown",
     });
     expect(schemaDefaultsFor("avp")).not.toHaveProperty("profileExtendRight");
     expect(schemaDefaultsFor("frvp")).toMatchObject({ profileExtendRight: false });
