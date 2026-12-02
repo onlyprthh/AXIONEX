@@ -154,6 +154,15 @@ const COOLDOWN_MS = 60_000;
 const SEARCH_TIMEOUT_MS = 8_000;
 /** One provider attempt in a failover chain may not stall the chain. */
 const FIRST_USABLE_TIMEOUT_MS = 15_000;
+/**
+ * Symbol metadata is the session-breaks source of truth, and a cold
+ * relay + startup burst can exceed a single attempt — so a failed
+ * resolve retries with backoff instead of leaving the symbol spec-less
+ * (session breaks then silently fell back to UTC midnight). Bounded:
+ * 3 attempts, ~2 s of backoff total, then the error surfaces.
+ */
+const RESOLVE_ATTEMPTS = 3;
+const RESOLVE_RETRY_DELAYS_MS = [500, 1500];
 
 /**
  * A provider that ignores its AbortSignal must not hang a search or a
@@ -612,7 +621,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
       const unlink = linkRequestSignal(attempt, callerSignal);
       const signal = attempt.signal;
       try {
-        const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, what === "history" && p.id === "deriv" ? (deepHistory ? 25_000 : 11_000) : 6000) : (deepHistory && p.id === "deriv" ? 25_000 : FIRST_USABLE_TIMEOUT_MS), `${p.id} ${what}`), callerSignal);
+        const value = await raceWithSignal(withTimeout(op(p, signal), options.hybrid ? Math.min(remaining, what === "history" && p.id === "deriv" ? (deepHistory ? 25_000 : 11_000) : what === "metadata" ? FIRST_USABLE_TIMEOUT_MS : 6000) : (deepHistory && p.id === "deriv" ? 25_000 : FIRST_USABLE_TIMEOUT_MS), `${p.id} ${what}`), callerSignal);
         if (what === "history") diagnostics.history(p.id, true);
         if (usable(value)) return { value, provider: p.id };
         empty ??= { value, provider: p.id };
@@ -708,21 +717,38 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     let pending = resolving.get(key);
     if (!pending) {
       const candidates = route(id).filter((p) => pinned == null || p.id === pinned);
-      pending = firstUsable(id, (p) => p.resolve(id), (s) => s != null, "metadata", candidates)
-        .then((hit) => {
-          const selected = options.hybrid ? active.get(id) : undefined;
-          if (selected != null && hit?.provider !== selected) return null;
-          const metadata = hit?.value;
-          const symbol = metadata ? { ...metadata, name: id } : null;
-          if (symbol) {
-            resolved.set(id, symbol);
-            resolvedAt.set(id, Date.now());
-            while (resolved.size > 512) { const oldest = resolved.keys().next().value; if (oldest === undefined) break; resolved.delete(oldest); resolvedAt.delete(oldest); }
-            for (const fn of [...resolvedListeners]) fn(symbol);
-            notify(symbolListeners);
+      pending = (async (): Promise<Symbol | null> => {
+        let lastError: Error | null = null;
+        for (let attempt = 0; attempt < RESOLVE_ATTEMPTS; attempt++) {
+          try {
+            const hit = await firstUsable(id, (p) => p.resolve(id), (s) => s != null, "metadata", candidates);
+            const selected = options.hybrid ? active.get(id) : undefined;
+            if (selected != null && hit?.provider !== selected) return null;
+            const metadata = hit?.value;
+            const symbol = metadata ? { ...metadata, name: id } : null;
+            if (symbol) {
+              resolved.set(id, symbol);
+              resolvedAt.set(id, Date.now());
+              while (resolved.size > 512) { const oldest = resolved.keys().next().value; if (oldest === undefined) break; resolved.delete(oldest); resolvedAt.delete(oldest); }
+              for (const fn of [...resolvedListeners]) fn(symbol);
+              notify(symbolListeners);
+            }
+            return symbol;
+          } catch (err) {
+            lastError = err as Error;
+            if (isAbortError(err)) break;
+            // A failed resolve used to vanish silently: the fire-and-
+            // forget call sites swallow it, no entry was cached, and no
+            // retry was ever scheduled. Record it per provider so the
+            // monitor shows it, then retry with backoff.
+            for (const p of candidates) diagnostics.resolve(p.id, false, lastError.message);
+            if (attempt < RESOLVE_ATTEMPTS - 1) {
+              await new Promise((resolve) => setTimeout(resolve, RESOLVE_RETRY_DELAYS_MS[attempt] ?? 1500));
+            }
           }
-          return symbol;
-        })
+        }
+        throw lastError ?? new Error(`No provider could load metadata for ${id}`);
+      })()
         .finally(() => resolving.delete(key));
       resolving.set(key, pending);
     }

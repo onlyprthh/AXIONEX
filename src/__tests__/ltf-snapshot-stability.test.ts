@@ -334,4 +334,74 @@ describe("hook: refetches never flash the chart-bar profile", () => {
       uninstall();
     }
   });
+
+  it("hiding then showing a ready AVP never deletes its LTF snapshot (no chart-bar flash)", async () => {
+    const f = gapsFixture();
+    const chartBars: Candle[] = [...f.bars15m];
+    const avp: DrawingLine = {
+      id: "avp1",
+      type: "avp",
+      price: 1.304,
+      time: f.rangeStartAvp,
+      color: "#ffffff",
+    } as DrawingLine;
+    const setLtfProfile = vi.fn();
+    const manager = {
+      setTickProfile: vi.fn(),
+      setLtfProfile,
+      clearTickProfiles: vi.fn(),
+      clearLtfProfiles: vi.fn(),
+    };
+    const getCandles = vi.fn(async () => f.bars1m.map((b) => ({ ...b })));
+    const uninstall = setAdapter({
+      marketData: { getCandles } as unknown as OpenChartsAdapter["marketData"],
+    } as OpenChartsAdapter);
+    try {
+      const input = {
+        drawings: [avp],
+        candles: chartBars,
+        selectedSymbol: "FX:GBPUSD",
+        timeframe: "15m",
+        tickSize: 0.00001,
+        managerRef: { current: manager } as unknown as RefObject<DrawingToolsManager | null>,
+        activeProvider: "tvrelay",
+        replayEnd: null,
+      };
+      const { rerender } = renderHook((props: typeof input) => useProfileTickBackfill(props), {
+        initialProps: input,
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      const ready = setLtfProfile.mock.calls.map((c) => c[1] as LtfProfileSnapshot | null).filter((s) => s?.status === "ready");
+      expect(ready.length).toBeGreaterThanOrEqual(1);
+      expect(ready.at(-1)?.provenance?.barCount).toBe(f.bars1m.length);
+      const nullCalls = () => setLtfProfile.mock.calls.filter((c) => c[1] === null);
+
+      // Hide (legend eye): the snapshot must survive — the old code
+      // dropped it here, so showing again flashed the 15m fallback.
+      rerender({ ...input, drawings: [{ ...avp, hidden: true }] });
+      expect(nullCalls()).toEqual([]);
+      expect(setLtfProfile.mock.calls.at(-1)?.[1]?.status).toBe("ready");
+
+      // Show again: before the refetch even starts (settle timer not
+      // yet fired) there must be no null and no fallback — the retained
+      // snapshot is still what the primitive paints.
+      rerender({ ...input, drawings: [avp] });
+      expect(nullCalls()).toEqual([]);
+      expect(setLtfProfile.mock.calls.at(-1)?.[1]?.status).toBe("ready");
+      expect(setLtfProfile.mock.calls.at(-1)?.[1]?.provenance?.barCount).toBe(f.bars1m.length);
+
+      // The refetch completes and the snapshot is still the full LTF one.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(nullCalls()).toEqual([]);
+      const afterShow = setLtfProfile.mock.calls.map((c) => c[1] as LtfProfileSnapshot | null).at(-1)!;
+      expect(afterShow.status).toBe("ready");
+      expect(afterShow.provenance?.barCount).toBe(f.bars1m.length);
+    } finally {
+      uninstall();
+    }
+  });
 });
