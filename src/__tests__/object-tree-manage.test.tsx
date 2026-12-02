@@ -36,6 +36,7 @@ function renderTree(drawings: DrawingLine[]) {
       onSelectDrawing={handlers.onSelectDrawing}
       bar={null}
       intraday={false}
+      subDaily={false}
     />,
   );
   return { ...view, handlers };

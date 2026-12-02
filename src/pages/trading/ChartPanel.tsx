@@ -92,7 +92,7 @@ import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
 import { SymbolFlags } from "../chart/ui.tsx";
 import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, sessionOpenOffsets, timeframeSeconds } from "../../market/timeframes.ts";
-import { chartClockFor, createChartClock, registerChartClock, setChartTimeShift, setChartTimezone, type ChartClock } from "../../lib/chart-time.ts";
+import { chartClockFor, createChartClock, registerChartClock, setChartTimeShift, setChartTimezone, toWallClockSec, type ChartClock } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
 // Lazy: the inline text editor only mounts while a drawing label is being
@@ -2599,8 +2599,12 @@ export function ChartPanel({
       localization: {
         // The crosshair's label writes the year out ("2026"), so it is never
         // read as a day of the month.
-        timeFormatter: (t: Time) =>
-          formatAxisTime(t as number, (timeframeMs(timeframeRef.current) || 60_000) < 86_400_000, true),
+        timeFormatter: (t: Time) => {
+          // Daily+ bars carry raw UTC; the crosshair label must read in the
+          // chart zone, like the Data window and the axis ticks below.
+          const subDaily = (timeframeMs(timeframeRef.current) || 60_000) < 86_400_000;
+          return formatAxisTime(toWallClockSec(t as number, subDaily), subDaily, true);
+        },
       },
       layout: {
         attributionLogo: showAttributionLogo,
@@ -2666,13 +2670,18 @@ export function ChartPanel({
         // default "21 Nov" / 24-hour times. Reads the live timeframe and
         // the 12-hour preference on every call, so a timeframe or format
         // switch re-labels without recreating the chart.
-        tickMarkFormatter: (time: Time, tickMarkType: number) =>
-          formatTimeAxisTick(
-            time as number,
+        tickMarkFormatter: (time: Time, tickMarkType: number) => {
+          const subDaily = (timeframeMs(timeframeRef.current) || 60_000) < 86_400_000;
+          return formatTimeAxisTick(
+            // Daily+ ticks carry raw UTC; the label must read in the chart
+            // zone ("2 Dec" for a 2D bar opening 22:00 UTC, in Kolkata).
+            // Intraday ticks arrive already shifted and pass through.
+            toWallClockSec(time as number, subDaily),
             tickMarkType,
-            (timeframeMs(timeframeRef.current) || 60_000) < 86_400_000,
+            subDaily,
             axisTimeOptions.hour12,
-          ),
+          );
+        },
         // TradingView's time scale keeps the newest bar in place while the
         // wheel zooms (its rightBarStaysOnScroll default).
         rightBarStaysOnScroll: true,

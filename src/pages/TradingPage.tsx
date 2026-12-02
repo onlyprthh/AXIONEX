@@ -16,6 +16,7 @@ import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
 import { createWorkspaceFile } from "../lib/workspace-transfer.ts";
 import type { WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
 import { useMarketInterest, useQuoteStats, useActiveProvider, useBackupFailoverSync } from "../market/index.ts";
+import { isIntraday } from "../market/timeframes.ts";
 import { chartTitle } from "../routing.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
@@ -796,6 +797,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             onSelectDrawing={(id) => window.dispatchEvent(new CustomEvent(SELECT_DRAWING_EVENT, { detail: id }))}
             bar={crosshairBar}
             intraday={!["1d", "1w"].includes(t.timeframe)}
+            subDaily={isIntraday(t.timeframe)}
             // A missing change is unknown, not zero: pass no dayChange so
             // the data window omits the row instead of rendering NaN.
             dayChange={stats && !statsLastKnown && stats.change != null && stats.changePct != null ? { change: stats.change, changePct: stats.changePct } : null}

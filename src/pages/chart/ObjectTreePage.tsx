@@ -6,6 +6,7 @@ import { compactVolume } from "../../lib/volume-format.ts";
 import type { DrawingLine } from "../trading/constants.ts";
 import type { CrosshairBar } from "../trading/ChartPanel.tsx";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
+import { toWallClockSec } from "../../lib/chart-time.ts";
 import { notAvailable } from "./notAvailable.ts";
 import { MenuDivider, MenuItem, Popover } from "./ui.tsx";
 import { priceDigitsFor } from "../../lib/price-digits.ts";
@@ -118,6 +119,13 @@ export function ObjectTreePage(props: {
   onSelectDrawing: (id: string) => void;
   bar: CrosshairBar | null;
   intraday: boolean;
+  /**
+   * True when the pane's interval is sub-daily. This is NOT the same as
+   * `intraday`: a 2D bar shows a Time line (`intraday` true) but its
+   * `bar.time` is raw UTC — the pane clock shifts only sub-daily bars — so
+   * the Data window shifts daily+ bars into the chart zone itself.
+   */
+  subDaily: boolean;
   dayChange?: { change: number; changePct: number } | null;
 }) {
   const [tab, setTab] = useState<"tree" | "data">("tree");
@@ -325,7 +333,7 @@ function Row({
   );
 }
 
-function DataWindow({ symbol, intervalLabel, bar, intraday, dayChange }: Parameters<typeof ObjectTreePage>[0]) {
+function DataWindow({ symbol, intervalLabel, bar, intraday, subDaily, dayChange }: Parameters<typeof ObjectTreePage>[0]) {
   const colon = symbol.indexOf(":");
   const title = colon > 0 ? `${symbol.slice(colon + 1)} · ${intervalLabel} · ${symbol.slice(0, colon)}` : `${symbol} · ${intervalLabel}`;
   if (!bar) return <div className="p-4 text-[14px] text-muted-foreground">No data</div>;
@@ -340,8 +348,13 @@ function DataWindow({ symbol, intervalLabel, bar, intraday, dayChange }: Paramet
   const ch = bar.prevClose != null ? bar.close - bar.prevClose : bar.close - bar.open;
   const chPct = bar.prevClose ? (ch / bar.prevClose) * 100 : 0;
   const signed = (v: number, digits = d) => `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}`;
-  const dateText = formatAxisTime(bar.time, false);
-  const timeText = intraday ? formatAxisTime(bar.time, true).slice(dateText.length + 1) : null;
+  // Daily+ bars carry raw UTC in `bar.time` (the pane clock shifts only
+  // sub-daily bars); their Date/Time lines must read in the chart zone —
+  // a 2D bar opening 22:00 UTC is 03:30 the next day in Asia/Calcutta.
+  // Intraday bars arrive already shifted and pass through untouched.
+  const displayTime = toWallClockSec(bar.time, subDaily);
+  const dateText = formatAxisTime(displayTime, false);
+  const timeText = intraday ? formatAxisTime(displayTime, true).slice(dateText.length + 1) : null;
   return (
     <div className="tv-scroll min-h-0 flex-1 px-4 py-3 text-[14px]">
       <Line label="Date" value={dateText} />
