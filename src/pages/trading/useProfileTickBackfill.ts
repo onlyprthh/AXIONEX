@@ -179,13 +179,21 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         !d.hidden &&
         isDrawingVisibleOn(d, timeframe),
     );
-    // Drop snapshots for drawings that are no longer profiles.
-    const liveIds = new Set(profiles.map((d) => d.id));
+    // Drop snapshots only for drawings that no longer exist or are no
+    // longer profiles — NOT for hidden or timeframe-invisible ones.
+    // Hiding a profile (legend eye) used to delete its LTF snapshot, so
+    // showing it again flashed the coarser chart-bar profile until the
+    // refetch finished; the primitive keeps `_ltfProfiles` across
+    // setDrawings, so retaining the snapshot here means show paints the
+    // LTF profile immediately, with no fallback frame.
+    const existingProfileIds = new Set(
+      drawings.filter((d) => d.type === "frvp" || d.type === "avp").map((d) => d.id),
+    );
     for (const id of [...snapshotsRef.current.keys()]) {
-      if (!liveIds.has(id)) setSnap(id, null);
+      if (!existingProfileIds.has(id)) setSnap(id, null);
     }
     for (const id of [...ltfSnapsRef.current.keys()]) {
-      if (!liveIds.has(id)) setLtf(id, null);
+      if (!existingProfileIds.has(id)) setLtf(id, null);
     }
     if (!hasAdapter() || !manager || profiles.length === 0) {
       jobsRef.current.clear();

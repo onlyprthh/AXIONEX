@@ -4,6 +4,8 @@ export interface ProviderMetrics {
   historyFailed: number; lastTickAt?: number; lastProbeMs?: number;
   lastProbeOk?: boolean; lastError?: string; probeSamples: number[];
   probeStartedAt?: number; lastProbeAt?: number;
+  /** Failed symbol-metadata resolves (session-spec source of truth). */
+  resolveFailed?: number;
 }
 export interface InstrumentMetrics { provider: string; receivedAt: number; eventAt: number }
 const providers = new Map<string, ProviderMetrics>();
@@ -12,7 +14,7 @@ const closedMarkets = new Map<string, { provider: string; detail: string; report
 function metric(id: string): ProviderMetrics {
   let m = providers.get(id);
   if (!m) {
-    m = { received: 0, accepted: 0, rejected: 0, historyOk: 0, historyFailed: 0, probeSamples: [] };
+    m = { received: 0, accepted: 0, rejected: 0, historyOk: 0, historyFailed: 0, resolveFailed: 0, probeSamples: [] };
     providers.set(id, m);
   }
   return m;
@@ -53,6 +55,19 @@ export const diagnostics = {
   },
   history(id: string, ok: boolean, error?: string) {
     const m = metric(id); if (ok) m.historyOk++; else { m.historyFailed++; m.lastError = error; }
+  },
+  /**
+   * Symbol-metadata resolve outcome. A failed resolve used to vanish
+   * silently (fire-and-forget call sites swallow it), leaving the symbol
+   * spec-less — session breaks then fell back to UTC midnight with
+   * nothing in the monitor to explain it. Failures land here as
+   * lastError, like history failures, so they are observable.
+   */
+  resolve(id: string, ok: boolean, error?: string) {
+    const m = metric(id);
+    if (ok) return;
+    m.resolveFailed = (m.resolveFailed ?? 0) + 1;
+    m.lastError = error;
   },
   beginProbe(id: string) { metric(id).probeStartedAt = Date.now(); },
   probe(id: string, elapsed: number, ok: boolean, error?: string) {
