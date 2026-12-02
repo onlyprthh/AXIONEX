@@ -42,6 +42,7 @@ describe("Session breaks as a listed indicator", () => {
         onSelectDrawing={vi.fn()}
         bar={null}
         intraday
+        subDaily
       />,
     );
     expect(screen.getByText("Session breaks")).toBeTruthy();
@@ -66,6 +67,7 @@ describe("Session breaks as a listed indicator", () => {
         onSelectDrawing={vi.fn()}
         bar={null}
         intraday
+        subDaily
       />,
     );
     expect(screen.queryByText("Session breaks")).toBeNull();

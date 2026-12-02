@@ -3,10 +3,12 @@
  * default. lightweight-charts has no timezone option and reads every time as
  * UTC, so intraday bar times are shifted by the local UTC offset on the way
  * into the chart ("chart time") and back on the way out. Daily and longer
- * bars are dates and are never shifted.
- *
- * Everything outside the chart (data, drawings, orders, replay) stays in real
- * UTC seconds; only the chart boundary converts.
+ * bars are dates and are never shifted at the chart boundary — but their
+ * DISPLAYED date/time still has to read in the chart zone (a 2D bar opening
+ * 22:00 UTC is 03:30 the next day in Asia/Calcutta), so the display
+ * formatters shift them with `toWallClockSec` below. Everything outside the
+ * chart (data, drawings, orders, replay) stays in real UTC seconds; only
+ * the chart boundary converts.
  */
 
 let shifting = true;
@@ -85,6 +87,20 @@ export function fromChartTime(chartSec: number): number {
   if (!shifting) return chartSec;
   const guess = chartSec - localOffsetSec(chartSec);
   return chartSec - localOffsetSec(guess);
+}
+
+/**
+ * Chart seconds → seconds whose UTC fields read the chart-zone wall clock,
+ * for DISPLAY formatting only (Data window, time-axis labels, crosshair).
+ * Intraday chart seconds arrive already shifted by the pane clock, so they
+ * pass through untouched; daily and longer bars carry raw UTC (the pane
+ * clock returns offset 0 for them), so shift them by the chart zone here.
+ * DST-aware: the offset is taken at the bar's own instant, not now. The
+ * value is only ever fed to UTC-getter formatters — never back into the
+ * chart, the aggregation, or a `from()` conversion.
+ */
+export function toWallClockSec(chartSec: number, subDaily: boolean): number {
+  return subDaily ? chartSec : chartSec + localOffsetSec(chartSec);
 }
 
 /** The viewer's offset as TradingView writes it: "UTC+8", "UTC−5:30", "UTC". */
