@@ -3,8 +3,10 @@ import {
   canSyncToSupabase,
   getSupabaseUserId,
   isSupabaseConfigured,
+  markPrefsHydrated,
   outboxKeyFor,
   pendingSupabaseWrites,
+  resetPrefsHydratedForTests,
   retrySupabaseWrites,
   supabaseDrawings,
   supabasePrefs,
@@ -27,10 +29,17 @@ function fakeJwt(sub: string): string {
 function signIn(user = "user-123"): void {
   vi.stubEnv("VITE_SUPABASE_URL", `https://${REF}.supabase.co`);
   vi.stubEnv("VITE_SUPABASE_ANON_KEY", "anon-key");
+  // These scenarios simulate a browser that has completed its first
+  // cloud prefs load: the drain gate's hydration flag is set, so
+  // base-uncertain prefs ops drain as they did before the gate (the
+  // unhydrated case is covered by the A-021 tests in
+  // settings-sync-fixes.test.ts).
+  markPrefsHydrated();
   localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: fakeJwt(user) }));
 }
 
 afterEach(() => {
+  resetPrefsHydratedForTests();
   vi.unstubAllEnvs();
   localStorage.clear();
   vi.restoreAllMocks();

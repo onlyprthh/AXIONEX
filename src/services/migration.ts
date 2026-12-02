@@ -52,6 +52,7 @@ import {
   canSyncToSupabase,
   dispatchSyncStatus,
   getSupabaseUserId,
+  markPrefsHydrated,
   supabaseDrawings,
   supabasePrefs,
 } from "./supabase.ts";
@@ -709,6 +710,12 @@ async function runDataMigrationInner(ownerId: string | null, scope: string | nul
     assertOwner();
     if (cloudPrefs === undefined) throw new Error("Cloud preferences could not be read");
     if (cloudPrefs === null) {
+      // A-021 arming: the cloud holds no prefs row, so there is
+      // nothing this upload could blank — the local prefs ARE the
+      // first row. Mark the baseline established so this upload
+      // drains at once (and the verify lookup below sees it) instead
+      // of waiting for the hook's mount pull.
+      markPrefsHydrated();
       const localPrefs = readTraderPrefs();
       let prefs: TraderPrefs = localPrefs;
       if (safeStorage.getItem(workspaceKey("trader_prefs", scope)) === null) {

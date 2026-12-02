@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   pendingSupabaseWrites,
   pendingOpsForScope,
+  resetPrefsHydratedForTests,
   resetRetryState,
   retrySupabaseWrites,
   supabaseDrawings,
@@ -40,6 +41,10 @@ afterEach(async () => {
   // test with a different fetch stub.
   await new Promise((r) => setTimeout(r, 0));
   resetRetryState();
+  // The prefs-hydration flag is page-lifetime module state: a test that
+  // resolves the mount pull sets it, and the next test must start
+  // unhydrated or the drain gate would be open from the start.
+  resetPrefsHydratedForTests();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -473,6 +478,106 @@ describe("prefs drain waits for hydration (A-021)",()=>{
       const body=await rows.json() as Array<{prefs:Record<string,unknown>}>;
       expect(body[0]!.prefs.colorBackground).toBe("#9092aa");
     }finally{hook.unmount();}
+  });
+
+  // A-021 arming gap (1) — pre-mount: the first gate only deferred
+  // while a hydrated-provider was registered, so a prefs op enqueued
+  // + drained before the hook mounted went out base-uncertain (proven
+  // 3 Dec 2026 ~00:32 IST: the fresh check browser's first ops, base
+  // 0). The module-level flag is false from page start, so the drain
+  // defers the op even though no hook exists yet — and it drains with
+  // the hydrated preset once the first load lands.
+  it("a base-uncertain prefs op staged before the hook mounts is not sent until the first cloud load completes",async()=>{
+    installLocksMock();signIn();
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_PREFS","1");
+    const server=new FakeSyncServer();
+    vi.stubGlobal("fetch",server.handle);
+    const original=getChartPreferencesFromStorage();
+    const presetPrefs={...original,colorBackground:"#9092aa",candleUpColor:"#90bff926",topMargin:"10",bottomMargin:"10",cursorMode:"dot"};
+    // No hook mounted: a direct prefs save (the boot migration /
+    // timeframe-save shape) journals promptly, as before …
+    expect(sync.supabasePrefs.saveSync("",{cursorMode:"arrow"})).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(1);
+    // … but the drain must not send it yet: the flag is false until
+    // the first cloud load completes. (An explicit retry is the
+    // post-close-flush shape too — the drain still defers.)
+    await expect(retrySupabaseWrites()).resolves.toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(server.rpcBodies.flatMap((b)=>b.p_operations).filter((op)=>op.table==="chart_preferences")).toHaveLength(0);
+    // Now the hook mounts and its first load lands with the preset.
+    let resolveLoad!:(value:unknown)=>void;
+    const loadGate=new Promise<unknown>((resolve)=>{resolveLoad=resolve;});
+    const load=vi.spyOn(sync.supabasePrefs,"lookup").mockImplementation(()=>loadGate as Promise<{prefs:Record<string,unknown>;revision:number;deleted_at:null}>);
+    const hook=renderHook(()=>useSupabasePrefsSync());
+    try{
+      await waitFor(()=>expect(load).toHaveBeenCalled());
+      // Still unhydrated while the load is in flight: the retry
+      // loop's kick must not send it either.
+      await expect(retrySupabaseWrites()).resolves.toBe(false);
+      expect(server.rpcBodies.flatMap((b)=>b.p_operations).filter((op)=>op.table==="chart_preferences")).toHaveLength(0);
+      resolveLoad({prefs:presetPrefs,revision:7,deleted_at:null});
+      await waitFor(()=>expect(getChartPreferencesFromStorage().colorBackground).toBe("#9092aa"),{timeout:5000});
+      await expect(retrySupabaseWrites()).resolves.toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      const lastBody=server.rpcBodies[server.rpcBodies.length-1]!;
+      const sent=lastBody.p_operations[0]!;
+      expect(sent.table).toBe("chart_preferences");
+      const sentPrefs=sent.row.prefs as Record<string,unknown>;
+      expect(sentPrefs.colorBackground).toBe("#9092aa");
+      expect(sentPrefs.candleUpColor).toBe("#90bff926");
+    }finally{hook.unmount();}
+  });
+
+  // A-021 arming gap (2) — post-unmount: the first gate's provider
+  // was unregistered in the hook's cleanup, so a leftover queued op
+  // flushed base-uncertain after the window closed (proven 3 Dec
+  // 2026 ~00:45:08 IST, ~4 min after close — the A-018
+  // second-strike shape). The flag is never cleared on unmount, so
+  // the unmount flush still defers — and the op drains with the
+  // hydrated preset once a later mount's load lands.
+  it("a prefs op flushed at unmount is not sent base-uncertain while the hook is unmounted",async()=>{
+    installLocksMock();signIn();
+    vi.stubEnv("VITE_AXIONEX_ATOMIC_PREFS","1");
+    const server=new FakeSyncServer();
+    vi.stubGlobal("fetch",server.handle);
+    const original=getChartPreferencesFromStorage();
+    const presetPrefs={...original,colorBackground:"#9092aa",candleUpColor:"#90bff926",topMargin:"10",bottomMargin:"10",cursorMode:"dot"};
+    let resolveLoad!:(value:unknown)=>void;
+    const loadGate=new Promise<unknown>((resolve)=>{resolveLoad=resolve;});
+    const load=vi.spyOn(sync.supabasePrefs,"lookup").mockImplementation(()=>loadGate as Promise<{prefs:Record<string,unknown>;revision:number;deleted_at:null}>);
+    const hook=renderHook(()=>useSupabasePrefsSync());
+    try{
+      await waitFor(()=>expect(load).toHaveBeenCalled());
+      // A local edit staged while the first load is still in flight:
+      // pending, not yet journaled (the 350 ms debounce has not run).
+      act(()=>updateChartPreferences({cursorMode:"arrow"}));
+      // Unmount: the debounce-save cleanup flushes the pending edit
+      // into the journal and kicks a best-effort drain — the exact
+      // shape of the post-close flush. The op must stay queued.
+      hook.unmount();
+      await expect(retrySupabaseWrites()).resolves.toBe(false);
+      expect(pendingSupabaseWrites()).toBe(1);
+      expect(server.rpcBodies.flatMap((b)=>b.p_operations).filter((op)=>op.table==="chart_preferences")).toHaveLength(0);
+      // A later mount's load lands with the preset; the op drains
+      // with the hydrated values, not the pre-hydration snapshot.
+      const hook2=renderHook(()=>useSupabasePrefsSync());
+      try{
+        resolveLoad({prefs:presetPrefs,revision:7,deleted_at:null});
+        await waitFor(()=>expect(getChartPreferencesFromStorage().colorBackground).toBe("#9092aa"),{timeout:5000});
+        await expect(retrySupabaseWrites()).resolves.toBe(true);
+        expect(pendingSupabaseWrites()).toBe(0);
+        const lastBody=server.rpcBodies[server.rpcBodies.length-1]!;
+        const sent=lastBody.p_operations[0]!;
+        expect(sent.table).toBe("chart_preferences");
+        const sentPrefs=sent.row.prefs as Record<string,unknown>;
+        expect(sentPrefs.colorBackground).toBe("#9092aa");
+        expect(sentPrefs.candleUpColor).toBe("#90bff926");
+      }finally{hook2.unmount();}
+    }finally{
+      // Idempotent: already unmounted above, except on the
+      // early-failure path.
+      hook.unmount();
+    }
   });
 });
 

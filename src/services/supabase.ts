@@ -673,16 +673,54 @@ export function registerPrefsSnapshotProvider(fn: (() => Record<string, unknown>
   prefsSnapshotProvider = fn;
 }
 
-/** A-021: whether the mount pull has seen the server prefs row (or
- * confirmed there is none). Registered by useSupabasePrefsSync; null =
- * no provider (the hook never mounted) — the drain treats that as
- * hydrated, so paths that never hydrate keep today's behaviour and
- * the server-side uncertain-base guard is their backstop. While the
- * hook is mounted, the drain defers base-uncertain prefs ops until
- * this is true (see drainJournal). */
-let prefsHydratedProvider: (() => boolean) | null = null;
-export function registerPrefsHydratedProvider(fn: (() => boolean) | null): void {
-  prefsHydratedProvider = fn;
+/** A-021 (arming fix, 3 Dec 2026): whether this page lifetime has
+ * established the chart-preferences baseline — the mount pull has
+ * seen the server prefs row (or confirmed there is none) and merged
+ * it into the local state. Set once by useSupabasePrefsSync (and by
+ * the boot migration when it confirms the cloud holds no prefs row);
+ * NEVER cleared, not even on unmount.
+ *
+ * The first version of this gate asked a provider registered by the
+ * hook and treated "no provider" as hydrated — which left two arming
+ * gaps, both proven from the op log: (1) BEFORE the hook mounts, a
+ * prefs op enqueued + drained during boot (the boot migration's
+ * upload, a timeframe save) went out base-uncertain because no
+ * provider was registered yet; (2) AFTER unmount, the effect cleanup
+ * unregistered the provider, so a leftover queued op flushed
+ * base-uncertain after the window closed (00:45:08 IST, ~4 min
+ * after close — the A-018 second-strike shape). The provider was
+ * also a single module slot shared by the two hook instances
+ * (TradingPage + ChartPanel), so one instance's unmount disarmed the
+ * gate while the other was still mounted. A module flag set once and
+ * never cleared closes both gaps: the drain defers a base-uncertain
+ * prefs op until the flag is set, no matter when the op was enqueued
+ * or whether the hook is mounted (see drainJournal).
+ *
+ * No-deadlock note: every path that can enqueue a prefs op runs on
+ * the trading page, where the hook always mounts (TradingPage, and
+ * ChartPanel when workspace services are on) and its mount pull
+ * always runs — so the flag always gets set in a live session. The
+ * boot migration marks it itself when it confirms the cloud holds
+ * no row (nothing to protect; the upload IS the first row). While
+ * the flag is false the deferral is bounded, not stuck: the drain
+ * reports "waiting for cloud preferences to load" into the retry
+ * state (diagnostics) and the sync status, and the backoff timer
+ * re-kicks the drain, so the op is never dropped and drains as soon
+ * as hydration lands. The server-side uncertain-base guard (A-021
+ * migration) stays the backstop for any op that does go out
+ * base-uncertain. */
+let prefsHydrated = false;
+/** True once this page lifetime has established the prefs baseline (see above). */
+export function isPrefsHydrated(): boolean {
+  return prefsHydrated;
+}
+/** Mark the prefs baseline established. Set once; never cleared (see above). */
+export function markPrefsHydrated(): void {
+  prefsHydrated = true;
+}
+/** Test support only: reset the page-lifetime hydration flag between scenarios. */
+export function resetPrefsHydratedForTests(): void {
+  prefsHydrated = false;
 }
 
 /** A-018: refresh a queued chart_preferences op from the latest local
@@ -756,13 +794,20 @@ async function drainJournal(userId: string): Promise<boolean> {
     // preset #9092aa / #90bff926). Defer the group — the backoff retry
     // re-kicks the drain once hydrated — and leave the ops queued.
     // Ops with an observed base are unaffected: the 3-way merge
-    // protects them. No provider registered means the hook never
-    // mounted, so the drain proceeds as before.
+    // protects them. The gate reads the module-level hydration flag
+    // (isPrefsHydrated), NOT provider registration: the flag is false
+    // from page start until the mount pull lands, so it also covers
+    // ops enqueued + drained before the hook mounts and ops flushed
+    // after it unmounts (both proven to escape, 3 Dec 2026 ~00:32
+    // and ~00:45 IST). The wait is surfaced (retry state + sync
+    // status) and bounded by the backoff retry — never a silent
+    // stall, never a base-uncertain send.
     const hasUncertainPrefsOp = group.some(
       (op) => op.table === "chart_preferences" && op.base_content == null,
     );
-    if (hasUncertainPrefsOp && prefsHydratedProvider && !prefsHydratedProvider()) {
+    if (hasUncertainPrefsOp && !isPrefsHydrated()) {
       notifyDrainResult(false, "waiting for cloud preferences to load");
+      dispatchSyncStatus("retrying", "Waiting for cloud preferences to load — queued writes will send once loaded");
       return false;
     }
     // A-018: a stuck queue drains stale snapshots — refresh any prefs

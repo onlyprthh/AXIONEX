@@ -11,9 +11,9 @@ import {
 import {
   dispatchSyncStatus,
   getStoredSupabaseUserId,
+  markPrefsHydrated,
   pendingOpsForScope,
   queueAtomicMutationsSync,
-  registerPrefsHydratedProvider,
   registerPrefsSnapshotProvider,
   type AtomicMutation,
   startSyncRetryLoop,
@@ -143,15 +143,17 @@ export function useSupabasePrefsSync(enabled=true): void {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPrefsRef = useRef<PendingPrefs | null>(null);
   const observedPrefs = useRef<ObservedPrefsBase|null>(null);
-  const hydratedRef = useRef(false);
-  // A-021: true once the mount pull has seen the server row (or
-  // confirmed there is none). Until then this browser has no observed
-  // base, so a prefs upload would go out base-uncertain — and the
-  // server's per-key LWW would let a fresh browser's all-defaults
-  // snapshot blank a stored preset it never saw (proven 2 Dec 2026
-  // ~23:05 IST: the fresh profile's first op, base NULL, blanked
-  // colorBackground #9092aa / candleUpColor #90bff926). flushPending
-  // defers while this is false; the 2 s retry flushes once it opens.
+  // A-021: the mount pull sets the module-level hydration flag (see
+  // markPrefsHydrated in services/supabase.ts) once it has seen the
+  // server row (or confirmed there is none). Until then this browser
+  // has no observed base, so a prefs upload would go out
+  // base-uncertain — and the server's per-key LWW would let a fresh
+  // browser's all-defaults snapshot blank a stored preset it never
+  // saw (proven 2 Dec 2026 ~23:05 IST: the fresh profile's first op,
+  // base NULL, blanked colorBackground #9092aa / candleUpColor
+  // #90bff926). The flag is set once and never cleared on unmount,
+  // so the drain gate stays armed across the pre-mount and
+  // post-unmount gaps (see services/supabase.ts).
 
   // Retry durable queued mutations while this browser is open. The loop
   // lives in supabase.ts: unbounded exponential backoff with jitter,
@@ -166,18 +168,12 @@ export function useSupabasePrefsSync(enabled=true): void {
     // all-defaults snapshot over the stored preset. The store is
     // localStorage-backed, so the provider stays valid after unmount.
     registerPrefsSnapshotProvider(() => snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string, unknown>));
-    // A-021: let the journal drain defer a base-uncertain prefs op
-    // until the mount pull has seen the server row (see drainJournal
-    // in services/supabase.ts) — a fresh browser's defaults must not
-    // leave the machine before it has seen the stored preset.
-    registerPrefsHydratedProvider(() => hydratedRef.current);
     void runSyncV2Cutover().catch(() => undefined);
     // The live chart_preferences conflict (local rev123 vs cloud rev228)
     // reconciles by per-key merge — no owner pick, no whole-row overwrite.
     void reconcileLivePrefsConflict(getChartPreferencesFromStorage() as unknown as Record<string, unknown>).catch(() => undefined);
     const stop = startSyncRetryLoop();
     return () => {
-      registerPrefsHydratedProvider(null);
       stop();
     };
   }, [enabled]);
@@ -216,11 +212,11 @@ export function useSupabasePrefsSync(enabled=true): void {
     let again = false;
     const attempt = (isRetry: boolean) => {
       // A-021: a staged local edit must never block the mount pull —
-      // the pull is what opens the upload gate (hydratedRef), and a
-      // pre-pull edit used to deadlock the load (pending set → attempt
-      // returned early forever) while its op went out base-uncertain.
-      // The merge below already accounts for a staged edit via the
-      // local-vs-baseline comparison.
+      // the pull is what opens the upload gate (markPrefsHydrated),
+      // and a pre-pull edit used to deadlock the load (pending set →
+      // attempt returned early forever) while its op went out
+      // base-uncertain. The merge below already accounts for a staged
+      // edit via the local-vs-baseline comparison.
       if (cancelled || !owner || workspaceScope() !== owner) return;
       if (inFlight) { again = true; return; }
       inFlight = true;
@@ -230,8 +226,10 @@ export function useSupabasePrefsSync(enabled=true): void {
         if (cancelled || owner !== workspaceScope()) return;
         // A-021: the server row has been seen (or confirmed absent) —
         // uploads may proceed from here. A failed lookup (undefined)
-        // leaves the gate closed.
-        if (remote !== undefined) hydratedRef.current = true;
+        // leaves the gate closed. The flag is module-level and never
+        // cleared on unmount, so the drain gate stays armed across
+        // the pre-mount and post-unmount gaps (see supabase.ts).
+        if (remote !== undefined) markPrefsHydrated();
         if (remote === null && before === JSON.stringify(getChartPreferencesFromStorage())) {
           observedPrefs.current={owner,revision:0,prefs:snapshotPrefs(getChartPreferencesFromStorage() as unknown as Record<string,unknown>)};
           const migration = legacyFavoritePatch({});
