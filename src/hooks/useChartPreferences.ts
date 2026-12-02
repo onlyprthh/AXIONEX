@@ -12,8 +12,10 @@ export { CHART_PREFS_UPDATED_EVENT };
 import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { parseDetailSections, type DetailSectionVisibility } from "../pages/chart/detailSections.ts";
 import {
+  getEffectiveTraderPrefs,
   getTraderPrefsStorageKey,
   readTraderPrefs as readScopedTraderPrefs,
+  setMemoryTraderPrefs,
   writeTraderPrefs as writeScopedTraderPrefs,
 } from "./useTraderPreferences.ts";
 
@@ -1217,8 +1219,11 @@ export function parseSymbolNotes(value: unknown): Record<string, string> {
   return out;
 }
 
-export function getChartPreferencesFromStorage(storedInput = readTraderPrefs()): ChartPreferences {
-  const prefs: TraderPrefs = { ...storedInput };
+export function getChartPreferencesFromStorage(storedInput?: TraderPrefs): ChartPreferences {
+  // A-018 live-failures: with no explicit input, read the effective local
+  // state — the in-memory copy while a rejected write is unpersisted — so
+  // the server preset reaches the chart even when storage rejects writes.
+  const prefs: TraderPrefs = { ...(storedInput ?? getEffectiveTraderPrefs()) };
   // A signed-out browser keeps reading its own legacy keys (the guard in
   // legacyPrefRaw); a signed-in owner adopts them only via
   // legacyCloudSettingsPatch, after the cloud row has been inspected.
@@ -1308,7 +1313,11 @@ export function getChartPreferencesFromStorage(storedInput = readTraderPrefs()):
 }
 
 export function updateChartPreferences(patch: Partial<ChartPreferences>): TraderPrefs {
-  const before = readTraderPrefs();
+  const stored = readTraderPrefs();
+  // A-018 live-failures: build on the effective state — when an earlier
+  // write was rejected by storage, the in-memory copy holds the latest
+  // values and a fresh write from the stale blob would clobber them.
+  const before = getEffectiveTraderPrefs();
   const next: TraderPrefs = { ...before };
   // Materialize older derived colors before a body color changes independently.
   next.candleBorderUpColor ??= next.candleUpColor ?? "";
@@ -1325,10 +1334,20 @@ export function updateChartPreferences(patch: Partial<ChartPreferences>): Trader
 
   const userId = useAuthStore.getState().user?.id;
   if (!writeScopedTraderPrefs(next, userId)) {
+    // A-018 live-failures: storage rejected the write (quota, private
+    // mode, blocked site data). The chart must still render the new
+    // prefs — keep them in memory and refresh React state from there.
+    // The persisted blob stays stale, so the next successful write
+    // re-persists the full effective row (see getChartPreferencesFromStorage).
+    setMemoryTraderPrefs(next, userId);
+    prefsRevision++;
     dispatchSyncStatus("offline", "Chart preferences could not be saved to browser storage");
     toast.warning("Chart settings could not be saved", "Browser storage rejected the change.");
-    return readTraderPrefs();
+    dispatchChartPrefsUpdated();
+    return next;
   }
+  // The blob now holds the values — drop the in-memory copy.
+  setMemoryTraderPrefs(null, userId);
   // Two-tab repair (see makeBlobPatchTracker): this function must stay
   // synchronous — callers and tests read the result and the blob back in
   // the same tick — so the async Web Locks API cannot wrap the
@@ -1337,9 +1356,12 @@ export function updateChartPreferences(patch: Partial<ChartPreferences>): Trader
   // value gets the change re-applied once on top of the new blob.
   const changed: Record<string, string> = {};
   for (const [k, v] of Object.entries(next)) {
-    if (before[k] !== v) changed[k] = v;
+    // Compare against the persisted blob (not the effective state): the
+    // tracker repairs disk clobbers, and the in-memory keys are disk
+    // changes too while a rejected write is unpersisted.
+    if (stored[k] !== v) changed[k] = v;
   }
-  if (Object.keys(changed).length > 0) chartPrefsTracker.track(before, changed);
+  if (Object.keys(changed).length > 0) chartPrefsTracker.track(stored, changed);
   prefsRevision++;
   dispatchChartPrefsUpdated();
   return next;

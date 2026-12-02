@@ -584,7 +584,15 @@ export function useSymbolSessions(symbol: string): SymbolSessions | null {
     queryKey: ["market", "tv-sessions", symbol],
     enabled: getConfiguredProviders().includes("tvrelay") && primed && feedMode === "relay",
     queryFn: async (): Promise<SymbolSessions | null> => {
-      const res = await fetch(`${relayBaseUrl()}/symbol?symbol=${encodeURIComponent(symbol)}`, { redirect: "error" });
+      // A-018 live-failures: the relay enforces auth on every route
+      // except /health — without the secret this fetch 401s and the
+      // countdown sessions (the session-breaks fallback when symbol
+      // metadata never arrives) are always null.
+      const relaySecret = import.meta.env.VITE_TV_RELAY_SECRET?.trim() || undefined;
+      const res = await fetch(`${relayBaseUrl()}/symbol?symbol=${encodeURIComponent(symbol)}`, {
+        redirect: "error",
+        ...(relaySecret ? { headers: { "X-Relay-Secret": relaySecret } } : {}),
+      });
       if (!res.ok) return null;
       const info = (await res.json()) as TvSymbolInfo;
       if (!info.timezone || !(info.session_display ?? info.session)) return null;

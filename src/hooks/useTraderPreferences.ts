@@ -35,6 +35,25 @@ export function readTraderPrefs(userId?: string | null): TraderPrefs {
   return parsePrefs(safeStorage.getItem(getTraderPrefsStorageKey(userId)));
 }
 
+// A-018 live-failures: an in-memory copy of the prefs blob, used when the
+// browser rejects a write (quota, private mode, blocked site data). The
+// chart must still render the new prefs — the persisted blob stays stale
+// until a write succeeds, so the effective local state is the memory copy
+// while one exists. Scoped by storage key, so an account switch never
+// leaks one user's prefs into another's.
+let memoryTraderPrefs: { key: string; prefs: TraderPrefs } | null = null;
+
+/** The effective local prefs: the in-memory copy while a rejected write is unpersisted, else the stored blob. */
+export function getEffectiveTraderPrefs(userId?: string | null): TraderPrefs {
+  const key = getTraderPrefsStorageKey(userId);
+  return memoryTraderPrefs?.key === key ? memoryTraderPrefs.prefs : readTraderPrefs(userId);
+}
+
+/** Keep (or clear, with null) the in-memory copy for the current scope. */
+export function setMemoryTraderPrefs(next: TraderPrefs | null, userId?: string | null): void {
+  memoryTraderPrefs = next ? { key: getTraderPrefsStorageKey(userId), prefs: { ...next } } : null;
+}
+
 export function writeTraderPrefs(prefs: TraderPrefs, userId?: string | null): boolean {
   return safeStorage.setJSON(getTraderPrefsStorageKey(userId), prefs);
 }
@@ -92,9 +111,16 @@ export function useTraderPreferences() {
     () => (next: TraderPrefs) => {
       if (getTraderPrefsStorageKey(useAuthStore.getState().user?.id) !== storageKey) return;
       if (!writeTraderPrefs(next, userId)) {
+        // A-018 live-failures: storage rejected the write — the edit must
+        // still render (in memory) instead of silently showing stale prefs.
+        setMemoryTraderPrefs(next, userId);
+        setPrefs(next);
+        applyAccentColorFromPrefs(next);
+        dispatchChartPrefsUpdated();
         toast.warning("Settings could not be saved", "Browser storage rejected the change.");
         return;
       }
+      setMemoryTraderPrefs(null, userId);
       setPrefs(next);
       applyAccentColorFromPrefs(next);
       dispatchChartPrefsUpdated();
@@ -107,8 +133,10 @@ export function useTraderPreferences() {
     () => (key: string, value: string) => {
       // Other dialogs and hook instances can write the same store; merge
       // against the latest persisted snapshot rather than a render closure.
+      // A-018: build on the effective state, so an edit made while a
+      // rejected write is unpersisted does not clobber it.
       if (getTraderPrefsStorageKey(useAuthStore.getState().user?.id) !== storageKey) return;
-      const next = { ...readTraderPrefs(userId), [key]: value };
+      const next = { ...getEffectiveTraderPrefs(userId), [key]: value };
       savePreferences(next);
     },
     [storageKey, userId, savePreferences],
