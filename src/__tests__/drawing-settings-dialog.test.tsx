@@ -210,7 +210,7 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     await user.selectOptions(screen.getByLabelText("Template"), "__defaults__");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({
-      width: 0.75,
+      width: 2,
       color: "#2962ff",
       text: "QM",
     });
@@ -532,7 +532,7 @@ describe("arrow dialog (drawings-recon 11)", () => {
     await user.selectOptions(screen.getByLabelText("Template"), "__defaults__");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate.mock.calls[0]![0]).toMatchObject({
-      width: 0.75,
+      width: 2,
       color: "#07BCD4",
       text: "Hi",
     });
@@ -1244,7 +1244,7 @@ describe("dialog draft sync, staged templates, preview cleanup (H5/M5/M6)", () =
     expect(screen.getByPlaceholderText("Add text")).toHaveValue("QM");
     await user.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 0.75 });
+    expect(onUpdate.mock.calls[0]?.[0]).toMatchObject({ text: "QM", color: "#00ff00", width: 2 });
   });
 
   it("H5: a touched field wins over an external change to the same field", async () => {

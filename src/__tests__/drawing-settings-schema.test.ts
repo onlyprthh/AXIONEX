@@ -129,8 +129,9 @@ describe("drawing settings schemas", () => {
       leverage: 10000,
       pointValue: 1,
       // TV's Lines row: grey, 1px, solid (live-TV settings test, 29 Nov 2026).
+      // A-018: the line follows the owner's 2px global default, not TV's 1px.
       color: "#787b86",
-      width: 1,
+      width: 2,
       lineStyle: "solid",
       positionProfitColor: "#089981",
       positionProfitOpacity: 0.2,
@@ -193,7 +194,7 @@ describe("drawing settings schemas", () => {
       validateStylePatch("fibonacci", { fibLevelsMode: "sideways", fibTextSide: "middle", fibLevelOpacities: "nope", fibLevelTexts: 42 }),
     ).toEqual({});
     // The Trend line defaults to a thin dashed connector (TV's fib dialog).
-    expect(schemaDefaultsFor("fibonacci")).toMatchObject({ width: 1, lineStyle: "dashed" });
+    expect(schemaDefaultsFor("fibonacci")).toMatchObject({ width: 2, lineStyle: "dashed" });
   });
 
   it("pickStyle only keeps the tool's own schema keys", () => {

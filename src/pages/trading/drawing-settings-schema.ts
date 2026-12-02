@@ -254,9 +254,10 @@ const rangeFields = (extend: "vertical" | "horizontal" | "none"): SettingsField[
  * so `fibLevels` stays default-undefined here for both. */
 const fibFields = (): SettingsField[] => [
       // The drawing's own line IS the Trend line (TV: grey dashed diagonal
-      // in the help screenshot) — 1px dashed by default. The levels have
-      // their own shared style below (TV "Levels line" row).
-      ...lineFields("#2962ff", 1, "renderers.ts:renderFibonacci", "dashed"),
+      // in the help screenshot) — dashed by default, at the global default
+      // width (A-018: the owner's 2px default governs; TV's own is 1px).
+      // The levels have their own shared style below (TV "Levels line" row).
+      ...lineFields("#2962ff", DEFAULT_DRAWING_STROKE, "renderers.ts:renderFibonacci", "dashed"),
       { key: "fibShowConnector", kind: "toggle", label: "Trend line", tab: "style", default: true, consumes: "renderers.ts:renderFibConnector" },
       { key: "fibLevelsWidth", kind: "width", label: "Levels line width", tab: "style", default: DEFAULT_DRAWING_STROKE, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "resolve.ts:resolveFibLevels" },
       { key: "fibLevelsLineStyle", kind: "lineStyle", label: "Levels line style", tab: "style", default: "solid", consumes: "resolve.ts:resolveFibLevels" },
@@ -597,8 +598,10 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       // test, 29 Nov 2026): the entry line and level edges. The dialog
       // already renders the generic Color / Width / Style rows for
       // positions, but the schema omitted them, so "Set as default" and
-      // templates never captured the Lines row.
-      ...lineFields("#787b86", 1, "renderers.ts:renderPosition"),
+      // templates never captured the Lines row. The line follows the
+      // global default width (A-018: the owner's 2px default governs;
+      // TV's own Lines row is 1px).
+      ...lineFields("#787b86", DEFAULT_DRAWING_STROKE, "renderers.ts:renderPosition"),
       { key: "positionProfitColor", kind: "color", label: "Profit zone", tab: "style", default: "#089981", consumes: "renderers.ts:renderPosition" },
       { key: "positionProfitOpacity", kind: "opacity", label: "Profit zone opacity", tab: "style", default: 0.2, clamp: [0, 1], consumes: "renderers.ts:renderPosition" },
       { key: "positionStopColor", kind: "color", label: "Stop zone", tab: "style", default: "#f23645", consumes: "renderers.ts:renderPosition" },

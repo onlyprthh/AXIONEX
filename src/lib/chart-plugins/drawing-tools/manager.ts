@@ -586,8 +586,9 @@ export class DrawingToolsManager {
     const two = { ...base, price: p1.price, time: p1.time, price2: p2.price, time2: p2.time };
     if (tool === "ray") return { ...two, type: "trendline", extendRight: true };
     // Fib retracement / extension: the Trend line (connector) is a thin
-    // dashed diagonal on TradingView (help-page screenshot) — 1px dashed,
-    // matching the fib schema defaults; the levels have their own style.
+    // dashed diagonal on TradingView (help-page screenshot) — dashed at
+    // the global default width, matching the fib schema defaults; the
+    // levels have their own style.
     if (tool === "fibonacci" || tool === "fibextension") {
       return { ...two, type: tool as DrawingType, width: DEFAULT_DRAWING_STROKE, lineStyle: "dashed" };
     }

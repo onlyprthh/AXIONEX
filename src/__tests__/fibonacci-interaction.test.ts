@@ -106,8 +106,9 @@ describe("fibonacci placement and drags (drawings-recon 07)", () => {
     expect(d.price2).toBe(63000);
     expect(d.time).toBe(T0 + 6000);
     expect(d.time2).toBe(T0 + 18000);
-    // Factory-new fibs carry TV's thin dashed Trend line (connector).
-    expect(d.width).toBe(0.75);
+    // Factory-new fibs carry TV's thin dashed Trend line (connector),
+    // at the global default width (A-018: new drawings start at 2).
+    expect(d.width).toBe(2);
     expect(d.lineStyle).toBe("dashed");
     return d;
   }

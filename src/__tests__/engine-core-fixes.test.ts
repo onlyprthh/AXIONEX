@@ -218,11 +218,11 @@ describe("H3 — highlighter width survives load", () => {
     const base = { id: "h1", color: "rgba(242, 54, 69, 0.2)", createdTf: "1h" } as DrawingLine;
     expect(validateDrawing({ ...base, type: "highlighter", width: 20 }).width).toBe(20);
     expect(validateDrawing({ ...base, type: "highlighter", width: 31 }).width).toBe(30);
-    expect(validateDrawing({ ...base, type: "brush", width: 30 }).width).toBe(0.75);
-    expect(validateDrawing({ ...base, type: "trendline", width: 20 }).width).toBe(0.75);
+    expect(validateDrawing({ ...base, type: "brush", width: 30 }).width).toBe(2);
+    expect(validateDrawing({ ...base, type: "trendline", width: 20 }).width).toBe(2);
     expect(validateDrawing({ ...base, type: "trendline", width: 0 }).width).toBe(0.5);
-    expect(validateDrawing({ ...base, type: "trendline", width: 2 }).width).toBe(0.75);
-    expect(validateDrawing({ ...base, type: "fibonacci", fibLevelsWidth: 3, fibLevelStyles: { "0.618": { width: 4 } } })).toMatchObject({ fibLevelsWidth: 0.75, fibLevelStyles: { "0.618": { width: 0.75 } } });
+    expect(validateDrawing({ ...base, type: "trendline", width: 2 }).width).toBe(2);
+    expect(validateDrawing({ ...base, type: "fibonacci", fibLevelsWidth: 3, fibLevelStyles: { "0.618": { width: 4 } } })).toMatchObject({ fibLevelsWidth: 2, fibLevelStyles: { "0.618": { width: 2 } } });
   });
 
   it("a persisted 20px highlighter still drags at 20px after setDrawings", () => {

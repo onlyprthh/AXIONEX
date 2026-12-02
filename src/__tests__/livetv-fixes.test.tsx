@@ -464,12 +464,16 @@ describe("position Style tab zone opacities (live-TV settings test, 29 Nov 2026)
     expect(screen.queryByLabelText("Background opacity")).toBeNull();
   });
 
-  it("shows the Lines row in grey with the fine default and solid style", async () => {
+  it("shows the Lines row in grey with the 2px default and solid style", async () => {
     const user = userEvent.setup();
     renderDialog(longPos);
     await user.click(screen.getByRole("tab", { name: "Style" }));
     await user.click(screen.getByRole("button", { name: "Line appearance" }));
-    expect(screen.getByRole("button", { name: "0.75px" })).toHaveAttribute("aria-pressed", "true");
+    // A-018: the position line follows the global default (2px) — the
+    // creation path (manager makePosition) and the dialog default agree.
+    // TV's own Lines row is 1px (live-TV settings test, 29 Nov 2026);
+    // the owner's 2px default governs here.
+    expect(screen.getByRole("button", { name: "2px" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByTitle("solid")).toBeNull();
     expect(screen.queryByRole("button", { name: "1px" })).toBeNull();
     expect(screen.getByRole("button", { name: "0.5px" })).toBeInTheDocument();
