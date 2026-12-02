@@ -56,7 +56,6 @@ import { ruleForSessionSpec, type SessionRule } from "../../lib/session-calendar
 import { SessionHighlighting } from "../../lib/chart-plugins/session-highlighting/session-highlighting.ts";
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
 import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
-import { MEASURE_TOOLS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
 import { cn } from "../../lib/utils.ts";
 import { api } from "../../services/api.ts";
 import { recordAlertFired } from "../../services/persistence.ts";
@@ -1722,6 +1721,111 @@ function DrawingOverlays({
 // ═══════════════════════════════════════════════════════════
 // CHART PANEL (lightweight-charts)
 // ═══════════════════════════════════════════════════════════
+
+export interface ChartLegendRowsProps {
+  chartPrefs: ChartPreferences;
+  legend: OhlcvLegend | null;
+  volumeHidden: boolean;
+  sessionBreaksHidden: boolean;
+  indicators: ActiveIndicator[];
+  onUpdateIndicator: (type: IndicatorType, settings: IndicatorSettings) => void;
+  onRemoveIndicator: (type: IndicatorType) => void;
+  setVolumeHidden: Dispatch<SetStateAction<boolean>>;
+  setSessionBreaksHidden: Dispatch<SetStateAction<boolean>>;
+  setVolumeHeight: Dispatch<SetStateAction<number>>;
+  setIndicatorEditor: Dispatch<SetStateAction<{ kind: "indicator"; type: IndicatorType } | { kind: "volume" } | null>>;
+  setSettingsInitialSection: Dispatch<SetStateAction<ChartSettingsSection | undefined>>;
+  setShowChartSettings: Dispatch<SetStateAction<boolean>>;
+}
+
+/**
+ * The chart legend's indicator rows: Vol, Session breaks, and the library
+ * indicators. Volume profiles (FRVP / AVP) are deliberately NOT rendered
+ * here — they are DRAWINGS, not indicators, and the legend must not list
+ * them (A-020). They stay visible on the chart and remain manageable via
+ * the drawing toolbar, the Object Tree (which does list them), and canvas
+ * double-click.
+ */
+export function ChartLegendRows({
+  chartPrefs,
+  legend,
+  volumeHidden,
+  sessionBreaksHidden,
+  indicators,
+  onUpdateIndicator,
+  onRemoveIndicator,
+  setVolumeHidden,
+  setSessionBreaksHidden,
+  setVolumeHeight,
+  setIndicatorEditor,
+  setSettingsInitialSection,
+  setShowChartSettings,
+}: ChartLegendRowsProps) {
+  return (
+    <>
+      {chartPrefs.showVolume && (
+        <ChartIndicatorRow
+          label="Vol"
+          hidden={volumeHidden}
+          showTitle={chartPrefs.showIndicatorTitles}
+          showBackground={chartPrefs.showIndicatorBackground}
+          backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
+          value={legend && !volumeHidden && chartPrefs.showLegendVolume && (
+            <span className={cn("tabular-nums", legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]")}>
+              {compactVolume(legend.v)}
+            </span>
+          )}
+          onToggle={() => setVolumeHidden((hidden) => !hidden)}
+          onSettings={() => setIndicatorEditor({ kind: "volume" })}
+          onRemove={() => {
+            setVolumeHidden(false);
+            setVolumeHeight(25);
+            updateChartPreferences({ showVolume: false });
+          }}
+        />
+      )}
+      {chartPrefs.sessionBreaks && (
+        <ChartIndicatorRow
+          label="Session breaks"
+          hidden={sessionBreaksHidden}
+          showTitle={chartPrefs.showIndicatorTitles}
+          showBackground={chartPrefs.showIndicatorBackground}
+          backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
+          onToggle={() => setSessionBreaksHidden((hidden) => !hidden)}
+          onSettings={() => {
+            setSettingsInitialSection("session-breaks");
+            setShowChartSettings(true);
+          }}
+          onRemove={() => {
+            setSessionBreaksHidden(false);
+            updateChartPreferences({ sessionBreaks: false });
+          }}
+        />
+      )}
+      {indicators.map(({ type, settings }) => {
+        const config = INDICATOR_REGISTRY.find((indicator) => indicator.type === type);
+        if (!config) return null;
+        return (
+          <ChartIndicatorRow
+            key={type}
+            label={config.label}
+            hidden={settings.hidden}
+            showTitle={chartPrefs.showIndicatorTitles}
+            showBackground={chartPrefs.showIndicatorBackground}
+            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
+            value={(() => {
+              const text = indicatorParamsText(settings.params, chartPrefs.showIndicatorInputs, chartPrefs.showIndicatorValues);
+              return text ? <span className="tabular-nums text-muted-foreground">{text}</span> : undefined;
+            })()}
+            onToggle={() => onUpdateIndicator(type, { hidden: !settings.hidden })}
+            onSettings={() => setIndicatorEditor({ kind: "indicator", type })}
+            onRemove={() => onRemoveIndicator(type)}
+          />
+        );
+      })}
+    </>
+  );
+}
 
 export function ChartPanel({
   showAttributionLogo = true,
@@ -4073,11 +4177,6 @@ export function ChartPanel({
     chartPrefs.showPositionsAndOrders,
   ]);
 
-  const profiles = drawings
-    .filter((drawing): drawing is DrawingLine & { type: "frvp" | "avp" } =>
-      drawing.type === "frvp" || drawing.type === "avp",
-    )
-    .filter((drawing) => isDrawingVisibleOn(drawing, timeframe));
   const editedIndicator = indicatorEditor?.kind === "indicator"
     ? indicators.find(({ type }) => type === indicatorEditor.type)
     : undefined;
@@ -4102,92 +4201,21 @@ export function ChartPanel({
         prevDayClose={dayLevels?.prevDayClose ?? null}
         availableWidth={legendWidth}
       >
-        {chartPrefs.showVolume && (
-          <ChartIndicatorRow
-            label="Vol"
-            hidden={volumeHidden}
-            showTitle={chartPrefs.showIndicatorTitles}
-            showBackground={chartPrefs.showIndicatorBackground}
-            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
-            value={legend && !volumeHidden && chartPrefs.showLegendVolume && (
-              <span className={cn("tabular-nums", legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]")}>
-                {compactVolume(legend.v)}
-              </span>
-            )}
-            onToggle={() => setVolumeHidden((hidden) => !hidden)}
-            onSettings={() => setIndicatorEditor({ kind: "volume" })}
-            onRemove={() => {
-              setVolumeHidden(false);
-              setVolumeHeight(25);
-              updateChartPreferences({ showVolume: false });
-            }}
-          />
-        )}
-        {chartPrefs.sessionBreaks && (
-          <ChartIndicatorRow
-            label="Session breaks"
-            hidden={sessionBreaksHidden}
-            showTitle={chartPrefs.showIndicatorTitles}
-            showBackground={chartPrefs.showIndicatorBackground}
-            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
-            onToggle={() => setSessionBreaksHidden((hidden) => !hidden)}
-            onSettings={() => {
-              setSettingsInitialSection("session-breaks");
-              setShowChartSettings(true);
-            }}
-            onRemove={() => {
-              setSessionBreaksHidden(false);
-              updateChartPreferences({ sessionBreaks: false });
-            }}
-          />
-        )}
-        {indicators.map(({ type, settings }) => {
-          const config = INDICATOR_REGISTRY.find((indicator) => indicator.type === type);
-          if (!config) return null;
-          return (
-            <ChartIndicatorRow
-              key={type}
-              label={config.label}
-              hidden={settings.hidden}
-              showTitle={chartPrefs.showIndicatorTitles}
-              showBackground={chartPrefs.showIndicatorBackground}
-            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
-              value={(() => {
-                const text = indicatorParamsText(settings.params, chartPrefs.showIndicatorInputs, chartPrefs.showIndicatorValues);
-                return text ? <span className="tabular-nums text-muted-foreground">{text}</span> : undefined;
-              })()}
-              onToggle={() => onUpdateIndicator(type, { hidden: !settings.hidden })}
-              onSettings={() => setIndicatorEditor({ kind: "indicator", type })}
-              onRemove={() => onRemoveIndicator(type)}
-            />
-          );
-        })}
-        {onUpdateDrawing && onRemoveDrawing && profiles.map((profile) => (
-          <ChartIndicatorRow
-            key={profile.id}
-            label={MEASURE_TOOLS[profile.type].name}
-            hidden={profile.hidden}
-            showTitle={chartPrefs.showIndicatorTitles}
-            showBackground={chartPrefs.showIndicatorBackground}
-            backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
-            onToggle={() => onUpdateDrawing({ ...profile, hidden: !profile.hidden })}
-            // A volume profile is a DRAWING, not an indicator: its gear
-            // must open the same full drawing-settings dialog as the
-            // toolbar Settings button (and the canvas double-click
-            // onRequestSettings path) — select it, then open settings.
-            // It used to open the indicator param editor instead
-            // (setIndicatorEditor kind "profile"), a number-only form
-            // that can only show Rows + Value area, so the "Labels on
-            // price scale" toggle was unreachable from the legend gear
-            // even though it exists on the full dialog's Inputs tab.
-            onSettings={() => {
-              setSelectedDrawingIds([profile.id]);
-              setTextEdit(null);
-              setShowDrawingSettings(true);
-            }}
-            onRemove={() => onRemoveDrawing(profile.id)}
-          />
-        ))}
+        <ChartLegendRows
+          chartPrefs={chartPrefs}
+          legend={legend}
+          volumeHidden={volumeHidden}
+          sessionBreaksHidden={sessionBreaksHidden}
+          indicators={indicators}
+          onUpdateIndicator={onUpdateIndicator}
+          onRemoveIndicator={onRemoveIndicator}
+          setVolumeHidden={setVolumeHidden}
+          setSessionBreaksHidden={setSessionBreaksHidden}
+          setVolumeHeight={setVolumeHeight}
+          setIndicatorEditor={setIndicatorEditor}
+          setSettingsInitialSection={setSettingsInitialSection}
+          setShowChartSettings={setShowChartSettings}
+        />
       </ChartLegendHeader>
 
       {/* Sync diagnostics (Phase 4) — per-table sync state, outbox, Realtime,
