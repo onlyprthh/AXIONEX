@@ -1,7 +1,6 @@
 import { BarChart3, Check, Search, Star } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MEASURE_TOOLS } from "../../lib/chart-plugins/drawing-tools/measuretools.ts";
-import { INDICATOR_REGISTRY, type IndicatorType } from "../../lib/indicators.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import {
   CHART_PREFS_UPDATED_EVENT,
@@ -12,16 +11,26 @@ import { cn } from "../../lib/utils.ts";
 import { Modal } from "./ui.tsx";
 
 const FAVORITES_KEY = "opencharts_indicator_favorites";
-const FILTERS = ["Indicators", "Favorites", "On chart", "Volume profiles"] as const;
+const FILTERS = ["Indicators", "Favorites", "Volume profiles"] as const;
 const PROFILE_TOOLS = ["frvp", "avp"] as const;
 type ProfileTool = (typeof PROFILE_TOOLS)[number];
 
-function readFavorites(): IndicatorType[] {
+// The Indicators section holds exactly one indicator: Session Breaks.
+// The other library indicators were removed at the owner's order (A-015):
+// the dialog — the only place indicators can be added — no longer lists
+// them. Their compute modules stay for the rendering engine (useIndicators
+// / indicator worker); Technicals has its own implementations and is
+// unaffected. A stored favorite of a removed indicator simply drops out.
+const SESSION_BREAKS_ID = "SESSION_BREAKS";
+const SESSION_BREAKS_LABEL = "Session Breaks";
+
+function readFavorites(): string[] {
   // The cloud row wins; the per-device key is the signed-out fallback
   // (and the one-time legacy source adopted on sign-in).
   const stored: unknown = readSyncedPrefJson("indicatorFavorites", FAVORITES_KEY, null);
   try {
-    if (Array.isArray(stored)) return INDICATOR_REGISTRY.filter(({ type }) => stored.includes(type)).map(({ type }) => type);
+    if (Array.isArray(stored))
+      return stored.filter((item): item is string => typeof item === "string" && item === SESSION_BREAKS_ID);
   } catch {
     // The library starts with no favorites if saved data is invalid.
   }
@@ -30,14 +39,14 @@ function readFavorites(): IndicatorType[] {
 
 export function IndicatorsDialog({
   open,
-  active,
-  onToggle,
+  sessionBreaksActive,
+  onToggleSessionBreaks,
   onSelectProfile,
   onClose,
 }: {
   open: boolean;
-  active: IndicatorType[];
-  onToggle: (type: IndicatorType) => void;
+  sessionBreaksActive: boolean;
+  onToggleSessionBreaks: () => void;
   onSelectProfile: (type: ProfileTool) => void;
   onClose: () => void;
 }) {
@@ -61,18 +70,21 @@ export function IndicatorsDialog({
   const q = query.trim().toLowerCase();
   const matches = (...terms: string[]) => terms.some((term) => term.toLowerCase().includes(q));
   const profiles = PROFILE_TOOLS.filter((type) => matches(MEASURE_TOOLS[type].name));
-  const indicators = INDICATOR_REGISTRY.filter(({ label, type }) =>
-    matches(label, type) &&
-    (filter !== "Favorites" || favorites.includes(type)) &&
-    (filter !== "On chart" || active.includes(type)),
-  ).sort((a, b) => a.label.localeCompare(b.label));
+  // Session Breaks is the only indicator in the library. It behaves like
+  // any other indicator row (click to toggle, check when on, star to
+  // favorite) — the on/off state itself lives in the sessionBreaks pref,
+  // exactly as the legend row already toggles it.
+  const sessionBreaksShown =
+    matches(SESSION_BREAKS_LABEL) && (filter !== "Favorites" || favorites.includes(SESSION_BREAKS_ID));
   const showingProfiles = filter === "Volume profiles";
-  const toggleFavorite = (type: IndicatorType) => {
-    const next = favorites.includes(type) ? favorites.filter((item) => item !== type) : [...favorites, type];
+  const toggleFavorite = () => {
+    const next = favorites.includes(SESSION_BREAKS_ID) ? [] : [SESSION_BREAKS_ID];
     setFavorites(next);
     safeStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
     writeSyncedPref("indicatorFavorites", JSON.stringify(next));
   };
+  const favorite = favorites.includes(SESSION_BREAKS_ID);
+  const favoriteLabel = favorite ? `Remove ${SESSION_BREAKS_LABEL} from favorites` : `Add ${SESSION_BREAKS_LABEL} to favorites`;
 
   return (
     <Modal open={open} title="Indicator library" onClose={onClose} width={640} height="min(490px, calc(100vh - 110px))">
@@ -114,37 +126,32 @@ export function IndicatorsDialog({
             <span className="flex-1">{MEASURE_TOOLS[type].name}</span>
             <span className="text-xs text-muted-foreground">Draw on chart</span>
           </button>
-        )) : indicators.map(({ type, label }) => {
-          const onChart = active.includes(type);
-          const favorite = favorites.includes(type);
-          const favoriteLabel = favorite ? `Remove ${label} from favorites` : `Add ${label} to favorites`;
-          return (
-            <div key={type} className="flex min-h-10 items-center gap-1 rounded-lg border border-border">
-              <button
-                type="button"
-                aria-pressed={onChart}
-                onClick={() => onToggle(type)}
-                className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-l-lg px-3 py-2 text-left text-sm hover:bg-secondary"
-              >
-                <span className="flex-1">{label}</span>
-                {onChart && <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />}
-              </button>
-              <button
-                type="button"
-                aria-label={favoriteLabel}
-                title={favoriteLabel}
-                aria-pressed={favorite}
-                onClick={() => toggleFavorite(type)}
-                className="mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-md hover:bg-secondary"
-              >
-                <Star aria-hidden="true" className={cn("h-4 w-4", favorite ? "fill-warning text-warning" : "text-muted-foreground")} />
-              </button>
-            </div>
-          );
-        })}
-        {(showingProfiles ? profiles.length : indicators.length) === 0 && (
+        )) : sessionBreaksShown ? (
+          <div className="flex min-h-10 items-center gap-1 rounded-lg border border-border">
+            <button
+              type="button"
+              aria-pressed={sessionBreaksActive}
+              onClick={() => onToggleSessionBreaks()}
+              className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-l-lg px-3 py-2 text-left text-sm hover:bg-secondary"
+            >
+              <span className="flex-1">{SESSION_BREAKS_LABEL}</span>
+              {sessionBreaksActive && <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />}
+            </button>
+            <button
+              type="button"
+              aria-label={favoriteLabel}
+              title={favoriteLabel}
+              aria-pressed={favorite}
+              onClick={toggleFavorite}
+              className="mr-1 grid h-8 w-8 shrink-0 place-items-center rounded-md hover:bg-secondary"
+            >
+              <Star aria-hidden="true" className={cn("h-4 w-4", favorite ? "fill-warning text-warning" : "text-muted-foreground")} />
+            </button>
+          </div>
+        ) : null}
+        {(showingProfiles ? profiles.length : sessionBreaksShown ? 1 : 0) === 0 && (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            {q ? "No results" : filter === "Favorites" ? "No favorite indicators yet" : "No indicators on the chart"}
+            {q ? "No results" : "No favorite indicators yet"}
           </p>
         )}
       </div>
