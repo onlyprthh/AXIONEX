@@ -238,23 +238,98 @@ export function futureBarTimes(times: readonly number[], tf: string, count: numb
     }
     return out;
   }
-  // Intraday: offsets from the most recent trading day only. Pooling the
-  // last 10 days mixes the pre- and post-DST session times when the window
-  // straddles a DST change, projecting two sessions onto each future day
-  // (issue #18). The most recent day is always on the current side of any
-  // DST change. (If it is a partial session, the projection inherits it.)
-  const lastDay = Math.floor(last / 86_400);
-  const offsets = [...new Set(recent.filter((t) => Math.floor(t / 86_400) === lastDay).map((t) => t % 86_400))].sort(
-    (a, b) => a - b,
-  );
-  if (offsets.length === 0) return out;
+  // Intraday: project FULL sessions, not the partial last day. On a live
+  // chart the most recent day is always partial (bars only up to now), so
+  // taking its offsets projected the same few morning hours forever
+  // (A-011). The template is the most recent day with the modal (usual
+  // full-session) bar count; each weekday projects only the hours that
+  // weekday actually trades — its own most recent full day's offsets —
+  // so Sunday gets its 22:00/23:00 bars and nothing before the open, and
+  // Friday stops at 21:00. A mask is shifted by the DST delta between its
+  // source day and the most recent day (the session open moves ±1h at a
+  // DST change — issue #18); the shift applies only for an exact ±3600 s
+  // difference between first-bar offsets. (Limitation: a weekday whose
+  // session open itself differs by exactly 1h from the most recent day's
+  // open for a non-DST reason would be shifted too; no such instrument
+  // is known. A Friday mask can also be off by one hour for the week
+  // after a DST change, when its most recent full Friday is pre-change —
+  // it self-heals as new full Fridays arrive.)
+  const byDay = new Map<number, number[]>();
+  for (const t of recent) {
+    const day = Math.floor(t / 86_400);
+    const list = byDay.get(day);
+    if (list) list.push(t % 86_400);
+    else byDay.set(day, [t % 86_400]);
+  }
+  const dayList = [...byDay.entries()].sort((a, b) => a[0] - b[0]);
+  if (dayList.length === 0) return out;
+  // Most common bar count (ties prefer the fuller day): the usual
+  // full-session size. A partial day can only win this when the window
+  // is too short to contain a full day, in which case the old behaviour
+  // (project that day's offsets) is the best available.
+  const modalCount = (days: number[][]): number => {
+    const freq = new Map<number, number>();
+    for (const l of days) freq.set(l.length, (freq.get(l.length) ?? 0) + 1);
+    let best = 0;
+    let bestFreq = 0;
+    for (const [n, f] of freq) {
+      if (f > bestFreq || (f === bestFreq && n > best)) [best, bestFreq] = [n, f];
+    }
+    return best;
+  };
+  const fullCount = modalCount(dayList.map(([, l]) => l));
+  const templateDay = [...dayList].reverse().find(([, l]) => l.length === fullCount);
+  if (!templateDay) return out;
+  const templateOffsets = [...new Set(templateDay[1])].sort((a, b) => a - b);
+  if (templateOffsets.length === 0) return out;
+  // First-bar offset of the most recent day: the current side of any DST
+  // change (the most recent day is always post-change).
+  const currentOpen = dayList[dayList.length - 1]![1][0]!;
+  const masks = new Map<number, number[]>();
+  for (let w = 0; w < 7; w++) {
+    const wdDays = dayList.filter(([d]) => new Date(d * 86_400 * 1000).getUTCDay() === w);
+    if (wdDays.length === 0) continue;
+    const wc = modalCount(wdDays.map(([, l]) => l));
+    const src = [...wdDays].reverse().find(([, l]) => l.length === wc);
+    if (!src) continue;
+    let offs = [...new Set(src[1])].sort((a, b) => a - b);
+    const delta = currentOpen - offs[0]!;
+    if (delta === 3600 || delta === -3600) {
+      offs = offs.map((o) => (((o + delta) % 86_400) + 86_400) % 86_400).sort((a, b) => a - b);
+    }
+    masks.set(w, offs);
+  }
   for (let day = Math.floor(last / 86_400); out.length < count; day++) {
     const start = day * 86_400;
     if (!trades(start)) continue;
+    const offsets = masks.get(new Date(start * 1000).getUTCDay()) ?? templateOffsets;
     for (const off of offsets) {
       const t = start + off;
       if (t > last && out.length < count) out.push(t);
     }
   }
   return out;
+}
+
+/**
+ * Canonical timeframe string for an interval in seconds ("1h", "45m",
+ * "1d", "1w"), or null when no valid timeframe has that length. Prefers
+ * the largest unit that divides evenly, so 3600 is "1h" (not "60m") and
+ * 604800 is "1w" (not "7d").
+ */
+export function secondsToTimeframe(sec: number): Timeframe | null {
+  if (!Number.isSafeInteger(sec) || sec <= 0) return null;
+  const units: [number, TimeframeUnit, number][] = [
+    [604_800, "w", 104],
+    [86_400, "d", 366],
+    [3600, "h", 168],
+    [60, "m", 1440],
+  ];
+  for (const [size, unit, limit] of units) {
+    if (sec % size === 0) {
+      const n = sec / size;
+      if (n >= 1 && n <= limit) return `${n}${unit}` as Timeframe;
+    }
+  }
+  return null;
 }
