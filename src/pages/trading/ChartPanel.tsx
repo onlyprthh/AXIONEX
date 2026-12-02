@@ -52,7 +52,7 @@ import { DrawingToolsManager } from "../../lib/chart-plugins/drawing-tools/manag
 import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import { CrosshairHighlightPrimitive } from "../../lib/chart-plugins/highlight-bar-crosshair/highlight-bar-crosshair.ts";
 import { SessionBreaks } from "../../lib/chart-plugins/session-breaks/session-breaks.ts";
-import { ruleForSymbol } from "../../lib/chart-plugins/session-breaks/session-calendar.ts";
+import { ruleForSessionSpec } from "../../lib/chart-plugins/session-breaks/session-calendar.ts";
 import { SessionHighlighting } from "../../lib/chart-plugins/session-highlighting/session-highlighting.ts";
 import { TooltipPrimitive } from "../../lib/chart-plugins/tooltip/tooltip.ts";
 import { INDICATOR_REGISTRY, type ActiveIndicator, type IndicatorSettings, type IndicatorType } from "../../lib/indicators.ts";
@@ -528,6 +528,10 @@ interface PluginBuildCtx {
   isDark: boolean;
   timeframe: Timeframe;
   symbolCategory?: string;
+  /** TradingView session string for the symbol (relay /symbol `session`); the rule derives from this, not the category. */
+  symbolSession?: string | null;
+  /** IANA timezone of `symbolSession`. */
+  symbolSessionTimezone?: string | null;
   // Settings → Session breaks: the daily/weekly toggles and line styles.
   // Empty colour = the theme default.
   sessionBreaksDaily?: boolean;
@@ -543,9 +547,12 @@ interface PluginBuildCtx {
 }
 
 // Session breaks are intraday-only — on daily+ charts every bar is already a
-// full session. The rule comes from the instrument's exchange calendar
-// (session-calendar.ts): forex/metals roll over 17:00 New York, US equities
-// 09:30 New York, crypto every UTC midnight including weekends.
+// full session. The rule comes from the instrument's own session spec
+// (session-calendar.ts): the relay's /symbol session string + timezone
+// (FX "1700-1700" New York, XAUUSD "1800-1700" New York, crypto "24x7");
+// the category is ONLY the fallback for providers with no spec (Deriv,
+// Biquote), because a missing category silently fell back to UTC midnight
+// on live FX charts (2 Dec 2026).
 function buildSessionBreaks(ctx: PluginBuildCtx): ISeriesPrimitive<Time> | null {
   const intervalMs = timeframeMs(ctx.timeframe) || 60_000;
   if (intervalMs >= 86_400_000) return null;
@@ -574,7 +581,10 @@ function buildSessionBreaks(ctx: PluginBuildCtx): ISeriesPrimitive<Time> | null 
     showFuture: ctx.sessionBreaksFuture ?? true,
     showLabels: true,
     labelColor: ctx.isDark ? "rgba(148, 163, 184, 0.95)" : "rgba(100, 116, 139, 0.95)",
-    rule: ruleForSymbol(ctx.symbolCategory),
+    rule: ruleForSessionSpec(
+      { session: ctx.symbolSession ?? undefined, timezone: ctx.symbolSessionTimezone ?? undefined },
+      ctx.symbolCategory,
+    ),
     intervalSec: Math.max(1, Math.round(intervalMs / 1000)),
   });
 }
@@ -3888,6 +3898,8 @@ export function ChartPanel({
   // section rebuilds the plugin live. "session-breaks" reaches activePlugins
   // only via the sessionBreaks pref (terminal context synthesises it).
   const symbolCategory = symbolInfo?.category;
+  const symbolSession = symbolInfo?.session;
+  const symbolSessionTimezone = symbolInfo?.sessionTimezone;
   useEffect(() => {
     if (!candleSeriesRef.current) return;
     const series = candleSeriesRef.current;
@@ -3900,6 +3912,8 @@ export function ChartPanel({
         isDark,
         timeframe,
         symbolCategory,
+        symbolSession,
+        symbolSessionTimezone,
         sessionBreaksDaily: chartPrefs.sessionBreaks && !sessionBreaksHidden,
         sessionBreaksWeekly: chartPrefs.sessionBreaksWeekly && !sessionBreaksHidden,
         sessionBreaksFuture: chartPrefs.sessionBreaksFuture,
@@ -3913,7 +3927,7 @@ export function ChartPanel({
       },
       chartPluginsRef.current,
     );
-  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory, sessionBreaksHidden, chartPrefs.sessionBreaks, chartPrefs.sessionBreaksWeekly, chartPrefs.sessionBreaksFuture, chartPrefs.sessionBreaksOpacity, chartPrefs.sessionBreaksColor, chartPrefs.sessionBreaksLineWidth, chartPrefs.sessionBreaksLineStyle, chartPrefs.sessionBreaksWeeklyColor, chartPrefs.sessionBreaksWeeklyLineWidth, chartPrefs.sessionBreaksWeeklyLineStyle]);
+  }, [activePlugins, isDark, selectedSymbol, timeframe, symbolCategory, symbolSession, symbolSessionTimezone, sessionBreaksHidden, chartPrefs.sessionBreaks, chartPrefs.sessionBreaksWeekly, chartPrefs.sessionBreaksFuture, chartPrefs.sessionBreaksOpacity, chartPrefs.sessionBreaksColor, chartPrefs.sessionBreaksLineWidth, chartPrefs.sessionBreaksLineStyle, chartPrefs.sessionBreaksWeeklyColor, chartPrefs.sessionBreaksWeeklyLineWidth, chartPrefs.sessionBreaksWeeklyLineStyle]);
 
   // ── Live bid/ask price tracking lines ──────────────────────
   // applyBidAskLines moves the existing price lines in-place (applyOptions) or

@@ -100,6 +100,14 @@ interface RelaySymbolInfo {
    * source ("Cboe One" for AAPL). The generic forex bucket lists as "FX".
    */
   listed_exchange?: string;
+  /**
+   * TradingView's session string for this symbol (e.g. "1700-1700" for
+   * FX:GBPUSD, "1800-1700|1800-1645:6" for FX:XAUUSD, "24x7" for crypto).
+   * Session breaks derive their rule from this, not from the category.
+   */
+  session?: string;
+  /** IANA timezone of `session` (e.g. "America/New_York", "Etc/UTC"). */
+  timezone?: string;
 }
 
 interface RelayQuote {
@@ -425,6 +433,8 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
         tickSize: tickFromPricescale(info.pricescale, info.minmov),
         exchange: info.exchange,
         listedExchange: info.listed_exchange,
+        session: info.session,
+        sessionTimezone: info.timezone,
       });
     },
 

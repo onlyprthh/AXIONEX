@@ -262,10 +262,14 @@ export interface SymbolSpecInput {
   exchange?: string;
   /** Exchange the listing attributes this symbol to (TradingView's `listed_exchange`). */
   listedExchange?: string;
+  /** TradingView session string for this symbol (e.g. "1700-1700"). */
+  session?: string | null;
+  /** IANA timezone of `session` (e.g. "America/New_York"). */
+  sessionTimezone?: string | null;
 }
 
 /** A `Symbol` record for any instrument, in the shape the terminal and paper engine use. */
-export function makeSymbol({ id, description, type, tickSize, price, exchange, listedExchange }: SymbolSpecInput): Symbol {
+export function makeSymbol({ id, description, type, tickSize, price, exchange, listedExchange, session, sessionTimezone }: SymbolSpecInput): Symbol {
   const category = normalizeCategory(type);
   const tick = tickSize && tickSize > 0 ? tickSize : defaultTickSize(price, category);
   return {
@@ -275,6 +279,8 @@ export function makeSymbol({ id, description, type, tickSize, price, exchange, l
     category,
     exchange: exchange ?? null,
     listedExchange: listedExchange ?? null,
+    session: session ?? null,
+    sessionTimezone: sessionTimezone ?? null,
     contractSize: 1,
     tickSize: tick,
     tickValue: tick,

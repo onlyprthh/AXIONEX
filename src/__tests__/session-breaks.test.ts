@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SessionBreaks, applyOpacity } from "../lib/chart-plugins/session-breaks/session-breaks.ts";
-import { ruleForSymbol } from "../lib/chart-plugins/session-breaks/session-calendar.ts";
+import { ruleForSessionSpec, ruleForSymbol } from "../lib/chart-plugins/session-breaks/session-calendar.ts";
 import { fromChartTime, setChartTimeShift, setChartTimezone, toChartTime } from "../lib/chart-time.ts";
 
 const DAY = 86_400;
@@ -216,5 +216,54 @@ describe("SessionBreaks", () => {
     expect(applyOpacity("rgba(130, 150, 190, 0.9)", 0.5)).toBe("rgba(130, 150, 190, 0.5)");
     expect(applyOpacity("rgb(130, 150, 190)", 0.25)).toBe("rgba(130, 150, 190, 0.25)");
     expect(applyOpacity("red", 0.5)).toBe("red");
+  });
+
+  it("derives breaks from the symbol's session spec: FX:GBPUSD 1700-1700 on the production window", () => {
+    // Regression for the 2 Dec 2026 live failure: production showed 00:00
+    // UTC lines because the rule fell through to the UTC-midnight fallback
+    // when the category string never reached the plugin. The rule now
+    // comes from the symbol's own session spec ("1700-1700" /
+    // "America/New_York" from the relay /symbol record), so the same
+    // 15m window breaks at 22:00 UTC with Monday/Tuesday/Wednesday labels
+    // and no Sunday stub — whatever the category string does.
+    const specRule = ruleForSessionSpec({ session: "1700-1700", timezone: "America/New_York" }, undefined);
+    const start = Date.UTC(2026, 10, 29, 22, 0, 0) / 1000; // Sun 29 Nov 22:00 UTC
+    const bars = buildBars(start, 3 * 96, 900); // 15m bars, 3 days
+    const { primitive } = buildHarness(bars, { rule: specRule, intervalSec: 900 });
+    const historical = primitive.breaks().filter((b) => !b.future);
+    expect(historical.map((b) => b.utc)).toEqual([
+      Date.UTC(2026, 10, 30, 22, 0, 0) / 1000, // Mon 30 Nov 22:00 UTC
+      Date.UTC(2026, 11, 1, 22, 0, 0) / 1000, // Tue 1 Dec 22:00 UTC
+    ]);
+    expect(primitive.dayRanges().map((r) => r.text)).toEqual(["Monday", "Tuesday", "Wednesday"]);
+    // The fallback's positions must not appear: 00:00 UTC breaks and a
+    // Sunday label would mean the spec never reached the primitive.
+    expect(historical.map((b) => b.utc)).not.toContain(Date.UTC(2026, 11, 1, 0, 0, 0) / 1000);
+    expect(primitive.dayRanges().map((r) => r.text)).not.toContain("Sunday");
+  });
+
+  it("derives breaks from the symbol's session spec: FX:XAUUSD 1800-1700 opens 23:00 UTC in winter", () => {
+    const xauRule = ruleForSessionSpec(
+      { session: "1800-1700|1800-1645:6", timezone: "America/New_York" },
+      "commodity",
+    );
+    const xauStart = Date.UTC(2026, 11, 6, 23, 0, 0) / 1000; // Sun 6 Dec 23:00 UTC
+    const { primitive } = buildHarness(buildBars(xauStart, 120), { rule: xauRule, intervalSec: 3600 });
+    const historical = primitive.breaks().filter((b) => !b.future);
+    expect(historical.map((b) => b.utc)).toEqual([
+      Date.UTC(2026, 11, 7, 23, 0, 0) / 1000,
+      Date.UTC(2026, 11, 8, 23, 0, 0) / 1000,
+      Date.UTC(2026, 11, 9, 23, 0, 0) / 1000,
+      Date.UTC(2026, 11, 10, 23, 0, 0) / 1000,
+    ]);
+    expect(primitive.dayRanges().map((r) => r.text)).toEqual([
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+    ]);
+    // Tuesday's session starts at the Monday 23:00 UTC bar, index 24.
+    expect(primitive.positions()).toContainEqual({ x: 24 * 60, kind: "daily" });
   });
 });

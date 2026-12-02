@@ -168,6 +168,16 @@ export const SymbolSchema = z.object({
    * none).
    */
   listedExchange: z.string().nullable().optional(),
+  /**
+   * TradingView's session string for this symbol (e.g. "1700-1700" for
+   * FX:GBPUSD, "1800-1700" for FX:XAUUSD, "24x7" for crypto), from the
+   * serving record — session breaks derive their rule from this, not from
+   * `category`. Absent for providers that carry no session spec (Deriv,
+   * Biquote); the category fallback applies then.
+   */
+  session: z.string().nullable().optional(),
+  /** IANA timezone of `session` (e.g. "America/New_York", "Etc/UTC"). */
+  sessionTimezone: z.string().nullable().optional(),
   contractSize: z.number(),
   tickSize: z.number(),
   tickValue: z.number(),

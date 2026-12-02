@@ -36,17 +36,23 @@ name (Monday, Tuesday, Wednesday) centred below each day's candles.
   thickness 1–4, solid/dashed/dotted), Opacity slider. Changes apply
   immediately (preview) and persist on Ok via Supabase cloud settings only
   — no localStorage. The section is included in settings templates.
-- Tests: `src/__tests__/session-calendar.test.ts` (22),
-  `src/__tests__/session-breaks.test.ts` (11, incl. the chart-time
+- Tests: `src/__tests__/session-calendar.test.ts` (36),
+  `src/__tests__/session-breaks.test.ts` (13, incl. the chart-time
   regression test under a forced Asia/Kolkata chart zone),
   `src/__tests__/session-breaks-listing.test.ts` (3, legend row actions
   + Object Tree row + remove).
 
 ## Rules (TradingView behaviour)
 
+The rule for a symbol comes from **its own session spec** — the relay's
+`/symbol` record carries TradingView's session string + timezone for that
+symbol (`ruleForSessionSpec`), and the category string is only the fallback
+for providers with no spec (Deriv, Biquote). See "The wiring fix" below
+for why the category must never be the primary source.
+
 - **Forex / spot metals** (EURUSD, GBPUSD, USDJPY, XAUUSD): the
   overnight session **17:00–17:00 America/New_York**
-  (`"1700-1700:23456"`). The Monday session starts Sunday 17:00 NY
+  (`"1700-1700"`). The Monday session starts Sunday 17:00 NY
   and ends Monday 17:00 NY — the Sunday-evening bars belong to
   Monday's session, and the weekday label under them reads Monday.
   DST-aware via Intl: the daily break is **22:00 UTC in winter (EST)**
@@ -54,6 +60,11 @@ name (Monday, Tuesday, Wednesday) centred below each day's candles.
   17:00 NY open of the Monday session. Weekends are skipped when
   projecting future sessions. See "The accuracy fix" below for why
   the earlier 00:00 UTC rule was wrong.
+  **Exception: FX:XAUUSD's own spec opens 18:00 NY** (`"1800-1700"`),
+  so its breaks fall at **23:00 UTC in winter / 22:00 UTC in summer**
+  (`tz-open` rule); OANDA:XAUUSD reports `"1700-1700"` and breaks at
+  22:00/21:00 UTC like the FX pairs. The open always comes from the
+  spec — never assume one open for all metals.
 - **US equities / ETFs / indices**: the regular session opens 09:30
   America/New_York, DST-aware via Intl. Bars before the open belong to the
   previous session; a Monday pre-open bar belongs to Friday's session, not
@@ -160,6 +171,34 @@ and crypto 00:00 UTC rules (unchanged). The app's own 1d aggregation
 still anchors daily buckets at each UTC day's first bar
 (`sessionOpenOffset`) — that is a separate daily-candle question, not
 a session-break question, and was not changed here.
+
+## The wiring fix (2 Dec 2026 — the rule was right, the chart showed 00:00 UTC anyway)
+
+The ny-1700 rule above was proved correct — the relay's `/symbol`
+records for FX:GBPUSD and FX:EURUSD both return `"session":
+"1700-1700"`, `"timezone": "America/New_York"`, `"type": "forex"`,
+and the served production bundle contains the rule code — yet live
+production still drew 00:00 UTC lines on GBPUSD. The rule code was
+correct in isolation; the failure was wiring: the rule reached the
+primitive through the *category string* (`symbolInfo?.category` →
+`ruleForSymbol`), and the category is delivered asynchronously
+(resolve → `resolved` map → `onSymbolsChange` → `useSymbols`
+refetch), so any link dropping the value leaves the plugin on the
+silent UTC-midnight fallback — which is exactly the observed symptom
+(reproduced in a test: fallback breaks at 00:00 UTC with a Sunday
+label; FX rule breaks at 22:00 UTC with Monday/Tuesday/Wednesday).
+
+The fix stops trusting the category string: the rule now derives from
+the symbol's own session spec (`ruleForSessionSpec`), threaded
+relay `/symbol` → `Symbol.session` / `Symbol.sessionTimezone` →
+`ChartPanel` → `buildSessionBreaks`. The spec travels on the symbol
+record itself, so it cannot go missing the way the category did, and
+it carries per-symbol truth the category cannot express — FX:XAUUSD
+opens 18:00 NY while OANDA:XAUUSD opens 17:00 NY. The category rule
+(`ruleForSymbol`) survives ONLY as the fallback for providers with no
+session spec (Deriv, Biquote). A spec that is missing, malformed, or
+unusable (e.g. a non-midnight UTC open) also falls back to the
+category rather than guessing.
 
 ## Research inspected (and what was adopted)
 

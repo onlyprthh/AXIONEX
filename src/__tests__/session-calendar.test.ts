@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   nextSessionStartUtc,
+  ruleForSessionSpec,
   ruleForSymbol,
   sessionKey,
   sessionStartUtc,
@@ -38,6 +39,135 @@ describe("ruleForSymbol", () => {
   });
   it("equities open 09:30 New York", () => {
     expect(EQUITY).toEqual({ kind: "ny-0930", tradesWeekends: false });
+  });
+});
+
+describe("ruleForSessionSpec", () => {
+  it("derives the FX rule from the symbol's own session spec, not its category", () => {
+    // Live relay /symbol records, 2 Dec 2026: FX:GBPUSD and FX:EURUSD both
+    // report session "1700-1700", timezone "America/New_York", type "forex".
+    const gbp = ruleForSessionSpec({ session: "1700-1700", timezone: "America/New_York" }, "FOREX");
+    expect(gbp).toEqual({ kind: "ny-1700", tradesWeekends: false });
+    expect(ruleForSessionSpec({ session: "1700-1700", timezone: "America/New_York" }, "FOREX")).toEqual(gbp);
+    // OANDA:XAUUSD reports the same 1700-1700 session.
+    expect(ruleForSessionSpec({ session: "1700-1700", timezone: "America/New_York" }, "commodity")).toEqual(gbp);
+  });
+  it("FX:XAUUSD opens 18:00 New York — a tz-open rule, not 17:00", () => {
+    // Live relay /symbol record, 2 Dec 2026: FX:XAUUSD reports session
+    // "1800-1700|1800-1645:6" (the second segment is the Saturday
+    // override; the first segment is the main session).
+    expect(ruleForSessionSpec({ session: "1800-1700|1800-1645:6", timezone: "America/New_York" }, "commodity")).toEqual({
+      kind: "tz-open",
+      openMinutes: 18 * 60,
+      overnight: true,
+      timezone: "America/New_York",
+      tradesWeekends: false,
+    });
+  });
+  it("equities open 09:30 New York from the spec", () => {
+    // Live relay /symbol record, 2 Dec 2026: NASDAQ:AAPL reports
+    // session "0930-1600", timezone "America/New_York".
+    expect(ruleForSessionSpec({ session: "0930-1600", timezone: "America/New_York" }, "stock")).toEqual({
+      kind: "ny-0930",
+      tradesWeekends: false,
+    });
+  });
+  it("crypto 24x7 trades every UTC midnight including weekends", () => {
+    // Live relay /symbol record, 2 Dec 2026: BINANCE:BTCUSDT reports
+    // session "24x7", timezone "Etc/UTC", type "spot".
+    expect(ruleForSessionSpec({ session: "24x7", timezone: "Etc/UTC" }, "spot")).toEqual({
+      kind: "utc-midnight",
+      tradesWeekends: true,
+    });
+    expect(ruleForSessionSpec({ session: "0000-0000", timezone: "Etc/UTC" }, "spot")).toEqual({
+      kind: "utc-midnight",
+      tradesWeekends: false,
+    });
+  });
+  it("the spec wins over the category, even when they disagree", () => {
+    // A spec is present, so the category is never consulted — this is the
+    // point: a missing category used to silently fall back to UTC midnight.
+    expect(ruleForSessionSpec({ session: "1700-1700", timezone: "America/New_York" }, "OTHER")).toEqual({
+      kind: "ny-1700",
+      tradesWeekends: false,
+    });
+    expect(ruleForSessionSpec({ session: "24x7", timezone: "Etc/UTC" }, "forex")).toEqual({
+      kind: "utc-midnight",
+      tradesWeekends: true,
+    });
+  });
+  it("no spec (or an unusable one) falls back to the category rule", () => {
+    // Providers with no session spec (Deriv, Biquote) resolve by category.
+    expect(ruleForSessionSpec({}, "forex")).toEqual({ kind: "ny-1700", tradesWeekends: false });
+    expect(ruleForSessionSpec({ session: null, timezone: null }, undefined)).toEqual({
+      kind: "utc-midnight",
+      tradesWeekends: false,
+    });
+    expect(ruleForSessionSpec({ session: "garbage", timezone: "America/New_York" }, "crypto")).toEqual({
+      kind: "utc-midnight",
+      tradesWeekends: true,
+    });
+    // A non-midnight UTC open has no rule kind yet — category fallback.
+    expect(ruleForSessionSpec({ session: "0800-1600", timezone: "Etc/UTC" }, "forex")).toEqual({
+      kind: "ny-1700",
+      tradesWeekends: false,
+    });
+  });
+  it("a non-New-York zone opens at its own open in its own zone", () => {
+    expect(ruleForSessionSpec({ session: "0800-1630", timezone: "Europe/London" }, "stock")).toEqual({
+      kind: "tz-open",
+      openMinutes: 8 * 60,
+      overnight: false,
+      timezone: "Europe/London",
+      tradesWeekends: false,
+    });
+  });
+});
+
+describe("tz-open sessions (FX:XAUUSD — 18:00 New York open)", () => {
+  // December: EST (UTC-5) → 18:00 New York = 23:00 UTC.
+  const XAU = ruleForSessionSpec({ session: "1800-1700", timezone: "America/New_York" }, "commodity");
+  const MON_START = MON - 3600; // Sunday 2026-12-06 23:00 UTC
+  const TUE_START = TUE - 3600; // Monday 23:00 UTC
+
+  it("the XAUUSD Monday session starts Sunday 23:00 UTC, not 22:00", () => {
+    expect(sessionKey(MON_START, XAU)).toBe(sessionKey(MON + 3600, XAU));
+    expect(sessionKey(MON_START, XAU)).not.toBe(sessionKey(FRI + 12 * 3600, XAU));
+    // 22:00 UTC Sunday is BEFORE gold's 23:00 UTC open, so it still
+    // belongs to Friday's session — not mid-session, and not a boundary.
+    expect(sessionKey(MON - 2 * 3600, XAU)).toBe(sessionKey(FRI + 12 * 3600, XAU));
+    expect(sessionKey(MON - 2 * 3600, XAU)).not.toBe(sessionKey(MON + 3600, XAU));
+  });
+  it("sessionStartUtc is the previous day 23:00 UTC (18:00 New York)", () => {
+    expect(sessionStartUtc(MON + 15 * 3600, XAU)).toBe(MON_START);
+    expect(sessionStartUtc(MON_START + 3600, XAU)).toBe(MON_START);
+    expect(sessionStartUtc(TUE + 3600, XAU)).toBe(TUE_START);
+  });
+  it("nextSessionStartUtc skips Friday 18:00 New York (no Saturday session)", () => {
+    expect(nextSessionStartUtc(FRI + 12 * 3600, XAU)).toBe(MON_START);
+    expect(nextSessionStartUtc(MON + 12 * 3600, XAU)).toBe(TUE_START);
+  });
+  it("weekStartUtc is the Sunday 23:00 UTC open of the Monday session", () => {
+    expect(weekStartUtc(WED + 3600, XAU)).toBe(MON_START);
+    expect(weekStartUtc(MON_START + 3600, XAU)).toBe(MON_START);
+  });
+  it("weekdayName names the session, so Sunday-evening bars read Monday", () => {
+    expect(weekdayName(MON_START + 3600, XAU)).toBe("Monday");
+  });
+  it("DST: July is EDT (UTC-4) → 18:00 New York = 22:00 UTC", () => {
+    const julMon = Date.UTC(2026, 6, 6, 0, 0, 0) / 1000; // Monday 2026-07-06 00:00 UTC
+    const julMonStart = Date.UTC(2026, 6, 5, 22, 0, 0) / 1000; // Sunday 22:00 UTC
+    expect(sessionStartUtc(julMon + 12 * 3600, XAU)).toBe(julMonStart);
+    expect(sessionKey(julMonStart, XAU)).toBe(sessionKey(julMon + 3600, XAU));
+  });
+});
+
+describe("tz-open daytime sessions (non-New-York zone)", () => {
+  it("a London 08:00 open splits the session in winter (GMT = UTC)", () => {
+    const lse = ruleForSessionSpec({ session: "0800-1630", timezone: "Europe/London" }, "stock");
+    expect(sessionStartUtc(MON + 9 * 3600, lse)).toBe(MON + 8 * 3600); // Mon 08:00 UTC
+    expect(sessionStartUtc(MON + 7 * 3600, lse)).toBe(FRI + 8 * 3600); // pre-open → Friday
+    expect(sessionKey(MON + 7 * 3600, lse)).toBe(sessionKey(FRI + 9 * 3600, lse));
   });
 });
 

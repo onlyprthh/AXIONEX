@@ -145,6 +145,29 @@ describe("tvRelay provider contract", () => {
     p.dispose?.();
   });
 
+  it("resolves the TradingView session spec (session + timezone) for session breaks", async () => {
+    // The session rule derives from the symbol's own spec, not its
+    // category: FX:GBPUSD / FX:EURUSD report "1700-1700" New York, while
+    // FX:XAUUSD reports "1800-1700" — the spec must survive resolve()
+    // verbatim, including the multi-segment form.
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.includes("GBPUSD")) {
+        return jsonResponse({ description: "Great British Pound vs. US Dollar", type: "forex", pricescale: 100000, minmov: 1, exchange: "FXCM", listed_exchange: "FX", session: "1700-1700", timezone: "America/New_York" });
+      }
+      return jsonResponse({ description: "Gold vs. US Dollar", type: "commodity", pricescale: 100, minmov: 1, exchange: "FXCM", listed_exchange: "FX", session: "1800-1700|1800-1645:6", timezone: "America/New_York" });
+    });
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const gbp = await p.resolve("FX:GBPUSD");
+    expect(gbp?.category).toBe("FOREX");
+    expect(gbp?.session).toBe("1700-1700");
+    expect(gbp?.sessionTimezone).toBe("America/New_York");
+    const xau = await p.resolve("FX:XAUUSD");
+    expect(xau?.category).toBe("COMMODITY");
+    expect(xau?.session).toBe("1800-1700|1800-1645:6");
+    expect(xau?.sessionTimezone).toBe("America/New_York");
+    p.dispose?.();
+  });
+
   it("reports a fresh quote as live and a stale quote as delayed", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const fresh = vi.fn(async () =>
