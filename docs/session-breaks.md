@@ -230,10 +230,12 @@ category rather than guessing.
 
 ## Defaults (what the owner sees on first load)
 
-Daily separators ON, weekly OFF, future ON, thin (1px) subtle grey dashed
+Daily separators ON, weekly OFF, future ON, thin (1px) subtle grey solid
 daily line at 50% opacity, solid weekly line at the same hue, weekday
 labels on. Turning daily off also hides the labels; the weekly line is
 visually stronger (higher alpha) so it reads as a week boundary.
+(The daily line was dashed before 2 Dec 2026; the decisive live-TV check
+that day showed TradingView renders it solid, so the default is solid.)
 
 ## Acceptance status
 
@@ -246,6 +248,6 @@ visually stronger (higher alpha) so it reads as a week boundary.
   Object Tree row + remove).
 - Full suite / typecheck / lint / build: see the branch's gate runs.
 - Live browser verification (owner's order): parent's job after merge —
-  hard refresh production, session breaks visible (dashed lines + weekday
+  hard refresh production, session breaks visible (solid lines + weekday
   labels), daily ON / weekly OFF by default, settings section works and
   persists, chart ticking, 31 drawings intact.

@@ -321,3 +321,18 @@ describe("chart settings and indicator library", () => {
     expect(onSelectProfile).toHaveBeenCalledWith("avp");
   });
 });
+
+describe("session breaks line style default", () => {
+  it("a stored dashed style is preserved — only the fresh-profile default changes to solid", () => {
+    // The default flip (dashed → solid, 2 Dec 2026) must never rewrite a
+    // style the user already set: stored values win over DEFAULT_CHART_PREFS
+    // in getChartPreferencesFromStorage (string prefs: stored ?? default).
+    expect(getChartPreferencesFromStorage({ sessionBreaksLineStyle: "dashed" }).sessionBreaksLineStyle).toBe("dashed");
+    expect(getChartPreferencesFromStorage({ sessionBreaksLineStyle: "dotted" }).sessionBreaksLineStyle).toBe("dotted");
+    // No stored value → the new solid default.
+    expect(getChartPreferencesFromStorage({}).sessionBreaksLineStyle).toBe("solid");
+    // Weekly is untouched by the flip.
+    expect(getChartPreferencesFromStorage({}).sessionBreaksWeeklyLineStyle).toBe("solid");
+    expect(getChartPreferencesFromStorage({ sessionBreaksWeeklyLineStyle: "dashed" }).sessionBreaksWeeklyLineStyle).toBe("dashed");
+  });
+});

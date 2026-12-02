@@ -561,7 +561,10 @@ function buildSessionBreaks(ctx: PluginBuildCtx): ISeriesPrimitive<Time> | null 
   // Both separators off (Settings, or the legend eye) — no primitive at
   // all, so the indicator is fully hidden rather than an empty overlay.
   if (!showDaily && !showWeekly) return null;
-  const dailyStyle = ctx.sessionBreaksLineStyle ?? "dashed";
+  // Fallback matches DEFAULT_CHART_PREFS: TradingView renders session-break
+  // lines SOLID (decisive live-TV check, 2 Dec 2026). A stored style, when
+  // present, always wins — this only fills an absent value.
+  const dailyStyle = ctx.sessionBreaksLineStyle ?? "solid";
   const weeklyStyle = ctx.sessionBreaksWeeklyLineStyle ?? "solid";
   const opacity = Math.max(0, Math.min(100, Number(ctx.sessionBreaksOpacity) || 50)) / 100;
   return new SessionBreaks({

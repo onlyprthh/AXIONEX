@@ -479,7 +479,9 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   sessionBreaks: true,
   sessionBreaksColor: "",
   sessionBreaksLineWidth: "1",
-  sessionBreaksLineStyle: "dashed",
+  // TradingView's session-break lines render SOLID (decisive live-TV check,
+  // 2 Dec 2026: 1px solid black, Settings preview shows a solid line).
+  sessionBreaksLineStyle: "solid",
   sessionBreaksWeekly: false,
   sessionBreaksFuture: true,
   sessionBreaksOpacity: "50",

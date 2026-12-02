@@ -15,6 +15,16 @@ describe("new settings defaults", () => {
     expect(DEFAULT_CHART_PREFS.showIndicatorValues).toBe(false);
     expect(DEFAULT_CHART_PREFS.showIndicatorBackground).toBe(false);
   });
+
+  it("defaults the daily session-break line to solid, like TradingView", () => {
+    // Decisive live-TV check, 2 Dec 2026: TV's session-break lines render
+    // SOLID (1px solid black; Settings preview shows a solid line), not
+    // dashed. Weekly was already solid and stays exactly as-is.
+    expect(DEFAULT_CHART_PREFS.sessionBreaksLineStyle).toBe("solid");
+    expect(DEFAULT_CHART_PREFS.sessionBreaksWeeklyLineStyle).toBe("solid");
+    expect(DEFAULT_CHART_PREFS.sessionBreaksLineWidth).toBe("1");
+    expect(DEFAULT_CHART_PREFS.sessionBreaksWeeklyLineWidth).toBe("1");
+  });
 });
 
 describe("rAF-coalesced legend setter", () => {
