@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHART_PREFS_UPDATED_EVENT, DEFAULT_CHART_PREFS, getChartPreferencesFromStorage, updateChartPreferences, useChartPreferences } from "../hooks/useChartPreferences.ts";
+import { setMemoryTraderPrefs } from "../hooks/useTraderPreferences.ts";
 import { IndicatorsDialog } from "../pages/chart/IndicatorsDialog.tsx";
 import { baseHex, hexAlpha } from "../pages/chart/colors.ts";
 import { ChartSettingsDialog } from "../pages/trading/ChartSettingsDialog.tsx";
@@ -19,6 +20,10 @@ afterEach(() => {
   localStorage.removeItem("opencharts_recent_colors");
   localStorage.removeItem("opencharts_chart_templates");
   localStorage.removeItem("opencharts_chart_settings_preset");
+  // A-018 live-failures: the in-memory prefs copy (set when a write is
+  // rejected by storage) is module state — clear it between tests or a
+  // rejected write in one test leaks into the next test's fixtures.
+  setMemoryTraderPrefs(null);
 });
 
 function PreviewProbe({ field }: { field: keyof typeof DEFAULT_CHART_PREFS }) {
@@ -27,7 +32,7 @@ function PreviewProbe({ field }: { field: keyof typeof DEFAULT_CHART_PREFS }) {
 const preview = (field: keyof typeof DEFAULT_CHART_PREFS) => screen.getByLabelText(`Preview ${field}`);
 
 describe("chart settings and indicator library", () => {
-  it("does not publish a preferences update when browser storage rejects it", () => {
+  it("publishes a preferences update from memory when browser storage rejects it", () => {
     localStorage.setItem("trader_prefs", JSON.stringify({ showWicks: "true" }));
     const before = getChartPreferencesFromStorage();
     const updated = vi.fn();
@@ -36,12 +41,17 @@ describe("chart settings and indicator library", () => {
       throw new DOMException("Storage full", "QuotaExceededError");
     });
     try {
-      expect(updateChartPreferences({ showWicks: !before.showWicks }).showWicks).toBe(String(before.showWicks));
-      expect(getChartPreferencesFromStorage().showWicks).toBe(before.showWicks);
-      expect(updated).not.toHaveBeenCalled();
+      // A-018 live-failures (supersedes the old "no publish on storage
+      // rejection" contract): the chart must still render the new prefs —
+      // they are kept in memory and the update event fires even though the
+      // blob could not be written, so a server preset reaches the chart.
+      expect(updateChartPreferences({ showWicks: !before.showWicks }).showWicks).toBe(String(!before.showWicks));
+      expect(getChartPreferencesFromStorage().showWicks).toBe(!before.showWicks);
+      expect(updated).toHaveBeenCalled();
     } finally {
       fault.mockRestore();
       window.removeEventListener(CHART_PREFS_UPDATED_EVENT, updated);
+      setMemoryTraderPrefs(null);
     }
   });
 
