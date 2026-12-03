@@ -118,4 +118,15 @@ describe("A-040 legend toggle: hidden with no indicator rows", () => {
     expect(screen.getByRole("button", { name: "Hide legend" })).toBeVisible();
     unmount();
   });
+
+  it("renders the toggle for a library-indicator-only legend (SMA)", () => {
+    const { unmount } = renderLegend({
+      showVolume: false,
+      sessionBreaks: false,
+      indicators: [{ type: "SMA", settings: {} }],
+    });
+    expect(screen.getByText("Simple Moving Average")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hide legend" })).toBeVisible();
+    unmount();
+  });
 });
