@@ -260,6 +260,13 @@ function addRecentColor(color: string): string[] {
   writeSyncedPref("recentColors", JSON.stringify(next));
   return next;
 }
+/** Right-click → "Remove color" on a recent swatch: drops it from the row only. */
+function removeRecentColor(color: string): string[] {
+  const next = readRecentColors().filter((c) => c.toLowerCase() !== color.toLowerCase());
+  safeStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(next));
+  writeSyncedPref("recentColors", JSON.stringify(next));
+  return next;
+}
 
 // ── Popup infrastructure ────────────────────────────────────────────────────
 interface PopupApi {
@@ -275,10 +282,16 @@ const PopupContext = createContext<PopupApi | null>(null);
  * outside-click and Escape handling; the dialog's dismiss logic ignores
  * clicks inside [data-tv-popup] and lets the topmost popup take Escape.
  */
-function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
+function Popup({ id, anchorRef, onClose, onEscape, width, preferAbove, children }: {
   id: string;
   anchorRef: RefObject<HTMLElement | null>;
   onClose: () => void;
+  /**
+   * When given, Escape is delegated to the content instead of closing the
+   * popup — the colour picker uses it so Escape APPLIES a staged custom
+   * edit (as on real TradingView) rather than discarding it.
+   */
+  onEscape?: () => void;
   width: number;
   preferAbove?: boolean;
   children: ReactNode;
@@ -331,7 +344,10 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        // A content Escape handler (the colour picker's staged editor) takes
+        // over; otherwise Escape just closes the popup.
+        if (onEscape) onEscape();
+        else onClose();
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -340,7 +356,7 @@ function Popup({ id, anchorRef, onClose, width, preferAbove, children }: {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [anchorRef, onClose]);
+  }, [anchorRef, onClose, onEscape]);
 
   // The app scopes every Tailwind utility under `.opencharts` (Tailwind
   // `important: ".opencharts"`), so a portal straight to document.body would
@@ -653,7 +669,8 @@ interface LineSpec {
   style: string;
 }
 
-function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, onLineChange, onClose }: {
+/** Exported for the A-043 regression tests (colour-picker-a043.test.tsx). */
+export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, onLineChange, onClose }: {
   id: string;
   anchorRef: RefObject<HTMLElement | null>;
   color: string;
@@ -669,6 +686,37 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
   const [customOpen, setCustomOpen] = useState(false);
   const [hsv, setHsv] = useState(() => hexToHsv(baseHex(color || fallback)));
   const [recent, setRecent] = useState<string[]>(readRecentColors);
+  // Right-click "Remove color" menu over a recent swatch: { color, x, y }.
+  const [removeMenu, setRemoveMenu] = useState<{ color: string; x: number; y: number } | null>(null);
+  const hexInputRef = useRef<HTMLInputElement>(null);
+  // The hex field takes focus when the editor opens, so a paste lands in it.
+  useEffect(() => {
+    if (customOpen) {
+      hexInputRef.current?.focus();
+      hexInputRef.current?.select();
+    }
+  }, [customOpen]);
+  // The remove menu closes on an outside click or Escape (Escape closes
+  // just the menu, not the picker — the handler stops propagation).
+  useEffect(() => {
+    if (!removeMenu) return;
+    const onDown = (e: PointerEvent) => {
+      const menu = document.querySelector("[data-recent-remove-menu]");
+      if (menu && !menu.contains(e.target as Node)) setRemoveMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setRemoveMenu(null);
+      }
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [removeMenu]);
   // A cloud restore on a fresh browser lands after this picker first read
   // the recent colours — pick it up when the prefs blob changes.
   useEffect(() => {
@@ -687,7 +735,13 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
   const hueRef = useRef<HTMLDivElement>(null);
 
   const apply = (nextHex: string, nextOpacity: number, remember = false) => {
-    const value = withOpacity(nextHex, nextOpacity / 100);
+    // A 3-digit hex ("#abc") expands here, at the commit point — not in
+    // onHexInput, where typing a 6-digit hex passes through the 3-digit
+    // state mid-keystroke and would be corrupted to "#aabbcc" too early.
+    const expanded = /^#[0-9a-f]{3}$/i.test(nextHex)
+      ? `#${nextHex[1]}${nextHex[1]}${nextHex[2]}${nextHex[2]}${nextHex[3]}${nextHex[3]}`
+      : nextHex;
+    const value = withOpacity(expanded, nextOpacity / 100);
     onPick(value);
     if (remember) setRecent(addRecentColor(value));
   };
@@ -700,35 +754,72 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
     setOpacity(v);
     apply(hex, v);
   };
+  /**
+   * The custom editor is STAGED, as on real TradingView: dragging the
+   * gradient/hue or typing/pasting hex updates only the preview/gradient/
+   * hue — the control's colour changes only on "Add" (which also adds the
+   * colour to the recent row) or on Escape (which applies WITHOUT adding
+   * it to recent; on TV Escape applies the edit, it does not discard it).
+   */
   const updateSv = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const s = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
     const v = Math.max(0, Math.min(100, 100 - ((e.clientY - r.top) / r.height) * 100));
     const next = { ...hsv, s, v };
     setHsv(next);
-    const nextHex = hsvToHex(next.h, next.s, next.v);
-    setHex(nextHex);
-    apply(nextHex, opacity);
+    setHex(hsvToHex(next.h, next.s, next.v));
   };
   const updateHue = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const h = Math.max(0, Math.min(359, ((e.clientY - r.top) / r.height) * 360));
     const next = { ...hsv, h };
     setHsv(next);
-    const nextHex = hsvToHex(next.h, next.s, next.v);
-    setHex(nextHex);
-    apply(nextHex, opacity);
+    setHex(hsvToHex(next.h, next.s, next.v));
   };
   const onHexInput = (raw: string) => {
     let v = raw.trim();
-    if (!v.startsWith("#")) v = `#${v}`;
-    if (/^#[0-9a-f]{3}$/i.test(v)) v = `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`;
+    // Normalise to a single leading "#": clearing the field leaves "#"
+    // (the empty case below), so typing another "#" would otherwise double
+    // it to "##123456" and the 6-hex check would never pass. The 3-digit
+    // expansion deliberately does NOT happen here — typing a 6-digit hex
+    // passes through the 3-digit state ("#123") mid-keystroke, and expanding
+    // there would corrupt it to "#112233"; it happens in `apply` instead.
+    v = `#${v.replace(/^#+/, "")}`;
     setHex(v);
-    if (/^#[0-9a-f]{6}$/i.test(v)) {
-      const next = v.toLowerCase();
-      setHsv(hexToHsv(next));
-      apply(next, opacity);
-    }
+    if (/^#[0-9a-f]{6}$/i.test(v)) setHsv(hexToHsv(v.toLowerCase()));
+  };
+  // A paste replaces the whole field (TV strips a leading "#"); without
+  // this, pasting into a non-empty field appends and the 6-hex check fails.
+  const onHexPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    onHexInput(e.clipboardData.getData("text") || "");
+  };
+  /**
+   * Arrow-key steps, calibrated against the live-TV capture (A-034): one
+   * press each way returns to the same hex. Gradient: saturation ±1.25,
+   * value ±0.8 (#0c3196 Right → #0a3096, Up → #0c3298). Hue: ±4°
+   * (#0c2f96 Up → #0c3896).
+   */
+  const onSvKeyDown = (e: React.KeyboardEvent) => {
+    const next = { ...hsv };
+    if (e.key === "ArrowRight") next.s = Math.max(0, Math.min(100, hsv.s + 1.25));
+    else if (e.key === "ArrowLeft") next.s = Math.max(0, Math.min(100, hsv.s - 1.25));
+    else if (e.key === "ArrowUp") next.v = Math.max(0, Math.min(100, hsv.v + 0.8));
+    else if (e.key === "ArrowDown") next.v = Math.max(0, Math.min(100, hsv.v - 0.8));
+    else return;
+    e.preventDefault();
+    setHsv(next);
+    setHex(hsvToHex(next.h, next.s, next.v));
+  };
+  const onHueKeyDown = (e: React.KeyboardEvent) => {
+    let h = hsv.h;
+    if (e.key === "ArrowUp") h = hsv.h - 4;
+    else if (e.key === "ArrowDown") h = hsv.h + 4;
+    else return;
+    e.preventDefault();
+    const next = { ...hsv, h: ((h % 360) + 360) % 360 };
+    setHsv(next);
+    setHex(hsvToHex(next.h, next.s, next.v));
   };
   const onOpacityText = (raw: string) => {
     const digits = raw.replace(/[^0-9]/g, "");
@@ -740,7 +831,25 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
   const hueColor = hslToHex(hsv.h, 100, 50);
 
   return (
-    <Popup id={id} anchorRef={anchorRef} onClose={onClose} width={224}>
+    <Popup
+      id={id}
+      anchorRef={anchorRef}
+      onClose={onClose}
+      // Escape while the editor is open APPLIES the staged edit (TV
+      // behaviour); Escape with the remove menu open closes just the menu.
+      onEscape={
+        customOpen || removeMenu
+          ? () => {
+              if (removeMenu) setRemoveMenu(null);
+              else if (customOpen) {
+                apply(hex, opacity);
+                onClose();
+              }
+            }
+          : undefined
+      }
+      width={224}
+    >
       <div className="py-2">
         <div className="grid grid-cols-10 gap-[3px] px-2" role="group" aria-label="Colors">
           {PICKER_PALETTE.map((c) => (
@@ -775,6 +884,12 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
                 setHsv(hexToHsv(h));
                 apply(h, o);
               }}
+              // Right-clicking a RECENT swatch offers "Remove color"; the
+              // main grid above has no context menu (as on TradingView).
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setRemoveMenu({ color: c, x: e.clientX, y: e.clientY });
+              }}
               className="h-[18px] w-[18px] rounded-[3px] border border-[var(--settings-edge)]"
               style={{ backgroundColor: c }}
             />
@@ -789,6 +904,27 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
             <Plus aria-hidden="true" className="h-3 w-3" />
           </button>
         </div>
+        {removeMenu && (
+          <div
+            data-recent-remove-menu
+            className="fixed z-[130] rounded-[6px] bg-popover py-[6px] text-foreground shadow-[0_2px_4px_rgba(0,0,0,0.2)]"
+            style={{ left: Math.min(removeMenu.x, window.innerWidth - 160), top: Math.min(removeMenu.y, window.innerHeight - 60) }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setRecent(removeRecentColor(removeMenu.color));
+                setRemoveMenu(null);
+              }}
+              className="flex h-8 items-center gap-2 whitespace-nowrap px-3 text-[14px] hover:bg-secondary"
+            >
+              <svg viewBox="0 0 16 16" className="h-[14px] w-[14px]" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                <path d="M2.5 4h11 M6.5 4V2.8a.8.8 0 0 1 .8-.8h1.4a.8.8 0 0 1 .8.8V4 M4 4l.7 9.2a1 1 0 0 0 1 .8h4.6a1 1 0 0 0 1-.8L12 4" />
+              </svg>
+              Remove color
+            </button>
+          </div>
+        )}
         {variant !== "background" && (
           <div className="px-3 pb-2">
             <div className="mb-2 flex items-center justify-between">
@@ -828,6 +964,11 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
             </div>
           </div>
         )}
+        <div className="px-3 pb-2">
+          <button type="button" onClick={() => setCustomOpen(true)} className="text-[13px] text-[#2962ff] hover:underline">
+            Add custom color
+          </button>
+        </div>
         {(variant === "line" || variant === "linethick" || variant === "gridline") && line && onLineChange && (
           <div className="border-t border-[#2b2f3a] px-3 py-2">
             {(variant === "line" || variant === "linethick") && (
@@ -884,9 +1025,11 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
                 style={{ backgroundImage: `linear-gradient(${current}, ${current}), ${CHECKER}`, backgroundSize: "auto, 8px 8px" }}
               />
               <input
+                ref={hexInputRef}
                 aria-label="Hex color"
                 value={hex}
                 onChange={(e) => onHexInput(e.target.value)}
+                onPaste={onHexPaste}
                 className="h-8 min-w-0 flex-1 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-[13px] text-white"
               />
               <button
@@ -903,18 +1046,21 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
             <div className="flex gap-2">
               <div
                 ref={svRef}
+                tabIndex={0}
                 role="slider"
                 aria-label="Saturation and value"
                 aria-valuenow={Math.round(hsv.s)}
-                className="relative h-36 w-[160px] shrink-0 cursor-crosshair rounded-md"
+                className="relative h-36 w-[160px] shrink-0 cursor-crosshair rounded-md outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
                 style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, ${hueColor})` }}
                 onPointerDown={(e) => {
+                  e.currentTarget.focus();
                   e.currentTarget.setPointerCapture(e.pointerId);
                   updateSv(e);
                 }}
                 onPointerMove={(e) => {
                   if (e.buttons & 1) updateSv(e);
                 }}
+                onKeyDown={onSvKeyDown}
               >
                 <span
                   className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow"
@@ -923,18 +1069,21 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
               </div>
               <div
                 ref={hueRef}
+                tabIndex={0}
                 role="slider"
                 aria-label="Hue"
                 aria-valuenow={Math.round(hsv.h)}
-                className="relative h-36 w-3 shrink-0 cursor-pointer rounded-md"
+                className="relative h-36 w-3 shrink-0 cursor-pointer rounded-md outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
                 style={{ background: "linear-gradient(to bottom, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%)" }}
                 onPointerDown={(e) => {
+                  e.currentTarget.focus();
                   e.currentTarget.setPointerCapture(e.pointerId);
                   updateHue(e);
                 }}
                 onPointerMove={(e) => {
                   if (e.buttons & 1) updateHue(e);
                 }}
+                onKeyDown={onHueKeyDown}
               >
                 <span
                   className="pointer-events-none absolute left-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow"
@@ -949,7 +1098,8 @@ function ColorPicker({ id, anchorRef, color, fallback, variant, line, onPick, on
   );
 }
 
-function Swatch({ label, color, fallback, variant, line, showLineSample, onPick, onLineChange, disabled, checkerWhenEmpty }: {
+/** Exported for the A-043 regression tests (colour-picker-a043.test.tsx). */
+export function Swatch({ label, color, fallback, variant, line, showLineSample, onPick, onLineChange, disabled, checkerWhenEmpty }: {
   label: string;
   color: string;
   fallback: string;
@@ -986,6 +1136,7 @@ function Swatch({ label, color, fallback, variant, line, showLineSample, onPick,
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
           className="flex h-9 w-[70px] shrink-0 items-center rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-1 disabled:opacity-50"
+          style={open ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
         >
           <span
             className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--settings-edge)]"
@@ -1001,6 +1152,7 @@ function Swatch({ label, color, fallback, variant, line, showLineSample, onPick,
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
           className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--settings-edge)] px-2 disabled:opacity-50"
+          style={open ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
         >
           <span className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--settings-edge)]" style={swatchBg} />
           <LineSample color={shown} width={line.width} style={line.style} />
@@ -1014,6 +1166,7 @@ function Swatch({ label, color, fallback, variant, line, showLineSample, onPick,
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
           className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[var(--settings-edge)] disabled:opacity-50"
+          style={open ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
         >
           <span
             className="absolute inset-0"
@@ -1069,6 +1222,7 @@ function SplitSwatch({ up, down, fallbackUp, fallbackDown, onPickUp, onPickDown,
           title="High line color"
           onClick={() => setOpen((o) => (o === "up" ? null : "up"))}
           className="absolute inset-y-0 left-0 w-1/2 cursor-pointer"
+          style={open === "up" ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
         />
         <button
           ref={downRef}
@@ -1077,6 +1231,7 @@ function SplitSwatch({ up, down, fallbackUp, fallbackDown, onPickUp, onPickDown,
           title="Low line color"
           onClick={() => setOpen((o) => (o === "down" ? null : "down"))}
           className="absolute inset-y-0 right-0 w-1/2 cursor-pointer"
+          style={open === "down" ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
         />
       </span>
       <LineSample color="#787b86" width={line?.width} style={line?.style} />

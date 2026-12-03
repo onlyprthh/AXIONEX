@@ -1313,6 +1313,12 @@ export class DrawingToolsManager {
   /** Ctrl/Cmd+C copy, +V paste, +D duplicate the current selection. */
   private handleClipboardShortcut(e: KeyboardEvent): boolean {
     if (!e.ctrlKey && !e.metaKey) return false;
+    // A-043: never swallow a paste (or copy/duplicate) while a dialog or
+    // menu is open — the colour picker's hex field lives in a menu, and a
+    // Ctrl+V there used to paste a drawing instead of the hex. Text inputs
+    // already bail out in handleKeyDown; this covers the focused button /
+    // swatch case. Same guard as handleHistoryShortcut / handleArrowNudge.
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return false;
     if (e.code === "KeyC") {
       this.copySelected();
       return true;

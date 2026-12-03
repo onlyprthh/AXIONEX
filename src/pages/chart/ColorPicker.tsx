@@ -153,7 +153,28 @@ function Swatch({
   onRemove?: () => void;
 }) {
   const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLSpanElement | null>(null);
   const white = color.toLowerCase() === "#ffffff";
+  // The remove menu closes on an outside click or Escape (Escape closes
+  // just the menu, not the picker — the handler stops propagation).
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setMenu(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [menu]);
   return (
     <span className="relative">
       <button
@@ -176,20 +197,23 @@ function Swatch({
         className={cn(
           "group relative m-[3px] block h-[17px] w-[17px] rounded-[2px] border",
           "after:absolute after:-left-[5px] after:-top-[5px] after:box-content after:h-full after:w-full after:rounded-[6px] after:border-2 after:border-transparent after:p-[3px] after:transition-colors after:duration-[350ms] after:content-['']",
-          selected ? "after:z-[1] after:border-foreground" : "hover:after:border-muted-foreground/60",
+          selected ? "after:z-[1] after:border-white" : "hover:after:border-muted-foreground/60",
         )}
         style={{ background: color, borderColor: white ? "#dbdbdb" : color }}
       />
       {menu && onRemove && (
-        <span className="absolute left-0 top-[24px] z-10 rounded-[6px] bg-popover py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]">
+        <span ref={menuRef} className="absolute left-0 top-[24px] z-10 rounded-[6px] bg-popover py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]">
           <button
             type="button"
             onClick={() => {
               setMenu(false);
               onRemove();
             }}
-            className="flex h-8 items-center whitespace-nowrap px-3 text-[14px] hover:bg-secondary"
+            className="flex h-8 items-center gap-2 whitespace-nowrap px-3 text-[14px] hover:bg-secondary"
           >
+            <svg viewBox="0 0 16 16" className="h-[14px] w-[14px]" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <path d="M2.5 4h11 M6.5 4V2.8a.8.8 0 0 1 .8-.8h1.4a.8.8 0 0 1 .8.8V4 M4 4l.7 9.2a1 1 0 0 0 1 .8h4.6a1 1 0 0 0 1-.8L12 4" />
+            </svg>
             Remove color
           </button>
         </span>
@@ -309,23 +333,94 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
   );
 }
 
-/** The custom colour editor: swatch, "#" hex field, Add; the 200 × 184 saturation box and the hue strip. */
-function CustomEditor({ color, onSelect, onAdd }: { color: string; onSelect: (c: string) => void; onAdd: (c: string) => void }) {
+/**
+ * Arrow-key steps for the custom editor, calibrated against the live-TV
+ * capture (A-034): one press each way must return to the same hex.
+ * - Gradient saturation step 0.0125: #0c3196 Right → #0a3096, Left → back.
+ * - Gradient value step 0.008:      #0c3196 Up    → #0c3298, Down → back.
+ * - Hue step 1/90 (4°):             #0c2f96 Up    → #0c3896, Down → back.
+ */
+const GRADIENT_SAT_STEP = 0.0125;
+const GRADIENT_VAL_STEP = 0.008;
+const HUE_STEP = 1 / 90;
+
+/**
+ * The custom colour editor: swatch, "#" hex field, Add; the 200 × 184
+ * saturation box and the hue strip.
+ *
+ * Edits are STAGED here, as on real TradingView: typing, pasting, dragging
+ * or arrow-keying updates only the preview/gradient/hue — the control's
+ * colour changes only on "Add" (which also adds the colour to the recent
+ * row) or on Escape (which applies WITHOUT adding to recent; on TV Escape
+ * applies the edit, it does not discard it).
+ */
+function CustomEditor({
+  color,
+  onAdd,
+  onEscape,
+}: {
+  color: string;
+  /** "Add": apply the staged colour AND add it to the recent row. */
+  onAdd: (c: string) => void;
+  /** Escape: apply the staged colour WITHOUT adding it to the recent row. */
+  onEscape: (c: string) => void;
+}) {
   const start = /^#[0-9a-f]{6}/i.test(color) ? baseHex(color) : "#000000";
   const [hsv, setHsv] = useState<Hsv>(() => toHsv(start));
   const [current, setCurrent] = useState(start);
   const [input, setInput] = useState(start.slice(1));
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => inputRef.current?.focus(), []);
-  const applyHsv = (next: Hsv) => {
+  useEffect(() => {
+    inputRef.current?.focus();
+    // Select-all so typing or pasting replaces the field (TV behaviour).
+    inputRef.current?.select();
+  }, []);
+  // Stage only — nothing here touches the control until Add / Escape.
+  const stageHsv = (next: Hsv) => {
     const c = fromHsv(next);
     setHsv(next);
     setCurrent(c);
     setInput(c.slice(1));
-    onSelect(c);
+  };
+  const stageHex = (t: string) => {
+    const clean = t.replace(/^#/, "").replace(/[^0-9a-fA-F]/g, "").slice(0, 6);
+    setInput(clean);
+    if (clean.length === 6) {
+      const c = `#${clean.toLowerCase()}`;
+      setHsv(toHsv(c));
+      setCurrent(c);
+    }
+  };
+  const onGradientKeyDown = (e: React.KeyboardEvent) => {
+    const next = { ...hsv };
+    if (e.key === "ArrowRight") next.s = clamp01(hsv.s + GRADIENT_SAT_STEP);
+    else if (e.key === "ArrowLeft") next.s = clamp01(hsv.s - GRADIENT_SAT_STEP);
+    else if (e.key === "ArrowUp") next.v = clamp01(hsv.v + GRADIENT_VAL_STEP);
+    else if (e.key === "ArrowDown") next.v = clamp01(hsv.v - GRADIENT_VAL_STEP);
+    else return;
+    e.preventDefault();
+    stageHsv(next);
+  };
+  const onHueKeyDown = (e: React.KeyboardEvent) => {
+    let h = hsv.h;
+    if (e.key === "ArrowUp") h = hsv.h - HUE_STEP;
+    else if (e.key === "ArrowDown") h = hsv.h + HUE_STEP;
+    else return;
+    e.preventDefault();
+    stageHsv({ ...hsv, h: ((h % 1) + 1) % 1 });
   };
   return (
-    <div className="w-[248px] px-3 py-[6px]">
+    <div
+      className="w-[248px] px-3 py-[6px]"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          // TV: Escape APPLIES the edit. Stop it reaching the host menu,
+          // which would close the whole popup without applying.
+          e.stopPropagation();
+          onEscape(current);
+        }
+      }}
+    >
       <div className="mb-3 flex">
         <div
           className="h-[26px] w-[26px] rounded-[4px]"
@@ -337,15 +432,14 @@ function CustomEditor({ color, onSelect, onAdd }: { color: string; onSelect: (c:
             ref={inputRef}
             type="text"
             value={input}
-            onChange={(e) => {
-              const t = e.currentTarget.value.replace(/^#/, "");
-              setInput(t);
-              if (/^[0-9a-f]{6}$/i.test(t)) {
-                const c = `#${t.toLowerCase()}`;
-                setHsv(toHsv(c));
-                setCurrent(c);
-                onSelect(c);
-              }
+            aria-label="Hex color"
+            onChange={(e) => stageHex(e.currentTarget.value)}
+            // A paste replaces the whole field (TV strips a leading "#");
+            // without this, pasting into a non-empty field appends and the
+            // 6-hex check fails silently.
+            onPaste={(e) => {
+              e.preventDefault();
+              stageHex(e.clipboardData.getData("text") || "");
             }}
             className="ml-2 h-[26px] w-[68px] rounded-[4px] border border-border bg-transparent pl-3 pr-[5px] text-[14px] leading-[24px] outline-none focus:border-[#2962ff]"
           />
@@ -353,21 +447,29 @@ function CustomEditor({ color, onSelect, onAdd }: { color: string; onSelect: (c:
         <button
           type="button"
           onClick={() => onAdd(current)}
-          className="ml-auto h-[26px] rounded-[4px] bg-[#2962ff] px-3 text-[14px] text-white hover:bg-[#1e53e5]"
+          className="ml-auto h-[26px] rounded-[4px] bg-white px-3 text-[14px] font-semibold text-[#131722] hover:bg-[#e8e8e8]"
         >
           Add
         </button>
       </div>
       <div className="flex h-[184px]">
         <div
-          className="relative mr-[7px] h-full w-[200px] overflow-hidden rounded-[2px]"
+          tabIndex={0}
+          role="slider"
+          aria-label="Saturation and value"
+          aria-valuetext={current}
+          className="relative mr-[7px] h-full w-[200px] overflow-hidden rounded-[2px] outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
           style={{ backgroundColor: `hsl(${360 * hsv.h}, 100%, 50%)` }}
-          onMouseDown={(e) => dragFraction(e, (fx, fy) => applyHsv({ h: hsv.h, s: fx, v: 1 - fy }))}
+          onMouseDown={(e) => {
+            e.currentTarget.focus();
+            dragFraction(e, (fx, fy) => stageHsv({ h: hsv.h, s: fx, v: 1 - fy }));
+          }}
+          onKeyDown={onGradientKeyDown}
         >
           <div className="absolute inset-0 bg-[linear-gradient(90deg,#fff,#fff0)]" />
           <div className="absolute inset-0 bg-[linear-gradient(0deg,#000,#0000)]" />
           <div
-            className="absolute z-[1] -ml-[6px] -mt-[6px] h-[10px] w-[10px] rounded-full border-2 border-black shadow-[0_1px_2px_rgba(0,0,0,0.5)]"
+            className="absolute z-[1] -ml-[6px] -mt-[6px] h-[10px] w-[10px] rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
             style={{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%` }}
           />
         </div>
@@ -376,12 +478,20 @@ function CustomEditor({ color, onSelect, onAdd }: { color: string; onSelect: (c:
           style={{ backgroundImage: "linear-gradient(180deg,red 0,#ff0 17%,#0f0 33%,#0ff 50%,#00f 67%,#f0f 83%,red)" }}
         >
           <div
-            className="relative my-[3px] w-full"
-            onMouseDown={(e) => dragFraction(e, (_fx, fy) => applyHsv({ ...hsv, h: fy }))}
+            tabIndex={0}
+            role="slider"
+            aria-label="Hue"
+            aria-valuetext={current}
+            className="relative my-[3px] w-full outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
+            onMouseDown={(e) => {
+              e.currentTarget.focus();
+              dragFraction(e, (_fx, fy) => stageHsv({ ...hsv, h: fy }));
+            }}
+            onKeyDown={onHueKeyDown}
           >
             <div
-              className="absolute -ml-[2px] -mt-[4px] h-[5px] w-[calc(100%+4px)] rounded-[2px] border-2 border-black shadow-[0_1px_2px_rgba(0,0,0,0.5)]"
-              style={{ top: `${hsv.h * 100}%` }}
+              className="absolute h-[13px] w-[13px] rounded-full border-2 border-white bg-transparent shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+              style={{ top: `calc(${hsv.h * 100}% - 6px)`, left: "50%", transform: "translateX(-50%)" }}
             />
           </div>
         </div>
@@ -416,9 +526,16 @@ export function ColorPicker({
     return (
       <CustomEditor
         color={color}
-        onSelect={onColorChange}
         onAdd={(c) => {
+          // "Add": apply the staged colour AND add it to the recent row.
+          onColorChange(c);
           addCustom(c);
+          setEditing(false);
+        }}
+        onEscape={(c) => {
+          // TV: Escape APPLIES the edit (without adding it to recent)
+          // and returns to the quick picker.
+          onColorChange(c);
           setEditing(false);
         }}
       />
@@ -436,7 +553,13 @@ export function ColorPicker({
     </button>
   );
   return (
-    <div className="w-[248px] px-3 py-[6px] text-foreground">
+    <div
+      className="w-[248px] px-3 py-[6px] text-foreground"
+      onKeyDown={(e) => {
+        // Escape on the quick picker closes it WITHOUT changing the colour.
+        if (e.key === "Escape") onClose();
+      }}
+    >
       <Rows colors={BASIC.flat()} current={color} onSelect={pick} />
       <Rows colors={EXTENDED.flat()} current={color} onSelect={pick} />
       <div className="my-3 h-px bg-border" />
@@ -449,6 +572,9 @@ export function ColorPicker({
           <Opacity color={color} opacity={opacity} onChange={onOpacityChange} />
         </>
       )}
+      <button type="button" onClick={() => setEditing(true)} className="mt-3 px-1 text-left text-[12px] text-primary hover:underline">
+        Add custom color
+      </button>
     </div>
   );
 }

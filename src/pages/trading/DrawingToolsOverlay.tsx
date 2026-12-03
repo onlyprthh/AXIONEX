@@ -146,7 +146,8 @@ function EndMarkerRow({
   );
 }
 
-function FibPopup({ label, preview, children }: { label: string; preview: React.ReactNode; children: (close: () => void) => React.ReactNode }) {
+/** A-043: `disabled` greys the trigger while its toggle is off (TV: the line button is disabled while its checkbox is off). */
+function FibPopup({ label, preview, children, disabled }: { label: string; preview: React.ReactNode; children: (close: () => void) => React.ReactNode; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const [position,setPosition] = useState({left:0,top:0,maxHeight:0});
   const anchor = useRef<HTMLButtonElement>(null);
@@ -171,7 +172,7 @@ function FibPopup({ label, preview, children }: { label: string; preview: React.
     return ()=>{window.removeEventListener("pointerdown",outside,true);window.removeEventListener("resize",place);window.removeEventListener("scroll",place,true);};
   },[open]);
   return <>
-    <button ref={anchor} type="button" aria-label={label} aria-expanded={open} className="fib-control fib-popup-trigger" onClick={()=>setOpen(v=>!v)}>{preview}</button>
+    <button ref={anchor} type="button" aria-label={label} aria-expanded={open} disabled={disabled} className="fib-control fib-popup-trigger disabled:opacity-40" onClick={()=>setOpen(v=>!v)}>{preview}</button>
     {open&&createPortal(<div className="opencharts nexus-hosted" data-theme={document.documentElement.classList.contains("light")?"light":"dark"}><div ref={menu} role="menu" aria-label={label} className="tv-plate fib-picker fib-floating-menu" style={position} onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();close();anchor.current?.focus();}}}>{children(close)}</div></div>,document.body)}
   </>;
 }
@@ -221,7 +222,7 @@ function TrendlineStyleSection({drawing,patch}:DrawingEditorProps) {
 
 function FibConnectorControl({ drawing, patch }: DrawingEditorProps) {
   return <div className="fib-form-row"><ToggleRow label="Trend line" checked={drawing.fibShowConnector !== false} onChange={fibShowConnector => patch({fibShowConnector})}/>
-    <FibPopup label="Trend line appearance" preview={<><span className="fib-swatch" style={{background: drawing.color}}/><FibLinePreview width={drawing.width ?? DEFAULT_DRAWING_STROKE} style={drawing.lineStyle ?? "dashed"}/></>}>{() => <>
+    <FibPopup label="Trend line appearance" disabled={drawing.fibShowConnector === false} preview={<><span className="fib-swatch"><span style={{background: drawing.color}}/></span><FibLinePreview width={drawing.width ?? DEFAULT_DRAWING_STROKE} style={drawing.lineStyle ?? "dashed"}/></>}>{() => <>
       <ColorPicker color={baseHex(drawing.color)} opacity={hexAlpha(drawing.color)} onColorChange={color => patch({color:withOpacity(color,hexAlpha(drawing.color))})} onOpacityChange={opacity => patch({color:withOpacity(drawing.color,opacity)})} onClose={() => {}}/>
       <div className="fib-picker-extra"><span>Thickness</span><WidthButtons fine current={drawing.width ?? DEFAULT_DRAWING_STROKE} onPick={width => patch({width})}/><span>Line style</span><LineStyleButtons current={drawing.lineStyle ?? "dashed"} onPick={lineStyle => patch({lineStyle})}/></div>
     </>}</FibPopup>
@@ -321,7 +322,7 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
         return <div key={slot} className="fib-level-cell" data-enabled={active.includes(level)}>
           <input aria-label={`Show level ${level}`} type="checkbox" checked={active.includes(level)} onChange={(e) => setActive(e.target.checked ? [...active, level] : active.filter((n) => n !== level))}/>
           <RatioInput level={level} onCommit={raw => changeRatio(level,raw)}/>
-          <FibPopup label={`Level ${level} appearance`} preview={<span className="fib-swatch" style={{background: color, opacity: drawing.fibLevelOpacities?.[String(level)] ?? 1}}/>}>{close => <>
+          <FibPopup label={`Level ${level} appearance`} preview={<span className="fib-swatch"><span style={{background: color, opacity: drawing.fibLevelOpacities?.[String(level)] ?? 1}}/></span>}>{close => <>
             <ColorPicker color={baseHex(color)} opacity={drawing.fibLevelOpacities?.[String(level)] ?? 1} onColorChange={value => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:value}})} onOpacityChange={value => setLevelOpacity(level,value*100)} onClose={() => {}}/>
             <div className="fib-picker-extra">
               <label className="flex items-center justify-between gap-2">Custom color<input aria-label={`Color level ${level}`} type="color" value={baseHex(color)} onChange={e => patch({fibLevelColors:{...drawing.fibLevelColors,[String(level)]:e.target.value}})}/></label>
@@ -712,7 +713,7 @@ function RectangleStyle({drawing,patch}:DrawingEditorProps) {
   return <div className="trendline-style-form rectangle-style-form">
     <div className="fib-form-row"><span>Extend</span><select aria-label="Extend" value={drawing.extendLeft?drawing.extendRight?"both":"left":drawing.extendRight?"right":"none"} onChange={e=>patch({extendLeft:e.target.value==="left"||e.target.value==="both",extendRight:e.target.value==="right"||e.target.value==="both"})}><option value="none">Don't extend</option><option value="left">Extend left</option><option value="right">Extend right</option><option value="both">Extend both ways</option></select></div>
     <div className="fib-form-row"><span>Border</span><div><PrecisionLinePicker drawing={drawing} patch={patch} label="Border appearance"/></div></div>
-    <div className="fib-form-row"><ToggleRow label="Middle line" checked={drawing.showMiddleLine??false} onChange={showMiddleLine=>patch({showMiddleLine})}/><div><FibPopup label="Middle line appearance" preview={<><span className="position-color-checker"><span style={{background:baseHex(midColor),opacity:hexAlpha(midColor)}}/></span><FibLinePreview width={midWidth} style={midStyle}/></>}>{()=> <><ColorPicker color={baseHex(midColor)} opacity={hexAlpha(midColor)} onColorChange={color=>patch({middleLineColor:withOpacity(color,hexAlpha(midColor))})} onOpacityChange={opacity=>patch({middleLineColor:withOpacity(midColor,opacity)})} onClose={()=>{}}/><div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={midWidth} onPick={middleLineWidth=>patch({middleLineWidth})}/><span>Line style</span><LineStyleButtons current={midStyle} onPick={middleLineStyle=>patch({middleLineStyle})}/></div></>}</FibPopup></div></div>
+    <div className="fib-form-row"><ToggleRow label="Middle line" checked={drawing.showMiddleLine??false} onChange={showMiddleLine=>patch({showMiddleLine})}/><div><FibPopup label="Middle line appearance" disabled={!(drawing.showMiddleLine??false)} preview={<><span className="position-color-checker"><span style={{background:baseHex(midColor),opacity:hexAlpha(midColor)}}/></span><FibLinePreview width={midWidth} style={midStyle}/></>}>{()=> <><ColorPicker color={baseHex(midColor)} opacity={hexAlpha(midColor)} onColorChange={color=>patch({middleLineColor:withOpacity(color,hexAlpha(midColor))})} onOpacityChange={opacity=>patch({middleLineColor:withOpacity(midColor,opacity)})} onClose={()=>{}}/><div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={midWidth} onPick={middleLineWidth=>patch({middleLineWidth})}/><span>Line style</span><LineStyleButtons current={midStyle} onPick={middleLineStyle=>patch({middleLineStyle})}/></div></>}</FibPopup></div></div>
     <div className="fib-form-row"><ToggleRow label="Background" checked={drawing.showBackground!==false} onChange={showBackground=>patch({showBackground})}/><div><InspectorColor label="Fill color" color={drawing.fillColor??drawing.color} opacity={drawing.fillOpacity??DEFAULT_FILL_OPACITY} onColor={fillColor=>patch({fillColor})} onOpacity={fillOpacity=>patch({fillOpacity})}/></div></div>
   </div>;
 }
@@ -725,7 +726,7 @@ function CombinedRangeStyle({drawing,patch}:DrawingEditorProps) {
   const bw=drawing.rangeBorderWidth??drawing.width??DEFAULT_DRAWING_STROKE;
   return <div className="trendline-style-form range-style-form">
     <div className="fib-form-row"><span>Line</span><div><PrecisionLinePicker drawing={drawing} patch={patch} showStyle={false}/></div></div>
-    <div className="fib-form-row"><ToggleRow label="Border" checked={drawing.rangeShowBorder??false} onChange={rangeShowBorder=>patch({rangeShowBorder})}/><div><FibPopup label="Border appearance" preview={<><span className="fib-swatch" style={{background:border}}/><FibLinePreview width={bw}/></>}>{()=> <><ColorPicker color={baseHex(border)} opacity={hexAlpha(border)} onColorChange={color=>patch({rangeBorderColor:withOpacity(color,hexAlpha(border))})} onOpacityChange={opacity=>patch({rangeBorderColor:withOpacity(border,opacity)})} onClose={()=>{}}/><div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={bw} onPick={rangeBorderWidth=>patch({rangeBorderWidth})}/></div></>}</FibPopup></div></div>
+    <div className="fib-form-row"><ToggleRow label="Border" checked={drawing.rangeShowBorder??false} onChange={rangeShowBorder=>patch({rangeShowBorder})}/><div><FibPopup label="Border appearance" disabled={!(drawing.rangeShowBorder??false)} preview={<><span className="fib-swatch"><span style={{background:border}}/></span><FibLinePreview width={bw}/></>}>{()=> <><ColorPicker color={baseHex(border)} opacity={hexAlpha(border)} onColorChange={color=>patch({rangeBorderColor:withOpacity(color,hexAlpha(border))})} onOpacityChange={opacity=>patch({rangeBorderColor:withOpacity(border,opacity)})} onClose={()=>{}}/><div className="fib-picker-extra"><span>Thickness</span><WidthButtons current={bw} onPick={rangeBorderWidth=>patch({rangeBorderWidth})}/></div></>}</FibPopup></div></div>
     <div className="fib-form-row"><ToggleRow label="Background" checked={drawing.rangeShowBackground!==false} onChange={rangeShowBackground=>patch({rangeShowBackground})}/><div><InspectorColor label="Background color" color={drawing.fillColor??drawing.color} opacity={drawing.fillOpacity??0.2} onColor={fillColor=>patch({fillColor})} onOpacity={fillOpacity=>patch({fillOpacity})}/></div></div>
     <span className="trendline-info">INFO</span>
     <div className="fib-form-row"><span>Stats</span><FibPopup label="Stats" preview={<span className="position-stats-summary" title={summary}>{summary} ▾</span>}>{()=> <div className="position-stats-options">{options.map(([key,label])=><ToggleRow key={key} label={label} checked={fields[key]!==false} onChange={v=>patch({statsFields:{...fields,[key]:v}})}/>)}</div>}</FibPopup></div>
@@ -1351,7 +1352,7 @@ function TextTab({
   return (
     <div className={cn("space-y-3",compactLine&&"trendline-text-form")}>
       <div className="flex items-center gap-2">
-        {compactLine?<FibPopup label="Text color" preview={<span className="fib-swatch" style={{background:drawing.textColor??drawing.color}}/>}>{()=> <ColorPicker color={baseHex(drawing.textColor??drawing.color)} opacity={hexAlpha(drawing.textColor??drawing.color)} onColorChange={color=>patch({textColor:withOpacity(color,hexAlpha(drawing.textColor??drawing.color))})} onOpacityChange={opacity=>patch({textColor:withOpacity(drawing.textColor??drawing.color,opacity)})} onClose={()=>{}}/>}</FibPopup>:<>        <input
+        {compactLine?<FibPopup label="Text color" preview={<span className="fib-swatch"><span style={{background:drawing.textColor??drawing.color}}/></span>}>{()=> <ColorPicker color={baseHex(drawing.textColor??drawing.color)} opacity={hexAlpha(drawing.textColor??drawing.color)} onColorChange={color=>patch({textColor:withOpacity(color,hexAlpha(drawing.textColor??drawing.color))})} onOpacityChange={opacity=>patch({textColor:withOpacity(drawing.textColor??drawing.color,opacity)})} onClose={()=>{}}/>}</FibPopup>:<>        <input
           type="color"
           value={baseHex(drawing.textColor ?? drawing.color)}
           onChange={(e) => patch({ textColor: withOpacity(e.target.value, hexAlpha(drawing.textColor ?? drawing.color)) })}
