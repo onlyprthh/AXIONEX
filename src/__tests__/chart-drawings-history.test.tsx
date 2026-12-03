@@ -80,6 +80,43 @@ describe("chart drawings history (M1/M3/M4)", () => {
     expect(hook.result.current.drawings).toEqual([locked]);
     await teardown(hook);
   });
+
+  it("A-032: removeDrawing refuses a locked drawing but removes it once unlocked", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    const locked = { ...d1, locked: true };
+    act(() => { hook.result.current.addDrawing(locked); hook.result.current.addDrawing(d2); });
+    // The floating toolbar's trash, the context menu and the dialog Delete
+    // all funnel through here — a locked drawing must survive each of them.
+    act(() => hook.result.current.removeDrawing("d1"));
+    expect(hook.result.current.drawings).toEqual([locked, d2]);
+    // No history entry was pushed for the refused remove: undo undoes the
+    // last real op (adding d2), not a phantom remove.
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.drawings).toEqual([locked]);
+    // Unlocking restores the normal path.
+    act(() => { hook.result.current.addDrawing(d2); hook.result.current.updateDrawing({ ...locked, locked: false }); });
+    act(() => hook.result.current.removeDrawing("d1"));
+    expect(hook.result.current.drawings).toEqual([d2]);
+    await teardown(hook);
+  });
+
+  it("A-032: removeDrawings removes only the unlocked ids of a mixed batch", async () => {
+    const hook = mountDrawings();
+    await act(async () => {});
+    const locked = { ...d1, locked: true };
+    act(() => {
+      hook.result.current.addDrawing(locked);
+      hook.result.current.addDrawing(d2);
+      hook.result.current.addDrawing(d3);
+    });
+    act(() => hook.result.current.removeDrawings(["d1", "d2", "d3"]));
+    expect(hook.result.current.drawings).toEqual([locked]);
+    // One undo step restores exactly the drawings that were removed.
+    act(() => hook.result.current.undo());
+    expect(hook.result.current.drawings).toEqual([locked, d2, d3]);
+    await teardown(hook);
+  });
   it("clear all drawings preserves last-used tool styles and the account sync snapshot", async () => {
     const hook = mountDrawings();
     await act(async () => {});

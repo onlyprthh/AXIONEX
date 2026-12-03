@@ -159,6 +159,67 @@ function definedOnly<T extends object>(obj: T): Partial<T> {
   return out;
 }
 
+/**
+ * A-032: screen bbox of one resolved drawing in pane pixels, intersected
+ * with the pane — the floating toolbar anchors to the drawing's visible
+ * part. Every geometry field the resolver can fill is consumed: anchors,
+ * drawn/hit segments, extended segments, brush/curve points, the profile
+ * box, fib level lines (which span the anchor x-range) and position
+ * stop/target rows (same x-range). Null when the entry has no geometry
+ * or lies entirely off-pane.
+ */
+export function resolvedEntryBounds(
+  entry: ResolvedEntry,
+  paneWidth: number,
+  paneHeight: number,
+): { left: number; top: number; right: number; bottom: number } | null {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const push = (x: number | null | undefined, y: number | null | undefined) => {
+    if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    xs.push(x);
+    ys.push(y);
+  };
+  push(entry.x1, entry.y1);
+  push(entry.x2, entry.y2);
+  push(entry.x3, entry.y3);
+  if (entry.seg) {
+    push(entry.seg.x1, entry.seg.y1);
+    push(entry.seg.x2, entry.seg.y2);
+  }
+  for (const s of entry.extendedSegs ?? []) {
+    push(s.x1, s.y1);
+    push(s.x2, s.y2);
+  }
+  for (const p of entry.pts ?? []) push(p.x, p.y);
+  for (const p of entry.controlPts ?? []) push(p.x, p.y);
+  for (const p of entry.extendedCurve ?? []) push(p.x, p.y);
+  // Fib levels and position rows span the anchor x-range at their y.
+  if (entry.x1 != null && entry.x2 != null) {
+    const xLo = Math.min(entry.x1, entry.x2);
+    const xHi = Math.max(entry.x1, entry.x2);
+    for (const lv of entry.fibLevels ?? []) {
+      push(xLo, lv.y);
+      push(xHi, lv.y);
+    }
+    push(xLo, entry.yStop);
+    push(xHi, entry.yStop);
+    push(xLo, entry.yTarget);
+    push(xHi, entry.yTarget);
+  }
+  if (entry.volumeProfile) {
+    push(entry.volumeProfile.left, entry.volumeProfile.top);
+    push(entry.volumeProfile.right, entry.volumeProfile.bottom);
+  }
+  if (!xs.length) return null;
+  const left = Math.max(0, Math.min(...xs));
+  const top = Math.max(0, Math.min(...ys));
+  const right = Math.min(paneWidth, Math.max(...xs));
+  const bottom = Math.min(paneHeight, Math.max(...ys));
+  if (left > right || top > bottom) return null;
+  return { left, top, right, bottom };
+}
+
 function isTextInputTarget(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName);
@@ -556,6 +617,33 @@ export class DrawingToolsManager {
     return this.drawings.map((d) =>
       this.primitive.resolveDrawing(d, ctx, selected.has(d.id) ? "selected" : d.id === this.hoveredId ? "hovered" : "normal"),
     );
+  }
+
+  /**
+   * A-032: screen bbox of the given drawings in pane pixels, for the
+   * floating toolbar anchor. Each drawing is resolved in "selected"
+   * state — its visible geometry (segments, extended segments, profile
+   * box, fib levels, position rows) — and the boxes are unioned. A
+   * drawing with no visible geometry (scrolled entirely off-pane)
+   * contributes nothing; null when none of the ids is on screen.
+   */
+  public drawingScreenBounds(ids: readonly string[]): { left: number; top: number; right: number; bottom: number } | null {
+    if (!ids.length) return null;
+    const ctx = this.ctx();
+    const paneWidth = ctx.chart.timeScale().width();
+    const paneHeight = this.container.clientHeight - ctx.chart.timeScale().height();
+    if (paneWidth <= 0 || paneHeight <= 0) return null;
+    const wanted = new Set(ids);
+    let out: { left: number; top: number; right: number; bottom: number } | null = null;
+    for (const d of this.drawings) {
+      if (!wanted.has(d.id)) continue;
+      const b = resolvedEntryBounds(this.primitive.resolveDrawing(d, ctx, "selected"), paneWidth, paneHeight);
+      if (!b) continue;
+      out = out
+        ? { left: Math.min(out.left, b.left), top: Math.min(out.top, b.top), right: Math.max(out.right, b.right), bottom: Math.max(out.bottom, b.bottom) }
+        : b;
+    }
+    return out;
   }
 
   // Build a drawing, then merge the user's saved style default for its type.

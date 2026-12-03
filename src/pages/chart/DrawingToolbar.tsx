@@ -1,5 +1,5 @@
 import { AlarmClockPlus, Ellipsis, LayoutTemplate, Lock, LockOpen, Settings } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils.ts";
 import { DEFAULT_FILL_OPACITY, drawingWidthsFor, sharpDrawingWidth, type DrawingLine, type DrawingLineStyle } from "../trading/constants.ts";
 import { ALERTABLE_TYPES, FILLABLE_TYPES, TEXT_COLORED_TYPES, capabilitiesFor, schemaDefaultsFor } from "../trading/drawing-settings-schema.ts";
@@ -28,10 +28,14 @@ function shortcutFor(shortcut: string): string {
 
 /**
  * The floating toolbar over a selected drawing, in TradingView's order:
- * grip · templates │ line colour · background colour · text colour · width ·
+ * templates │ line colour · background colour · text colour · width ·
  * style │ settings · alert · lock · remove · more.
  *
  * Each property is one button that opens its own popup, as there.
+ *
+ * A-032: the drag grip is gone — the toolbar is anchored above the
+ * selected drawing (see anchorToolbarWithin) and must not be repositioned
+ * with the cursor.
  */
 
 
@@ -57,9 +61,12 @@ const TEXT_COLORED = TEXT_COLORED_TYPES;
 
 type Popup = "templates" | "line" | "fill" | "text" | "width" | "style" | "more" | null;
 
+import { anchorToolbarWithin, TOOLBAR_HEIGHT_PX, type DrawingScreenBounds } from "./drawingToolbarAnchor.ts";
+
 export function DrawingToolbar({
   drawing,
   drawings,
+  anchorBounds,
   onUpdate,
   onUpdateMany,
   onClone,
@@ -77,6 +84,8 @@ export function DrawingToolbar({
    * values. Single-selection behaviour is unchanged.
    */
   drawings?: DrawingLine[];
+  /** Screen bbox of the selected drawing(s) in pane pixels, or null. */
+  anchorBounds?: DrawingScreenBounds | null;
   onUpdate: (d: DrawingLine) => void;
   onUpdateMany?: (ds: DrawingLine[]) => void;
   onClone: () => void;
@@ -88,10 +97,20 @@ export function DrawingToolbar({
   onOpenVisibilitySettings?: () => void;
 }) {
   const [popup, setPopup] = useState<Popup>(null);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const multi = (drawings?.length ?? 0) > 1;
   const targets = multi ? drawings! : [drawing];
+  // Measure the bar once it is laid out and anchor it to the drawing;
+  // re-anchor whenever the drawing's screen bounds move (pan / zoom /
+  // resize / edit). Without measurements (jsdom) the top-right fallback
+  // below stays in place.
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const pane = bar?.offsetParent as HTMLElement | null;
+    if (!bar || !pane || pane.clientWidth <= 0) return;
+    setPos(anchorToolbarWithin(anchorBounds ?? null, pane.clientWidth, pane.clientHeight, bar.offsetWidth, bar.offsetHeight || TOOLBAR_HEIGHT_PX));
+  }, [anchorBounds]);
   // A control applies only to the drawings that support it (a volume
   // profile has no line colour; a trendline has no fill) — the builder
   // returns null for the rest, so they are left untouched.
@@ -134,50 +153,17 @@ export function DrawingToolbar({
 
   return (
     <div
+      ref={barRef}
       role="toolbar"
       aria-label="Drawing toolbar"
-      // TradingView opens it at the chart's top-right, 11px down and 16px in.
+      // A-032: anchored above the selected drawing (pos, measured in the
+      // layout effect above); before the first measurement, TradingView's
+      // top-right spot (11px down, 16px in). Positioned by left / top,
+      // not a transform: a transformed toolbar would be the frame its
+      // fixed-position popups (the colour pickers) are placed in.
       className="absolute z-20 flex h-[38px] items-center rounded-md border border-border bg-popover px-[3px] text-foreground shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
-      // Moved by right / top, not a transform: a transformed toolbar would be
-      // the frame its fixed-position popups (the colour pickers) are placed in.
-      style={{ right: 16 - offset.x, top: 11 + offset.y }}
+      style={pos ? { left: pos.left, top: pos.top } : { right: 16, top: 11 }}
     >
-      <span
-        title="Drag the toolbar; double-click to reset"
-        className="flex h-[32px] w-[14px] cursor-grab items-center justify-center text-muted-foreground"
-        onPointerDown={(e) => {
-          drag.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current;
-          if (!d) return;
-          const raw = { x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y };
-          // Clamp to the pane, like useDragOffset does for dialogs: the
-          // toolbar is placed by right/top, so x in [16 - (paneW - barW),
-          // 16] and y in [-11, paneH - barH - 11] keep it on screen.
-          const bar = e.currentTarget.closest<HTMLElement>('[role="toolbar"]');
-          const pane = bar?.offsetParent as HTMLElement | null;
-          if (!bar || !pane) {
-            setOffset(raw);
-            return;
-          }
-          const minX = 16 - (pane.clientWidth - bar.offsetWidth);
-          const maxX = 16;
-          const minY = -11;
-          const maxY = Math.max(minY, pane.clientHeight - bar.offsetHeight - 11);
-          setOffset({
-            x: minX <= maxX ? Math.max(minX, Math.min(maxX, raw.x)) : 0,
-            y: Math.max(minY, Math.min(maxY, raw.y)),
-          });
-        }}
-        onPointerUp={() => (drag.current = null)}
-        onDoubleClick={() => setOffset({ x: 0, y: 0 })}
-      >
-        <svg viewBox="0 0 6 16" className="h-4 w-1.5" fill="currentColor" aria-hidden="true">
-          {[2, 6, 10, 14].flatMap((y) => [<circle key={`a${y}`} cx="1.5" cy={y} r="1" />, <circle key={`b${y}`} cx="4.5" cy={y} r="1" />])}
-        </svg>
-      </span>
       {/* Multi-select has no per-tool template (TradingView's selection
         toolbar shows none either) — templates stay single-selection. */}
       {!multi && (
@@ -340,7 +326,19 @@ export function DrawingToolbar({
       >
         {(multi ? allLocked : drawing.locked) ? <Lock className="h-[20px] w-[20px]" strokeWidth={1.25} /> : <LockOpen className="h-[20px] w-[20px]" strokeWidth={1.25} />}
       </Btn>
-      <Btn title={multi ? "Remove selected" : "Remove"} onClick={() => { if (multi) onRemoveMany?.(targets.map((d) => d.id)); else onRemove(); }}>
+      {/* A-032: a locked drawing cannot be deleted — the button is
+          disabled when every target is locked, and a mixed multi-select
+          removes only its unlocked drawings (the store guard in
+          useChartDrawings is the backstop for any other caller). The lock
+          toggle itself keeps working, so the drawing stays unlockable. */}
+      <Btn
+        title={multi ? "Remove selected" : "Remove"}
+        disabled={multi ? allLocked : drawing.locked}
+        onClick={() => {
+          if (multi) onRemoveMany?.(targets.filter((d) => !d.locked).map((d) => d.id));
+          else onRemove();
+        }}
+      >
         <TrashIcon className="h-[24px] w-[24px]" />
       </Btn>
       <Popover
@@ -376,12 +374,14 @@ function Btn({
   title,
   active,
   wide,
+  disabled,
   onClick,
   children,
 }: {
   title: string;
   active?: boolean;
   wide?: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -390,11 +390,13 @@ function Btn({
       type="button"
       title={title}
       aria-label={title}
+      disabled={disabled}
       onClick={onClick}
       className={cn(
         "flex h-[32px] items-center justify-center gap-1.5 rounded",
         wide ? "px-2" : "w-[32px]",
         active ? "bg-secondary" : "hover:bg-secondary",
+        disabled && "cursor-not-allowed opacity-40 hover:bg-transparent",
       )}
     >
       {children}

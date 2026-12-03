@@ -191,8 +191,12 @@ function Tree({
     for (const d of drawings) if (d.locked !== locked) onUpdateDrawing({ ...d, locked });
     closeManage();
   };
+  // A-032: "Delete all" removes only unlocked drawings — locked ones
+  // survive (the store guard in useChartDrawings is the backstop) and
+  // the confirm counts only what will actually be deleted.
+  const deletable = drawings.filter((d) => !d.locked);
   const deleteAll = () => {
-    for (const d of drawings) onRemoveDrawing(d.id);
+    for (const d of deletable) onRemoveDrawing(d.id);
     closeManage();
   };
   return (
@@ -231,11 +235,11 @@ function Tree({
             <MenuDivider />
             {confirmDeleteAll ? (
               <>
-                <MenuItem onClick={deleteAll}>Delete {drawings.length} drawing{drawings.length === 1 ? "" : "s"}?</MenuItem>
+                <MenuItem onClick={deleteAll}>Delete {deletable.length} drawing{deletable.length === 1 ? "" : "s"}?</MenuItem>
                 <MenuItem onClick={() => setConfirmDeleteAll(false)}>Cancel</MenuItem>
               </>
             ) : (
-              <MenuItem disabled={drawings.length === 0} onClick={() => setConfirmDeleteAll(true)}>
+              <MenuItem disabled={deletable.length === 0} onClick={() => setConfirmDeleteAll(true)}>
                 Delete all
               </MenuItem>
             )}
@@ -327,7 +331,13 @@ function Row({
           </button>
         )}
         {onRemove && (
-          <button type="button" title="Remove" onClick={(e) => { e.stopPropagation(); onRemove(); }} className="flex h-6 w-6 items-center justify-center rounded hover:bg-muted">
+          <button
+            type="button"
+            title={locked ? "Unlock the drawing to remove it" : "Remove"}
+            disabled={locked}
+            onClick={(e) => { e.stopPropagation(); onRemove(); }}
+            className="flex h-6 w-6 items-center justify-center rounded hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+          >
             <Trash2 className="h-4 w-4" strokeWidth={1.25} />
           </button>
         )}

@@ -750,11 +750,17 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     [pushHistory, applyUpdateMany, symbol],
   );
 
+  // A-032: the lock is a delete guard at the store level — every UI
+  // remove path funnels through here (floating toolbar trash, context
+  // menu, settings dialog Delete, Object Tree trash, Delete key via the
+  // manager's removeSelected). A locked drawing is never deletable
+  // while locked; unlock it first. clearDrawings(includeLocked=true)
+  // stays the one explicit opt-in (chart context menu checkbox).
   const removeDrawing = useCallback(
     (id: string) => {
       if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
       const drawing = drawingsRef.current.find((x) => x.id === id);
-      if (!drawing) return;
+      if (!drawing || drawing.locked) return;
       pushHistory({ kind: "remove", drawing });
       applyRemove(id);
     },
@@ -772,7 +778,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const removeDrawings = useCallback(
     (ids: readonly string[]) => {
       if (!localReadyRef.current || ownerRef.current !== workspaceScope() || currentSymbolRef.current !== symbol) return;
-      const removed = drawingsRef.current.filter((x) => ids.includes(x.id));
+      // A-032: locked drawings survive a bulk remove — only the unlocked
+      // ids in the batch are removed (see removeDrawing above).
+      const removed = drawingsRef.current.filter((x) => ids.includes(x.id) && !x.locked);
       if (!removed.length) return;
       pushHistory({ kind: "removeMany", drawings: removed });
       applyRemoveMany(removed);

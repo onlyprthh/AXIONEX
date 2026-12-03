@@ -1731,13 +1731,18 @@ export function DrawingSettingsDialog({
 
         <div className="flex items-center justify-between pt-3 border-t border-border">
           <div className="flex items-center gap-2">
+            {/* A-032: a locked drawing cannot be deleted — the button is
+                disabled while locked (unlock first); the store guard in
+                useChartDrawings is the backstop. */}
             {!compactLine&&<button
               type="button"
+              disabled={draft.locked}
+              title={draft.locked ? "Unlock the drawing to delete it" : "Delete"}
               onClick={() => {
                 onRemove();
                 closeDialog();
               }}
-              className="flex items-center gap-1.5 px-2 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10"
+              className="flex items-center gap-1.5 px-2 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <Trash2 className="h-3 w-3" />
               Delete
@@ -2202,20 +2207,24 @@ function MenuItem({
   icon: Icon,
   label,
   danger,
+  disabled,
   onClick,
 }: {
   icon: LucideIcon;
   label: string;
   danger?: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
       className={cn(
         "flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-secondary text-left",
         danger ? "text-[#f23645]" : "text-foreground",
+        disabled && "cursor-not-allowed opacity-40 hover:bg-transparent",
       )}
     >
       <Icon className="h-3.5 w-3.5" />
@@ -2270,7 +2279,10 @@ export function DrawingContextMenu({
         {onAddPriceAlert && <MenuItem icon={Bell} label="Add price alert" onClick={act(onAddPriceAlert)} />}
         {drawing.alertEnabled && onToggleAlert && <MenuItem icon={Bell} label="Remove legacy drawing alert" onClick={act(onToggleAlert)} />}
         <div className="my-1 border-t border-border/60" />
-        <MenuItem icon={Trash2} label="Delete" danger onClick={act(onRemove)} />
+        {/* A-032: a locked drawing cannot be deleted from the context
+            menu either — disabled while locked (unlock first); the store
+            guard in useChartDrawings is the backstop. */}
+        <MenuItem icon={Trash2} label="Delete" danger disabled={drawing.locked} onClick={act(onRemove)} />
       </div>
     </>
   );

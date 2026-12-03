@@ -1609,9 +1609,10 @@ export function ChartLegendHeader({
 
 // Floating toolbar / settings dialog for the currently selected drawing.
 // Extracted so the selection branching doesn't inflate ChartPanel's CC.
-function DrawingOverlays({
+export function DrawingOverlays({
   drawing,
   drawings,
+  anchorBounds,
   showSettings,
   settingsInitialTab,
   currentTf,
@@ -1633,6 +1634,10 @@ function DrawingOverlays({
   drawing: DrawingLine | null;
   /** Multi-selection (2+): the bulk toolbar / dialog take over. */
   drawings?: DrawingLine[];
+  /** A-032: screen bbox of the selected drawing(s) in pane pixels — the
+   * floating toolbar anchors just above it. Null keeps the top-right
+   * fallback (no selection, or the drawing is off-screen). */
+  anchorBounds?: { left: number; top: number; right: number; bottom: number } | null;
   showSettings: boolean;
   /** Tab the multi-select dialog opens on. */
   settingsInitialTab?: MultiSettingsTab;
@@ -1687,6 +1692,7 @@ function DrawingOverlays({
       <DrawingToolbar
         drawing={selected[0]!}
         drawings={selected}
+        anchorBounds={anchorBounds}
         onUpdate={(next) => { rememberDrawingStyle(selected[0]!, next); onUpdate(next); }}
         onUpdateMany={(next) => { rememberMany(next); onUpdateMany?.(next); }}
         onClone={onClone}
@@ -1728,6 +1734,7 @@ function DrawingOverlays({
   return (
     <DrawingToolbar
       drawing={drawing}
+      anchorBounds={anchorBounds}
       onUpdate={(next) => { rememberDrawingStyle(drawing, next); onUpdate(next); }}
       onClone={onClone}
       onRemove={onRemove}
@@ -2184,6 +2191,21 @@ export function ChartPanel({
         .filter((d): d is DrawingLine => d !== undefined),
     [drawings, selectedDrawingIds],
   );
+
+  // A-032: the floating toolbar anchors to the selected drawing's screen
+  // bbox (just above it, clamped in-pane by DrawingToolbar). Recomputed
+  // whenever the selection, the drawings, or the view changes — the
+  // manager resolves the current pixel geometry, so pan / zoom / edit
+  // moves the toolbar with the drawing instead of leaving it stranded
+  // at the top-right. The visible-range subscription in the chart-create
+  // effect below calls the ref so scrolling re-anchors it too.
+  const [toolbarBounds, setToolbarBounds] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
+  const recomputeToolbarAnchorRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const recompute = () => setToolbarBounds(drawingManagerRef.current?.drawingScreenBounds(selectedDrawingIds) ?? null);
+    recomputeToolbarAnchorRef.current = recompute;
+    recompute();
+  }, [selectedDrawingIds, drawings, timeframe, chartEpoch, showDrawingSettings]);
 
   // Drawings actually shown on this chart: not hidden, and visible on this
   // timeframe (scope + the Visibility tab's per-interval ranges).
@@ -3391,6 +3413,11 @@ export function ChartPanel({
       },
     );
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleRangeChange);
+    // A-032: scrolling / zooming moves the drawing, so the floating
+    // toolbar must re-anchor with it (the ref always holds the latest
+    // recompute for the current selection).
+    const onToolbarRange = () => recomputeToolbarAnchorRef.current?.();
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onToolbarRange);
 
     // Signal listener-binding hooks that a live chart instance now exists.
     setChartEpoch((e) => e + 1);
@@ -3407,6 +3434,7 @@ export function ChartPanel({
       // A new symbol (or theme) starts auto-scaled again.
       priceOverrideRef.current = null;
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRangeChange);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onToolbarRange);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       candleSeries.unsubscribeDataChanged(onData);
       ro.disconnect();
@@ -4435,6 +4463,7 @@ export function ChartPanel({
       <DrawingOverlays
         drawing={selectedDrawing}
         drawings={selectedDrawings}
+        anchorBounds={toolbarBounds}
         showSettings={showDrawingSettings}
         settingsInitialTab={multiSettingsTab}
         currentTf={timeframe}
