@@ -28,7 +28,7 @@ vi.mock("../services/realtime.ts", () => ({
 const restorePreservedEntryMock = vi.fn(async () => true);
 vi.mock("../services/persistence.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services/persistence.ts")>();
-  return { ...actual, restorePreservedEntry: (...args: unknown[]) => restorePreservedEntryMock(...args) };
+  return { ...actual, restorePreservedEntry: (...args: unknown[]) => (restorePreservedEntryMock as (...a: unknown[]) => Promise<boolean>)(...args) };
 });
 
 afterEach(async () => {
