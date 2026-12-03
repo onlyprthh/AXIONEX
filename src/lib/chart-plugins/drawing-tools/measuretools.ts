@@ -460,8 +460,10 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       // Developing VA #26c6da 2px, are INFERRED defaults (the capture
       // could not read those swatches — both toggles were unchecked),
       // not verified TV values.
-      ctx.fillStyle = rgba(d.profileBoxColor ?? "#26c6da", d.profileBoxOpacity ?? 0.05);
-      ctx.fillRect(left, top, right - left, bottom - top);
+      if (d.profileShowBox !== false) {
+        ctx.fillStyle = rgba(d.profileBoxColor ?? "#26c6da", d.profileBoxOpacity ?? 0.05);
+        ctx.fillRect(left, top, right - left, bottom - top);
+      }
       // Profile width / colours are real settings now (D4/D6); the
       // fallbacks are TV's per-tool defaults (FRVP 70%, AVP 30%).
       const width = (right - left) * (d.profileWidth ?? (isAvp ? 0.3 : 0.7));
@@ -475,7 +477,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       const { rows: rowValues, scale } = profileRowValues(vp, mode);
       const placeRight = (d.profilePlacement ?? (type === "avp" ? "right" : "left")) === "right";
       const histogramRight = type === "avp" && placeRight ? scope.mediaSize.width : right;
-      const showValues = d.profileShowValues !== false;
+      const showValues = d.profileShowValues ?? isAvp;
       const valuesColor = d.profileValuesColor ?? "#d1d4dc";
       if (d.profileShowHistogram !== false) {
         for (const rv of rowValues) {
@@ -557,14 +559,14 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       const lineEnd = isAvp ? scope.mediaSize.width : d.profileExtendRight ? scope.mediaSize.width : right;
       const lineStart = isAvp ? 0 : left;
       const dash = (style: string | undefined, width: number) => style === "dashed" ? [width * 5, width * 3] : style === "dotted" ? [width, width * 2] : [];
-      const levelLine = (price: number, color: string, width: number, style?: string) => {
+      const levelLine = (price: number, color: string, width: number, style?: string, extend = false) => {
         const y = yOf(price);
         if (y === null) return;
-        line({ x: lineStart, y }, { x: lineEnd, y }, color, width, dash(style, width));
+        line({ x: lineStart, y }, { x: extend ? scope.mediaSize.width : lineEnd, y }, color, width, dash(style, width));
       };
       // A-029 per-tool fallbacks (TV capture): POC #801922 2px both
       // tools; FRVP VAH/VAL #0F0F0F 1px, AVP VAH/VAL #000000 2px.
-      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#801922", d.profilePocWidth ?? 2, d.profilePocLineStyle);
+      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#801922", d.profilePocWidth ?? 2, d.profilePocLineStyle, d.profileExtendPocRight === true);
       if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileVahWidth ?? (isAvp ? 2 : 1), d.profileVahLineStyle);
       if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileValWidth ?? (isAvp ? 2 : 1), d.profileValLineStyle);
       const developingLine = (key: "pocPrice" | "vaHighPrice" | "vaLowPrice", color: string, width: number, style?: string) => {

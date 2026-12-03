@@ -3,7 +3,7 @@ import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { ISeriesApi, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
 import { DrawingsPrimitive } from "../lib/chart-plugins/drawing-tools/drawings-primitive";
 import { renderMeasureTool } from "../lib/chart-plugins/drawing-tools/measuretools";
-import { calculateVolumeProfile } from "../lib/chart-plugins/drawing-tools/volume-profile";
+import { calculateVolumeProfile, profileCalculationKey } from "../lib/chart-plugins/drawing-tools/volume-profile";
 import { toChartTime } from "../lib/chart-time.ts";
 import type { LtfProfileSnapshot } from "../market/ltfProfile.ts";
 import { tickVolumeProfile } from "../market/tickVolume.ts";
@@ -433,5 +433,41 @@ describe("A-029 part 3: per-tool TV colours, widths and row shapes", () => {
     expect(strokes.find((s) => s.style === "#0000ff")).toMatchObject({ width: 3 });
     // Rows outside the (1%) value area still render in the saved up colour.
     expect(strokes.some((s) => s.style === "rgba(0, 255, 0, 0.5)")).toBe(true);
+  });
+});
+
+
+describe("profile calculation identity and independent style controls", () => {
+  it("uses a fresh grid for an edited LTF-backed profile", () => {
+    const primitive = buildPrimitive(BARS);
+    const drawing = profileDrawing("frvp");
+    const result = calculateVolumeProfile(BARS, 4, 100, 1);
+    primitive.setLtfProfile(drawing.id, { status: "ready", result, provenance: {
+      source: "ltf-candles", provider: "deriv", symbol: "EURUSD", granularitySec: 60,
+      timeframe: "1m", chartTimeframe: "1h", rangeStart: 1, rangeEnd: 2,
+      barCount: 2, estimatedBars: 2, capped: false, fetchedAt: 0, complete: true, missingBars: 0,
+      calculationKey: profileCalculationKey(drawing, 1),
+    } });
+    expect(renderDrawing(primitive, drawing).entry.volumeProfile!.result).toBe(result);
+    const edited = renderDrawing(primitive, { ...drawing, profileRows: 2 }).entry.volumeProfile!.result;
+    expect(edited).not.toBe(result);
+    expect(edited.kind).toBe("profile");
+    if (edited.kind === "profile") expect(edited.profile.up).toHaveLength(2);
+    expect(renderDrawing(primitive, drawing).entry.volumeProfile!.result).toBe(result);
+  });
+  it("ignores style-only changes but includes grid and anchors in the snapshot key", () => {
+    const d = profileDrawing("avp");
+    expect(profileCalculationKey({ ...d, profilePocColor: "#ffffff" }, 1)).toBe(profileCalculationKey(d, 1));
+    expect(profileCalculationKey({ ...d, profileValueArea: 70 }, 1)).not.toBe(profileCalculationKey(d, 1));
+    expect(profileCalculationKey({ ...d, points: [{ time: 2, price: 20 }] }, 1)).not.toBe(profileCalculationKey(d, 1));
+  });
+  it("extends only POC and hides the box without changing the FRVP range", () => {
+    const { fills, strokes, entry } = renderDrawing(buildPrimitive(BARS), profileDrawing("frvp", {
+      profileShowBox: false, profileExtendPocRight: true, profilePocColor: "#ff0000",
+    }));
+    expect(fills).toHaveLength(0);
+    expect(strokes.find(s => s.style === "#ff0000")?.x2).toBe(640);
+    expect(strokes.filter(s => s.style === "#0F0F0F").every(s => s.x2 === 40)).toBe(true);
+    expect(entry.volumeProfile?.right).toBe(40);
   });
 });

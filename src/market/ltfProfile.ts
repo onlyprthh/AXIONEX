@@ -132,6 +132,8 @@ export function selectLtfGranularity(args: {
 /** Provenance for an LTF profile, stored on the snapshot and surfaced to the renderer. */
 export interface LtfProvenance {
   source: "ltf-candles";
+  /** Grid/anchor identity of the computed result. */
+  calculationKey?: string;
   provider: string;
   symbol: string;
   granularitySec: number;
@@ -266,6 +268,7 @@ export function resolveLtfFetchSnapshot(
   if (
     prev?.result?.kind === "profile" &&
     prevProv != null &&
+    prevProv.calculationKey === provenance.calculationKey &&
     provenance.rangeStart <= prevProv.rangeStart &&
     provenance.rangeEnd >= prevProv.rangeEnd &&
     provenance.barCount < prevProv.barCount
@@ -287,7 +290,7 @@ export function ltfErrorSnapshot(
   provenance: LtfProvenance,
   error: string,
 ): LtfProfileSnapshot {
-  if (prev?.result?.kind === "profile" && prev.provenance != null) {
+  if (prev?.result?.kind === "profile" && prev.provenance != null && prev.provenance.calculationKey === provenance.calculationKey) {
     return { status: "error", result: prev.result, provenance: prev.provenance, error };
   }
   return { status: "error", result: null, provenance, error };

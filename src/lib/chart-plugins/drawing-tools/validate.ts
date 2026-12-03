@@ -142,9 +142,9 @@ export function validateDrawing(d: DrawingLine): DrawingLine {
     const { profileRowSize: _profileRowSize, ...rest } = out;
     out = rest as DrawingLine;
   }
-  if (out.profileWidth != null && (!Number.isFinite(out.profileWidth) || out.profileWidth <= 0 || out.profileWidth > 1)) {
-    warn(`profileWidth ${out.profileWidth} clamped to 0.05–1`);
-    out = { ...out, profileWidth: clampNum(out.profileWidth, 0.05, 1, 0.3) };
+  if (out.profileWidth != null && (!Number.isFinite(out.profileWidth) || out.profileWidth < 0.01 || out.profileWidth > 1)) {
+    warn(`profileWidth ${out.profileWidth} clamped to 0.01–1`);
+    out = { ...out, profileWidth: clampNum(out.profileWidth, 0.01, 1, 0.3) };
   }
   for (const key of ["price", "price2", "price3", "stopPrice", "targetPrice"] as const) {
     if (out[key] != null && !Number.isFinite(out[key]!)) {

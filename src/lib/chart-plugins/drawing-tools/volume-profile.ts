@@ -64,11 +64,28 @@ export function isVolumeProfile(drawing: DrawingLine): boolean {
 
 /** Keep time anchors compatible with drawings saved before point-list storage. */
 export function profilePoints(drawing: DrawingLine): readonly DataPoint[] {
-  if (drawing.points?.length) return drawing.points;
+  if (drawing.points?.length) return drawing.points.slice(0, drawing.type === "avp" ? 1 : 2);
   if (drawing.time == null) return [];
   const start = { time: drawing.time, price: drawing.price };
   if (drawing.type === "avp" || drawing.time2 == null) return [start];
   return [start, { time: drawing.time2, price: drawing.price2 ?? drawing.price }];
+}
+
+/** Identity of a computed snapshot, independent of pixels and cosmetic edits.
+ * A live profile may retain a snapshot while its open right edge refreshes,
+ * but a changed anchor, grid, tick size or VA must never reuse old bins.
+ */
+export function profileCalculationKey(drawing: DrawingLine, tickSize: number | undefined): string {
+  const [start, end] = profilePoints(drawing);
+  const extend = drawing.type === "avp" || drawing.profileExtendRight === true;
+  const a = start?.time;
+  const b = end?.time ?? a;
+  const from = a == null || b == null ? a : Math.min(a, b);
+  const to = extend || a == null || b == null ? null : Math.max(a, b);
+  return JSON.stringify([drawing.type, from, to, extend, drawing.profileRows ?? VOLUME_PROFILE_DEFAULTS.rows,
+    profileValueAreaFor(drawing), drawing.profileRowLayout ?? "rows",
+    drawing.profileRowLayout === "ticksPerRow" ? drawing.profileRowSize ?? null : null,
+    Number.isFinite(tickSize) && (tickSize ?? 0) > 0 ? tickSize : null]);
 }
 
 /**

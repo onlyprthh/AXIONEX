@@ -1021,7 +1021,7 @@ function LineStyleSection({
         <ToggleRow label="Volume profile" checked={drawing.profileShowHistogram !== false} onChange={(profileShowHistogram) => patch({ profileShowHistogram })} />
         <ToggleRow label="Values" checked={drawing.profileShowValues ?? isAvp} onChange={(profileShowValues) => patch({ profileShowValues })} />
         <ColorRow label="Values color" value={drawing.profileValuesColor ?? "#000000"} onChange={(profileValuesColor) => patch({ profileValuesColor })} />
-        <NumRow label="Width (% of the box)" value={widthPct} min={5} max={100} onChange={(v) => patch({ profileWidth: v / 100 })} />
+        <NumRow label="Width (% of the box)" value={widthPct} min={1} max={100} onChange={(v) => patch({ profileWidth: v / 100 })} />
         <SettingsRow label="Placement"><select aria-label="Placement" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profilePlacement ?? (drawing.type === "avp" ? "right" : "left")} onChange={(e) => patch({ profilePlacement: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
         <SettingsRow label="Up volume"><input aria-label="Up volume" type="color" value={baseHex(drawing.profileUpColor ?? upColor)} onChange={(e) => patch({ profileUpColor: withOpacity(e.target.value, (drawing.profileUpColor ?? upColor).length === 9 ? hexAlpha(drawing.profileUpColor ?? upColor) : 0.5) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
         <OpacitySlider label="Up volume opacity" value={(drawing.profileUpColor ?? upColor).length === 9 ? hexAlpha(drawing.profileUpColor ?? upColor) : 0.5} onChange={(o) => patch({ profileUpColor: withOpacity(baseHex(drawing.profileUpColor ?? upColor), o) })} />
@@ -1043,6 +1043,7 @@ function LineStyleSection({
         <ColorRow label="POC color" value={drawing.profilePocColor ?? "#801922"} onChange={(profilePocColor) => patch({ profilePocColor })} />
         <NumRow label="POC width" value={drawing.profilePocWidth ?? 2} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profilePocWidth) => patch({ profilePocWidth })} />
         <SettingsRow label="POC line style"><LineStyleButtons current={drawing.profilePocLineStyle ?? "solid"} onPick={(profilePocLineStyle) => patch({ profilePocLineStyle })} /></SettingsRow>
+        <ToggleRow label="Extend POC right" checked={drawing.profileExtendPocRight ?? false} onChange={(profileExtendPocRight) => patch({ profileExtendPocRight })} />
         <ToggleRow label="Developing POC" checked={drawing.profileShowDevelopingPoc ?? !isAvp} onChange={(profileShowDevelopingPoc) => patch({ profileShowDevelopingPoc })} />
         <ColorRow label="Developing POC color" value={drawing.profileDevelopingPocColor ?? devPocColor} onChange={(profileDevelopingPocColor) => patch({ profileDevelopingPocColor })} />
         <NumRow label="Developing POC width" value={drawing.profileDevelopingPocWidth ?? thinWidth} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingPocWidth) => patch({ profileDevelopingPocWidth })} />
@@ -1051,6 +1052,7 @@ function LineStyleSection({
         <ColorRow label="Developing VA color" value={drawing.profileDevelopingVaColor ?? "#26c6da"} onChange={(profileDevelopingVaColor) => patch({ profileDevelopingVaColor })} />
         <NumRow label="Developing VA width" value={drawing.profileDevelopingVaWidth ?? thinWidth} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingVaWidth) => patch({ profileDevelopingVaWidth })} />
         <SettingsRow label="Developing VA line style"><LineStyleButtons current={drawing.profileDevelopingVaLineStyle ?? "solid"} onPick={(profileDevelopingVaLineStyle) => patch({ profileDevelopingVaLineStyle })} /></SettingsRow>
+        <ToggleRow label="Histogram box enabled" checked={drawing.profileShowBox !== false} onChange={(profileShowBox) => patch({ profileShowBox })} />
         <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#26c6da"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
         <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.05} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.05) * 100)}%</span></div></SettingsRow>
       </>
@@ -1489,7 +1491,7 @@ function VisibilityTab({
   };
   const setRange = <K extends keyof VisibilityRanges>(key: K, value: VisibilityRanges[K]) =>
     setRanges({ ...ranges, [key]: value });
-  if (drawing.type==="fibonacci"||drawing.type==="fibextension"||drawing.type==="trendline"||drawing.type==="horzray"||drawing.type==="position"||drawing.type==="datepricerange"||drawing.type==="curve"||drawing.type==="rectangle") {
+  if (isProfile(drawing)||drawing.type==="fibonacci"||drawing.type==="fibextension"||drawing.type==="trendline"||drawing.type==="horzray"||drawing.type==="position"||drawing.type==="datepricerange"||drawing.type==="curve"||drawing.type==="rectangle") {
     const rows = [["Seconds","seconds","secondsOn",59],["Minutes","minutes","minutesOn",59],["Hours","hours","hoursOn",24],["Days","days","daysOn",366],["Weeks","weeks","weeksOn",52],["Months","months","monthsOn",12]] as const;
     return <div className="fib-visibility">
       {drawing.visibility==="tf"&&<ToggleRow label={`Only ${drawing.createdTf??currentTf}`} checked onChange={checked=>patch({visibility:checked?"tf":"all"})}/>}
@@ -1775,7 +1777,7 @@ export function DrawingSettingsDialog({
             >
               <option value="">{compactLine&&pendingDefault?"Default staged":compactLine&&pendingTemplateName?"Template staged":"Template…"}</option>
               <option value="__defaults__">Apply defaults</option>
-              {compactLine&&<><option value="__save_default__">Set as default</option><option value="__save_template__">Save template…</option></>}
+              {(compactLine||isProfile)&&<><option value="__save_default__">Set as default</option><option value="__save_template__">Save As…</option></>}
               {templates.map((t) => (
                 <option key={t.name} value={t.name}>
                   {t.name}

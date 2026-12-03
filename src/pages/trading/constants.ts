@@ -420,6 +420,10 @@ export interface DrawingLine {
   profileValWidth?: number;
   profileValLineStyle?: DrawingLineStyle;
   profileShowPoc?: boolean;
+  /** Extend only the POC line, without changing the sampled range. */
+  profileExtendPocRight?: boolean;
+  /** Independent visibility of the histogram range background. */
+  profileShowBox?: boolean;
   profileShowVah?: boolean;
   profileShowVal?: boolean;
   profileShowDevelopingPoc?: boolean;

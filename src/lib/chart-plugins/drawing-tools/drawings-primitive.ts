@@ -14,7 +14,7 @@ import { pruneTextBox, pruneTextBoxes } from "./annotationtools.ts";
 import { renderEntry } from "./renderers";
 import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
-import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, profileValueAreaFor, type TimedVolumeBar } from "./volume-profile";
+import { calculateVolumeProfile, isVolumeProfile, profileCalculationKey, profilePoints, profileRange, profileValueAreaFor, type TimedVolumeBar } from "./volume-profile";
 import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickCoveredSpanLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
 import { type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
 
@@ -475,7 +475,7 @@ export class DrawingsPrimitive extends PluginBase {
 
   private tickSize(): number {
     const format = this.series.options().priceFormat;
-    return "minMove" in format && format.minMove ? format.minMove : 0.01;
+    return "minMove" in format && format.minMove ? format.minMove : NaN;
   }
 
   resolveContext(): ResolveCtx {
@@ -511,6 +511,12 @@ export class DrawingsPrimitive extends PluginBase {
   private invalidateVolume = (): void => {
     this._bars = null;
     this._profiles.clear();
+    // A same-bar price/volume update does not change the geometry signature.
+    // Invalidate profile entries as well as their calculation cache.
+    for (const [id, cached] of this._entriesCache) {
+      if (isVolumeProfile(cached.drawing)) this._entriesCache.delete(id);
+    }
+    this.requestUpdate();
   };
 
   detached(): void {
@@ -552,7 +558,7 @@ export class DrawingsPrimitive extends PluginBase {
         cached.extendRight !== extendRight ||
         cached.rows !== drawing.profileRows || cached.valueArea !== valueArea ||
         cached.rowLayout !== drawing.profileRowLayout || cached.rowSize !== drawing.profileRowSize ||
-        cached.tickSize !== tickSize) {
+        !Object.is(cached.tickSize, tickSize)) {
       const range = profileRange(this.bars(), from, to, ctx.intervalSec, this._profileMonths);
       let result = calculateVolumeProfile(range.bars, drawing.profileRows, valueArea, tickSize, {
         rowLayout: drawing.profileRowLayout, rowSize: drawing.profileRowSize,
@@ -562,7 +568,9 @@ export class DrawingsPrimitive extends PluginBase {
       // Traded volume wins when both exist (the backfill never runs for a
       // range that already carries it, but defence in depth costs nothing).
       let tickLines: string[] | undefined;
-      const tickSnap = this._tickProfiles.get(drawing.id) ?? null;
+      const calculationKey = profileCalculationKey(drawing, tickSize);
+      const storedTick = this._tickProfiles.get(drawing.id);
+      const tickSnap = storedTick && (storedTick.calculationKey == null || storedTick.calculationKey === calculationKey) ? storedTick : null;
       if (result.kind !== "profile" && tickSnap?.profile) {
         const tp = tickSnap.profile;
         const maxRowVolume = Math.max(...tp.up.map((u, i) => u + tp.down[i]!));
@@ -609,7 +617,8 @@ export class DrawingsPrimitive extends PluginBase {
       // lines any more — no LTF title / completeness / capped /
       // unavailable lines are built or rendered for a profile.
       const ltfSnap = this._ltfProfiles.get(drawing.id) ?? null;
-      if (result.kind === "profile" && !tickLines && ltfSnap?.result?.kind === "profile") {
+      if (result.kind === "profile" && !tickLines && ltfSnap?.result?.kind === "profile" &&
+          (ltfSnap.provenance?.calculationKey == null || ltfSnap.provenance.calculationKey === calculationKey)) {
         result = ltfSnap.result;
       }
       cached = {
@@ -674,6 +683,7 @@ export class DrawingsPrimitive extends PluginBase {
     this._intervalSec = intervalSec;
     this._profileMonths = months;
     this._profiles.clear();
+    this._entriesCache.clear();
     // The interval drives whitespace extrapolation of anchors past either data
     // edge — repaint so a timeframe switch re-resolves drawings immediately
     // rather than waiting for the next unrelated chart paint.

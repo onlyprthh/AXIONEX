@@ -16,7 +16,7 @@ import {
   type ProfileBar,
   type TickProfileSnapshot,
 } from "../../market/tickVolume.ts";
-import { calculateVolumeProfile, profileValueAreaFor } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
+import { calculateVolumeProfile, profileCalculationKey, profileValueAreaFor } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import type { DrawingToolsManager } from "../../lib/chart-plugins/drawing-tools/manager.ts";
 import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { Candle } from "../../services/schemas.ts";
@@ -228,6 +228,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       });
     const ltfProvenance = (job: LtfJob, barCount: number, verification?: LtfCompleteness): LtfProvenance => ({
       source: "ltf-candles",
+      calculationKey: job.calculationKey,
       provider: activeProvider ?? "deriv",
       symbol: job.symbol,
       granularitySec: job.selection.granularitySec,
@@ -305,6 +306,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         if (ltfKey != null && ltfSelection != null && fetchCandlesFn !== undefined) {
           ltfJobs.push({
             id: d.id,
+            calculationKey: profileCalculationKey(d, tickSize),
             symbol: selectedSymbol,
             start: rangeBars.start,
             end: clampedEnd,
@@ -339,6 +341,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
       }
       jobs.push({
         id: d.id,
+        calculationKey: profileCalculationKey(d, tickSize),
         derivSymbol,
         start: clamped.start,
         end: Math.min(clamped.end, clampedEnd),
@@ -361,7 +364,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
     for (const job of jobs) {
       const previous = jobsRef.current.get(job.id);
       // Do not display old price bins at a new anchor or time range.
-      if (previous && (previous.start !== job.start || previous.end !== job.end || previous.rows !== job.rows || previous.valueArea !== job.valueArea || previous.rowLayout !== job.rowLayout || previous.rowSize !== job.rowSize)) setSnap(job.id, null);
+      if (previous && (previous.start !== job.start || previous.end !== job.end || previous.calculationKey !== job.calculationKey)) setSnap(job.id, null);
       jobsRef.current.set(job.id, {
         ...job,
         key: [activeProvider ?? "deriv", job.derivSymbol, job.start, job.end],
@@ -430,6 +433,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         // Stale profile stays visible while the refetch runs.
         setSnap(job.id, {
           status: "loading",
+          calculationKey: previous?.calculationKey ?? job.calculationKey,
           profile: previous?.profile ?? null,
           provenance: previous?.provenance ?? null,
         });
@@ -460,7 +464,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
                     // that carries a profile, with an "updating…" line.
                     onProgress: (partial) => {
                       const current = jobsRef.current.get(job.id);
-                      if (!current || current.start !== job.start || current.end !== job.end) return;
+                      if (controller.signal.aborted || !current || current.start !== job.start || current.end !== job.end || current.calculationKey !== job.calculationKey) return;
                       const { profile, provenance } = tickVolumeProfile({
                         ticks: partial.ticks,
                         bars: job.rangeBars,
@@ -481,7 +485,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
                         uncertainBoundarySeconds: partial.uncertainBoundarySeconds,
                         fetchedAt: Date.now(),
                       });
-                      setSnap(job.id, { status: "loading", profile, provenance });
+                      setSnap(job.id, { status: "loading", calculationKey: job.calculationKey, profile, provenance });
                     },
                   },
                 ),
@@ -528,7 +532,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             });
             const current = jobsRef.current.get(job.id);
             if (current) jobsRef.current.set(job.id, { ...current, grid: { bars: gridBars, timeframe: gridTimeframe }, tickProvider: backfill.tickProvider });
-            setSnap(job.id, { status: "ready", profile, provenance });
+            setSnap(job.id, { status: "ready", calculationKey: job.calculationKey, profile, provenance });
           } catch (err) {
             // An abort means a newer range already superseded this fetch.
             if (isAbortError(err) || controller.signal.aborted) return;
@@ -539,6 +543,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
               prev != null && !(replayEnd != null && prev.provenance != null && prev.provenance.rangeEnd > replayEnd);
             setSnap(job.id, {
               status: "error",
+              calculationKey: keepPrev ? prev?.calculationKey : job.calculationKey,
               profile: keepPrev ? prev?.profile ?? null : null,
               provenance: keepPrev ? prev?.provenance ?? null : null,
               error: (err as Error)?.message ?? "tick backfill failed",
@@ -599,7 +604,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
           uncertainBoundarySeconds: merged.uncertainBoundarySeconds,
           fetchedAt: Date.now(),
         });
-        setSnap(id, { status: "ready", profile, provenance });
+        setSnap(id, { status: "ready", calculationKey: job.calculationKey, profile, provenance });
       }
     });
     return unsubscribe;
@@ -608,6 +613,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
 
 interface Job {
   id: string;
+  calculationKey: string;
   derivSymbol: string;
   start: number;
   end: number;
@@ -623,6 +629,7 @@ interface Job {
 
 interface LtfJob {
   id: string;
+  calculationKey: string;
   symbol: string;
   start: number;
   end: number;

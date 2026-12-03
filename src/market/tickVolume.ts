@@ -93,6 +93,7 @@ export interface TickVolumeProfile extends VolumeProfileShape {
  * (kept stale while a refetch is in flight) plus the fetch state.
  */
 export interface TickProfileSnapshot {
+  calculationKey?: string;
   status: "loading" | "ready" | "error";
   profile: TickVolumeProfile | null;
   provenance: TickVolumeProvenance | null;
