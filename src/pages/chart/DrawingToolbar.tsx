@@ -1,4 +1,4 @@
-import { AlarmClockPlus, Ellipsis, LayoutTemplate, Lock, LockOpen, Settings } from "lucide-react";
+import { AlarmClockPlus, Ellipsis, GripVertical, LayoutTemplate, Lock, LockOpen, Settings } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils.ts";
 import { DEFAULT_FILL_OPACITY, drawingWidthsFor, sharpDrawingWidth, type DrawingLine, type DrawingLineStyle } from "../trading/constants.ts";
@@ -33,9 +33,12 @@ function shortcutFor(shortcut: string): string {
  *
  * Each property is one button that opens its own popup, as there.
  *
- * A-032: the drag grip is gone — the toolbar is anchored above the
- * selected drawing (see anchorToolbarWithin) and must not be repositioned
- * with the cursor.
+ * A-032: the toolbar is anchored above the selected drawing (see
+ * anchorToolbarWithin) instead of jumping around with the cursor.
+ * A-038: the owner can also drag it by the grip at its left end — a
+ * dragged position is saved (onPositionChange) and wins over the anchor
+ * from then on, across selection changes, remounts and reloads; only a
+ * user who never dragged it gets the anchored default.
  */
 
 
@@ -61,12 +64,14 @@ const TEXT_COLORED = TEXT_COLORED_TYPES;
 
 type Popup = "templates" | "line" | "fill" | "text" | "width" | "style" | "more" | null;
 
-import { anchorToolbarWithin, TOOLBAR_HEIGHT_PX, type DrawingScreenBounds } from "./drawingToolbarAnchor.ts";
+import { anchorToolbarWithin, clampToolbarPosition, TOOLBAR_HEIGHT_PX, type DrawingScreenBounds, type ToolbarPosition } from "./drawingToolbarAnchor.ts";
 
 export function DrawingToolbar({
   drawing,
   drawings,
   anchorBounds,
+  savedPosition,
+  onPositionChange,
   onUpdate,
   onUpdateMany,
   onClone,
@@ -86,6 +91,14 @@ export function DrawingToolbar({
   drawings?: DrawingLine[];
   /** Screen bbox of the selected drawing(s) in pane pixels, or null. */
   anchorBounds?: DrawingScreenBounds | null;
+  /**
+   * A-038: the owner's dragged position (pane pixels), or null when he
+   * never dragged it. A saved position wins over the anchor — the bar
+   * stays where he put it even when the selection changes.
+   */
+  savedPosition?: ToolbarPosition | null;
+  /** A-038: called once per drag (on release) with the final position. */
+  onPositionChange?: (pos: ToolbarPosition) => void;
   onUpdate: (d: DrawingLine) => void;
   onUpdateMany?: (ds: DrawingLine[]) => void;
   onClone: () => void;
@@ -99,18 +112,75 @@ export function DrawingToolbar({
   const [popup, setPopup] = useState<Popup>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  // A-038: the in-flight drag (pointer id + grab point + bar position at
+  // grab time). While it is set the layout effect below must not
+  // re-anchor the bar under the owner's hand.
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; startLeft: number; startTop: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
   const multi = (drawings?.length ?? 0) > 1;
   const targets = multi ? drawings! : [drawing];
-  // Measure the bar once it is laid out and anchor it to the drawing;
-  // re-anchor whenever the drawing's screen bounds move (pan / zoom /
+  // Measure the bar once it is laid out and place it: a saved (dragged)
+  // position wins over the anchor and is never re-anchored when the
+  // selection moves; with no saved position, anchor it to the drawing
+  // (re-anchor whenever the drawing's screen bounds move — pan / zoom /
   // resize / edit). Without measurements (jsdom) the top-right fallback
   // below stays in place.
   useLayoutEffect(() => {
+    if (dragRef.current) return;
     const bar = barRef.current;
     const pane = bar?.offsetParent as HTMLElement | null;
     if (!bar || !pane || pane.clientWidth <= 0) return;
-    setPos(anchorToolbarWithin(anchorBounds ?? null, pane.clientWidth, pane.clientHeight, bar.offsetWidth, bar.offsetHeight || TOOLBAR_HEIGHT_PX));
-  }, [anchorBounds]);
+    const barWidth = bar.offsetWidth;
+    const barHeight = bar.offsetHeight || TOOLBAR_HEIGHT_PX;
+    const next = savedPosition
+      ? clampToolbarPosition(savedPosition, pane.clientWidth, pane.clientHeight, barWidth, barHeight)
+      : anchorToolbarWithin(anchorBounds ?? null, pane.clientWidth, pane.clientHeight, barWidth, barHeight);
+    setPos((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+  }, [anchorBounds, savedPosition]);
+  // A-038: drag the bar by its grip. The position follows the pointer
+  // live, clamped inside the pane; the final position is committed once,
+  // on release, so one drag is one saved position.
+  const measurePane = () => {
+    const bar = barRef.current;
+    const pane = bar?.offsetParent as HTMLElement | null;
+    if (!bar || !pane || pane.clientWidth <= 0) return null;
+    return { pane, barWidth: bar.offsetWidth, barHeight: bar.offsetHeight || TOOLBAR_HEIGHT_PX };
+  };
+  const dragPosition = (e: React.PointerEvent, drag: { startX: number; startY: number; startLeft: number; startTop: number }) => {
+    const m = measurePane();
+    if (!m) return null;
+    return clampToolbarPosition(
+      { left: drag.startLeft + (e.clientX - drag.startX), top: drag.startTop + (e.clientY - drag.startY) },
+      m.pane.clientWidth,
+      m.pane.clientHeight,
+      m.barWidth,
+      m.barHeight,
+    );
+  };
+  const onGripPointerDown = (e: React.PointerEvent<HTMLSpanElement>) => {
+    if (!pos) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, startLeft: pos.left, startTop: pos.top };
+    setDragging(true);
+  };
+  const onGripPointerMove = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const next = dragPosition(e, drag);
+    if (next) setPos((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+  };
+  const endGripDrag = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+    const next = dragPosition(e, drag);
+    if (!next) return;
+    setPos((prev) => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+    // A drag that ends where it started is not a move — no write.
+    if (next.left !== drag.startLeft || next.top !== drag.startTop) onPositionChange?.(next);
+  };
   // A control applies only to the drawings that support it (a volume
   // profile has no line colour; a trendline has no fill) — the builder
   // returns null for the rest, so they are left untouched.
@@ -158,12 +228,29 @@ export function DrawingToolbar({
       aria-label="Drawing toolbar"
       // A-032: anchored above the selected drawing (pos, measured in the
       // layout effect above); before the first measurement, TradingView's
-      // top-right spot (11px down, 16px in). Positioned by left / top,
+      // top-right spot (11px down, 16px in). A-038: a saved dragged
+      // position wins over the anchor. Positioned by left / top,
       // not a transform: a transformed toolbar would be the frame its
       // fixed-position popups (the colour pickers) are placed in.
-      className="absolute z-20 flex h-[38px] items-center rounded-md border border-border bg-popover px-[3px] text-foreground shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
+      className="absolute z-20 flex h-[38px] select-none items-center rounded-md border border-border bg-popover px-[3px] text-foreground shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
       style={pos ? { left: pos.left, top: pos.top } : { right: 16, top: 11 }}
     >
+      {/* A-038: drag grip — grab here to move the bar anywhere in the
+        pane; the position is saved on release and wins over the anchor. */}
+      <span
+        title="Drag to move toolbar"
+        aria-label="Drag to move toolbar"
+        className={cn(
+          "flex h-[32px] w-[18px] shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/70 hover:text-foreground",
+          dragging && "cursor-grabbing text-foreground",
+        )}
+        onPointerDown={onGripPointerDown}
+        onPointerMove={onGripPointerMove}
+        onPointerUp={endGripDrag}
+        onPointerCancel={endGripDrag}
+      >
+        <GripVertical className="h-4 w-4" aria-hidden="true" />
+      </span>
       {/* Multi-select has no per-tool template (TradingView's selection
         toolbar shows none either) — templates stay single-selection. */}
       {!multi && (

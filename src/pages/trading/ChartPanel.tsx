@@ -88,6 +88,7 @@ const MigrationPanel = lazy(() => loadMigrationPanel().then(m=>({default:m.Migra
 const SyncDiagnosticsPanel = lazy(() => loadSyncPanel().then(m=>({default:m.SyncDiagnosticsPanel})));
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { DrawingToolbar } from "../chart/DrawingToolbar.tsx";
+import { parseToolbarPosition, serializeToolbarPosition, type ToolbarPosition } from "../chart/drawingToolbarAnchor.ts";
 import { SymbolFlags } from "../chart/ui.tsx";
 import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, sessionOpenOffsets, timeframeSeconds } from "../../market/timeframes.ts";
@@ -1613,6 +1614,8 @@ export function DrawingOverlays({
   drawing,
   drawings,
   anchorBounds,
+  savedPosition,
+  onPositionChange,
   showSettings,
   settingsInitialTab,
   currentTf,
@@ -1638,6 +1641,13 @@ export function DrawingOverlays({
    * floating toolbar anchors just above it. Null keeps the top-right
    * fallback (no selection, or the drawing is off-screen). */
   anchorBounds?: { left: number; top: number; right: number; bottom: number } | null;
+  /**
+   * A-038: the owner's dragged toolbar position (pane pixels), or null
+   * when he never dragged it — a saved position wins over the anchor.
+   */
+  savedPosition?: ToolbarPosition | null;
+  /** A-038: called once per drag (on release) with the final position. */
+  onPositionChange?: (pos: ToolbarPosition) => void;
   showSettings: boolean;
   /** Tab the multi-select dialog opens on. */
   settingsInitialTab?: MultiSettingsTab;
@@ -1693,6 +1703,8 @@ export function DrawingOverlays({
         drawing={selected[0]!}
         drawings={selected}
         anchorBounds={anchorBounds}
+        savedPosition={savedPosition}
+        onPositionChange={onPositionChange}
         onUpdate={(next) => { rememberDrawingStyle(selected[0]!, next); onUpdate(next); }}
         onUpdateMany={(next) => { rememberMany(next); onUpdateMany?.(next); }}
         onClone={onClone}
@@ -1735,6 +1747,8 @@ export function DrawingOverlays({
     <DrawingToolbar
       drawing={drawing}
       anchorBounds={anchorBounds}
+      savedPosition={savedPosition}
+      onPositionChange={onPositionChange}
       onUpdate={(next) => { rememberDrawingStyle(drawing, next); onUpdate(next); }}
       onClone={onClone}
       onRemove={onRemove}
@@ -2014,6 +2028,9 @@ export function ChartPanel({
   }, [paneActive]);
   const [volumeHidden, setVolumeHidden] = useState(false);
   const chartPrefs = useChartPreferences();
+  // A-038: the owner's dragged toolbar position — saved in the prefs row,
+  // it wins over the A-032 anchor until he drags it somewhere new.
+  const toolbarPosition = useMemo(() => parseToolbarPosition(chartPrefs.drawingToolbarPosition), [chartPrefs.drawingToolbarPosition]);
   // Volume's settings come from the server-synced prefs (A-031): the pane
   // height is a pref now, not local state, so it survives a reload — and
   // the saved height never resets when Volume is hidden or removed.
@@ -4464,6 +4481,8 @@ export function ChartPanel({
         drawing={selectedDrawing}
         drawings={selectedDrawings}
         anchorBounds={toolbarBounds}
+        savedPosition={toolbarPosition}
+        onPositionChange={(pos: ToolbarPosition) => updateChartPreferences({ drawingToolbarPosition: serializeToolbarPosition(pos) })}
         showSettings={showDrawingSettings}
         settingsInitialTab={multiSettingsTab}
         currentTf={timeframe}

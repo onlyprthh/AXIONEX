@@ -306,6 +306,13 @@ export interface ChartPreferences {
    */
   detailSplit: string;
   /**
+   * Floating drawing-toolbar position (A-038): JSON '{"left":n,"top":n}'
+   * in pane pixels, written when the owner drags the toolbar by its
+   * grip. "" = never dragged — the toolbar anchors to the selected
+   * drawing (A-032). Like sideWidth, a layout pref, not a template key.
+   */
+  drawingToolbarPosition: string;
+  /**
    * Per-symbol notes (JSON-encoded map symbol → note text), written by
    * the details card's "Add note" control and shown in the Notes
    * section. Synced like every other chart preference.
@@ -569,6 +576,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   challengeProfitTargetLine: false,
   detailSections: null,
   detailSplit: "0.48",
+  drawingToolbarPosition: "",
   symbolNotes: "{}",
   theme: "",
   backupServers: false,
@@ -788,6 +796,7 @@ const STRING_PREF_KEYS = [
   "watchlistDisplay",
   "replaySpeed",
   "detailSplit",
+  "drawingToolbarPosition",
   "symbolNotes",
   "newsOverlay",
   "recentSymbols",
