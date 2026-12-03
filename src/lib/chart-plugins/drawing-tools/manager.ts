@@ -17,7 +17,7 @@ import {
   type DrawingType,
   type MagnetMode,
 } from "../../../pages/trading/constants";
-import { stripContentFields } from "../../../pages/trading/drawing-settings-schema.ts";
+import { stripContentFields } from "./content-fields";
 import { DrawingsPrimitive } from "./drawings-primitive";
 import { clampPositionLevel } from "./position-math";
 import { dist, type Pt, snapAngle } from "./geometry";

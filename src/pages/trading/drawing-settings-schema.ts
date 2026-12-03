@@ -1,5 +1,11 @@
 import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, minimumDrawingWidth, maximumDrawingWidth, sharpDrawingWidth, DEFAULT_DRAWING_STROKE, MAX_DRAWING_STROKE, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
+import { CONTENT_FIELD_KEYS } from "../../lib/chart-plugins/drawing-tools/content-fields.ts";
 import { POSITION_STATS_TV_DEFAULT } from "../../lib/chart-plugins/drawing-tools/position-math.ts";
+
+// Re-exported so existing importers keep one source of truth; the
+// definitions live in the import-free leaf module (see content-fields.ts)
+// to keep the schema chunk and the chart-plugins chunk acyclic.
+export { CONTENT_FIELD_KEYS, stripContentFields } from "../../lib/chart-plugins/drawing-tools/content-fields.ts";
 
 /** TradingView's account-currency list for the position Inputs tab (live-TV
  * capture, 3 Dec 2026): "Default" plus these codes, in TV's order. The
@@ -723,29 +729,9 @@ export function styleFieldKeysFor(type: string): string[] {
   return getToolSchema(type as DrawingType).fields.map((f) => f.key).filter((k) => !CONTENT_FIELD_KEYS.has(k));
 }
 
-/**
- * Per-drawing CONTENT keys — the literal label strings a user types on a
- * drawing. Content is not style: it must never be carried into a new
- * drawing by a saved default, a template, or "Apply defaults". `text`
- * is the label on lines / shapes / range tools; `fibLevelTexts` are the
- * per-level labels on fib tools (the level SET — ratios, order, colours,
- * styles — stays style and still inherits). Everything else in the
- * schema is style (colours, widths, toggles, font size, alignment, …)
- * and keeps inheriting as before. The "Apply defaults" paths already
- * destructured `text` out ("Defaults never wipe the text content");
- * this makes the same rule hold at the source — the saved-defaults merge
- * in `makeNew` — so a legacy stored default that still carries text
- * (e.g. re-asserted from another browser's localStorage) is harmless.
- */
-export const CONTENT_FIELD_KEYS: ReadonlySet<string> = new Set(["text", "fibLevelTexts"]);
-
-/** A saved style patch with its content keys removed (never mutates). */
-export function stripContentFields<T extends Record<string, unknown>>(patch: T): T {
-  if (!Object.keys(patch).some((k) => CONTENT_FIELD_KEYS.has(k))) return patch;
-  const out = { ...patch };
-  for (const k of CONTENT_FIELD_KEYS) delete out[k];
-  return out;
-}
+/* CONTENT_FIELD_KEYS / stripContentFields live in
+ * lib/chart-plugins/drawing-tools/content-fields.ts (imported above) —
+ * see its header for why they must not be defined here. */
 
 /** The effective clamp is tool-aware; the generic table remains the fallback. */
 export function numericClampFor(tool: string, key: string): [number, number] | undefined {
