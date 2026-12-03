@@ -499,33 +499,29 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           const high = yOf(vp.lo + (rv.row + 1) * vp.rowH);
           const low = yOf(vp.lo + rv.row * vp.rowH);
           if (high === null || low === null) continue;
-          const y = Math.min(high, low);
-          // A dense grid must not paint overlapping 1px rows. Use its
-          // actual projected height and reserve a small gap only when room exists.
-          const span = Math.abs(high - low);
-          const h = span > 2 ? span - 1 : span;
-          if (h <= 0) continue;
+          // Both profile tools paint stacked rectangular volume bars.
+          // Row thickness is the projected price band, not a fixed stroke.
+          // Quantize shared boundaries in physical pixels when the band
+          // is wide enough; preserve fractional coverage for dense rows.
+          const ratio = scope.verticalPixelRatio;
+          const rawTop = Math.min(high, low);
+          const rawBottom = Math.max(high, low);
+          const span = rawBottom - rawTop;
+          const snapBand = span * ratio >= 1;
+          const y = snapBand ? Math.round(rawTop * ratio) / ratio : rawTop;
+          const edge = snapBand ? Math.round(rawBottom * ratio) / ratio : rawBottom;
+          const height = edge - y;
+          // A one-device-pixel separator is only useful when the row
+          // has enough remaining area to display a filled histogram.
+          const h = height > 3 / ratio ? height - 1 / ratio : height;
+          if (!(h > 0) || y >= scope.mediaSize.height || y + h <= 0) continue;
           const alpha = rv.inValueArea ? 0.75 : 0.5;
           const upC = rv.inValueArea ? vaUpColor : upColor;
           const downC = rv.inValueArea ? vaDownColor : downColor;
-          // Bar segments are measured from the anchor edge: the left
-          // border for Placement left, the right border for Placement
-          // right (mirrored — up stays on the outside edge). AVP rows
-          // are full-height solid bars growing from the right; FRVP
-          // rows are THIN 1px horizontal lines centred in the row band,
-          // growing from the left (live TV capture, A-029) — drawn with
-          // the line() helper so device-pixel-ratio handling matches
-          // the level lines.
           const seg = (offset: number, len: number, color: string) => {
-            if (len <= 0) return;
-            const fill = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
-            if (!isAvp) {
-              const x0 = placeRight ? histogramRight - offset - len : left + offset;
-              profileLine({ x: x0, y: y + h / 2 }, { x: x0 + len, y: y + h / 2 }, fill, 1);
-              return;
-            }
+            if (!(len > 0)) return;
             const x = placeRight ? histogramRight - offset - len : left + offset;
-            ctx.fillStyle = fill;
+            ctx.fillStyle = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
             ctx.fillRect(x, y, len, h);
           };
           if (mode === "delta") {

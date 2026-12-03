@@ -456,7 +456,7 @@ describe("volume profile drawing settings", () => {
     const drawing: DrawingLine = {
       id: "profile", type: "frvp", price: 20, color: "#2962ff",
       points: [{ time: 1, price: 20 }, { time: 2, price: 10 }],
-      profileRows: 4, profileValueArea: 70,
+      profileRows: 4, profileValueArea: 70, profileShowValues: true,
     };
     const ctx = primitive.resolveContext();
     const entry = primitive.resolveDrawing(drawing, ctx, "normal");

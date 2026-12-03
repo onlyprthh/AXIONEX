@@ -368,8 +368,8 @@ describe("range Style tab checklist and Label rows (live-TV settings test, 29 No
   });
 });
 
-describe("profile Coordinates tab is bar-only (live-TV settings test, 29 Nov 2026)", () => {
-  it("FRVP shows #1 (bar) and #2 (bar) and no Price/Time/Date rows", async () => {
+describe("profile Coordinates expose date and read-only price references", () => {
+  it("FRVP shows both bar and date coordinates", async () => {
     const user = userEvent.setup();
     renderDialog(
       {
@@ -391,13 +391,14 @@ describe("profile Coordinates tab is bar-only (live-TV settings test, 29 Nov 202
     await user.click(screen.getByRole("tab", { name: "Coordinates" }));
     expect(screen.getByLabelText("#1 (bar)")).toHaveValue(76);
     expect(screen.getByLabelText("#2 (bar)")).toHaveValue(161);
-    expect(screen.queryByLabelText("Price 1")).toBeNull();
+    expect(screen.getByLabelText("Price 1")).toHaveAttribute("readonly");
     expect(screen.queryByLabelText("Time 1 (Unix seconds)")).toBeNull();
-    expect(screen.queryByLabelText("Date 1")).toBeNull();
-    expect(screen.queryByLabelText("Price 2")).toBeNull();
+    expect(screen.getByLabelText("Date 1")).toBeInTheDocument();
+    expect(screen.getByLabelText("Price 2")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Date 2")).toBeInTheDocument();
   });
 
-  it("AVP shows only #1 (bar)", async () => {
+  it("AVP shows only the first anchor", async () => {
     const user = userEvent.setup();
     renderDialog(
       {
@@ -414,8 +415,8 @@ describe("profile Coordinates tab is bar-only (live-TV settings test, 29 Nov 202
     await user.click(screen.getByRole("tab", { name: "Coordinates" }));
     expect(screen.getByLabelText("#1 (bar)")).toHaveValue(76);
     expect(screen.queryByLabelText("#2 (bar)")).toBeNull();
-    expect(screen.queryByLabelText("Price 1")).toBeNull();
-    expect(screen.queryByLabelText("Date 1")).toBeNull();
+    expect(screen.getByLabelText("Price 1")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Date 1")).toBeInTheDocument();
   });
 
   it("editing #2 (bar) moves the second anchor", async () => {

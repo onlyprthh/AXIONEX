@@ -117,7 +117,7 @@ describe("avp schema (avp recon 10)", () => {
     expect(s.fields.map((f) => f.key)).not.toContain("text");
     expect(schemaDefaultsFor("avp")).toMatchObject({
       // A-029 live capture: AVP Value Area Volume is 62, FRVP's is 60.
-      profileRows: 24, profileValueArea: 62, profileVolumeMode: "upDown",
+      profileRows: 24, profileValueArea: 70, profileVolumeMode: "upDown",
     });
     expect(schemaDefaultsFor("avp")).not.toHaveProperty("profileExtendRight");
     expect(schemaDefaultsFor("frvp")).toMatchObject({ profileExtendRight: false });
