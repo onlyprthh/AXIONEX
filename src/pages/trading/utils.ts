@@ -221,6 +221,29 @@ export function carriedVisibleRange(
   return { from: last + margin - span, to: last + margin };
 }
 
+/**
+ * Whether a replay tick may re-anchor the view to the newest bar: only while
+ * the view is anchored at the right edge — the newest bar sits at the right
+ * margin, exactly where `scrollToLatest` leaves it. `showsLatest` alone is
+ * true whenever the newest bar is anywhere on screen, so using it for the
+ * replay follow snapped the view back to the top-right on every tick even
+ * after the user had dragged the newest bar to the middle of the pane. A
+ * manual pan moves the newest bar away from the edge and disengages the
+ * follow; scrolling back to the edge re-engages it, as on TradingView. The
+ * live tick path needs no such gate: it shifts the range by the bar growth,
+ * which preserves the user's dragged offset. A null range (no view yet)
+ * follows, so starting a replay still lands on the cursor bar.
+ */
+export function replayFollowsAtEdge(
+  range: { from: number; to: number } | null,
+  barCount: number,
+  margin: number,
+): boolean {
+  if (!range || barCount === 0) return true;
+  const last = barCount - 1;
+  return range.to >= last - 1.5 && range.to <= last + margin + 1;
+}
+
 /** Parse timestamp to unix seconds */
 export function toUnixSeconds(ts: number | string | Date): number {
   if (typeof ts === "number") return ts > 1e12 ? Math.floor(ts / 1000) : ts;

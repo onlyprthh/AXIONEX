@@ -171,6 +171,7 @@ import {
   formatTimeAxisTick,
   getMinMove,
   hitsCandlestick,
+  replayFollowsAtEdge,
   toUnixMs,
   toUnixSeconds,
   visibleBarsRange,
@@ -3808,6 +3809,15 @@ export function ChartPanel({
     const isNewSymbol = lastSymbolRef.current !== selectedSymbol;
     const isNewTimeframe = lastLoadKeyRef.current !== loadKey;
     const followRight = showsLatest(chartRef.current, series.data().length);
+    // Replay follow is stricter than "newest bar on screen": it needs the
+    // view anchored at the right edge (see replayFollowsAtEdge). Computed
+    // here, before the data sync, like followRight — the range is measured
+    // against the series the view was set for.
+    const replayAnchored = replayFollowsAtEdge(
+      chartRef.current?.timeScale().getVisibleLogicalRange() ?? null,
+      series.data().length,
+      rightMarginRef.current,
+    );
 
     const priorRange = !isNewSymbol && !isNewTimeframe && !followRight ? chartRef.current?.timeScale().getVisibleRange() : null;
     const seriesResult = syncSeries(series, ctx.colorByPreviousClose
@@ -3837,9 +3847,15 @@ export function ChartPanel({
 
     const buffered = latestLiveCandleRef.current;
     if (!isNewSymbol && isReplaying) {
-      // Replay reveals bars by replacing the data; keep the newest bar in view
-      // when the user was following it, as a live chart does.
-      if (followRight) scrollToLatest(chartRef.current, chartData.length, rightMarginRef.current);
+      // Replay reveals bars by replacing the data. Follow only while the
+      // view is anchored at the right edge: a manual pan moves the newest
+      // bar away from the edge and disengages the follow, so the dragged
+      // view survives the next tick. The live tick path's shift preserves
+      // the dragged offset while the newest bar stays on screen, so no
+      // re-anchor is needed here. The old test — newest bar anywhere on
+      // screen — re-anchored to the right edge on every tick and the user's
+      // drag snapped straight back.
+      if (replayAnchored) scrollToLatest(chartRef.current, chartData.length, rightMarginRef.current);
       return;
     }
     if (!isNewSymbol) {
