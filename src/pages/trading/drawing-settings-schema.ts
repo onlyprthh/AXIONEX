@@ -301,7 +301,7 @@ function profileFields(type: "frvp" | "avp"): SettingsField[] {
     { key: "profileRowSize", kind: "number", label: "Row size", tab: "inputs", default: undefined, clamp: [0.000001, 1e6], consumes: "volume-profile.ts:calculateVolumeProfile" },
     { key: "profileVolumeMode", kind: "select", label: "Volume", tab: "inputs", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
     { key: "profileValueArea", kind: "number", label: "Value area volume", tab: "inputs", default: undefined, clamp: [1, 100], consumes: "volume-profile.ts:calculateVolumeProfile" },
-    ...(type === "frvp" ? [{ key: "profileExtendRight", kind: "toggle", label: "Extend right", tab: "inputs", default: undefined, consumes: "drawings-primitive.ts:resolveDrawing" }] : []),
+    { key: "profileExtendRight", kind: "toggle", label: "Extend right", tab: "inputs", default: undefined, consumes: "drawings-primitive.ts:resolveDrawing" },
     { key: "profileShowHistogram", kind: "toggle", label: "Volume profile", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
     { key: "profileShowValues", kind: "toggle", label: "Values", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
     { key: "profileValuesColor", kind: "color", label: "Values", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
@@ -335,9 +335,10 @@ function profileFields(type: "frvp" | "avp"): SettingsField[] {
     { key: "profileShowBox", kind: "toggle", label: "Histogram box enabled", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
     { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
     { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: undefined, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
-    ...(type === "avp" ? [{ key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "inputs", default: undefined, consumes: "drawings-primitive.ts:_rebuildAxisViews" }] : []),
+    { key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "inputs", default: undefined, consumes: "drawings-primitive.ts:_rebuildAxisViews" },
   ];
-  return fields.map(field => ({ ...field, default: defaults[field.key as keyof DrawingLine] }));
+  return fields.filter(field => field.key === "profileExtendRight" ? type === "frvp" : field.key === "profileShowPriceScaleLabels" ? type === "avp" : true)
+    .map(field => ({ ...field, default: defaults[field.key as keyof DrawingLine] }));
 }
 
 export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
