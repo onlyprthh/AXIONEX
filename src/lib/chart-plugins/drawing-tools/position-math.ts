@@ -138,8 +138,11 @@ export interface PositionOutcome {
  * Walk the bars inside the box [startTime, endTime]: the first bar whose range
  * contains the entry opens the trade; from there the first bar reaching the
  * stop (checked first) or the target closes it. Otherwise the trade is open
- * and marked at the last bar inside the box, or at `lastPrice` when the box
- * lies entirely in the future.
+ * and marked at the live current price (`markPrice`, the series' latest bar
+ * close — updated on every tick) when the trade has opened, or at the last
+ * bar inside the box when it has not. A box with no bars inside at all marks
+ * at `lastPrice` (the close of the last bar at or before the box's right
+ * edge), never at a later bar's close.
  */
 export function positionOutcome(
   p: PositionInput,
@@ -147,6 +150,7 @@ export function positionOutcome(
   endTime: number,
   bars: readonly Bar[],
   lastPrice: number | null,
+  markPrice: number | null = null,
 ): PositionOutcome {
   const long = p.side === "long";
   const inside = bars.filter((b) => b.time >= startTime && b.time <= endTime);
@@ -199,7 +203,16 @@ export function positionOutcome(
 
   const last = candidates[candidates.length - 1];
   if (last) {
-    return { entryBar: entryIdx >= 0 ? candidates[entryIdx]! : null, closeTime: last.time, closePrice: last.close, kind: "open", pnl: pnlAt(last.close) };
+    // A-042: an OPENED trade marks at the live current price, not at the
+    // last bar close inside the box — the box's right edge is fixed at draw
+    // time, so the old mark froze at a historical close while the candles
+    // moved (the owner's 3 Dec screenshot: the dashed diagonal sat detached
+    // below the live-price line). A trade that never opened keeps the old
+    // mark: it has no live trade to track, and the no-future-data pin (a box
+    // with no bars inside marks at the last bar at or before the right edge)
+    // is unchanged.
+    const price = entryIdx >= 0 && markPrice != null ? markPrice : last.close;
+    return { entryBar: entryIdx >= 0 ? candidates[entryIdx]! : null, closeTime: last.time, closePrice: price, kind: "open", pnl: pnlAt(price) };
   }
   const price = lastPrice ?? p.entry;
   return { entryBar: null, closeTime: endTime, closePrice: price, kind: "open", pnl: pnlAt(price) };

@@ -119,6 +119,54 @@ describe("position tool outcome", () => {
   });
 });
 
+describe("position tool outcome live mark (A-042)", () => {
+  const long = { side: "long" as const, entry: 100, stop: 95, target: 110 };
+
+  it("marks an opened long in profit at the live price, not the last bar inside the box", () => {
+    // Same bars as "marks an open trade at the last bar inside the box":
+    // the box ends at 60, the series' latest bar (120, close 119) sits
+    // after it. Without a mark price the trade marks at 103 (pinned); with
+    // the live price it marks at 119.
+    const o = positionOutcome(long, 0, 60, [bar(0, 100, 101, 99, 100), bar(60, 100, 104, 100, 103), bar(120, 103, 120, 103, 119)], null, 119);
+    expect(o).toMatchObject({ kind: "open", closeTime: 60, closePrice: 119, pnl: 19 });
+  });
+
+  it("marks an opened long in loss at the live price", () => {
+    const o = positionOutcome(long, 0, 60, [bar(0, 100, 101, 99, 100), bar(60, 100, 104, 100, 103)], null, 97);
+    expect(o).toMatchObject({ kind: "open", closePrice: 97, pnl: -3 });
+  });
+
+  it("marks an opened short at the live price, in profit and in loss", () => {
+    const short = { side: "short" as const, entry: 100, stop: 110, target: 90 };
+    const bars = [bar(0, 100, 101, 94, 95), bar(60, 95, 96, 92, 93)];
+    expect(positionOutcome(short, 0, 60, bars, null, 92)).toMatchObject({ kind: "open", closePrice: 92, pnl: 8 });
+    expect(positionOutcome(short, 0, 60, bars, null, 107)).toMatchObject({ kind: "open", closePrice: 107, pnl: -7 });
+  });
+
+  it("a closed trade ignores the live price and keeps the touch point", () => {
+    const o = positionOutcome(long, 0, 1000, [bar(0, 102, 104, 101, 103), bar(60, 103, 103, 99, 100), bar(120, 100, 111, 100, 109)], null, 119);
+    expect(o).toMatchObject({ kind: "target", closeTime: 120, closePrice: 110, pnl: 10 });
+  });
+
+  it("without a live price the old mark is unchanged", () => {
+    const o = positionOutcome(long, 0, 60, [bar(0, 100, 101, 99, 100), bar(60, 100, 104, 100, 103), bar(120, 103, 120, 103, 119)], null);
+    expect(o).toMatchObject({ kind: "open", closeTime: 60, closePrice: 103, pnl: 3 });
+  });
+
+  it("a trade that never opened keeps the old mark even with a live price", () => {
+    // No bar inside the box reaches the entry: the mark stays the close of
+    // the last bar at or before the right edge (103), never the series'
+    // last close (500) — the no-future-data pin.
+    const o = positionOutcome(long, 1000, 2000, [bar(500, 103, 104, 102, 103), bar(3000, 500, 510, 499, 500)], null, 500);
+    expect(o).toMatchObject({ kind: "open", entryBar: null, closePrice: 103, pnl: 3 });
+  });
+
+  it("a box in the future still marks at the last price, not the live price", () => {
+    const o = positionOutcome(long, 5000, 6000, [bar(0, 100, 101, 99, 100)], 104, 120);
+    expect(o).toMatchObject({ kind: "open", entryBar: null, closeTime: 6000, closePrice: 104, pnl: 4 });
+  });
+});
+
 describe("position tool point value (P1)", () => {
   it("scales quantity by the point value while keeping the risk-sized amounts", () => {
     // TV example with PointValue 0.5: qty halves to 57.47, amounts stay 1250/750.

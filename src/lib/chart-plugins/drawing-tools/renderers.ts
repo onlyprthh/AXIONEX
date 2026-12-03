@@ -550,7 +550,14 @@ function renderPosition(
     if (b.time <= t2) lastPrice = b.close;
     else break;
   }
-  const outcome = positionOutcome(input, t1, t2, bars, lastPrice);
+  // A-042: the live current price is the series' latest bar close —
+  // series.update() refreshes it on every tick, and the primitive repaints
+  // per data change — not the last bar close inside the box, which froze
+  // at the box's fixed right edge while the candles moved. The diagonal,
+  // the two-tone split and the Open PnL all derive from the one outcome,
+  // so they stay perfectly synced on the same live price.
+  const livePrice = bars.length ? bars[bars.length - 1]!.close : null;
+  const outcome = positionOutcome(input, t1, t2, bars, lastPrice, livePrice);
   // TV's Stop Color and Target Color rows each carry their own opacity
   // (live-TV settings test, 29 Nov 2026). A saved position carrying the
   // old global fillOpacity but no per-zone opacity renders identically —

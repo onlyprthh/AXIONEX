@@ -298,3 +298,79 @@ describe("position render (A-033, owner's TV video, 3 Dec 2026)", () => {
     expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 180, w: 200, h: 20 });
   });
 });
+
+describe("position diagonal live sync (A-042, owner screenshot 3 Dec 2026)", () => {
+  // The box ends at t2=2000 but the series' latest bar sits after it
+  // (time 3000) — the position was drawn a while ago, so the box's right
+  // edge is behind the live edge. The diagonal, the two-tone split and the
+  // Open PnL must all follow the LIVE price (the latest bar's close),
+  // moving together on every tick — not sit frozen at the last bar close
+  // inside the box. Mock priceToY: y = 400 - price * 2, so 108 -> 184,
+  // 102 -> 196, 94 -> 212, 92 -> 216, 107 -> 186.
+  it("long in profit: diagonal, split and label follow the live price across ticks", () => {
+    const tick1 = renderPosition(base, [
+      { time: 1100, open: 100, high: 106, low: 99, close: 105 },
+      { time: 3000, open: 105, high: 109, low: 104, close: 108 },
+    ]);
+    expect(tick1.texts).toContain("Open P&L: 8.00, Qty: 25");
+    expect(tick1.segments).toContainEqual({ x1: 100, y1: 200, x2: 300, y2: 184, dash: [5, 6] });
+    expect(tick1.rects).toContainEqual({ style: "rgba(8, 153, 129, 0.2)", x: 100, y: 184, w: 200, h: 16 });
+    expect(tick1.rects).toContainEqual({ style: "rgba(8, 153, 129, 0.1)", x: 100, y: 180, w: 200, h: 4 });
+    expect(tick1.rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 200, w: 200, h: 20 });
+    // The live price falls to 102: everything moves down with it, in sync.
+    const tick2 = renderPosition(base, [
+      { time: 1100, open: 100, high: 106, low: 99, close: 105 },
+      { time: 3000, open: 108, high: 109, low: 101, close: 102 },
+    ]);
+    expect(tick2.texts).toContain("Open P&L: 2.00, Qty: 25");
+    expect(tick2.segments).toContainEqual({ x1: 100, y1: 200, x2: 300, y2: 196, dash: [5, 6] });
+    expect(tick2.rects).toContainEqual({ style: "rgba(8, 153, 129, 0.2)", x: 100, y: 196, w: 200, h: 4 });
+    expect(tick2.rects).toContainEqual({ style: "rgba(8, 153, 129, 0.1)", x: 100, y: 180, w: 200, h: 16 });
+  });
+
+  it("long in loss: diagonal and split follow the live price down into the stop box", () => {
+    const { texts, segments, rects } = renderPosition(base, [
+      { time: 1100, open: 100, high: 101, low: 96, close: 98 },
+      { time: 3000, open: 98, high: 99, low: 93, close: 94 },
+    ]);
+    expect(texts).toContain("Open P&L: −6.00, Qty: 25");
+    expect(segments).toContainEqual({ x1: 100, y1: 200, x2: 300, y2: 212, dash: [5, 6] });
+    // Profit zone never entered: all unplayed. Stop zone split at 94.
+    expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.1)", x: 100, y: 180, w: 200, h: 20 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.2)", x: 100, y: 200, w: 200, h: 12 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 212, w: 200, h: 8 });
+  });
+
+  it("short mirrors the long: diagonal follows the live price in profit and in loss", () => {
+    const profit = renderPosition(shortBase, [
+      { time: 1100, open: 100, high: 101, low: 94, close: 95 },
+      { time: 3000, open: 95, high: 96, low: 91, close: 92 },
+    ]);
+    expect(profit.texts).toContain("Open P&L: 8.00, Qty: 25");
+    expect(profit.segments).toContainEqual({ x1: 100, y1: 200, x2: 300, y2: 216, dash: [5, 6] });
+    expect(profit.rects).toContainEqual({ style: "rgba(8, 153, 129, 0.2)", x: 100, y: 200, w: 200, h: 16 });
+    expect(profit.rects).toContainEqual({ style: "rgba(8, 153, 129, 0.1)", x: 100, y: 216, w: 200, h: 4 });
+    expect(profit.rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 180, w: 200, h: 20 });
+    const loss = renderPosition(shortBase, [
+      { time: 1100, open: 100, high: 106, low: 99, close: 105 },
+      { time: 3000, open: 105, high: 108, low: 104, close: 107 },
+    ]);
+    expect(loss.texts).toContain("Open P&L: −7.00, Qty: 25");
+    expect(loss.segments).toContainEqual({ x1: 100, y1: 200, x2: 300, y2: 186, dash: [5, 6] });
+    expect(loss.rects).toContainEqual({ style: "rgba(8, 153, 129, 0.1)", x: 100, y: 200, w: 200, h: 20 });
+    expect(loss.rects).toContainEqual({ style: "rgba(242, 54, 69, 0.2)", x: 100, y: 186, w: 200, h: 14 });
+    expect(loss.rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 180, w: 200, h: 6 });
+  });
+
+  it("a closed trade keeps the touch-point diagonal and does not live-track", () => {
+    const { texts, segments } = renderPosition(base, [
+      ...closedBars,
+      { time: 3000, open: 500, high: 510, low: 499, close: 500 },
+    ]);
+    expect(texts).toContain("Closed P&L: 10.00, Qty: 25");
+    expect(texts.join(" ")).not.toContain("400.00");
+    // Still ends at the touch bar (the mock's timeToX returns 200) at the
+    // target level, even though the live price has run far past it.
+    expect(segments).toContainEqual({ x1: 100, y1: 200, x2: 200, y2: 180, dash: [5, 6] });
+  });
+});
