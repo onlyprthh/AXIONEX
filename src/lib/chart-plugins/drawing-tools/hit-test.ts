@@ -462,13 +462,21 @@ function pointHit(e: ResolvedEntry, timeKey: TimeKey | null, priceKey: PriceKey 
   return { id: e.d.id, region: { kind: "point", timeKey, priceKey } };
 }
 
-// Position handles: target / entry / stop on the left edge; the entry's right
-// end resizes the width. The box's four corners are handles too (A-029):
-// dragging one resizes the width and moves that level, so a corner grab on
-// a position overlapping a volume profile — or another position — takes the
-// position, not the drawing underneath; the two-pass hitTest prefers any
-// handle over every body, and when two positions' handles coincide the
-// topmost (last-drawn) one wins, because pass 1 scans topmost-first.
+// Position handles (A-033, measured from the owner's real-TradingView video,
+// 3 Dec 2026 — the de650fe mapping was WRONG for positions and is reverted
+// here): TradingView draws exactly FOUR handles, and each moves ONE thing.
+// The left edge is the fixed start time, so its three handles are LEVEL-ONLY
+// (null time key): top-left sets the target, mid-left (circle) sets the entry,
+// bottom-left sets the stop — dragging the top-left across the video's three
+// drags moved the target 1.248→1.072→0.961→1.435 while the left edge stayed
+// exactly x=112. The mid-right square (right edge, entry level) is TIME-ONLY
+// (time2, null level): dragging it 424→639→408 moved only the right edge,
+// the levels and labels never budged. There are NO handles at the right
+// corners on TradingView — a grab there is a body drag (moves the whole
+// position), so the (xb, yTarget) / (xb, yStop) candidates are gone. The
+// overlap fix from A-029 is KEPT: the two-pass hitTest prefers any handle
+// over every body, and when two positions' handles coincide the topmost
+// (last-drawn) one wins — a level-only handle still beats the underlying body.
 // Body = anywhere inside the entry↔stop↔target span.
 // Overlapping handles resolve to the NEAREST (M5), not first-match.
 function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
@@ -476,26 +484,19 @@ function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   if (x1 === null || x2 === null || y1 === null) return null;
   const xa = Math.min(x1, x2);
   const xb = Math.max(x1, x2);
-  // Handles sit on the left edge (target, entry, stop), at the entry's
-  // right end (width), and on the box's four corners (width + level), as
-  // on TradingView: a corner square drags both its edge and its level,
-  // so the left corners carry the time key as well as the level key.
+  // Four handles, each moving exactly one thing (see above): the three left
+  // handles are level-only, the mid-right handle is time-only, and the right
+  // corners are body-only — there is no handle there on TradingView.
   const handle = nearest<Hit>(
     [
       ...(yTarget != null
-        ? [{ dist: dist(p, { x: xa, y: yTarget }), value: pointHit(e, "time", "targetPrice") }]
+        ? [{ dist: dist(p, { x: xa, y: yTarget }), value: pointHit(e, null, "targetPrice") }]
         : []),
       ...(yStop != null
-        ? [{ dist: dist(p, { x: xa, y: yStop }), value: pointHit(e, "time", "stopPrice") }]
+        ? [{ dist: dist(p, { x: xa, y: yStop }), value: pointHit(e, null, "stopPrice") }]
         : []),
-      { dist: dist(p, { x: xa, y: y1 }), value: pointHit(e, "time", "price") },
+      { dist: dist(p, { x: xa, y: y1 }), value: pointHit(e, null, "price") },
       { dist: dist(p, { x: xb, y: y1 }), value: pointHit(e, "time2", null) },
-      ...(yTarget != null
-        ? [{ dist: dist(p, { x: xb, y: yTarget }), value: pointHit(e, "time2", "targetPrice") }]
-        : []),
-      ...(yStop != null
-        ? [{ dist: dist(p, { x: xb, y: yStop }), value: pointHit(e, "time2", "stopPrice") }]
-        : []),
     ],
     tol.handle,
   );

@@ -209,9 +209,16 @@ function renderPositionRects(drawing: DrawingLine) {
     tickSize: 0.01,
     paneHeight: 480,
     paneWidth: 640,
-    // No bar falls inside the box, so there is no closed-PnL fill — only
-    // the two zone fills are recorded.
-    bars: () => [{ time: 3000, open: 500, high: 510, low: 499, close: 500 }],
+    // Two bars inside the box: the first reaches the entry, the second
+    // reaches the target, so the trade closes at the target — the profit
+    // zone is fully "played" (its set opacity) and the stop zone is fully
+    // "unplayed" (half its set opacity, A-033). Only the two zone fills
+    // are recorded as fillRects (labels use roundRect, the diagonal uses
+    // strokes).
+    bars: () => [
+      { time: 1100, open: 100, high: 106, low: 99, close: 105 },
+      { time: 1200, open: 105, high: 113, low: 104, close: 112 },
+    ],
     timeToX: () => 200,
     priceToY: (p: number) => 400 - p * 2,
     yToPrice: (y: number) => (400 - y) / 2,
@@ -221,28 +228,32 @@ function renderPositionRects(drawing: DrawingLine) {
 }
 
 describe("position zone opacity (live-TV settings test, 29 Nov 2026)", () => {
+  // The trade closes at the target, so the profit zone is fully played
+  // (its set opacity) and the stop zone is fully unplayed (half its set
+  // opacity, A-033's two-tone rule). Each test pins its zone's own
+  // opacity through that split.
   it("uses each zone's own opacity", () => {
     const rects = renderPositionRects({ ...posBase, positionProfitOpacity: 0.5, positionStopOpacity: 0.1 });
     expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.5)", x: 100, y: 180, w: 200, h: 20 });
-    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 200, w: 200, h: 20 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.05)", x: 100, y: 200, w: 200, h: 20 });
   });
 
   it("falls back to the legacy global fillOpacity when no per-zone opacity is set", () => {
     const rects = renderPositionRects({ ...posBase, fillOpacity: 0.6 });
     expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.6)", x: 100, y: 180, w: 200, h: 20 });
-    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.6)", x: 100, y: 200, w: 200, h: 20 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.3)", x: 100, y: 200, w: 200, h: 20 });
   });
 
   it("prefers the per-zone opacity over the legacy fillOpacity", () => {
     const rects = renderPositionRects({ ...posBase, fillOpacity: 0.6, positionProfitOpacity: 0.3 });
     expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.3)", x: 100, y: 180, w: 200, h: 20 });
-    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.6)", x: 100, y: 200, w: 200, h: 20 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.3)", x: 100, y: 200, w: 200, h: 20 });
   });
 
   it("defaults both zones to 0.2 with neither set", () => {
     const rects = renderPositionRects(posBase);
     expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.2)", x: 100, y: 180, w: 200, h: 20 });
-    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.2)", x: 100, y: 200, w: 200, h: 20 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 200, w: 200, h: 20 });
   });
 });
 

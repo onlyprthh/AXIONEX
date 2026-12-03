@@ -468,20 +468,33 @@ function renderText(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): v
 }
 
 // ── Position tool (long/short risk-reward) ───────────────────────────────────
-// TradingView's look (live-TV capture, 3 Dec 2026): two stacked translucent
-// boxes (profit #089981 20%, stop #f23645 20%), thin SOLID grey lines
-// (#808080, 1px) for the entry line and both level edges, solid price-axis
-// tags (target teal, entry grey, stop red), stats pills only while
-// selected/hovered (or "Always show stats"), and 4 handles when selected
-// (white squares with a blue outline, blue circle at the entry's left
-// end). No dotted line, no arrowhead, no re-filled "played" stretch, and
-// no title text on the chart — the old entry→close dashed path with its
-// 12px arrowhead is what the owner flagged as the white cross + dotted
-// line, and it is gone.
+// TradingView's look (owner's TV video, 3 Dec 2026 — measured, not the
+// A-029 capture, which wrongly said there was no dotted line): two stacked
+// translucent boxes (profit #089981 20%, stop #f23645 20%), thin SOLID grey
+// lines (#808080, 1px) for the entry line and both level edges, solid
+// price-axis tags (target teal, entry grey, stop red), stats pills only
+// while selected/hovered (or "Always show stats"), and 4 handles when
+// selected (white squares with a blue outline, blue circle at the entry's
+// left end). The boxes are TWO-TONE: the stretch from the entry to the
+// trade's mark (current price while open, target/stop once closed) is the
+// zone colour at its set opacity, the rest of the zone at half opacity. A
+// DASHED diagonal runs from the entry point to that same mark — the right
+// edge at the current price while open, the first bar that touched the
+// target/stop once closed — with no arrowhead and no title text on the
+// chart. The old entry→close dashed path with its 12px arrowhead was ours
+// and is gone; TV's diagonal is the one described here.
 
 const POS_PROFIT = "#089981";
 const POS_STOP = "#f23645";
 const POS_LINES = "#808080";
+// TV's stats pills are NOT the zone colours: the video measures a dark
+// slate teal for the target / profitable-PnL pill and a dark red for the
+// stop / losing-PnL pill. They are TV's fixed label colours, so they do
+// not follow a customised zone colour (known limitation).
+const POS_TARGET_PILL = "#3f6870";
+const POS_STOP_PILL = "#680d20";
+// The unplayed half of a zone renders at half its set opacity.
+const POS_UNPLAYED_ALPHA = 0.5;
 const POS_FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 
 function renderPosition(
@@ -512,15 +525,6 @@ function renderPosition(
   const yTarget = yForLevel(d.targetPrice, e.yTarget ?? null);
   const xa = Math.min(x1, x2);
   const xb = Math.max(x1, x2);
-  // TV's Stop Color and Target Color rows each carry their own opacity
-  // (live-TV settings test, 29 Nov 2026). A saved position carrying the
-  // old global fillOpacity but no per-zone opacity renders identically —
-  // fillOpacity is the fallback for both zones.
-  const profitAlpha = d.positionProfitOpacity ?? d.fillOpacity ?? 0.2;
-  const stopAlpha = d.positionStopOpacity ?? d.fillOpacity ?? 0.2;
-  posFill(scope, xa, xb, y1, yTarget, hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha));
-  posFill(scope, xa, xb, y1, yStop, hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha));
-
   const input = {
     side: d.side === "short" ? ("short" as const) : ("long" as const),
     entry: d.price,
@@ -547,6 +551,21 @@ function renderPosition(
     else break;
   }
   const outcome = positionOutcome(input, t1, t2, bars, lastPrice);
+  // TV's Stop Color and Target Color rows each carry their own opacity
+  // (live-TV settings test, 29 Nov 2026). A saved position carrying the
+  // old global fillOpacity but no per-zone opacity renders identically —
+  // fillOpacity is the fallback for both zones.
+  const profitAlpha = d.positionProfitOpacity ?? d.fillOpacity ?? 0.2;
+  const stopAlpha = d.positionStopOpacity ?? d.fillOpacity ?? 0.2;
+  // Two-tone fills (owner's TV video, 3 Dec 2026): the stretch from the
+  // entry to the trade's mark — the current price while open, the
+  // target/stop once closed — is the zone colour at its set opacity; the
+  // rest of the zone is the same colour at half opacity. A long in profit
+  // has its profit box split at the current price and its stop box all
+  // light; a long closed by its target has its profit box all dark.
+  const yProg = yForLevel(outcome.closePrice, null);
+  posFillSplit(scope, xa, xb, y1, yTarget, yProg, hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha), hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha * POS_UNPLAYED_ALPHA));
+  posFillSplit(scope, xa, xb, y1, yStop, yProg, hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha), hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha * POS_UNPLAYED_ALPHA));
 
   // The three lines — entry, target edge, stop edge — are all the Style-tab
   // Lines row (TV: #808080, solid, thinnest by default), never the zone
@@ -557,6 +576,14 @@ function renderPosition(
   strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), lineColor, lineWidth, lineDash);
   strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), lineColor, lineWidth, lineDash);
   strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xb, y1), lineColor, lineWidth, lineDash);
+
+  // TV's dashed progress line (owner's TV video, 3 Dec 2026): from the
+  // entry point to the trade's mark — the right edge at the current price
+  // while open, the first bar that touched the target/stop once closed.
+  // No arrowhead. It draws under the labels and over the fills, in every
+  // state (selected or not).
+  const xClose = outcome.kind === "open" ? xb : (info.timeToX?.(outcome.closeTime ?? t2) ?? xb);
+  strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xClose, yProg), lineColor, 1, tvDash("dashed", 1));
 
   // Drawn in TradingView's order: lines, then the labels over them, then the
   // drag handles on top of everything.
@@ -659,10 +686,10 @@ function renderPositionLabels(
     yMid = y1 + dir * side * (posLabelSize(scope, middle, fontSize).h / 2 + POS_ANCHOR_RADIUS + 8);
   }
   const targetAbove = yTarget < yStop;
-  if (target.length) posLabel(scope, xm, yTarget, targetAbove ? "above" : "below", target, d.positionProfitColor ?? POS_PROFIT, undefined, levelGap, fontSize, textColor);
-  if (stop.length) posLabel(scope, xm, yStop, targetAbove ? "below" : "above", stop, d.positionStopColor ?? POS_STOP, undefined, levelGap, fontSize, textColor);
+  if (target.length) posLabel(scope, xm, yTarget, targetAbove ? "above" : "below", target, POS_TARGET_PILL, undefined, levelGap, fontSize, textColor);
+  if (stop.length) posLabel(scope, xm, yStop, targetAbove ? "below" : "above", stop, POS_STOP_PILL, undefined, levelGap, fontSize, textColor);
   // Grey at zero, else green / red, with a white border.
-  if (middle.length) posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? d.positionProfitColor ?? POS_PROFIT : pnl < 0 ? d.positionStopColor ?? POS_STOP : POS_LINES, "#39414f", 0, fontSize, textColor);
+  if (middle.length) posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? POS_TARGET_PILL : pnl < 0 ? POS_STOP_PILL : POS_LINES, "#ffffff", 0, fontSize, textColor);
 }
 
 function posFill(
@@ -681,6 +708,39 @@ function posFill(
   ctx.fillStyle = fill;
   ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
   ctx.restore();
+}
+
+/**
+ * A position zone's two-tone fill (owner's TV video, 3 Dec 2026): the
+ * stretch from the entry toward the level, up to the progress price, is
+ * the zone colour at its set opacity (`fullFill`); the rest of the zone is
+ * the same colour at half opacity (`halfFill`). A progress price that has
+ * not entered the zone leaves it all half; one that reached the level
+ * makes it all full. `yProg` is the mark's y (current price while open,
+ * target/stop once closed) and may sit outside the zone.
+ */
+function posFillSplit(
+  scope: BitmapCoordinatesRenderingScope,
+  xa: number,
+  xb: number,
+  yEntry: number,
+  yLevel: number,
+  yProg: number,
+  fullFill: string,
+  halfFill: string,
+): void {
+  const lo = Math.min(yEntry, yLevel);
+  const hi = Math.max(yEntry, yLevel);
+  if (hi <= lo) return;
+  const p = Math.max(lo, Math.min(hi, yProg));
+  if (p === yEntry) {
+    posFill(scope, xa, xb, yEntry, yLevel, halfFill);
+  } else if (p === yLevel) {
+    posFill(scope, xa, xb, yEntry, yLevel, fullFill);
+  } else {
+    posFill(scope, xa, xb, yEntry, p, fullFill);
+    posFill(scope, xa, xb, p, yLevel, halfFill);
+  }
 }
 
 function drawSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void {

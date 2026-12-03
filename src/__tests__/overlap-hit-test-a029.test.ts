@@ -86,11 +86,17 @@ describe("A-029 overlapping boxes: a corner beats an overlapping body", () => {
   });
 });
 
-describe("A-029 long position overlapping a volume profile: the position's corners win", () => {
+describe("A-029 long position overlapping a volume profile: the position's handles win", () => {
   // The owner's video (XAUUSD 15m): dragging the Long Position's corner
-  // moved the overlapping volume profile instead — the position's right
-  // corners (the box's top-right / bottom-right) were body-only, so the
-  // topmost profile's body swallowed them. They are handles now.
+  // moved the overlapping volume profile instead — the corner was body-only,
+  // so the topmost profile's body swallowed it. The de650fe fix made all
+  // six corners handles; A-033 (owner's real-TradingView video, 3 Dec 2026)
+  // measured that TV has only FOUR handles — the left corners are
+  // level-only, the mid-right handle is time-only, and the right corners
+  // have no handles at all (a grab there is a body drag). So the overlap
+  // fix now protects the four real handles: they beat any body underneath,
+  // and the right corners stay body-only exactly as on TradingView (a
+  // profile on top wins there, as it does on TV).
   function position(id: string): ResolvedEntry {
     return {
       d: { id, type: "position", side: "long", color: "#808080" } as DrawingLine,
@@ -100,17 +106,30 @@ describe("A-029 long position overlapping a volume profile: the position's corne
     };
   }
 
-  it("the position's right corners grab the position, not the profile underneath", () => {
+  it("the position's four handles grab the position, not the profile underneath", () => {
     const entries = [
       position("pos"),
       profile("outer", 150, 100, 350, 300, [{ x: 150, y: 100 }, { x: 350, y: 300 }]),
     ];
-    expect(hitTest(entries, { x: 300, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time2", priceKey: "targetPrice" } });
-    expect(hitTest(entries, { x: 300, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time2", priceKey: "stopPrice" } });
-    // The left corners are corner handles too (time + level), like the
-    // right ones — dragging one resizes the width and moves that level.
-    expect(hitTest(entries, { x: 100, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time", priceKey: "targetPrice" } });
-    expect(hitTest(entries, { x: 100, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time", priceKey: "stopPrice" } });
+    // Left corners: level-only handles (A-033).
+    expect(hitTest(entries, { x: 100, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: null, priceKey: "targetPrice" } });
+    expect(hitTest(entries, { x: 100, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: null, priceKey: "stopPrice" } });
+    // Entry circle (left) is level-only; mid-right square is time-only.
+    expect(hitTest(entries, { x: 100, y: 200 })).toEqual({ id: "pos", region: { kind: "point", timeKey: null, priceKey: "price" } });
+    expect(hitTest(entries, { x: 300, y: 200 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time2", priceKey: null } });
+  });
+
+  it("the right corners have no handles on TradingView, so the topmost body wins there", () => {
+    const entries = [
+      position("pos"),
+      profile("outer", 150, 100, 350, 300, [{ x: 150, y: 100 }, { x: 350, y: 300 }]),
+    ];
+    // No handle at either right corner — the profile (drawn on top) takes both.
+    expect(hitTest(entries, { x: 300, y: 150 })).toEqual({ id: "outer", region: { kind: "body" } });
+    expect(hitTest(entries, { x: 300, y: 250 })).toEqual({ id: "outer", region: { kind: "body" } });
+    // With no profile on top, the same points are the position's own body.
+    expect(hitTest([position("pos")], { x: 300, y: 150 })).toEqual({ id: "pos", region: { kind: "body" } });
+    expect(hitTest([position("pos")], { x: 300, y: 250 })).toEqual({ id: "pos", region: { kind: "body" } });
   });
 
   it("a body point inside both still takes the topmost profile", () => {

@@ -92,6 +92,31 @@ describe("position tool outcome", () => {
     const o = positionOutcome(long, 5000, 6000, [bar(0, 100, 101, 99, 100)], 104);
     expect(o).toMatchObject({ kind: "open", entryBar: null, closeTime: 6000, pnl: 4 });
   });
+
+  it("a mid-bar entry opens in the bar containing the entry time (A-033)", () => {
+    // The box starts at 30, inside the bar at time 0 (which spans [0, 60)):
+    // the >= startTime filter alone would exclude that bar, so a trade
+    // drawn mid-bar would never open and a stop blown through inside it
+    // would never close it — the label would stay "Open" forever, which
+    // is what the owner's AXIONEX video shows.
+    const o = positionOutcome(long, 30, 1000, [bar(0, 100, 106, 94, 100), bar(60, 102, 105, 101, 103), bar(120, 103, 108, 102, 107)], null);
+    expect(o.entryBar?.time).toBe(0);
+    // The containing bar itself hits the stop (low 94 <= 95).
+    expect(o).toMatchObject({ kind: "stop", closeTime: 0, closePrice: 95, pnl: -5 });
+  });
+
+  it("a mid-bar entry still opens when no later bar contains the entry (A-033)", () => {
+    const o = positionOutcome(long, 30, 1000, [bar(0, 100, 106, 99, 105), bar(60, 105, 108, 104, 107), bar(120, 107, 109, 106, 108)], null);
+    expect(o.entryBar?.time).toBe(0);
+    expect(o).toMatchObject({ kind: "open", closeTime: 120, pnl: 8 });
+  });
+
+  it("a box in the future with several bars still finds no entry bar (A-033)", () => {
+    // The containing-bar search must not reach back to a bar whose span
+    // ended long before the box starts.
+    const o = positionOutcome(long, 5000, 6000, [bar(0, 100, 101, 99, 100), bar(60, 100, 101, 99, 100)], 104);
+    expect(o).toMatchObject({ kind: "open", entryBar: null, closeTime: 6000, pnl: 4 });
+  });
 });
 
 describe("position tool point value (P1)", () => {

@@ -9,12 +9,19 @@ import type { DrawingLine, DrawingTool } from "../pages/trading/constants.ts";
 // A-029 left corners (3 Dec 2026, live verification of part 6): the
 // right corners were made handles, but the LEFT corners only moved the
 // level — dragging the Long's top-left corner over the owner's overlapping
-// Short moved the Short instead of the Long. On TradingView a corner
-// square drags both its edge and its level, so the left corners now carry
-// the time key as well as the level key (time + targetPrice / time +
-// stopPrice), and the two-pass hit test prefers any handle over every
-// body. When two positions' handles coincide, the topmost (last-drawn)
-// one wins, because pass 1 scans topmost-first.
+// Short moved the Short instead of the Long. The de650fe fix made the
+// left corners move time + level, on the claim that on TradingView a
+// corner square drags both its edge and its level. A-033 (owner's
+// real-TradingView video, 3 Dec 2026) measured the truth and proved that
+// claim WRONG for positions: TV's left handles are LEVEL-ONLY (the left
+// edge stayed exactly x=112 while the target was dragged 1.248→1.072→
+// 0.961→1.435), the mid-right handle is time-only, and the right corners
+// have no handles at all. So the left corners now carry a null time key
+// and only their level key, the entry circle is level-only too, and the
+// right-corner candidates are gone. The overlap fix itself is kept: the
+// two-pass hit test prefers any handle over every body, and when two
+// positions' handles coincide the topmost (last-drawn) one wins, because
+// pass 1 scans topmost-first.
 
 function position(
   id: string,
@@ -58,13 +65,13 @@ describe("A-029 position left corners: a corner beats an overlapping body", () =
 
   it("the Long's target-left corner grabs the Long, not the Short underneath", () => {
     expect(hitTest([shortUnder, longTop], { x: 100, y: 150 })).toEqual({
-      id: "long", region: { kind: "point", timeKey: "time", priceKey: "targetPrice" },
+      id: "long", region: { kind: "point", timeKey: null, priceKey: "targetPrice" },
     });
   });
 
   it("the Long's stop-left corner grabs the Long, not the Short underneath", () => {
     expect(hitTest([shortUnder, longTop], { x: 100, y: 250 })).toEqual({
-      id: "long", region: { kind: "point", timeKey: "time", priceKey: "stopPrice" },
+      id: "long", region: { kind: "point", timeKey: null, priceKey: "stopPrice" },
     });
   });
 
@@ -72,20 +79,20 @@ describe("A-029 position left corners: a corner beats an overlapping body", () =
     // Handles beat bodies across drawings regardless of draw order —
     // the Short's body cannot swallow the Long's corner either way.
     expect(hitTest([longTop, shortUnder], { x: 100, y: 150 })).toEqual({
-      id: "long", region: { kind: "point", timeKey: "time", priceKey: "targetPrice" },
+      id: "long", region: { kind: "point", timeKey: null, priceKey: "targetPrice" },
     });
     expect(hitTest([longTop, shortUnder], { x: 100, y: 250 })).toEqual({
-      id: "long", region: { kind: "point", timeKey: "time", priceKey: "stopPrice" },
+      id: "long", region: { kind: "point", timeKey: null, priceKey: "stopPrice" },
     });
   });
 
   it("the Long's left corners grab the Long, not a volume profile underneath", () => {
     const prof = profile("prof", 50, 100, 350, 300, [{ x: 50, y: 100 }, { x: 350, y: 300 }]);
     expect(hitTest([longTop, prof], { x: 100, y: 150 })).toEqual({
-      id: "long", region: { kind: "point", timeKey: "time", priceKey: "targetPrice" },
+      id: "long", region: { kind: "point", timeKey: null, priceKey: "targetPrice" },
     });
     expect(hitTest([longTop, prof], { x: 100, y: 250 })).toEqual({
-      id: "long", region: { kind: "point", timeKey: "time", priceKey: "stopPrice" },
+      id: "long", region: { kind: "point", timeKey: null, priceKey: "stopPrice" },
     });
   });
 
@@ -93,16 +100,16 @@ describe("A-029 position left corners: a corner beats an overlapping body", () =
     const shortTop = position("short2", "short", 100, 200, 300, 250, 150);
     const longUnder = position("long2", "long", 50, 200, 350, 120, 280);
     expect(hitTest([longUnder, shortTop], { x: 100, y: 250 })).toEqual({
-      id: "short2", region: { kind: "point", timeKey: "time", priceKey: "targetPrice" },
+      id: "short2", region: { kind: "point", timeKey: null, priceKey: "targetPrice" },
     });
     expect(hitTest([longUnder, shortTop], { x: 100, y: 150 })).toEqual({
-      id: "short2", region: { kind: "point", timeKey: "time", priceKey: "stopPrice" },
+      id: "short2", region: { kind: "point", timeKey: null, priceKey: "stopPrice" },
     });
   });
 
-  it("the entry handles are unchanged: circle moves time + price, right square moves time2 only", () => {
+  it("the entry handles: circle moves the entry level only, right square moves time2 only", () => {
     expect(hitTest([longTop], { x: 100, y: 200 })).toEqual({
-      id: "long", region: { kind: "point", timeKey: "time", priceKey: "price" },
+      id: "long", region: { kind: "point", timeKey: null, priceKey: "price" },
     });
     expect(hitTest([longTop], { x: 300, y: 200 })).toEqual({
       id: "long", region: { kind: "point", timeKey: "time2", priceKey: null },
@@ -216,28 +223,30 @@ describe("long position left-corner drags (A-029)", () => {
     return calls[calls.length - 1]![0];
   }
 
-  it("target-left drag moves the left edge and the target level", () => {
+  it("target-left drag moves only the target level (the left edge is the fixed start time)", () => {
     place();
-    // Target-left corner at (100, 60); drag (+30, −10) → +30 min, +100 price.
+    // Target-left corner at (100, 60); drag (+30, −10) → the +30px
+    // horizontal component is ignored (level-only handle), +100 price.
     mouse("mousedown", built!.container, 100, 60);
     mouse("mousemove", window, 130, 50);
     mouse("mouseup", window, 130, 50);
     const u = lastUpdate();
-    expect(u.time).toBe(T0 + 6000 + 1800);
+    expect(u.time).toBe(T0 + 6000);
     expect(u.targetPrice).toBe(64500);
     expect(u.price).toBe(64000);
     expect(u.stopPrice).toBe(63600);
     expect(u.time2).toBe(T0 + 6000 + 15 * 3600);
   });
 
-  it("stop-left drag moves the left edge and the stop level", () => {
+  it("stop-left drag moves only the stop level (the left edge is the fixed start time)", () => {
     place();
-    // Stop-left corner at (100, 140); drag (+30, +10) → +30 min, −100 price.
+    // Stop-left corner at (100, 140); drag (+30, +10) → the +30px
+    // horizontal component is ignored (level-only handle), −100 price.
     mouse("mousedown", built!.container, 100, 140);
     mouse("mousemove", window, 130, 150);
     mouse("mouseup", window, 130, 150);
     const u = lastUpdate();
-    expect(u.time).toBe(T0 + 6000 + 1800);
+    expect(u.time).toBe(T0 + 6000);
     expect(u.stopPrice).toBe(63500);
     expect(u.price).toBe(64000);
     expect(u.targetPrice).toBe(64400);
@@ -297,7 +306,7 @@ describe("long position left-corner drags (A-029)", () => {
     // Every update is the Long's; the Short was never touched.
     expect(calls.every((c) => c[0].id === long.id)).toBe(true);
     const u = calls[calls.length - 1]![0];
-    expect(u.time).toBe(T0 + 6000 + 1800);
+    expect(u.time).toBe(T0 + 6000);
     expect(u.targetPrice).toBe(64500);
   });
 });

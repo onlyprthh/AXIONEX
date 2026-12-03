@@ -35,6 +35,14 @@ function renderPosition(
   // so they pin the zone geometry: profit below the entry for a short,
   // above it for a long.
   const rects: { style: string; x: number; y: number; w: number; h: number }[] = [];
+  // Line segments (moveTo → lineTo) with the dash in force at the time,
+  // so the diagonal can be pinned: its endpoints and its dashed pattern.
+  const segments: { x1: number; y1: number; x2: number; y2: number; dash: number[] | null }[] = [];
+  const dashes: number[][] = [];
+  const strokes: string[] = [];
+  let pen: { x: number; y: number } | null = null;
+  let dash: number[] | null = null;
+  let strokeStyle = "";
   const context: Record<string, unknown> = {
     fillText: vi.fn((t: string) => texts.push(t)),
     measureText: (t: string) => ({ width: t.length * 6 }),
@@ -43,10 +51,10 @@ function renderPosition(
     restore: vi.fn(),
     scale: vi.fn(),
     beginPath: vi.fn(),
-    setLineDash: vi.fn(),
-    moveTo: vi.fn(),
-    lineTo: vi.fn(),
-    stroke: vi.fn(),
+    setLineDash: vi.fn((d: number[]) => { dash = d; dashes.push(d); }),
+    moveTo: vi.fn((x: number, y: number) => { pen = { x, y }; }),
+    lineTo: vi.fn((x: number, y: number) => { if (pen) segments.push({ x1: pen.x, y1: pen.y, x2: x, y2: y, dash }); pen = { x, y }; }),
+    stroke: vi.fn(() => strokes.push(strokeStyle)),
     fill: vi.fn(),
     roundRect: vi.fn(),
     arc: vi.fn(),
@@ -62,6 +70,10 @@ function renderPosition(
   Object.defineProperty(context, "fillStyle", {
     get: () => fillStyle,
     set: (v: string) => { fillStyle = v; fills.push(v); },
+  });
+  Object.defineProperty(context, "strokeStyle", {
+    get: () => strokeStyle,
+    set: (v: string) => { strokeStyle = v; },
   });
   const scope = {
     context,
@@ -92,7 +104,7 @@ function renderPosition(
     yToPrice: (y: number) => (400 - y) / 2,
   } as unknown as DrawCtxInfo;
   renderEntry(scope, entry, info);
-  return { texts, fonts, fills, rects };
+  return { texts, fonts, fills, rects, segments, dashes, strokes };
 }
 
 // Entry 100, target 110, stop 90, account 1000, risk 25% → qty 25, RR 1,
@@ -179,9 +191,11 @@ describe("position labels (short position, drawings-recon 05)", () => {
     expect(texts).toContain("Closed P&L: 10.00, Qty: 25");
     expect(texts).toContain("Risk/Reward Ratio: 1");
     // Profit zone below the entry line (y 200 → 220), stop zone above it
-    // (y 200 → 180) — the mirror of the long's fills.
+    // (y 200 → 180) — the mirror of the long's fills. Closed by the
+    // target, so the profit zone is all "played" at its full 20% while
+    // the stop zone is all "unplayed" at half, 10% (A-033, TV video).
     expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.2)", x: 100, y: 200, w: 200, h: 20 });
-    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.2)", x: 100, y: 180, w: 200, h: 20 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 180, w: 200, h: 20 });
   });
 
   it("marks a positive open P&L when the price falls", () => {
@@ -213,5 +227,74 @@ describe("position labels (short position, drawings-recon 05)", () => {
     expect(texts).toContain("Stop: Amount: 750, P&L: −250.00");
     expect(texts).toContain("Qty: 25, Risk/Reward Ratio: 1");
     expect(texts.join(" ")).not.toMatch(/Closed P&L|\(10\.000%\)/);
+  });
+});
+
+describe("position render (A-033, owner's TV video, 3 Dec 2026)", () => {
+  it("splits the profit zone at the current price while open, and runs the diagonal to the right edge", () => {
+    // One bar: entry reached, price up to 105, target 110 not touched.
+    // The mark is the current price 105 (y=190): the profit zone is split
+    // there — entry→105 played at the full 20%, 105→target unplayed at
+    // half, 10% — and the stop zone (never entered) is all unplayed.
+    const { texts, rects, segments } = renderPosition(base, [
+      { time: 1100, open: 100, high: 106, low: 99, close: 105 },
+    ]);
+    expect(texts).toContain("Open P&L: 5.00, Qty: 25");
+    expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.2)", x: 100, y: 190, w: 200, h: 10 });
+    expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.1)", x: 100, y: 180, w: 200, h: 10 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 200, w: 200, h: 20 });
+    expect(rects).toHaveLength(3);
+    // The diagonal runs from the entry point (100, 200) to the right edge
+    // (300) at the current price (y=190), dashed.
+    expect(segments).toContainEqual({ x1: 100, y1: 200, x2: 300, y2: 190, dash: [5, 6] });
+  });
+
+  it("runs the diagonal to the first touch bar at the target once closed", () => {
+    const { texts, segments, dashes } = renderPosition(base, closedBars);
+    expect(texts).toContain("Closed P&L: 10.00, Qty: 25");
+    // Closed at the target: the diagonal ends at the touch bar's x (the
+    // mock's timeToX returns 200) at the target level y=180, dashed.
+    expect(segments).toContainEqual({ x1: 100, y1: 200, x2: 200, y2: 180, dash: [5, 6] });
+    expect(dashes).toEqual([[5, 6]]);
+    // No arrowhead: the diagonal is a single moveTo/lineTo pair.
+    expect(segments.filter((s) => s.dash)).toHaveLength(1);
+  });
+
+  it("the middle label switches Open -> Closed when the price touches the target, and back when the target is raised", () => {
+    // The target is touched (bar 2 high 113 >= 110) → Closed.
+    expect(renderPosition(base, closedBars).texts).toContain("Closed P&L: 10.00, Qty: 25");
+    // The same bars, but the target raised to 115 — a level the price
+    // never reached — → Open again at the last bar's close (112 → 12.00).
+    // The state is derived from the current levels, not latched: this is
+    // the TV video's tv-07 → tv-09 switch (Closed 1.072, then Open again
+    // at 1.435).
+    const raised = renderPosition({ ...base, targetPrice: 115 }, closedBars);
+    expect(raised.texts).toContain("Open P&L: 12.00, Qty: 25");
+    expect(raised.texts.join(" ")).not.toContain("Closed P&L");
+  });
+
+  it("uses TV's dark pill colours and a white border on the middle label", () => {
+    const { fills, strokes } = renderPosition(base, closedBars);
+    // Target pill and profitable middle label: dark slate teal; stop
+    // pill: dark red — measured from the TV video, not the raw zone
+    // colours.
+    expect(fills).toContain("#3f6870");
+    expect(fills).toContain("#680d20");
+    expect(fills).not.toContain("#089981");
+    expect(fills).not.toContain("#f23645");
+    // The middle label's border is white (the old code passed #39414f).
+    expect(strokes).toContain("#ffffff");
+  });
+
+  it("the short mirrors the long: diagonal down to the touch bar, profit zone below the entry", () => {
+    const { texts, segments, rects } = renderPosition(shortBase, shortClosedBars);
+    expect(texts).toContain("Closed P&L: 10.00, Qty: 25");
+    // Closed at the target (below the entry for a short): the diagonal
+    // runs down from the entry point to the touch bar at the target level.
+    expect(segments).toContainEqual({ x1: 100, y1: 200, x2: 200, y2: 220, dash: [5, 6] });
+    // The profit zone (below the entry) is all played at 20%; the stop
+    // zone (above) is all unplayed at 10%.
+    expect(rects).toContainEqual({ style: "rgba(8, 153, 129, 0.2)", x: 100, y: 200, w: 200, h: 20 });
+    expect(rects).toContainEqual({ style: "rgba(242, 54, 69, 0.1)", x: 100, y: 180, w: 200, h: 20 });
   });
 });

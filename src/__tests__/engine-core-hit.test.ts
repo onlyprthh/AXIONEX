@@ -297,11 +297,11 @@ describe("M5 — the nearest handle wins", () => {
       state: "selected",
     } as unknown as ResolvedEntry;
     // (100,103) is 1px from the stop, 3px from the entry, 7px from the target.
-    // The stop-left corner is a full corner handle (time + level, A-029),
-    // so it carries the time key as well as the level key.
+    // The stop-left corner is a level-only handle (A-033: TV's left
+    // handles move the level, never the time), so its time key is null.
     expect(hitTest([e], { x: 100, y: 103 })?.region).toEqual({
       kind: "point",
-      timeKey: "time",
+      timeKey: null,
       priceKey: "stopPrice",
     });
   });

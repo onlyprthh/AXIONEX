@@ -150,9 +150,36 @@ export function positionOutcome(
 ): PositionOutcome {
   const long = p.side === "long";
   const inside = bars.filter((b) => b.time >= startTime && b.time <= endTime);
+  // The bar containing the entry time (A-033): a mid-bar entry (the entry
+  // time falls between two bar starts) is excluded by the >= startTime filter
+  // above, so the trade never opens and a stop blown through inside that bar
+  // never closes it — the entry bar is the last bar starting at or before the
+  // entry time whose span (estimated from the regular bar spacing) reaches
+  // the entry time. A single bar cannot prove its own span, so a box drawn
+  // entirely in the future still finds no entry bar (the lastPrice fallback).
+  let containing: Bar | null = null;
+  if (bars.length >= 2) {
+    const gaps = bars
+      .slice(1)
+      .map((b, i) => b.time - bars[i]!.time)
+      .filter((g) => g > 0)
+      .sort((a, b) => a - b);
+    const step = gaps.length ? gaps[Math.floor(gaps.length / 2)]! : null;
+    if (step != null) {
+      for (let i = bars.length - 1; i >= 0; i--) {
+        const b = bars[i]!;
+        if (b.time > startTime) continue;
+        if (startTime < b.time + step) containing = b;
+        break;
+      }
+    }
+  }
+  // A bar starting exactly at startTime is already in `inside`; only a
+  // strictly-earlier containing bar is prepended.
+  const candidates = containing && containing.time < startTime ? [containing, ...inside] : inside;
   let entryIdx = -1;
-  for (let i = 0; i < inside.length; i++) {
-    const b = inside[i]!;
+  for (let i = 0; i < candidates.length; i++) {
+    const b = candidates[i]!;
     if (b.low <= p.entry && b.high >= p.entry) {
       entryIdx = i;
       break;
@@ -161,18 +188,18 @@ export function positionOutcome(
   const pnlAt = (price: number) => (long ? price - p.entry : p.entry - price);
 
   if (entryIdx >= 0) {
-    for (let i = entryIdx; i < inside.length; i++) {
-      const b = inside[i]!;
+    for (let i = entryIdx; i < candidates.length; i++) {
+      const b = candidates[i]!;
       const stopHit = long ? b.low <= p.stop : b.high >= p.stop;
-      if (stopHit) return { entryBar: inside[entryIdx]!, closeTime: b.time, closePrice: p.stop, kind: "stop", pnl: pnlAt(p.stop) };
+      if (stopHit) return { entryBar: candidates[entryIdx]!, closeTime: b.time, closePrice: p.stop, kind: "stop", pnl: pnlAt(p.stop) };
       const targetHit = long ? b.high >= p.target : b.low <= p.target;
-      if (targetHit) return { entryBar: inside[entryIdx]!, closeTime: b.time, closePrice: p.target, kind: "target", pnl: pnlAt(p.target) };
+      if (targetHit) return { entryBar: candidates[entryIdx]!, closeTime: b.time, closePrice: p.target, kind: "target", pnl: pnlAt(p.target) };
     }
   }
 
-  const last = inside[inside.length - 1];
+  const last = candidates[candidates.length - 1];
   if (last) {
-    return { entryBar: entryIdx >= 0 ? inside[entryIdx]! : null, closeTime: last.time, closePrice: last.close, kind: "open", pnl: pnlAt(last.close) };
+    return { entryBar: entryIdx >= 0 ? candidates[entryIdx]! : null, closeTime: last.time, closePrice: last.close, kind: "open", pnl: pnlAt(last.close) };
   }
   const price = lastPrice ?? p.entry;
   return { entryBar: null, closeTime: endTime, closePrice: price, kind: "open", pnl: pnlAt(price) };
