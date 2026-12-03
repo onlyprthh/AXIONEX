@@ -293,7 +293,7 @@ describe("chart-settings colour picker (A-043)", () => {
     fireEvent.click(remove);
     expect(screen.queryByRole("button", { name: "Recent color #123456" })).toBeNull();
     expect(onPick).toHaveBeenCalledTimes(1);
-    fireEvent.contextMenu(screen.getByRole("button", { name: "Pick color #26c6da" }));
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Pick color #ffffff" }));
     expect(screen.queryByRole("button", { name: "Remove color" })).toBeNull();
   });
 
