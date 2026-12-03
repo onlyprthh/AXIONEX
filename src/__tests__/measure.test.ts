@@ -349,22 +349,29 @@ describe("volume profile drawing settings", () => {
     const area = entry.volumeProfile!;
     expect(area.left).toBe(20);
     expect(area.right).toBe(40);
-    expect(hitTest([entry], { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 })).toMatchObject({
+    // The body is the row bars: FRVP bars start at the box's left edge,
+    // AVP bars end at the pane's right edge (A-034) — the box centre is
+    // empty space for an AVP.
+    const bodyPoint = type === "avp"
+      ? { x: 637, y: (area.top + area.bottom) / 2 }
+      : { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 };
+    expect(hitTest([entry], bodyPoint)).toMatchObject({
       id: drawing.id, region: { kind: "body" },
     });
     renderMeasureTool(scope, entry, info);
     if (type === "avp") {
-      // AVP rows are full-height solid bars: 1 box tint + 4 rows ×
-      // up/down = 9 fills, all in the value area at 75%.
-      expect(fills).toHaveLength(9);
-      expect(fills.slice(1).every((color) => color.endsWith("0.75)"))).toBe(true);
+      // A-034/A-044: AVP rows are full-height solid bars and the
+      // histogram box is gone — 4 rows × up/down = 8 fills, all in the
+      // value area at 75%.
+      expect(fills).toHaveLength(8);
+      expect(fills.every((color) => color.endsWith("0.75)"))).toBe(true);
     } else {
-      // A-029: FRVP rows are thin 1px strokes, not fills — only the
-      // histogram box is a fill (TV #26c6da at 5%). 4 rows × up/down
-      // strokes + 3 level lines (POC/VAH/VAL) = 11 strokes.
-      expect(fills).toHaveLength(1);
-      expect(fills[0]).toBe("rgba(38, 198, 218, 0.05)");
-      expect(context.stroke.mock.calls).toHaveLength(11);
+      // A-034/A-044: FRVP rows are solid fills too (the A-029 "thin 1px
+      // strokes" reading was 1–2px-tall bars at Row Size 100) and the
+      // box fill is gone — 4 rows × up/down = 8 fills; only the 3 level
+      // lines (POC/VAH/VAL) stroke.
+      expect(fills).toHaveLength(8);
+      expect(context.stroke.mock.calls).toHaveLength(3);
     }
     fills.length = 0;
     context.stroke.mockClear();
@@ -372,14 +379,14 @@ describe("volume profile drawing settings", () => {
     // Profile-depth P5 (TradingView's Number-of-Rows tick-rounding): this
     // range is only 10 ticks at the test context's tick size of 1, so 8
     // requested rows round to 1 tick/row and add remainder rows → 10 rows
-    // (1 box tint + 10 rows × up/down = 21 fills), not the old exact 8.
+    // (10 rows × up/down = 20 fills, no box tint), not the old exact 8.
     if (type === "avp") {
-      expect(fills).toHaveLength(21);
-      expect(fills.slice(1).filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
+      expect(fills).toHaveLength(20);
+      expect(fills.filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
     } else {
-      // FRVP: 1 box fill + 10 rows × 2 thin strokes + 3 level lines.
-      expect(fills).toHaveLength(1);
-      expect(context.stroke.mock.calls).toHaveLength(23);
+      // FRVP: 10 rows × 2 fills + 3 level lines.
+      expect(fills).toHaveLength(20);
+      expect(context.stroke.mock.calls).toHaveLength(3);
     }
   });
 
@@ -457,14 +464,18 @@ describe("volume profile drawing settings", () => {
       id: "profile", type: "frvp", price: 20, color: "#2962ff",
       points: [{ time: 1, price: 20 }, { time: 2, price: 10 }],
       profileRows: 4, profileValueArea: 70,
+      // Values is off by default on FRVP (A-034); this test is about
+      // the value text, so it opts in explicitly.
+      profileShowValues: true,
     };
     const ctx = primitive.resolveContext();
     const entry = primitive.resolveDrawing(drawing, ctx, "normal");
     expect(entry.volumeProfile!.result.kind).toBe("profile");
     renderMeasureTool(scope, entry, info);
     expect(texts).not.toContain("0 × 0");
-    // The rows that do hold ticks still show their counts.
-    expect(texts.some((t) => /×/.test(t))).toBe(true);
+    // A-034: Values is a single total per row, not "up × down" — the
+    // rows that hold ticks still show their counts, as plain numbers.
+    expect(texts.some((t) => /^\d+$/.test(t))).toBe(true);
     // And the tooltip still says what the ticks are.
     expect(texts).toContain("Tick volume · 3 ticks");
   });

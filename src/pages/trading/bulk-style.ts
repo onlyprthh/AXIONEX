@@ -41,8 +41,9 @@ export function isPriceLabelCapable(d: DrawingLine): boolean {
   return d.type === "trendline" || d.type === "arrow" || d.type === "position";
 }
 
-/** Volume profiles have no line controls; their background is the
- *  histogram box (profileBoxColor / profileBoxOpacity). */
+/** Volume profiles have no line controls and no fill: the histogram box
+ *  was removed by owner order (A-044), so their background is nothing —
+ *  bars + level lines only. */
 export function isProfile(d: DrawingLine): boolean {
   return d.type === "frvp" || d.type === "avp";
 }

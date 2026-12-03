@@ -7,18 +7,16 @@ import { calculateVolumeProfile, profileValueAreaFor } from "../lib/chart-plugin
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 /**
- * A-029 dialog rebuild (live TradingView capture, 3 Dec 2026, EURUSD 1h):
- * FRVP and AVP share the dialog shape — 4 tabs, same controls in the
- * same order — but the DEFAULTS are per-tool and differ in almost every
- * row. Row Size stays 24 rows (our 24 rows match TV's visible rows
- * exactly; TV's "100" carries no unit and is NOT a row count).
- *
- * INFERRED defaults (capture marks them unreadable — pinned here only so
- * a later change is deliberate, not as verified TV values): FRVP Values
- * colour #000000; FRVP Developing VA #26c6da 1px Solid; AVP Developing
- * POC #000000 2px Solid; AVP Developing VA #26c6da 2px Solid; all line
- * widths (1st of 4 ≈ 1px, 2nd of 4 ≈ 2px — the TV pickers carry no
- * numeric labels).
+ * A-029 dialog rebuild, updated A-034 (live TradingView capture,
+ * 3 Dec 2026, EURUSD 15m): FRVP and AVP share the dialog shape —
+ * 4 tabs, same controls in the same order — but the DEFAULTS are
+ * per-tool and differ in almost every row. Row Size is 100 rows (the
+ * A-034 capture proves TV's "100" IS a row count; the A-029 claim
+ * that 24 rows match TV is superseded). FRVP Values colour is
+ * #0f0f0f; VAH/VAL/Developing POC/Developing VA are 1px on both
+ * tools. The Histogram Box rows are GONE from the panel (A-044) —
+ * the box keys stay in the schema only as stored-data compat, so
+ * the schema assertions below still list them.
  */
 
 beforeEach(() => { localStorage.clear(); });
@@ -82,10 +80,10 @@ describe("A-029 schema defaults are per-tool (FRVP vs AVP)", () => {
 
   it("FRVP defaults match the capture: VA 60, width 70%, Left, Values off, Dev POC on", () => {
     expect(schemaDefaultsFor("frvp")).toMatchObject({
-      profileRows: 24, profileRowLayout: "rows", profileVolumeMode: "upDown",
+      profileRows: 100, profileRowLayout: "rows", profileVolumeMode: "upDown",
       profileValueArea: 60, profileExtendRight: false,
       profileShowHistogram: true,
-      profileShowValues: false, profileValuesColor: "#000000",
+      profileShowValues: false, profileValuesColor: "#0f0f0f",
       profileWidth: 0.7, profilePlacement: "left",
       profileUpColor: "#000000", profileDownColor: "#0c3299",
       profileVaUpColor: "#222222", profileVaDownColor: "#0c3299",
@@ -101,18 +99,18 @@ describe("A-029 schema defaults are per-tool (FRVP vs AVP)", () => {
 
   it("AVP defaults match the capture: VA 62, width 30%, Right, Values on, Dev POC off, colours swapped", () => {
     expect(schemaDefaultsFor("avp")).toMatchObject({
-      profileRows: 24, profileRowLayout: "rows", profileVolumeMode: "upDown",
+      profileRows: 100, profileRowLayout: "rows", profileVolumeMode: "upDown",
       profileValueArea: 62,
       profileShowHistogram: true,
       profileShowValues: true, profileValuesColor: "#000000",
       profileWidth: 0.3, profilePlacement: "right",
       profileUpColor: "#0c3299", profileDownColor: "#000000",
       profileVaUpColor: "#0c3299", profileVaDownColor: "#222222",
-      profileShowVah: true, profileVahColor: "#000000", profileVahWidth: 2, profileVahLineStyle: "solid",
-      profileShowVal: true, profileValColor: "#000000", profileValWidth: 2, profileValLineStyle: "solid",
+      profileShowVah: true, profileVahColor: "#000000", profileVahWidth: 1, profileVahLineStyle: "solid",
+      profileShowVal: true, profileValColor: "#000000", profileValWidth: 1, profileValLineStyle: "solid",
       profileShowPoc: true, profilePocColor: "#801922", profilePocWidth: 2, profilePocLineStyle: "solid",
-      profileShowDevelopingPoc: false, profileDevelopingPocColor: "#000000", profileDevelopingPocWidth: 2, profileDevelopingPocLineStyle: "solid",
-      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 2, profileDevelopingVaLineStyle: "solid",
+      profileShowDevelopingPoc: false, profileDevelopingPocColor: "#000000", profileDevelopingPocWidth: 1, profileDevelopingPocLineStyle: "solid",
+      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 1, profileDevelopingVaLineStyle: "solid",
       profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
       profileShowPriceScaleLabels: true,
     });
@@ -159,30 +157,30 @@ describe("A-029 computation fallback: an AVP with no stored VA computes at 62, F
 });
 
 describe("A-029 dialog shows the per-tool defaults for a new drawing", () => {
-  it("FRVP Inputs: VA 60, Row size 24, Extend Right present unchecked, no Labels row", () => {
+  it("FRVP Inputs: VA 60, Row size 100, Extend Right present unchecked, no Labels row", () => {
     renderDialog(frvp);
     expect(num("Value area volume")).toBe("60");
-    expect(num("Row size")).toBe("24");
+    expect(num("Row size")).toBe("100");
     expect(checked("Extend right")).toBe(false);
     expect(screen.queryByLabelText("Labels on price scale")).toBeNull();
   });
 
-  it("AVP Inputs: VA 62, Row size 24, no Extend Right, Labels present checked", () => {
+  it("AVP Inputs: VA 62, Row size 100, no Extend Right, Labels present checked", () => {
     renderDialog(avp);
     expect(num("Value area volume")).toBe("62");
-    expect(num("Row size")).toBe("24");
+    expect(num("Row size")).toBe("100");
     expect(screen.queryByLabelText("Extend right")).toBeNull();
     expect(checked("Labels on price scale")).toBe(true);
   });
 
-  it("FRVP Style: width 70, Left, Values off, Up black / Down blue, VA rows darker, VAH/VAL 1px, POC 2px, box 5%", async () => {
+  it("FRVP Style: width 70, Left, Values off (#0f0f0f), Up black / Down blue, VA rows darker, VAH/VAL 1px, POC 2px, no box", async () => {
     const user = userEvent.setup();
     renderDialog(frvp);
     await user.click(screen.getByRole("tab", { name: "Style" }));
     expect(num("Width (% of the box)")).toBe("70");
     expect((screen.getByLabelText("Placement") as HTMLSelectElement).value).toBe("left");
     expect(checked("Values")).toBe(false);
-    expect(colour("Values color")).toBe("#000000");
+    expect(colour("Values color")).toBe("#0f0f0f");
     expect(colour("Up volume")).toBe("#000000");
     expect(num("Up volume opacity")).toBe("0.5");
     expect(colour("Down volume")).toBe("#0c3299");
@@ -203,11 +201,12 @@ describe("A-029 dialog shows the per-tool defaults for a new drawing", () => {
     expect(checked("Developing VA")).toBe(false);
     expect(colour("Developing VA color")).toBe("#26c6da");
     expect(num("Developing VA width")).toBe("1");
-    expect(colour("Histogram box")).toBe("#26c6da");
-    expect(num("Histogram box opacity")).toBe("0.05");
+    // A-044: no Histogram Box rows in the panel at all.
+    expect(screen.queryByLabelText("Histogram box")).toBeNull();
+    expect(screen.queryByLabelText("Histogram box opacity")).toBeNull();
   });
 
-  it("AVP Style: width 30, Right, Values on, Up blue / Down black (swapped), VAH/VAL/POC 2px, Dev POC off", async () => {
+  it("AVP Style: width 30, Right, Values on, Up blue / Down black (swapped), VAH/VAL 1px, POC 2px, Dev POC off", async () => {
     const user = userEvent.setup();
     renderDialog(avp);
     await user.click(screen.getByRole("tab", { name: "Style" }));
@@ -224,19 +223,20 @@ describe("A-029 dialog shows the per-tool defaults for a new drawing", () => {
     expect(colour("Value area down")).toBe("#222222");
     expect(num("Value area down opacity")).toBe("0.75");
     expect(colour("VAH color")).toBe("#000000");
-    expect(num("VAH width")).toBe("2");
+    expect(num("VAH width")).toBe("1");
     expect(colour("VAL color")).toBe("#000000");
-    expect(num("VAL width")).toBe("2");
+    expect(num("VAL width")).toBe("1");
     expect(colour("POC color")).toBe("#801922");
     expect(num("POC width")).toBe("2");
     expect(checked("Developing POC")).toBe(false);
     expect(colour("Developing POC color")).toBe("#000000");
-    expect(num("Developing POC width")).toBe("2");
+    expect(num("Developing POC width")).toBe("1");
     expect(checked("Developing VA")).toBe(false);
     expect(colour("Developing VA color")).toBe("#26c6da");
-    expect(num("Developing VA width")).toBe("2");
-    expect(colour("Histogram box")).toBe("#26c6da");
-    expect(num("Histogram box opacity")).toBe("0.05");
+    expect(num("Developing VA width")).toBe("1");
+    // A-044: no Histogram Box rows in the panel at all.
+    expect(screen.queryByLabelText("Histogram box")).toBeNull();
+    expect(screen.queryByLabelText("Histogram box opacity")).toBeNull();
   });
 
   it("Coordinates: FRVP shows #1 and #2 (bar); AVP shows only #1 (bar)", async () => {
@@ -265,7 +265,6 @@ describe("A-029 dialog shows the per-tool defaults for a new drawing", () => {
       profileWidth: 0.5,
       profileUpColor: "#57b7a5",
       profileShowValues: true,
-      profileBoxOpacity: 0.06,
     };
     renderDialog(stored);
     expect(num("Value area volume")).toBe("70");
@@ -273,7 +272,6 @@ describe("A-029 dialog shows the per-tool defaults for a new drawing", () => {
     expect(num("Width (% of the box)")).toBe("50");
     expect(colour("Up volume")).toBe("#57b7a5");
     expect(checked("Values")).toBe(true);
-    expect(num("Histogram box opacity")).toBe("0.06");
   });
 
   it("Apply defaults writes the per-tool TV defaults into the draft", async () => {
@@ -285,7 +283,6 @@ describe("A-029 dialog shows the per-tool defaults for a new drawing", () => {
         profileValueArea: 60, profileWidth: 0.7, profilePlacement: "left",
         profileShowValues: false, profileUpColor: "#000000", profileDownColor: "#0c3299",
         profilePocColor: "#801922", profilePocWidth: 2, profileShowDevelopingPoc: true,
-        profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
       }),
     );
   });

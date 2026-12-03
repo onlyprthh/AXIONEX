@@ -14,7 +14,7 @@ import { pruneTextBox, pruneTextBoxes } from "./annotationtools.ts";
 import { renderEntry } from "./renderers";
 import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
-import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, profileValueAreaFor, type TimedVolumeBar } from "./volume-profile";
+import { calculateVolumeProfile, isVolumeProfile, profileBarRows, profilePoints, profileRange, profileValueAreaFor, type TimedVolumeBar } from "./volume-profile";
 import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickCoveredSpanLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
 import { type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
 
@@ -657,6 +657,16 @@ export class DrawingsPrimitive extends PluginBase {
     const top = highY === null || lowY === null ? label.y - 14 : Math.min(highY, lowY);
     const bottom = highY === null || lowY === null ? label.y + 14 : Math.max(highY, lowY);
     entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory, tickLines };
+    // A-034 fix: the row-bar rects are computed here, at resolve time,
+    // with the same helper the renderer paints from — hit-testing reads
+    // them off the resolved entry and never waits for a paint. A
+    // profile's bars move when new candles arrive; a click between the
+    // data change and the next repaint must still find them.
+    if (result.kind === "profile") {
+      entry.volumeProfile.bars = profileBarRows(result.profile, drawing, left, right, width, (p) => ctx.series.priceToCoordinate(p)).flatMap((r) =>
+        r.segments.map((s) => ({ x: s.x, y: r.y, w: s.w, h: r.h })),
+      );
+    }
     // POC/VAH/VAL axis labels only exist once the profile is resolved,
     // which happens after selection — rebuild them when the levels move.
     const key = profile ? `${profile.pocPrice}:${profile.vaHighPrice}:${profile.vaLowPrice}` : "";

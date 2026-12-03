@@ -497,8 +497,8 @@ describe("per-tool defaults and templates", () => {
     // A-029 live capture (3 Dec 2026, EURUSD 1h): FRVP defaults. The full
     // per-tool table is pinned in volume-profile-defaults-a029.test.ts.
     expect(schemaDefaultsFor("frvp")).toMatchObject({
-      profileRows: 24, profileValueArea: 60, profileVolumeMode: "upDown", profileExtendRight: false,
-      profileShowValues: false, profileValuesColor: "#000000", profileWidth: 0.7, profilePlacement: "left",
+      profileRows: 100, profileValueArea: 60, profileVolumeMode: "upDown", profileExtendRight: false,
+      profileShowValues: false, profileValuesColor: "#0f0f0f", profileWidth: 0.7, profilePlacement: "left",
       profileUpColor: "#000000", profileDownColor: "#0c3299", profileVaUpColor: "#222222", profileVaDownColor: "#0c3299",
       profileVahColor: "#0F0F0F", profileVahWidth: 1, profileValColor: "#0F0F0F", profileValWidth: 1,
       profilePocColor: "#801922", profilePocWidth: 2,
@@ -510,10 +510,11 @@ describe("per-tool defaults and templates", () => {
     // FRVP has no "Labels on price scale" field at all (A-029).
     expect(schemaDefaultsFor("frvp")).not.toHaveProperty("profileShowPriceScaleLabels");
     // The anchored profile shares the dialog shape and title pattern, but
-    // its defaults differ per tool (A-029): VA 62, width 30%, placement
-    // Right, Values checked, Up/Down colours swapped vs FRVP, VAH/VAL
-    // #000000 2px, Developing POC unchecked. AVP has no Extend Right
-    // and keeps "Labels on price scale" (checked); FRVP is the reverse.
+    // its defaults differ per tool (A-029, updated A-034): VA 62, width
+    // 30%, placement Right, Values checked, Up/Down colours swapped vs
+    // FRVP, VAH/VAL #000000 1px, Developing POC unchecked. AVP has no
+    // Extend Right and keeps "Labels on price scale" (checked); FRVP is
+    // the reverse.
     expect(getToolSchema("avp").tabs).toEqual(s.tabs);
     expect(getToolSchema("avp").title({} as DrawingLine)).toBe("Anchored volume profile");
     const avpByTab = (tab: string) => getToolSchema("avp").fields.filter((f) => f.tab === tab).map((f) => f.key);
@@ -522,13 +523,13 @@ describe("per-tool defaults and templates", () => {
     ]);
     expect(avpByTab("style")).toEqual(byTab("style"));
     expect(schemaDefaultsFor("avp")).toMatchObject({
-      profileRows: 24, profileValueArea: 62, profileVolumeMode: "upDown",
+      profileRows: 100, profileValueArea: 62, profileVolumeMode: "upDown",
       profileShowValues: true, profileValuesColor: "#000000", profileWidth: 0.3, profilePlacement: "right",
       profileUpColor: "#0c3299", profileDownColor: "#000000", profileVaUpColor: "#0c3299", profileVaDownColor: "#222222",
-      profileVahColor: "#000000", profileVahWidth: 2, profileValColor: "#000000", profileValWidth: 2,
+      profileVahColor: "#000000", profileVahWidth: 1, profileValColor: "#000000", profileValWidth: 1,
       profilePocColor: "#801922", profilePocWidth: 2,
-      profileShowDevelopingPoc: false, profileDevelopingPocColor: "#000000", profileDevelopingPocWidth: 2,
-      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 2,
+      profileShowDevelopingPoc: false, profileDevelopingPocColor: "#000000", profileDevelopingPocWidth: 1,
+      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 1,
       profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
       profileShowHistogram: true, profileShowPriceScaleLabels: true,
     });
@@ -545,10 +546,11 @@ describe("per-tool defaults and templates", () => {
       profileVolumeMode: "delta", profilePlacement: "right", profileWidth: 1, profileBoxOpacity: 1,
     });
     expect(validateStylePatch("frvp", { profileVolumeMode: "bogus", profilePlacement: "middle" })).toEqual({});
-    // Profiles get the floating-toolbar background button (histogram box);
-    // line tools do not need it, and profiles are not fillable.
-    expect(capabilitiesFor("frvp").toolbarFill).toBe(true);
-    expect(capabilitiesFor("avp").toolbarFill).toBe(true);
+    // Profiles do NOT get the floating-toolbar background button: the
+    // histogram box was removed (A-044), so there is no fill to edit —
+    // line tools do not need it either, and profiles are not fillable.
+    expect(capabilitiesFor("frvp").toolbarFill).toBe(false);
+    expect(capabilitiesFor("avp").toolbarFill).toBe(false);
     expect(capabilitiesFor("frvp").fillable).toBe(false);
     expect(capabilitiesFor("frvp").hasTextTab).toBe(false);
   });

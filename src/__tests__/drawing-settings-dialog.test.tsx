@@ -973,10 +973,10 @@ describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
 
   it("keeps rows-layout values independent (profile-depth P7): switching to ticks-per-row defaults to 1 tick, never the row count", async () => {
     const { onUpdate } = renderDialog(frvp, undefined, 0.01);
-    expect((screen.getByLabelText("Row size") as HTMLInputElement).value).toBe("24");
+    expect((screen.getByLabelText("Row size") as HTMLInputElement).value).toBe("100");
     fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "ticksPerRow" } });
     // Fresh switch: no ticks-per-row value was ever set, so 1 tick — not
-    // the 24 rows carried across (the old quirk made a much sparser profile).
+    // the 100 rows carried across (the old quirk made a much sparser profile).
     expect((screen.getByLabelText("Row size (ticks)") as HTMLInputElement).value).toBe("1");
     fireEvent.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
@@ -989,7 +989,7 @@ describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
     fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "ticksPerRow" } });
     expect((screen.getByLabelText("Row size (ticks)") as HTMLInputElement).value).toBe("25");
     fireEvent.change(screen.getByLabelText("Rows layout"), { target: { value: "rows" } });
-    expect((screen.getByLabelText("Row size") as HTMLInputElement).value).toBe("24");
+    expect((screen.getByLabelText("Row size") as HTMLInputElement).value).toBe("100");
     fireEvent.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ profileRowLayout: "rows", profileRowSize: 0.25 }),
@@ -1000,9 +1000,11 @@ describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(frvp);
     await user.click(screen.getByRole("tab", { name: "Style" }));
-    for (const label of ["Volume profile", "Values", "Width (% of the box)", "Placement", "Up volume", "Down volume", "Value area up", "Value area down", "VAH", "VAL", "POC", "Histogram box"]) {
+    for (const label of ["Volume profile", "Values", "Width (% of the box)", "Placement", "Up volume", "Down volume", "Value area up", "Value area down", "VAH", "VAL", "POC"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+    // A-044: no Histogram Box rows in the Style tab.
+    expect(screen.queryByText("Histogram box")).toBeNull();
     expect(screen.queryByText("Line style")).toBeNull();
     expect(screen.queryByText("Background opacity")).toBeNull();
     fireEvent.change(screen.getByLabelText("Width (% of the box)"), { target: { value: "50" } });

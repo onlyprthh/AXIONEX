@@ -126,7 +126,9 @@ describe("AVP price-scale labels (A-029)", () => {
     // runs from its anchor to the last loaded bar.
     const utcBars = data.map((b) => ({ ...b, time: fromChartTime(b.time) }));
     const range = profileRange(utcBars, T0 + 10 * HOUR, undefined, 3600);
-    const expected = calculateVolumeProfile(range.bars, 24, 60, 0.01);
+    // The drawing carries no stored row count or VA%, so the primitive
+    // computes at the defaults — A-034 Row Size 100, AVP Value Area 62%.
+    const expected = calculateVolumeProfile(range.bars, 100, 62, 0.01);
     expect(expected.kind).toBe("profile");
     if (expected.kind !== "profile") return;
     expect(views.map((v) => v.text()).sort()).toEqual(

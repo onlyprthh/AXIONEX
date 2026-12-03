@@ -1,13 +1,22 @@
 import { tvDash } from "./geometry";
 import { sharpDrawingWidth } from "../../../pages/trading/constants";
 import { tvVolume } from "./measure";
-import { profileRowValues } from "./volume-profile";
+import { profileBarRows } from "./volume-profile";
 import { firstPatternPrice, lastPatternPrice, modeValue } from "./barspattern";
 import { optimalCandlestickWidth } from "./ghostfeed";
 import { drawForecast, forecastStatus } from "./forecast";
 import { rangeStats, resolveRangeStatsFields } from "./range-stats";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { DrawCtxInfo, ResolvedEntry } from "./types";
+
+/**
+ * Painted row-bar rectangles per volume-profile drawing, recorded by
+ * renderMeasureTool on every paint and read by hit-test. A-034/A-044:
+ * a profile has no box hit area — single-click selects it only on a
+ * row bar. Bar geometry now lives on the resolved entry itself
+ * (profileBarRows in volume-profile.ts, computed at resolve time), so
+ * hit-testing never depends on the last paint; this map is gone.
+ */
 
 /**
  * TradingView's forecasting, volume-based and measuring tools, ported from
@@ -437,7 +446,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       // ("Tick volume · N ticks", kept) and the non-profile error boxes
       // below. The LTF computation itself is untouched (see
       // drawings-primitive resolveDrawing).
-      const { left, right, top, bottom, result, label, tickLines } = geometry;
+      const { left, right, result, label, tickLines } = geometry;
       const annotations: string[] = [];
       if (result.kind !== "profile") {
         if (tickLines) {
@@ -451,20 +460,17 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
 
       const vp = result.profile;
       const isAvp = type === "avp";
-      // A-029 (live TradingView capture, EURUSD 1h, 3 Dec 2026): the
-      // per-tool renderer fallbacks, used only when a drawing carries
-      // no explicit value — saved settings are never rewritten.
-      // Histogram box #26c6da at 5% for both tools; FRVP/AVP swap
-      // their up/down colours. FRVP Developing POC #0F0F0F 1px and
-      // Developing VA #26c6da 1px, AVP Developing POC #000000 2px and
-      // Developing VA #26c6da 2px, are INFERRED defaults (the capture
-      // could not read those swatches — both toggles were unchecked),
-      // not verified TV values.
-      ctx.fillStyle = rgba(d.profileBoxColor ?? "#26c6da", d.profileBoxOpacity ?? 0.05);
-      ctx.fillRect(left, top, right - left, bottom - top);
+      // A-034 (live TradingView capture, EURUSD 15m, 3 Dec 2026):
+      // per-tool fallbacks, used only when a drawing carries no explicit
+      // value — saved settings are never rewritten. A-044 (owner order):
+      // the histogram box is REMOVED — no background fill, no box
+      // outline, no box hit area; the profile is bars + lines only.
+      // Up/Down colours are swapped between the tools; FRVP Values
+      // colour is #0f0f0f, AVP #000000; VAH/VAL are grey 1px and POC
+      // #801922 2px on both tools; Developing POC grey 1px and
+      // Developing VA teal #26c6da 1px on both tools.
       // Profile width / colours are real settings now (D4/D6); the
       // fallbacks are TV's per-tool defaults (FRVP 70%, AVP 30%).
-      const width = (right - left) * (d.profileWidth ?? (isAvp ? 0.3 : 0.7));
       const upColor = d.profileUpColor ?? (isAvp ? "#0c3299" : "#000000");
       const downColor = d.profileDownColor ?? (isAvp ? "#000000" : "#0c3299");
       // Rows inside the value area use TradingView's "Value area up/down"
@@ -472,74 +478,53 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       const vaUpColor = d.profileVaUpColor ?? (isAvp ? "#0c3299" : "#222222");
       const vaDownColor = d.profileVaDownColor ?? (isAvp ? "#222222" : "#0c3299");
       const mode = d.profileVolumeMode === "delta" ? "delta" : d.profileVolumeMode === "total" ? "total" : "upDown";
-      const { rows: rowValues, scale } = profileRowValues(vp, mode);
       const placeRight = (d.profilePlacement ?? (type === "avp" ? "right" : "left")) === "right";
-      const histogramRight = type === "avp" && placeRight ? scope.mediaSize.width : right;
-      const showValues = d.profileShowValues !== false;
-      const valuesColor = d.profileValuesColor ?? "#d1d4dc";
+      // Bars grow from the Placement edge: the left border for Placement
+      // left, the right border for Placement right. The edge is the
+      // range's edge for an FRVP; an AVP's edges are the chart's edges
+      // (A-034 capture: flipping an AVP to Left moves the whole
+      // histogram to the left side of the chart, growing rightward from
+      // the chart's left edge, disconnected from the anchor).
+      const originLeft = isAvp ? 0 : left;
+      const originRight = isAvp ? scope.mediaSize.width : right;
+      // A-034: Values default per tool — FRVP off, AVP on (a drawing
+      // with no stored value follows its tool). Values colour is
+      // #0f0f0f (FRVP) / #000000 (AVP) at 100%.
+      const showValues = d.profileShowValues ?? isAvp;
+      const valuesColor = d.profileValuesColor ?? (isAvp ? "#000000" : "#0f0f0f");
       if (d.profileShowHistogram !== false) {
-        for (const rv of rowValues) {
-          const high = yOf(vp.lo + (rv.row + 1) * vp.rowH);
-          const low = yOf(vp.lo + rv.row * vp.rowH);
-          if (high === null || low === null) continue;
-          const y = Math.min(high, low);
-          // A dense grid must not paint overlapping 1px rows. Use its
-          // actual projected height and reserve a small gap only when room exists.
-          const span = Math.abs(high - low);
-          const h = span > 2 ? span - 1 : span;
-          if (h <= 0) continue;
+        // Bar geometry comes from the shared helper (volume-profile.ts):
+        // the same rows the resolver records for hit-testing, so paint
+        // and hit-test can never drift apart.
+        for (const { y, h, segments, rv } of profileBarRows(vp, d, left, right, scope.mediaSize.width, yOf)) {
           const alpha = rv.inValueArea ? 0.75 : 0.5;
           const upC = rv.inValueArea ? vaUpColor : upColor;
           const downC = rv.inValueArea ? vaDownColor : downColor;
-          // Bar segments are measured from the anchor edge: the left
-          // border for Placement left, the right border for Placement
-          // right (mirrored — up stays on the outside edge). AVP rows
-          // are full-height solid bars growing from the right; FRVP
-          // rows are THIN 1px horizontal lines centred in the row band,
-          // growing from the left (live TV capture, A-029) — drawn with
-          // the line() helper so device-pixel-ratio handling matches
-          // the level lines.
-          const seg = (offset: number, len: number, color: string) => {
-            if (len <= 0) return;
-            const fill = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
-            if (!isAvp) {
-              const x0 = placeRight ? histogramRight - offset - len : left + offset;
-              line({ x: x0, y: y + h / 2 }, { x: x0 + len, y: y + h / 2 }, fill, 1);
-              return;
-            }
-            const x = placeRight ? histogramRight - offset - len : left + offset;
-            ctx.fillStyle = fill;
-            ctx.fillRect(x, y, len, h);
-          };
-          if (mode === "delta") {
-            const barLen = scale > 0 ? (Math.abs(rv.delta) / scale) * width : 0;
-            seg(0, barLen, rv.delta >= 0 ? upC : downC);
-          } else if (mode === "total") {
-            const barLen = scale > 0 ? (rv.total / scale) * width : 0;
-            seg(0, barLen, upC);
-          } else {
-            const upLen = scale > 0 ? (rv.up / scale) * width : 0;
-            const downLen = scale > 0 ? (rv.down / scale) * width : 0;
-            seg(0, upLen, upC);
-            seg(upLen, downLen, downC);
+          // A-034: rows are solid bars on both tools, densely stacked
+          // with no gaps — the A-029 "FRVP thin 1px lines" reading was
+          // 1–2px-tall bars at Row Size 100. The up segment touches the
+          // Placement edge; the down segment sits outside it (capture:
+          // AVP Right = down left / up right; FRVP Left = the reverse).
+          for (const seg of segments) {
+            const color = seg.kind === "up" ? upC : downC;
+            ctx.fillStyle = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
+            ctx.fillRect(seg.x, y, seg.w, h);
           }
-          // TradingView's "Values": the per-row number on the histogram —
-          // total for Total, "up, down" for Up/Down, delta for Delta.
+          // TradingView's "Values": a single number per row — the row
+          // total for Up/Down and Total, the delta for Delta (A-034:
+          // TV's POC row reads one "12.7K", not "up × down").
           // On a tick-derived profile (tickLines present) a zero row
           // means "no ticks observed", not zero volume — printing
-          // "0 × 0" on every uncovered row presents missing data as a
+          // "0" on every uncovered row presents missing data as a
           // measured zero, which is exactly how a partial profile reads
           // as broken. Those rows stay blank; rows with ticks still
           // show their counts.
           if (showValues && h >= 10 && !(tickLines && rv.total === 0)) {
-            const text =
-              mode === "delta" ? tvVolume(rv.delta)
-              : mode === "total" ? tvVolume(rv.total)
-              : `${tvVolume(rv.up)} × ${tvVolume(rv.down)}`;
+            const text = mode === "delta" ? tvVolume(rv.delta) : tvVolume(rv.total);
             ctx.save();
             ctx.font = `10px ${FONT}`;
             const tw = typeof ctx.measureText === "function" ? ctx.measureText(text).width : text.length * 6;
-            const x = placeRight ? Math.max(2, histogramRight - tw - 3) : Math.max(2, Math.min(left + 3, scope.mediaSize.width - tw - 2));
+            const x = placeRight ? Math.max(2, originRight - tw - 3) : Math.max(2, Math.min(originLeft + 3, scope.mediaSize.width - tw - 2));
             ctx.fillStyle = valuesColor;
             ctx.textAlign = "left";
             ctx.textBaseline = "middle";
@@ -562,11 +547,11 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
         if (y === null) return;
         line({ x: lineStart, y }, { x: lineEnd, y }, color, width, dash(style, width));
       };
-      // A-029 per-tool fallbacks (TV capture): POC #801922 2px both
-      // tools; FRVP VAH/VAL #0F0F0F 1px, AVP VAH/VAL #000000 2px.
+      // A-034 per-tool fallbacks (TV capture): POC #801922 2px both
+      // tools; VAH/VAL grey 1px on both (FRVP #0F0F0F, AVP #000000).
       if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#801922", d.profilePocWidth ?? 2, d.profilePocLineStyle);
-      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileVahWidth ?? (isAvp ? 2 : 1), d.profileVahLineStyle);
-      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileValWidth ?? (isAvp ? 2 : 1), d.profileValLineStyle);
+      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileVahWidth ?? 1, d.profileVahLineStyle);
+      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileValWidth ?? 1, d.profileValLineStyle);
       const developingLine = (key: "pocPrice" | "vaHighPrice" | "vaLowPrice", color: string, width: number, style?: string) => {
         let previous: P | null = null;
         for (const point of vp.developing ?? []) {
@@ -579,14 +564,13 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           previous = { x, y };
         }
       };
-      // A-029: Developing POC / VA fallbacks are INFERRED (capture
-      // could not read the unchecked swatches): FRVP Dev POC #0F0F0F
-      // 1px, AVP Dev POC #000000 2px, Dev VA #26c6da both (FRVP 1px,
-      // AVP 2px).
-      if (d.profileShowDevelopingPoc) developingLine("pocPrice", d.profileDevelopingPocColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileDevelopingPocWidth ?? (isAvp ? 2 : 1), d.profileDevelopingPocLineStyle);
+      // A-034: Developing POC / VA fallbacks are now read from the
+      // capture (grey/teal 1px on both tools): FRVP Dev POC #0F0F0F
+      // 1px, AVP Dev POC #000000 1px, Dev VA #26c6da 1px both.
+      if (d.profileShowDevelopingPoc) developingLine("pocPrice", d.profileDevelopingPocColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileDevelopingPocWidth ?? 1, d.profileDevelopingPocLineStyle);
       if (d.profileShowDevelopingVa) {
-        developingLine("vaHighPrice", d.profileDevelopingVaColor ?? "#26c6da", d.profileDevelopingVaWidth ?? (isAvp ? 2 : 1), d.profileDevelopingVaLineStyle);
-        developingLine("vaLowPrice", d.profileDevelopingVaColor ?? "#26c6da", d.profileDevelopingVaWidth ?? (isAvp ? 2 : 1), d.profileDevelopingVaLineStyle);
+        developingLine("vaHighPrice", d.profileDevelopingVaColor ?? "#26c6da", d.profileDevelopingVaWidth ?? 1, d.profileDevelopingVaLineStyle);
+        developingLine("vaLowPrice", d.profileDevelopingVaColor ?? "#26c6da", d.profileDevelopingVaWidth ?? 1, d.profileDevelopingVaLineStyle);
       }
       if (tickLines) {
         // Tick-derived: the exact "Tick volume · N ticks" lines are the

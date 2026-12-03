@@ -455,9 +455,10 @@ describe("useProfileTickBackfill (issue #20)", () => {
     const result = snap?.result;
     expect(result?.kind).toBe("profile");
     if (result?.kind === "profile") {
-      // Equal slices when the tick size is unknown: the full 24 rows, not
-      // the single 0.01-high row the old fallback produced.
-      expect(result.profile.up.length).toBe(24);
+      // Equal slices when the tick size is unknown: the full row count
+      // (A-034: Row Size 100 is the default row count), not the single
+      // 0.01-high row the old fallback produced.
+      expect(result.profile.up.length).toBe(100);
       expect(result.profile.hi).toBeGreaterThan(1.094);
       expect(result.profile.hi).toBeLessThan(1.095);
       expect(result.profile.lo).toBeGreaterThan(1.086);

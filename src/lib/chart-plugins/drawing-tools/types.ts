@@ -74,6 +74,8 @@ export interface ResolvedEntry {
     label: { x: number; y: number };
     partialHistory: boolean;
     result: VolumeProfileResult;
+    /** Row-bar rects, computed at resolve time (profileBarRows) — the hit test reads these, never the last paint. Absent on hand-built entries (see hit-test). */
+    bars?: Array<{ x: number; y: number; w: number; h: number }>;
     /** Exact "Tick volume · N ticks" lines when the profile is tick-derived (issue #20). */
     tickLines?: string[];
     /** "Lower timeframe · 1h · 4,770 bars" lines when the profile is LTF-derived (profile-depth P2). */

@@ -3,7 +3,13 @@ import type { DataPoint } from "./types";
 import { developingProfileLevel, fixedSizeRows, profileLevelIndices, tickAlignedRows, type DevelopingProfileLevel } from "../../../market/profileRows.ts";
 export { tickAlignedRows } from "../../../market/profileRows.ts";
 
-export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 60 };
+/**
+ * A-034 (live TradingView capture, 3 Dec 2026): Row Size 100 IS a row
+ * count — at Row Size 100 TV renders ~100 thin, densely stacked rows.
+ * This supersedes the A-029 claim that 24 rows match TV and "100"
+ * carries no unit. A drawing with no stored row count computes at 100.
+ */
+export const VOLUME_PROFILE_DEFAULTS = { rows: 100, valueArea: 60 };
 
 /**
  * A-029 live capture (3 Dec 2026): Value area volume default is per tool —
@@ -283,4 +289,93 @@ export function profileRowValues(
       ? Math.max(0, ...rows.map((r) => Math.abs(r.delta)))
       : profile.maxRowVolume;
   return { rows, scale };
+}
+
+export interface ProfileBarSegment {
+  /** Bar x (px) and length (px). */
+  x: number;
+  w: number;
+  /** "up" = the up segment (or the single segment for Total / positive Delta); "down" = the down segment (or negative Delta). */
+  kind: "up" | "down";
+}
+
+export interface ProfileBarRow {
+  /** Row top (px) and height (px) — the same box the renderer paints. */
+  y: number;
+  h: number;
+  /** Painted segments (zero-length segments omitted). Up and down segments are adjacent, so their union is the row's bar. */
+  segments: ProfileBarSegment[];
+  /** The row's volumes (for the Values text and colour scoping). */
+  rv: ProfileRowValue;
+}
+
+/**
+ * The bar geometry for one profile, shared by the renderer and the
+ * resolver (A-034 fix). Hit-testing must work from resolved entries
+ * alone, never from the last paint: a profile's bars move when new
+ * candles arrive, and a click between the data change and the next
+ * repaint must still find them — the old `profileBarRects` map (paint
+ * only) made that click miss. The resolver calls this with the same
+ * inputs the renderer uses (geometry, placement, width, mode, yOf),
+ * so the rects hit-testing reads are exactly the rects that paint.
+ * Rows whose price band projects off-screen are skipped, as in paint.
+ */
+export function profileBarRows(
+  profile: VolumeProfile,
+  drawing: DrawingLine,
+  left: number,
+  right: number,
+  paneWidth: number,
+  yOf: (price: number) => number | null,
+): ProfileBarRow[] {
+  const isAvp = drawing.type === "avp";
+  const mode = drawing.profileVolumeMode === "delta" ? "delta" : drawing.profileVolumeMode === "total" ? "total" : "upDown";
+  const { rows: rowValues, scale } = profileRowValues(profile, mode);
+  const width = (right - left) * (drawing.profileWidth ?? (isAvp ? 0.3 : 0.7));
+  const placeRight = (drawing.profilePlacement ?? (isAvp ? "right" : "left")) === "right";
+  // Bars grow from the Placement edge: the range's edge for an FRVP;
+  // an AVP's edges are the chart's edges (A-034 capture: flipping an
+  // AVP to Left moves the whole histogram to the left side of the
+  // chart, growing rightward from the chart's left edge, disconnected
+  // from the anchor).
+  const originLeft = isAvp ? 0 : left;
+  const originRight = isAvp ? paneWidth : right;
+  const out: ProfileBarRow[] = [];
+  for (const rv of rowValues) {
+    const high = yOf(profile.lo + (rv.row + 1) * profile.rowH);
+    const low = yOf(profile.lo + rv.row * profile.rowH);
+    if (high === null || low === null) continue;
+    const y = Math.min(high, low);
+    // A dense grid must not paint overlapping 1px rows. Use its actual
+    // projected height and reserve a small gap only when room exists.
+    const span = Math.abs(high - low);
+    const h = span > 2 ? span - 1 : span;
+    if (h <= 0) continue;
+    const segments: ProfileBarSegment[] = [];
+    if (mode === "delta") {
+      // A-034 capture: Delta is a diverging presentation — bars on both
+      // sides. A positive delta grows from the profile's left edge
+      // toward the right; a negative delta grows from the profile's
+      // right edge toward the left.
+      const barLen = scale > 0 ? (Math.abs(rv.delta) / scale) * width : 0;
+      if (barLen > 0) {
+        segments.push(rv.delta >= 0 ? { x: originLeft, w: barLen, kind: "up" } : { x: originRight - barLen, w: barLen, kind: "down" });
+      }
+    } else if (mode === "total") {
+      const barLen = scale > 0 ? (rv.total / scale) * width : 0;
+      if (barLen > 0) segments.push({ x: placeRight ? originRight - barLen : originLeft, w: barLen, kind: "up" });
+    } else {
+      // The up segment touches the Placement edge; the down segment
+      // sits outside it (capture: AVP Right = down left / up right;
+      // FRVP Left = the reverse).
+      const upLen = scale > 0 ? (rv.up / scale) * width : 0;
+      const downLen = scale > 0 ? (rv.down / scale) * width : 0;
+      const upX = placeRight ? originRight - upLen : originLeft;
+      const downX = placeRight ? originRight - upLen - downLen : originLeft + upLen;
+      if (upLen > 0) segments.push({ x: upX, w: upLen, kind: "up" });
+      if (downLen > 0) segments.push({ x: downX, w: downLen, kind: "down" });
+    }
+    out.push({ y, h, segments, rv });
+  }
+  return out;
 }

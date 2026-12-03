@@ -117,7 +117,8 @@ describe("avp schema (avp recon 10)", () => {
     expect(s.fields.map((f) => f.key)).not.toContain("text");
     expect(schemaDefaultsFor("avp")).toMatchObject({
       // A-029 live capture: AVP Value Area Volume is 62, FRVP's is 60.
-      profileRows: 24, profileValueArea: 62, profileVolumeMode: "upDown",
+      // A-034: Row Size is 100 rows (the A-029 "24" is superseded).
+      profileRows: 100, profileValueArea: 62, profileVolumeMode: "upDown",
     });
     expect(schemaDefaultsFor("avp")).not.toHaveProperty("profileExtendRight");
     expect(schemaDefaultsFor("frvp")).toMatchObject({ profileExtendRight: false });
@@ -258,11 +259,16 @@ describe("avp progressive extension (avp recon 10)", () => {
       });
     }
     (built.primitive as unknown as { dataUpdated: () => void }).dataUpdated();
-    // The box now spans y −20..20, so (700, 20) is inside: a body drag
-    // starts, slides the single anchor, and invents no second anchor.
-    mouse("mousedown", built.container, 700, 20);
-    mouse("mousemove", window, 730, 20);
-    mouse("mouseup", window, 730, 20);
+    // The box now spans y −20..20, so y=20 is inside the extended range —
+    // but the body is the row bars, not the box, and the bottom row's bar
+    // is short (only the 10 new bars reach it), ending near the pane's
+    // right edge: (750, 20) is on it, while the old box-centre point
+    // (700, 20) is empty space left of it. A body drag starts, slides
+    // the single anchor, and invents no second anchor. The move stays
+    // inside the pane (posFromClient drops out-of-pane moves).
+    mouse("mousedown", built.container, 750, 20);
+    mouse("mousemove", window, 780, 20);
+    mouse("mouseup", window, 780, 20);
     expect(built.onUpdate).toHaveBeenCalledTimes(1);
     const d = built.onUpdate.mock.calls[0]![0];
     expect(d.time).toBe(T0 + 10 * HOUR + 1800);

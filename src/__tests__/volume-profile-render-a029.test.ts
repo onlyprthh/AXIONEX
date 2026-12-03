@@ -19,11 +19,14 @@ import type { DrawingLine } from "../pages/trading/constants";
  * fetch was capped / incomplete / failed. The tick-volume identity
  * lines and the non-profile error boxes are kept.
  *
- * Part 3: per-tool TV colours/opacities, FRVP thin 1px rows growing
- * from the left vs AVP solid bars growing from the right, FRVP 70% /
- * AVP 30% width, and AVP level lines spanning the full chart width.
- * Fallbacks only: every assertion uses a drawing with no explicit
- * profile style fields, so these are the renderer fallbacks.
+ * Part 3 (rebuilt A-034, live TradingView capture EURUSD 15m,
+ * 3 Dec 2026): per-tool TV colours/opacities, solid full-height row
+ * bars on BOTH tools — FRVP growing from the left, AVP from the
+ * right — FRVP 70% / AVP 30% width, AVP level lines spanning the
+ * full chart width, VAH/VAL 1px on both tools, and NO histogram box
+ * (A-044: no fill, no outline, no hit area). Fallbacks only: every
+ * assertion uses a drawing with no explicit profile style fields, so
+ * these are the renderer fallbacks.
  */
 
 type Fill = { style: string; x: number; y: number; w: number; h: number };
@@ -322,36 +325,38 @@ describe("A-029 part 1: no data-status notice on volume profiles", () => {
   });
 });
 
-describe("A-029 part 3: per-tool TV colours, widths and row shapes", () => {
-  it("paints the histogram box #26c6da at 5% for both tools", () => {
+describe("A-029 part 3 (rebuilt A-034): per-tool TV colours, widths and row shapes", () => {
+  it("paints NO histogram box for either tool (A-044)", () => {
     for (const type of ["frvp", "avp"] as const) {
       const { fills } = renderDrawing(buildPrimitive(BARS), profileDrawing(type));
-      // The box is the first, full-profile fill: x 20 → 40, y 10 → 20
-      // (profile hi/lo 20/10; the tick-aligned grid extends past hi).
-      expect(fills[0]).toEqual({ style: "rgba(38, 198, 218, 0.05)", x: 20, y: 10, w: 20, h: 10 });
+      // Every fill is a row bar (h 2); no full-profile wash, no box.
+      expect(fills.every((f) => f.h === 2)).toBe(true);
+      expect(fills.some((f) => f.style === "rgba(38, 198, 218, 0.05)")).toBe(false);
     }
   });
 
-  it("draws FRVP rows as thin 1px lines centred in the row band, growing from the left", () => {
+  it("draws FRVP rows as full-height solid bars growing from the left", () => {
     const { fills, strokes } = renderDrawing(buildPrimitive(BARS), profileDrawing("frvp"));
-    // Only the box is a fill; every row is a 1px stroke.
-    expect(fills).toHaveLength(1);
-    const rowStrokes = strokes.filter((s) => s.width === 1 && s.style.startsWith("rgba("));
-    expect(rowStrokes).toHaveLength(8);
+    // No row is a stroke (level lines are the only strokes).
+    expect(strokes.every((s) => !s.style.startsWith("rgba("))).toBe(true);
+    const rowFills = fills.filter((f) => f.h === 2);
+    expect(rowFills).toHaveLength(8);
     // Row bands are 3px tall (tick-aligned rowH 3: y 17–20, 14–17,
-    // 11–14, 8–11 top-down); the lines sit on their centres, not tops.
-    expect(rowStrokes.map((s) => s.y1).sort((a, b) => a - b)).toEqual([9, 12, 15, 18, 9, 12, 15, 18].sort((a, b) => a - b));
+    // 11–14, 8–11 top-down); the bars fill the band from its top.
+    expect(rowFills.map((f) => f.y).sort((a, b) => a - b)).toEqual([8, 11, 14, 17, 8, 11, 14, 17].sort((a, b) => a - b));
     // Up segments start at the box's left edge; down segments follow them.
-    expect(rowStrokes.filter((s) => s.x1 === 20)).toHaveLength(4);
+    expect(rowFills.filter((f) => f.x === 20)).toHaveLength(4);
     // Width 70% of the 20px box = 14px max row; each half (up/down 10 of
     // scale 20) is 7px.
-    expect(Math.max(...rowStrokes.map((s) => s.x2 - s.x1))).toBe(7);
-    expect(Math.max(...rowStrokes.map((s) => s.x2)) - 20).toBe(14);
+    expect(Math.max(...rowFills.map((f) => f.w))).toBe(7);
+    expect(Math.max(...rowFills.map((f) => f.x + f.w)) - 20).toBe(14);
   });
 
   it("draws AVP rows as full-height solid bars growing from the right", () => {
     const { fills, strokes } = renderDrawing(buildPrimitive(BARS), profileDrawing("avp"));
-    // Box + 8 row bars; no row is a stroke (level lines are the only strokes).
+    // 8 row bars and nothing else; no row is a stroke (level lines are
+    // the only strokes).
+    expect(fills).toHaveLength(8);
     const rowFills = fills.filter((f) => f.h === 2);
     expect(rowFills).toHaveLength(8);
     expect(strokes.every((s) => s.style === "#801922" || s.style === "#000000")).toBe(true);
@@ -367,8 +372,8 @@ describe("A-029 part 3: per-tool TV colours, widths and row shapes", () => {
   it("uses TV's per-tool row colours, swapped between FRVP and AVP, at 0.5 outside / 0.75 inside the VA", () => {
     // Value area 100%: every row is inside it → 0.75 alpha, VA colours.
     const frvpVa = renderDrawing(buildPrimitive(BARS), profileDrawing("frvp"));
-    const frvpVaStrokes = frvpVa.strokes.filter((s) => s.style.startsWith("rgba("));
-    expect(frvpVaStrokes.map((s) => s.style).sort()).toEqual([
+    const frvpVaFills = frvpVa.fills.filter((f) => f.h === 2);
+    expect(frvpVaFills.map((f) => f.style).sort()).toEqual([
       "rgba(12, 50, 153, 0.75)", "rgba(12, 50, 153, 0.75)", "rgba(12, 50, 153, 0.75)", "rgba(12, 50, 153, 0.75)",
       "rgba(34, 34, 34, 0.75)", "rgba(34, 34, 34, 0.75)", "rgba(34, 34, 34, 0.75)", "rgba(34, 34, 34, 0.75)",
     ].sort());
@@ -382,9 +387,9 @@ describe("A-029 part 3: per-tool TV colours, widths and row shapes", () => {
     // 0.5 alpha in the outside-VA colours (FRVP up black / down blue,
     // AVP up blue / down black).
     const frvpOut = renderDrawing(buildPrimitive(BARS), profileDrawing("frvp", { profileValueArea: 1 }));
-    const frvpOutStrokes = frvpOut.strokes.filter((s) => s.style.startsWith("rgba("));
-    expect(frvpOutStrokes.some((s) => s.style === "rgba(0, 0, 0, 0.5)")).toBe(true);
-    expect(frvpOutStrokes.some((s) => s.style === "rgba(12, 50, 153, 0.5)")).toBe(true);
+    const frvpOutFills = frvpOut.fills.filter((f) => f.h === 2);
+    expect(frvpOutFills.some((f) => f.style === "rgba(0, 0, 0, 0.5)")).toBe(true);
+    expect(frvpOutFills.some((f) => f.style === "rgba(12, 50, 153, 0.5)")).toBe(true);
     const avpOut = renderDrawing(buildPrimitive(BARS), profileDrawing("avp", { profileValueArea: 1 }));
     const avpOutFills = avpOut.fills.filter((f) => f.h === 2);
     expect(avpOutFills.some((f) => f.style === "rgba(12, 50, 153, 0.5)")).toBe(true);
@@ -401,7 +406,8 @@ describe("A-029 part 3: per-tool TV colours, widths and row shapes", () => {
     const avpLevels = avp.strokes.filter((s) => !s.style.startsWith("rgba("));
     expect(avpLevels).toHaveLength(3);
     expect(avpLevels.find((s) => s.style === "#801922")).toMatchObject({ width: 2 });
-    expect(avpLevels.filter((s) => s.style === "#000000").map((s) => s.width)).toEqual([2, 2]);
+    // A-034: AVP VAH/VAL are 1px, like FRVP's (was 2px under A-029).
+    expect(avpLevels.filter((s) => s.style === "#000000").map((s) => s.width)).toEqual([1, 1]);
   });
 
   it("confines FRVP level lines to the box but spans AVP lines across the full chart width", () => {
@@ -422,16 +428,13 @@ describe("A-029 part 3: per-tool TV colours, widths and row shapes", () => {
       buildPrimitive(BARS),
       profileDrawing("frvp", {
         profileValueArea: 1,
-        profileBoxColor: "#ff0000",
-        profileBoxOpacity: 0.5,
         profileUpColor: "#00ff00",
         profilePocColor: "#0000ff",
         profilePocWidth: 3,
       }),
     );
-    expect(fills[0]!.style).toBe("rgba(255, 0, 0, 0.5)");
     expect(strokes.find((s) => s.style === "#0000ff")).toMatchObject({ width: 3 });
     // Rows outside the (1%) value area still render in the saved up colour.
-    expect(strokes.some((s) => s.style === "rgba(0, 255, 0, 0.5)")).toBe(true);
+    expect(fills.some((f) => f.style === "rgba(0, 255, 0, 0.5)")).toBe(true);
   });
 });

@@ -325,9 +325,24 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       }
       const vertex = hitVertices(e, p, tol);
       if (vertex || !profile) return vertex;
-      const { left, right, top, bottom, label, result } = profile;
+      const { label, result, bars } = profile;
+      // A-034/A-044: the histogram box is REMOVED — there is no box hit
+      // area. The body is the row bars only: a click on a bar selects
+      // the profile, a click in the empty space between bars (or where
+      // the box used to be) does not. The bars are read off the resolved
+      // entry (profile.bars, computed at resolve time by profileBarRows),
+      // so hit-testing works between a data change and the next repaint
+      // and can never disagree with the picture. When the profile has
+      // no data the old label-box fallback still applies. A hand-built
+      // entry with no bars (no resolved row data — the overlap tests)
+      // falls back to the box, so handle-vs-body precedence still
+      // resolves; production entries always carry bars.
       const inside = result.kind === "profile"
-        ? p.x >= left && p.x <= right && p.y >= top - tol.line && p.y <= bottom + tol.line
+        ? bars !== undefined
+          ? bars.some(
+              (b) => p.x >= b.x - tol.line && p.x <= b.x + b.w + tol.line && p.y >= b.y - tol.line && p.y <= b.y + b.h + tol.line,
+            )
+          : p.x >= profile.left - tol.line && p.x <= profile.right + tol.line && p.y >= profile.top - tol.line && p.y <= profile.bottom + tol.line
         : Math.abs(p.x - label.x) <= 90 && Math.abs(p.y - label.y) <= 16;
       return inside ? { id: e.d.id, region: { kind: "body" } } : null;
     }

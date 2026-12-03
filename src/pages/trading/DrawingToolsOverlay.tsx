@@ -665,12 +665,12 @@ function ProfileInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
   // size. The two layouts keep independent values (TV behaviour):
   // switching to Ticks per row keeps the last-used ticks-per-row value,
   // or 1 tick when none was set — it never carries the row count across
-  // (24 rows used to become 24 ticks per row, a much sparser profile).
+  // (100 rows used to become 100 ticks per row, a much sparser profile).
   const rowSizeValue = ticksPerRow
     ? (drawing.profileRowSize != null
         ? Math.max(1, Math.round(drawing.profileRowSize / tick))
         : 1)
-    : (drawing.profileRows ?? 24);
+    : (drawing.profileRows ?? 100);
   return <div className="space-y-3">
     <SettingsRow label="Rows layout"><select aria-label="Rows layout" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profileRowLayout ?? "rows"} onChange={(e) => {
       const layout = e.target.value as "rows" | "ticksPerRow";
@@ -991,19 +991,23 @@ function LineStyleSection({
   // TradingView's Style order ("Volume Profile Indicators: basic
   // concepts", help center): Volume Profile, Values, Width (% of the
   // box), Placement, Up volume, Down volume, Value area up, Value area
-  // down, VAH, VAL, POC, Histogram Box. Width is stored as a fraction
+  // down, VAH, VAL, POC, Developing POC, Developing VA. (TV also has a
+  // Histogram Box row; the box is REMOVED here by owner order A-044.)
+  // Width is stored as a fraction
   // and shown as % here. The old "Background opacity" row patched
   // fillOpacity, which the profile renderer never reads — removed.
   // Toggle + colour share a TV row; this layout uses distinct labels
   // ("VAH" toggle, "VAH color") so each control stays addressable.
   if (drawing.type === "frvp" || drawing.type === "avp") {
-    // A-029 (live TV capture, 3 Dec 2026, EURUSD 1h): FRVP and AVP share
+    // A-034 (live TV capture, 3 Dec 2026, EURUSD 15m): FRVP and AVP share
     // the dialog shape but NOT the defaults — colours are swapped between
     // the tools, VA is 60 (FRVP) vs 62 (AVP), width 70% vs 30%, placement
-    // Left vs Right, Values unchecked vs checked, Developing POC checked
-    // vs unchecked. Opacities live in the stored hex alpha (Up/Down 50%,
-    // Value area 75%) or a separate key (Histogram box 5%, Values 100%);
-    // the fallbacks below are the plain TV hexes.
+    // Left vs Right, Values unchecked vs checked, Values colour #0f0f0f
+    // (FRVP) vs #000000 (AVP), Developing POC checked vs unchecked.
+    // VAH/VAL/Developing POC/Developing VA are 1px on both tools, POC
+    // 2px. Opacities live in the stored hex alpha (Up/Down 50%, Value
+    // area 75%) or a separate key (Values 100%); the fallbacks below are
+    // the plain TV hexes. The Histogram Box rows are gone (A-044).
     const isAvp = drawing.type === "avp";
     const upColor = isAvp ? "#0c3299" : "#000000";
     const downColor = isAvp ? "#000000" : "#0c3299";
@@ -1011,16 +1015,15 @@ function LineStyleSection({
     const vaDownColor = isAvp ? "#222222" : "#0c3299";
     const vahValColor = isAvp ? "#000000" : "#0F0F0F";
     const devPocColor = isAvp ? "#000000" : "#0F0F0F";
-    // Line widths (A-029: 1st of 4 ≈ 1px, 2nd of 4 ≈ 2px — inferred, the
-    // TV pickers carry no numeric labels): FRVP VAH/VAL/DevPOC/DevVA 1px
-    // and POC 2px; AVP all five 2px.
-    const thinWidth = isAvp ? 2 : 1;
+    // Line widths (A-034 capture: grey/teal lines read at thickness 1
+    // on both tools; POC is 2px on both).
+    const thinWidth = 1;
     const widthPct = Math.round((drawing.profileWidth ?? (isAvp ? 0.3 : 0.7)) * 100);
     return (
       <>
         <ToggleRow label="Volume profile" checked={drawing.profileShowHistogram !== false} onChange={(profileShowHistogram) => patch({ profileShowHistogram })} />
         <ToggleRow label="Values" checked={drawing.profileShowValues ?? isAvp} onChange={(profileShowValues) => patch({ profileShowValues })} />
-        <ColorRow label="Values color" value={drawing.profileValuesColor ?? "#000000"} onChange={(profileValuesColor) => patch({ profileValuesColor })} />
+        <ColorRow label="Values color" value={drawing.profileValuesColor ?? (isAvp ? "#000000" : "#0f0f0f")} onChange={(profileValuesColor) => patch({ profileValuesColor })} />
         <NumRow label="Width (% of the box)" value={widthPct} min={5} max={100} onChange={(v) => patch({ profileWidth: v / 100 })} />
         <SettingsRow label="Placement"><select aria-label="Placement" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profilePlacement ?? (drawing.type === "avp" ? "right" : "left")} onChange={(e) => patch({ profilePlacement: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
         <SettingsRow label="Up volume"><input aria-label="Up volume" type="color" value={baseHex(drawing.profileUpColor ?? upColor)} onChange={(e) => patch({ profileUpColor: withOpacity(e.target.value, (drawing.profileUpColor ?? upColor).length === 9 ? hexAlpha(drawing.profileUpColor ?? upColor) : 0.5) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
@@ -1051,8 +1054,6 @@ function LineStyleSection({
         <ColorRow label="Developing VA color" value={drawing.profileDevelopingVaColor ?? "#26c6da"} onChange={(profileDevelopingVaColor) => patch({ profileDevelopingVaColor })} />
         <NumRow label="Developing VA width" value={drawing.profileDevelopingVaWidth ?? thinWidth} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingVaWidth) => patch({ profileDevelopingVaWidth })} />
         <SettingsRow label="Developing VA line style"><LineStyleButtons current={drawing.profileDevelopingVaLineStyle ?? "solid"} onPick={(profileDevelopingVaLineStyle) => patch({ profileDevelopingVaLineStyle })} /></SettingsRow>
-        <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#26c6da"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
-        <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.05} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.05) * 100)}%</span></div></SettingsRow>
       </>
     );
   }
@@ -1960,11 +1961,10 @@ export function MultiDrawingSettingsDialog({
 
   const lineSource = drafts.find(isLineCapable);
   const fillSource = drafts.find((d) => isFillCapable(d) && !isProfile(d));
-  const profileSource = drafts.find(isProfile);
   const textSource = drafts.find(isTextCapable);
   const labelDrawings = drafts.filter(isPriceLabelCapable);
   const hasLine = lineSource !== undefined;
-  const hasFill = fillSource !== undefined || profileSource !== undefined;
+  const hasFill = fillSource !== undefined;
   const hasText = textSource !== undefined;
   const hasLabel = labelDrawings.length > 0;
   const tabs: { id: MultiSettingsTab; label: string }[] = [
@@ -2075,14 +2075,6 @@ export function MultiDrawingSettingsDialog({
                       />
                       <OpacitySlider label="Fill opacity" value={fillSource.fillOpacity ?? DEFAULT_FILL_OPACITY} onChange={(o) => patch((d) => (isFillCapable(d) && !isProfile(d) ? { fillOpacity: o } : null))} />
                     </div>
-                  </SettingsRow>
-                </>
-              )}
-              {hasFill && profileSource && (
-                <>
-                  <ColorRow label="Histogram box" value={profileSource.profileBoxColor ?? "#26c6da"} onChange={(profileBoxColor) => patch((d) => (isProfile(d) ? { profileBoxColor } : null))} />
-                  <SettingsRow label="Histogram box opacity">
-                    <OpacitySlider label="Histogram box opacity" value={profileSource.profileBoxOpacity ?? 0.05} onChange={(profileBoxOpacity) => patch((d) => (isProfile(d) ? { profileBoxOpacity } : null))} />
                   </SettingsRow>
                 </>
               )}

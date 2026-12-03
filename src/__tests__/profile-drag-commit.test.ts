@@ -219,11 +219,15 @@ describe("FRVP body drag (frvp recon 09)", () => {
         profileVolumeMode: "delta",
       },
     ]);
-    // The anchored box hugs the right edge (x 630..800) and spans the
-    // profile's hi/lo (y -10..10), so (700,0) is inside the box.
-    mouse("mousedown", built.container, 700, 0);
-    mouse("mousemove", window, 730, 0);
-    mouse("mouseup", window, 730, 0);
+    // A-034/A-044: the body is the row bars only, not the box. This AVP
+    // is Delta mode over all-up mock bars, so every row's delta is
+    // positive and the bars grow from the profile's left edge (the
+    // chart's left edge for an AVP) — (25, 0) is on a bar, while the
+    // old box-centre point (700, 0) is empty space between the bars
+    // and the price scale.
+    mouse("mousedown", built.container, 25, 0);
+    mouse("mousemove", window, 55, 0);
+    mouse("mouseup", window, 55, 0);
     expect(built.onUpdate).toHaveBeenCalledTimes(1);
     const d = built.onUpdate.mock.calls[0]![0];
     expect(d.time).toBe(T0 + 7800);

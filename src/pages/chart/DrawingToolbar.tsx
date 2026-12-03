@@ -9,7 +9,7 @@ import { notAvailable } from "./notAvailable.ts";
 import { MenuItem, Popover } from "./ui.tsx";
 import { ColorPicker } from "./ColorPicker.tsx";
 import { baseHex, hexAlpha, withOpacity } from "./colors.ts";
-import { isFillCapable, isLineCapable, isProfile, isTextCapable } from "../trading/bulk-style.ts";
+import { isFillCapable, isLineCapable, isTextCapable } from "../trading/bulk-style.ts";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -311,18 +311,18 @@ export function DrawingToolbar({
         <ColorButton
           title="Line tool background color"
           glyph={<BucketGlyph />}
-          color={fillSource ? (isProfile(fillSource) ? (fillSource.profileBoxColor ?? "#37a6ef") : baseHex(fillSource.fillColor ?? fillSource.color)) : baseHex(drawing.fillColor ?? drawing.color)}
-          opacity={fillSource ? (isProfile(fillSource) ? (fillSource.profileBoxOpacity ?? 0.06) : (fillSource.fillOpacity ?? DEFAULT_FILL_OPACITY)) : (drawing.fillOpacity ?? DEFAULT_FILL_OPACITY)}
+          color={fillSource ? baseHex(fillSource.fillColor ?? fillSource.color) : baseHex(drawing.fillColor ?? drawing.color)}
+          opacity={fillSource ? (fillSource.fillOpacity ?? DEFAULT_FILL_OPACITY) : (drawing.fillOpacity ?? DEFAULT_FILL_OPACITY)}
           open={popup === "fill"}
           onToggle={() => toggle("fill")}
           onClose={close}
           onPick={(c) => applyPatch((d) => {
             if (!isFillCapable(d)) return null;
-            return isProfile(d) ? { profileBoxColor: c } : { fillColor: c };
+            return { fillColor: c };
           })}
           onOpacity={(o) => applyPatch((d) => {
             if (!isFillCapable(d)) return null;
-            return isProfile(d) ? { profileBoxOpacity: o } : { fillOpacity: o };
+            return { fillOpacity: o };
           })}
         />
       )}

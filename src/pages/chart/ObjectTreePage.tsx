@@ -7,6 +7,7 @@ import type { DrawingLine } from "../trading/constants.ts";
 import type { CrosshairBar } from "../trading/ChartPanel.tsx";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
 import { toWallClockSec } from "../../lib/chart-time.ts";
+import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import { notAvailable } from "./notAvailable.ts";
 import { MenuDivider, MenuItem, Popover } from "./ui.tsx";
 import { priceDigitsFor } from "../../lib/price-digits.ts";
@@ -266,6 +267,11 @@ function Tree({
             icon={<span className="h-[10px] w-[10px] rounded-full" style={{ background: d.color }} />}
             label={DRAWING_NAMES[d.type] ?? d.type}
             dim={d.hidden}
+            // A-034 (live TV capture): a drawing whose Visibility
+            // excludes the current interval is hidden on the chart, and
+            // TradingView's Object tree flags it as "hidden on current
+            // interval" — here as a small marker on the row.
+            hiddenOnInterval={!isDrawingVisibleOn(d, intervalLabel)}
             onClick={() => onSelectDrawing(d.id)}
             hidden={d.hidden}
             onToggleHidden={() => onUpdateDrawing({ ...d, hidden: !d.hidden })}
@@ -292,6 +298,7 @@ function Row({
   label,
   bold,
   dim,
+  hiddenOnInterval,
   onClick,
   hidden,
   onToggleHidden,
@@ -303,6 +310,7 @@ function Row({
   label: string;
   bold?: boolean;
   dim?: boolean;
+  hiddenOnInterval?: boolean;
   onClick?: () => void;
   hidden?: boolean;
   onToggleHidden?: () => void;
@@ -319,6 +327,7 @@ function Row({
     >
       <span className="flex w-[18px] shrink-0 justify-center">{icon}</span>
       <span className={cn("min-w-0 flex-1 truncate", bold && "font-semibold")}>{label}</span>
+      {hiddenOnInterval && <span className="shrink-0 text-xs text-muted-foreground">hidden on current interval</span>}
       <span className="hidden items-center gap-1 group-hover:flex">
         {onToggleLock && (
           <button type="button" title={locked ? "Unlock" : "Lock"} onClick={(e) => { e.stopPropagation(); onToggleLock(); }} className="flex h-6 w-6 items-center justify-center rounded hover:bg-muted">

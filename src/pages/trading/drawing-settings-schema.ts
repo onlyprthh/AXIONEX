@@ -120,8 +120,11 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapabilities> = {
   datepricerange: cap({ toolbarFill: true }),
   daterange: cap({ toolbarFill: true }),
   pricerange: cap({ toolbarFill: true }),
-  frvp: cap({ toolbarFill: true }),
-  avp: cap({ toolbarFill: true }),
+  // Volume profiles have no fill: the histogram box was removed by
+  // owner order (A-044), so there is no floating-toolbar fill button
+  // for them — their bars are coloured from the Style tab.
+  frvp: cap({}),
+  avp: cap({}),
   curve: cap({ toolbarFill: true }),
   doublecurve: cap({ toolbarFill: true }),
   // Path has no text label on TradingView (TEXT_TOOLS excludes it) and
@@ -294,45 +297,50 @@ const fibFields = (): SettingsField[] => [
 
 export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
   // Volume profiles (FRVP + AVP) share one dialog shape, rebuilt against
-  // the live TradingView capture (A-029, 3 Dec 2026, EURUSD 1h) — but the
+  // the live TradingView capture (A-034, 3 Dec 2026, EURUSD 15m) — but the
   // DEFAULTS are per-tool and differ in almost every row: VA 60 (FRVP)
   // vs 62 (AVP), width 70% vs 30%, placement Left vs Right, Values
   // unchecked vs checked, Up/Down and VA colours swapped, VAH/VAL
-  // #0F0F0F 1px vs #000000 2px, Developing POC checked vs unchecked.
+  // #0F0F0F 1px vs #000000 1px, Developing POC checked vs unchecked.
   // Inputs in TV order: Rows Layout / Row Size, Volume, Value Area
   // Volume, Extend Right (FRVP-only — an anchored profile always grows
   // to the last bar, so the toggle was a dead control there). Style in
   // TV order: Volume Profile, Values, Width (% of the box), Placement,
   // Up volume, Down volume, Value area up, Value area down, VAH, VAL,
-  // POC, Developing POC, Developing VA, Histogram Box. "Labels on price
-  // scale" is AVP-only (checked); FRVP has no such row. NO Text tab —
-  // TV has none for profiles, so no text/alignment controls, per the
-  // standing alignment rule. "Row size" is one visible field: the row
-  // count in rows mode, ticks per row in ticks mode (the dialog converts
-  // through the symbol's tick size; storage stays the price-based
-  // profileRowSize so saved drawings keep working). profileRows stays
-  // 24: our 24 rows match TV's visible rows exactly; TV's "100" Row
-  // Size carries no unit and is NOT a row count (capture, A-029).
-  // "Values" are the per-row numbers (total / "up, down" / delta,
+  // POC, Developing POC, Developing VA. "Labels on price scale" is
+  // AVP-only (checked); FRVP has no such row. NO Text tab — TV has none
+  // for profiles, so no text/alignment controls, per the standing
+  // alignment rule. "Row size" is one visible field: the row count in
+  // rows mode, ticks per row in ticks mode (the dialog converts through
+  // the symbol's tick size; storage stays the price-based profileRowSize
+  // so saved drawings keep working). Row Size 100 IS a row count (A-034
+  // capture: switching Rows Layout to "Ticks Per Row" changes Row Size
+  // to a tick count of 5, and Row Size 24 gives fewer, taller, more
+  // distinct rows) — this supersedes the A-029 claim that TV's "100"
+  // carries no unit and 24 rows match TV. "Values" are the per-row
+  // numbers (row total for Up/Down and Total, delta for Delta,
   // following the Volume mode). Width is stored as a fraction (renderer)
   // and shown as % in the dialog.
-  // INFERRED defaults (capture marks them unreadable — do not present
-  // as verified TV values): FRVP Values colour #000000; FRVP Developing
-  // VA #26c6da 1px Solid; AVP Developing POC #000000 2px Solid; AVP
-  // Developing VA #26c6da 2px Solid; all line widths (1st of 4 ≈ 1px,
-  // 2nd of 4 ≈ 2px — the TV pickers carry no numeric labels).
+  // A-034 (new capture): FRVP Values colour is #0f0f0f (was #000000);
+  // AVP VAH/VAL/Developing POC/Developing VA are all 1px (was 2px —
+  // the A-029 widths were inferred, the capture could not read the
+  // unchecked swatches; the new capture reads grey/teal lines at
+  // thickness 1 for both tools). Histogram Box is documented on TV
+  // (#26c6da @5%) but the box is REMOVED in this app by owner order
+  // (A-044): the keys stay stored for backward compatibility, but
+  // nothing renders them and the panel has no Histogram Box rows.
   frvp: schema(
     "frvp",
     [
       { key: "profileRowLayout", kind: "select", label: "Rows layout", tab: "inputs", default: "rows", consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileRows", kind: "number", label: "Row size", tab: "inputs", default: 24, clamp: [1, 500], consumes: "volume-profile.ts:calculateVolumeProfile" },
+      { key: "profileRows", kind: "number", label: "Row size", tab: "inputs", default: 100, clamp: [1, 500], consumes: "volume-profile.ts:calculateVolumeProfile" },
       { key: "profileRowSize", kind: "number", label: "Row size", tab: "inputs", default: undefined, clamp: [0.000001, 1e6], consumes: "volume-profile.ts:calculateVolumeProfile" },
       { key: "profileVolumeMode", kind: "select", label: "Volume", tab: "inputs", default: "upDown", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValueArea", kind: "number", label: "Value area volume", tab: "inputs", default: 60, clamp: [1, 100], consumes: "volume-profile.ts:calculateVolumeProfile" },
       { key: "profileExtendRight", kind: "toggle", label: "Extend right", tab: "inputs", default: false, consumes: "drawings-primitive.ts:resolveDrawing" },
       { key: "profileShowHistogram", kind: "toggle", label: "Volume profile", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowValues", kind: "toggle", label: "Values", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValuesColor", kind: "color", label: "Values", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileValuesColor", kind: "color", label: "Values", tab: "style", default: "#0f0f0f", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileWidth", kind: "number", label: "Width (% of the box)", tab: "style", default: 0.7, clamp: [0.05, 1], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profilePlacement", kind: "select", label: "Placement", tab: "style", default: "left", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileUpColor", kind: "color", label: "Up volume", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
@@ -359,8 +367,11 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profileDevelopingVaColor", kind: "color", label: "Developing VA", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.05, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
+      // A-044 (owner order): the histogram box is REMOVED — these keys
+      // stay stored for backward compatibility only; nothing renders
+      // them and no settings panel shows them.
+      { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#26c6da", consumes: "none (A-044: box removed)" },
+      { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.05, clamp: [0, 1], consumes: "none (A-044: box removed)" },
       // NO "Labels on price scale" here: the A-029 live capture shows no
       // such row in the FRVP dialog (AVP-only — see the avp schema).
     ],
@@ -374,7 +385,7 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
     "avp",
     [
       { key: "profileRowLayout", kind: "select", label: "Rows layout", tab: "inputs", default: "rows", consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileRows", kind: "number", label: "Row size", tab: "inputs", default: 24, clamp: [1, 500], consumes: "volume-profile.ts:calculateVolumeProfile" },
+      { key: "profileRows", kind: "number", label: "Row size", tab: "inputs", default: 100, clamp: [1, 500], consumes: "volume-profile.ts:calculateVolumeProfile" },
       { key: "profileRowSize", kind: "number", label: "Row size", tab: "inputs", default: undefined, clamp: [0.000001, 1e6], consumes: "volume-profile.ts:calculateVolumeProfile" },
       { key: "profileVolumeMode", kind: "select", label: "Volume", tab: "inputs", default: "upDown", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValueArea", kind: "number", label: "Value area volume", tab: "inputs", default: 62, clamp: [1, 100], consumes: "volume-profile.ts:calculateVolumeProfile" },
@@ -389,11 +400,11 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profileVaDownColor", kind: "color", label: "Value area down", tab: "style", default: "#222222", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowVah", kind: "toggle", label: "VAH", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileVahColor", kind: "color", label: "VAH", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileVahLineStyle", kind: "lineStyle", label: "VAH style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowVal", kind: "toggle", label: "VAL", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValColor", kind: "color", label: "VAL", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileValLineStyle", kind: "lineStyle", label: "VAL style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowPoc", kind: "toggle", label: "POC", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profilePocColor", kind: "color", label: "POC", tab: "style", default: "#801922", consumes: "measuretools.ts:renderMeasureTool" },
@@ -401,14 +412,17 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "profilePocLineStyle", kind: "lineStyle", label: "POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowDevelopingPoc", kind: "toggle", label: "Developing POC", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingPocColor", kind: "color", label: "Developing POC", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingPocLineStyle", kind: "lineStyle", label: "Developing POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileShowDevelopingVa", kind: "toggle", label: "Developing VA", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaColor", kind: "color", label: "Developing VA", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
       { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.05, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
+      // A-044 (owner order): the histogram box is REMOVED — these keys
+      // stay stored for backward compatibility only; nothing renders
+      // them and no settings panel shows them.
+      { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#26c6da", consumes: "none (A-044: box removed)" },
+      { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.05, clamp: [0, 1], consumes: "none (A-044: box removed)" },
       // AVP-ONLY (A-029 live capture): TV shows "Labels on price scale"
       // (checked) in the AVP dialog and no such row in the FRVP dialog.
       // It gates the POC/VAH/VAL axis labels (drawings-primitive
