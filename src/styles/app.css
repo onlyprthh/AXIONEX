@@ -129,6 +129,16 @@ body{background:#ebebeb}html.dark body{background:#08090a}
   box-shadow:var(--settings-shadow);
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
 }
+/* A-047: the chart right-click menu shares the Settings panel's glass surface
+   — the exact same --settings-shell background and --settings-edge border, so
+   the chart shows faintly through it like the Settings panel. Only the
+   translucency changes: the menu keeps its own 6px radius and shadow, and
+   every item and behaviour is untouched. */
+.opencharts.nexus-hosted .nexus-chart-context-menu{
+  background:var(--settings-shell)!important;
+  border:1px solid var(--settings-edge)!important;
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
 .opencharts .nexus-dialog-grip{cursor:grab;touch-action:none;user-select:none}
 .opencharts .nexus-dialog-grip:active{cursor:grabbing}
 .opencharts .nexus-dialog-grip button{cursor:pointer}

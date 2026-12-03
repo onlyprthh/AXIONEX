@@ -1,4 +1,6 @@
 import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {readFileSync} from "node:fs";
+import {resolve} from "node:path";
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {ChartContextMenu} from "../pages/trading/ChartContextMenu.tsx";
 afterEach(cleanup);
@@ -6,6 +8,11 @@ function setup(drawingsCount=3,lockedDrawingsCount=1,indicatorsCount=2){
   const alert=vi.fn(),clear=vi.fn(),indicators=vi.fn(),close=vi.fn();
   render(<ChartContextMenu x={100} y={100} price={1.12004} pipDigits={5} symbol="FX:EURUSD" drawingsCount={drawingsCount} lockedDrawingsCount={lockedDrawingsCount} indicatorsCount={indicatorsCount} onClose={close} onCopyPrice={vi.fn()} onOpenSettings={vi.fn()} onAddAlert={alert} onRemoveAllDrawings={clear} onClearIndicators={indicators}/>);
   return {alert,clear,indicators,close};
+}
+function setupFull(){
+  const close=vi.fn(),quick=vi.fn(),alert=vi.fn(),reset=vi.fn();
+  render(<ChartContextMenu x={100} y={100} price={65168.05} pipDigits={2} symbol="FX:BTCUSD" tick={{bid:65168.00,ask:65168.10}} drawingsCount={2} indicatorsCount={1} onClose={close} onCopyPrice={vi.fn()} onOpenSettings={vi.fn()} onAddAlert={alert} onQuickOrder={quick} onRemoveAllDrawings={vi.fn()} onClearIndicators={vi.fn()} onResetView={reset}/>);
+  return {close,quick,alert,reset};
 }
 describe("chart context menu",()=>{
   it("routes the exact clicked price to the shared alert callback and removes obsolete items",()=>{
@@ -31,5 +38,32 @@ describe("chart context menu",()=>{
   it("shows all three disabled actions when nothing can be removed",()=>{
     setup(0,0,0);
     for(const label of ["Remove 0 drawings","Remove 0 indicators","Remove 0 drawings & 0 indicators"]) expect((screen.getByRole("button",{name:label}) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("shares the Settings panel's glass surface instead of the solid popover background (A-047)",()=>{
+    setup();
+    const menu=screen.getByRole("menu",{name:"Chart actions"});
+    expect(menu).toHaveClass("nexus-chart-context-menu");
+    expect(menu.className).not.toContain("bg-popover");
+    // The shared surface rule must give the menu the exact same background
+    // and edge tokens as the Settings panel — not a second hard-coded colour.
+    const css=readFileSync(resolve(process.cwd(),"src/styles/app.css"),"utf8");
+    const rule=css.match(/\.opencharts\.nexus-hosted \.nexus-chart-context-menu\{[^}]*\}/);
+    expect(rule).not.toBeNull();
+    expect(rule![0]).toContain("background:var(--settings-shell)");
+    expect(rule![0]).toContain("border:1px solid var(--settings-edge)");
+  });
+  it("renders every menu item and the trade actions still fire",()=>{
+    const f=setupFull();
+    // Anchored names: "Remove 2 drawings" is a substring of the combined
+    // "Remove 2 drawings & 1 indicator" item, so unanchored matches are ambiguous.
+    for(const label of ["Reset chart view","Copy price 65168.05","Paste","Add alert on BTCUSD at 65168.05…","Buy 1 BTCUSD @ 65168.05 limit","Sell 1 BTCUSD @ 65168.05 limit","Add order on BTCUSD at 65168.05…","Remove 2 drawings","Remove 1 indicator","Remove 2 drawings & 1 indicator","Settings…"]) {
+      expect(screen.getByRole("button",{name:new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}$`)})).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole("button",{name:/Buy 1 BTCUSD @ 65168.05 limit/}));
+    expect(f.quick).toHaveBeenCalledWith("BUY","LIMIT",65168.05);
+    fireEvent.click(screen.getByRole("button",{name:/Sell 1 BTCUSD @ 65168.05 limit/}));
+    expect(f.quick).toHaveBeenCalledWith("SELL","LIMIT",65168.05);
+    fireEvent.click(screen.getByRole("button",{name:"Reset chart view"}));
+    expect(f.reset).toHaveBeenCalledTimes(1);
   });
 });
