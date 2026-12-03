@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { DrawingOverlays } from "../pages/trading/ChartPanel.tsx";
 import { textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { hitTest } from "../lib/chart-plugins/drawing-tools/hit-test.ts";
 import { DrawingToolsManager } from "../lib/chart-plugins/drawing-tools/manager.ts";
@@ -272,5 +275,56 @@ describe("A-039 inline editing: trendline text is settings-only", () => {
     vi.advanceTimersByTime(1000);
     expect(built.onEditText).toHaveBeenCalledTimes(1);
     expect(built.onEditText).toHaveBeenCalledWith(d.id);
+  });
+});
+
+describe("A-039 double-click opens the trendline settings on the Text tab", () => {
+  const noop = () => undefined;
+  const base = {
+    currentTf: "1h",
+    onUpdate: vi.fn(),
+    onClone: noop,
+    onRemove: noop,
+    onOpenSettings: noop,
+    onCloseSettings: noop,
+  };
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+  });
+
+  it("a tab request for the drawing opens its settings on the Text tab", async () => {
+    const trend = trendlineDrawing();
+    render(
+      <DrawingOverlays
+        drawing={trend}
+        showSettings
+        settingsTabRequest={{ id: trend.id, tab: "text" }}
+        {...base}
+      />,
+    );
+    await screen.findByRole("dialog", { name: "Trendline settings" });
+    expect(screen.getByRole("tab", { name: "Text" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("without a tab request the dialog opens on its default Style tab", async () => {
+    const trend = trendlineDrawing();
+    render(<DrawingOverlays drawing={trend} showSettings {...base} />);
+    await screen.findByRole("dialog", { name: "Trendline settings" });
+    expect(screen.getByRole("tab", { name: "Style" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("a tab request for another drawing does not hijack the tab", async () => {
+    const trend = trendlineDrawing();
+    render(
+      <DrawingOverlays
+        drawing={trend}
+        showSettings
+        settingsTabRequest={{ id: "someone-else", tab: "text" }}
+        {...base}
+      />,
+    );
+    await screen.findByRole("dialog", { name: "Trendline settings" });
+    expect(screen.getByRole("tab", { name: "Style" })).toHaveAttribute("aria-selected", "true");
   });
 });

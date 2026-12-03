@@ -1630,6 +1630,7 @@ export function DrawingOverlays({
   onPositionChange,
   showSettings,
   settingsInitialTab,
+  settingsTabRequest,
   currentTf,
   tickSize,
   barIndexOf,
@@ -1663,6 +1664,9 @@ export function DrawingOverlays({
   showSettings: boolean;
   /** Tab the multi-select dialog opens on. */
   settingsInitialTab?: MultiSettingsTab;
+  /** A-039: one-shot tab for the single-drawing settings dialog —
+    a trendline double-click opens it on the Text tab. */
+  settingsTabRequest?: { id: string; tab: SettingsTab } | null;
   currentTf: string;
   tickSize?: number;
   barIndexOf?: (time: number) => number | null;
@@ -1734,7 +1738,7 @@ export function DrawingOverlays({
     return (
       <PanelBoundary fallback={null}><DrawingSettingsDialog
         key={drawing.id}
-        initialTab={lastTabs[tabKey]}
+        initialTab={settingsTabRequest?.id === drawing.id ? settingsTabRequest.tab : lastTabs[tabKey]}
         onTabChange={(tab) => setLastTabs(previous => {
           const next = { ...previous };
           delete next[tabKey];
@@ -2109,6 +2113,11 @@ export function ChartPanel({
   const [showDrawingSettings, setShowDrawingSettings] = useState(false);
   /** Tab the multi-select ("Selected Drawings") dialog opens on. */
   const [multiSettingsTab, setMultiSettingsTab] = useState<MultiSettingsTab>("style");
+  /** A-039: one-shot tab for the single-drawing settings dialog — a
+    trendline double-click opens it on the Text tab. The request is
+    id-scoped (a stale one can only ever affect its own drawing) and
+    cleared when the dialog closes. */
+  const [settingsTabRequest, setSettingsTabRequest] = useState<{ id: string; tab: SettingsTab } | null>(null);
   const [indicatorEditor, setIndicatorEditor] = useState<
     { kind: "indicator"; type: IndicatorType } | { kind: "volume" } | null
   >(null);
@@ -3253,6 +3262,11 @@ export function ChartPanel({
         onRequestSettings: (id) => {
           setSelectedDrawingIds([id]);
           setTextEdit(null);
+          // A-039: double-clicking a trendline opens its settings on
+          // the Text tab — the label lives there (no inline editing
+          // for trendlines). Other tools open on their remembered tab.
+          const d = drawingsRef.current.find((x) => x.id === id);
+          setSettingsTabRequest(d?.type === "trendline" ? { id, tab: "text" } : null);
           setShowDrawingSettings(true);
         },
         onEditText: (id, cell) => setTextEdit({ id, cell }),
@@ -4544,6 +4558,7 @@ export function ChartPanel({
         onPositionChange={(pos: ToolbarPosition) => updateChartPreferences({ drawingToolbarPosition: serializeToolbarPosition(pos) })}
         showSettings={showDrawingSettings}
         settingsInitialTab={multiSettingsTab}
+        settingsTabRequest={settingsTabRequest}
         currentTf={timeframe}
         tickSize={symbolInfo?.tickSize}
         barIndexOf={barIndexOf}
@@ -4554,9 +4569,9 @@ export function ChartPanel({
         onCloneMany={handleCloneDrawing}
         onRemove={() => toolbarDrawing && onRemoveDrawing?.(toolbarDrawing.id)}
         onRemoveMany={(ids) => onRemoveDrawingsRef.current?.(ids)}
-        onOpenSettings={() => { if (!selectedDrawing && hoveredDrawing) drawingManagerRef.current?.setSelection([hoveredDrawing.id]); setMultiSettingsTab("style"); setShowDrawingSettings(true); }}
-        onOpenVisibilitySettings={() => { if (!selectedDrawing && hoveredDrawing) drawingManagerRef.current?.setSelection([hoveredDrawing.id]); setMultiSettingsTab("visibility"); setShowDrawingSettings(true); }}
-        onCloseSettings={() => setShowDrawingSettings(false)}
+        onOpenSettings={() => { setSettingsTabRequest(null); if (!selectedDrawing && hoveredDrawing) drawingManagerRef.current?.setSelection([hoveredDrawing.id]); setMultiSettingsTab("style"); setShowDrawingSettings(true); }}
+        onOpenVisibilitySettings={() => { setSettingsTabRequest(null); if (!selectedDrawing && hoveredDrawing) drawingManagerRef.current?.setSelection([hoveredDrawing.id]); setMultiSettingsTab("visibility"); setShowDrawingSettings(true); }}
+        onCloseSettings={() => { setSettingsTabRequest(null); setShowDrawingSettings(false); }}
         onPreview={(d) => {
           // Live preview only: swap the draft into the manager's local
           // copy so the chart renders it; nothing is persisted, and
