@@ -1950,6 +1950,26 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
     };
   }, [cancel]);
 
+  // A-046: clicking on the chart closes the dialog, the same as Cancel
+  // (the draft preview is discarded). Clicks inside the dialog, or
+  // inside a portaled popup ([data-tv-popup]), do not close it; while a
+  // popup is open the click belongs to the popup, mirroring Escape.
+  // The click itself is not stopped, so the chart still responds to it.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (dialogRef.current?.contains(t)) return;
+      if ((e.target as Element).closest?.("[data-tv-popup]")) return;
+      if (popupsRef.current.size > 0) return;
+      cancel();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+    };
+  }, [cancel]);
+
   function apply() {
     for (const [key, { min, max }] of Object.entries(CHART_NUMBER_LIMITS)) {
       const field = key as keyof typeof CHART_NUMBER_LIMITS;
@@ -1993,10 +2013,11 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
           role="dialog"
           aria-modal="false"
           aria-label="Settings"
+          ref={dialogRef}
           style={drag.style}
-          className="tv-plate tv-settings-v4 nexus-chart-settings pointer-events-auto flex h-[min(670px,calc(100dvh-32px))] w-[min(870px,calc(100vw-32px))] flex-col overflow-hidden"
+          className="tv-plate tv-settings-v4 nexus-chart-settings pointer-events-auto flex max-h-[min(600px,calc(100dvh-32px))] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden"
         >
-          <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[48px] shrink-0 items-center justify-between px-5">
+          <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[44px] shrink-0 items-center justify-between px-4">
             <h2 className="text-[18px] font-semibold">Settings</h2>
             <button
               type="button"
@@ -2008,7 +2029,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
             </button>
           </header>
           <div className="flex min-h-0 flex-1">
-            <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[176px] shrink-0 flex-col gap-1 overflow-y-auto p-3">
+            <nav aria-label="Settings sections" className="nexus-settings-nav flex w-[160px] shrink-0 flex-col gap-1 overflow-y-auto p-2.5">
               {SECTIONS.map(({ id, label, Icon }) => (
                 <button
                   key={id}
@@ -2026,7 +2047,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
                 </button>
               ))}
             </nav>
-            <div key={section} className="tv-scroll nexus-settings-content min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
+            <div key={section} className="tv-scroll nexus-settings-content min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-5 py-3">
               <h3 className="nexus-settings-section-heading text-[17px] font-semibold">{SECTIONS.find((item) => item.id === section)?.label}</h3>
               {error && (
                 <p role="alert" className="text-[14px] text-[#f23645]">
@@ -2043,9 +2064,9 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
               />
             </div>
           </div>
-          <footer className="nexus-settings-footer flex h-[52px] shrink-0 items-center justify-between px-5">
+          <footer className="nexus-settings-footer flex h-[48px] shrink-0 items-center justify-between px-4">
             <TemplateMenu settings={settings} set={set} />
-            <div className="ml-auto flex items-center gap-3"><span className="nexus-settings-live-note">Live preview · Apply to save</span>
+            <div className="ml-auto flex items-center gap-3">
               <button
                 type="button"
                 onClick={cancel}

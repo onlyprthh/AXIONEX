@@ -1657,11 +1657,33 @@ export function DrawingSettingsDialog({
     previewRef.current?.(null);
     onClose();
   };
+  // A-046: clicking on the chart closes the dialog, the same as Cancel/X
+  // (the live preview is reverted). Clicks inside the dialog do not
+  // close it. A portaled FibPopup menu (.fib-floating-menu) is outside
+  // the dialog element, so clicks inside it — or while one is open —
+  // belong to the menu, not to the dialog.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(closeDialog);
+  useEffect(() => { closeRef.current = closeDialog; });
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (dialogRef.current?.contains(t)) return;
+      if ((e.target as Element).closest?.(".fib-floating-menu")) return;
+      if (document.querySelector(".fib-floating-menu")) return;
+      closeRef.current();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+    };
+  }, []);
   const title = schema.title(drawing);
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
       <div
         role="dialog"
+        ref={dialogRef}
         style={drag.style}
         aria-label={`${title} settings`}
         onKeyDown={(e) => {
@@ -1670,7 +1692,7 @@ export function DrawingSettingsDialog({
             closeDialog();
           }
         }}
-        className={cn("tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col rounded-xl p-4 shadow-2xl", isFib ? "fib-settings w-[540px]" : compactLine ? cn("trendline-settings",tab==="visibility"?"trendline-visibility-settings w-[540px]":"w-[480px]",isRay&&"horizontal-ray-settings",isPosition&&"position-settings",isCombinedRange&&"combined-range-settings",isCurve&&"curve-settings",isRectangle&&"rectangle-settings") : "w-[440px]")}
+        className={cn("tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col rounded-xl p-3 shadow-2xl", isFib ? "fib-settings w-[520px]" : compactLine ? cn("trendline-settings",tab==="visibility"?"trendline-visibility-settings w-[520px]":"w-[460px]",isRay&&"horizontal-ray-settings",isPosition&&"position-settings",isCombinedRange&&"combined-range-settings",isCurve&&"curve-settings",isRectangle&&"rectangle-settings") : "w-[420px]")}
       >
         <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip flex items-center justify-between pb-2">
           <span className="text-sm font-semibold">{title}</span>
@@ -1704,7 +1726,7 @@ export function DrawingSettingsDialog({
           ))}
         </div>
 
-        <div className="min-h-0 overflow-y-auto py-3 pr-1">
+        <div className="min-h-0 overflow-y-auto py-2 pr-1">
           {tab === "inputs" && isPosition && <PositionInputs drawing={draft} patch={patch} tickSize={tickSize} />}
           {tab === "inputs" && isProfile && <ProfileInputs drawing={draft} patch={patch} tickSize={tickSize} />}
           {tab === "style" && (
@@ -1731,7 +1753,7 @@ export function DrawingSettingsDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-between pt-3 border-t border-border">
+        <div className="flex items-center justify-between pt-2 border-t border-border">
           <div className="flex items-center gap-2">
             {/* A-032: a locked drawing cannot be deleted — the button is
                 disabled while locked (unlock first); the store guard in
@@ -1948,6 +1970,24 @@ export function MultiDrawingSettingsDialog({
     previewRef.current?.(null);
     onClose();
   };
+  // A-046: clicking on the chart closes the dialog, the same as Cancel/X
+  // — same behaviour as the single-drawing dialog (see above).
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(closeDialog);
+  useEffect(() => { closeRef.current = closeDialog; });
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (dialogRef.current?.contains(t)) return;
+      if ((e.target as Element).closest?.(".fib-floating-menu")) return;
+      if (document.querySelector(".fib-floating-menu")) return;
+      closeRef.current();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+    };
+  }, []);
   const commit = () => {
     // Remember the bulk style as each tool's default (as the single
     // dialog does): the next drawing the owner draws starts black at
@@ -1982,6 +2022,7 @@ export function MultiDrawingSettingsDialog({
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
       <div
         role="dialog"
+        ref={dialogRef}
         style={drag.style}
         aria-label="Selected drawings settings"
         onKeyDown={(e) => {
@@ -1990,7 +2031,7 @@ export function MultiDrawingSettingsDialog({
             closeDialog();
           }
         }}
-        className="tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] w-[480px] flex-col rounded-xl p-4 shadow-2xl"
+        className="tv-plate nexus-drawing-settings pointer-events-auto flex max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] w-[460px] flex-col rounded-xl p-3 shadow-2xl"
       >
         <div onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip flex items-center justify-between pb-2">
           <span className="text-sm font-semibold">
@@ -2026,7 +2067,7 @@ export function MultiDrawingSettingsDialog({
           ))}
         </div>
 
-        <div className="min-h-0 overflow-y-auto py-3 pr-1">
+        <div className="min-h-0 overflow-y-auto py-2 pr-1">
           {tab === "style" && (
             <div className="space-y-3">
               {hasLine && (
@@ -2159,7 +2200,7 @@ export function MultiDrawingSettingsDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
           <button
             type="button"
             onClick={closeDialog}
