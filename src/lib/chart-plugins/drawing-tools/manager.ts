@@ -63,7 +63,7 @@ import { controlPoints } from "./shapetools";
 import { migrateCurveDrawing, validateDrawing } from "./validate.ts";
 import { drawingsEqual } from "../../drawing-equals.ts";
 import { chartClockFor } from "../../chart-time.ts";
-import { defaultLevelOffset, defaultWidthBars, POSITION_DEFAULTS } from "./position-math";
+import { defaultLevelOffset, defaultWidthBars, POSITION_DEFAULTS, POSITION_STATS_TV_DEFAULT } from "./position-math";
 
 // Releasing the pointer farther than this from the first anchor commits the
 // drawing in one press-drag-release gesture (otherwise we wait for a second
@@ -689,12 +689,15 @@ export class DrawingToolsManager {
       id: uid(),
       type: "position",
       side,
-      // TV's Lines row is grey solid (live-TV settings test, 29 Nov
-      // 2026): the entry line and level edges are grey, not the side
-      // colour — the zones carry the green/red. A position's saved
-      // default can still override this via styleDefaults.
-      color: "#787b86",
-      width: DEFAULT_DRAWING_STROKE,
+      // TV's Lines row is #808080 solid 1px (live-TV capture, 3 Dec 2026):
+      // the entry line and both level edges are grey, not the side colour
+      // — the zones carry the green/red. A position's saved default can
+      // still override this via styleDefaults.
+      color: "#808080",
+      width: 1,
+      lineStyle: "solid",
+      // TV's Stats default: every stat on except TP PL and SL PL.
+      positionStats: [...POSITION_STATS_TV_DEFAULT],
       createdTf: this.timeframe,
       price: entry,
       time: p1.time,

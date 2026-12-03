@@ -227,7 +227,9 @@ function appendAxisViews(
   }
   if (d.type === "position") {
     if (d.showPriceLabels === false) return;
-    const colors = [d.positionProfitColor ?? "#089981", "#787b86", d.positionStopColor ?? "#f23645"];
+    // Target teal / entry grey (the Lines colour) / stop red, solid with
+    // white text (live-TV capture, 3 Dec 2026).
+    const colors = [d.positionProfitColor ?? "#089981", d.color ?? "#808080", d.positionStopColor ?? "#f23645"];
     spanPrices(d).forEach((p, i) => views.push(new PriceAxisLabelView(source, p, colors[i] ?? AXIS_SELECTION_COLOR)));
     return;
   }

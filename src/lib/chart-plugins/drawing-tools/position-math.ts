@@ -220,10 +220,11 @@ export function trimNumber(v: number, maxDecimals = 2): string {
 }
 
 /** Quantity as TradingView shows it: the QTY precision setting (Default:
- * whole units floored, sub-unit to 4 decimals) or an explicit 0–8 decimals. */
+ * whole units floored, sub-unit to 4 decimals) or an explicit 0–10 decimals
+ * (TV's QTY precision list: Default, Integer, 1–10). */
 export function formatQty(qty: number, precision?: number): string {
   if (typeof precision === "number" && Number.isFinite(precision)) {
-    const p = Math.min(8, Math.max(0, Math.round(precision)));
+    const p = Math.min(10, Math.max(0, Math.round(precision)));
     return qty.toFixed(p);
   }
   if (qty >= 1) return Math.floor(qty).toString();
@@ -257,12 +258,12 @@ export function levelFromTicks(
 
 /**
  * The Stats dropdown of TradingView's Style tab (INFO), in its order, from
- * the Short Position help page's screenshot. All thirteen are on by
- * default; `positionStats` on a drawing holds the enabled subset
- * (undefined = all). The label lines are built from these parts:
- * target line = TP price / percent / tick offset, TP amount, TP PL;
- * stop line = the SL five; middle lines = Open/closed PL, Qty,
- * Risk/reward ratio.
+ * the Short Position help page's screenshot. `positionStats` on a drawing
+ * holds the enabled subset (undefined = all thirteen on — the pre-A-029
+ * behaviour, kept for stored drawings that never had an explicit list).
+ * TradingView's own default is NOT all thirteen: TP PL and SL PL are OFF
+ * (live-TV capture, 3 Dec 2026) — POSITION_STATS_TV_DEFAULT is what new
+ * drawings carry.
  */
 export const POSITION_STATS = [
   { key: "tpPrice", label: "TP price offset" },
@@ -280,9 +281,16 @@ export const POSITION_STATS = [
   { key: "slPl", label: "SL PL" },
 ] as const;
 
+/** TradingView's Stats default: every stat on except TP PL and SL PL. */
+export const POSITION_STATS_TV_DEFAULT: readonly string[] = POSITION_STATS.map((s) => s.key).filter(
+  (k) => k !== "tpPl" && k !== "slPl",
+);
+
 export type PositionStatKey = (typeof POSITION_STATS)[number]["key"];
 
-/** True when a stat is shown (undefined = all on, TradingView's default). */
+/** True when a stat is shown (undefined = all on, the pre-A-029 behaviour
+ * for stored drawings without an explicit list; new drawings carry
+ * POSITION_STATS_TV_DEFAULT). */
 export function positionStatEnabled(stats: readonly string[] | undefined, key: PositionStatKey): boolean {
   return stats === undefined || stats.includes(key);
 }

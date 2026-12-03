@@ -589,6 +589,9 @@ export interface DrawingLine {
   riskMode?: "percent" | "amount";
   /** Position absolute risk amount in account currency (riskMode "amount"). */
   riskAmount?: number;
+  /** Position account currency (Inputs-tab dropdown; undefined = Default).
+   * Display only — no conversion is applied. */
+  accountCurrency?: string;
   /** Position quantity display precision in decimals (undefined = Default). */
   qtyPrecision?: number;
   /** Position label text colour (Style tab Text; TV default white). */

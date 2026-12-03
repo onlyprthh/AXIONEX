@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DrawingSettingsDialog } from "../pages/trading/DrawingToolsOverlay.tsx";
@@ -755,13 +755,6 @@ describe("position dialog (drawings-recon 03 P4/P5/P1)", () => {
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ targetPrice: 110.01 }));
   });
 
-  it("edits the point value", async () => {
-    const { onUpdate } = renderDialog(longPos);
-    fireEvent.change(screen.getByLabelText("Point value"), { target: { value: "0.5" } });
-    fireEvent.click(screen.getByRole("button", { name: "Ok" }));
-    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ pointValue: 0.5 }));
-  });
-
   it("typing a new entry shifts stop and target by the delta", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog(longPos);
@@ -832,6 +825,41 @@ describe("position dialog tabs and Inputs (long position, drawings-recon 04)", (
     fireEvent.change(screen.getByLabelText("QTY precision"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ qtyPrecision: 2 }));
+  });
+
+  it("offers the account currency dropdown with TV's list (A-029 part 6)", async () => {
+    const user = userEvent.setup();
+    const { onUpdate } = renderDialog(longPos);
+    const currency = screen.getByLabelText("Account currency");
+    expect(currency).toHaveValue("Default");
+    const options = within(currency as HTMLElement);
+    expect(options.getByRole("option", { name: "USD" })).toBeInTheDocument();
+    expect(options.getByRole("option", { name: "EUR" })).toBeInTheDocument();
+    expect(options.getByRole("option", { name: "INR" })).toBeInTheDocument();
+    expect(options.getByRole("option", { name: "USDT" })).toBeInTheDocument();
+    await user.selectOptions(currency, "EUR");
+    await user.click(screen.getByRole("button", { name: "Ok" }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ accountCurrency: "EUR" }));
+  });
+
+  it("shows USD (not $) as the absolute-risk mode (A-029 part 6)", () => {
+    renderDialog(longPos);
+    const riskMode = within(screen.getByLabelText("Risk mode") as HTMLElement);
+    expect(riskMode.getByRole("option", { name: "USD" })).toBeInTheDocument();
+    expect(riskMode.queryByRole("option", { name: "$" })).toBeNull();
+  });
+
+  it("has no Point value row — TV's Inputs has none (A-029 part 6)", () => {
+    renderDialog(longPos);
+    expect(screen.queryByLabelText("Point value")).toBeNull();
+  });
+
+  it("offers QTY precision as Default / Integer / 1–10 (A-029 part 6)", () => {
+    renderDialog(longPos);
+    const qty = within(screen.getByLabelText("QTY precision") as HTMLElement);
+    expect(qty.getByRole("option", { name: "Default" })).toBeInTheDocument();
+    expect(qty.getByRole("option", { name: "Integer" })).toBeInTheDocument();
+    expect(qty.getByRole("option", { name: "10" })).toBeInTheDocument();
   });
 });
 

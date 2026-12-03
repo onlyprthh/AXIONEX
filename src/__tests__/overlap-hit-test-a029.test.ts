@@ -85,3 +85,38 @@ describe("A-029 overlapping boxes: a corner beats an overlapping body", () => {
     expect(hitTest(entries, { x: 100, y: 100 })).toEqual({ id: "outer", region: { kind: "point", timeKey: "time", priceKey: "price" } });
   });
 });
+
+describe("A-029 long position overlapping a volume profile: the position's corners win", () => {
+  // The owner's video (XAUUSD 15m): dragging the Long Position's corner
+  // moved the overlapping volume profile instead — the position's right
+  // corners (the box's top-right / bottom-right) were body-only, so the
+  // topmost profile's body swallowed them. They are handles now.
+  function position(id: string): ResolvedEntry {
+    return {
+      d: { id, type: "position", side: "long", color: "#808080" } as DrawingLine,
+      x1: 100, y1: 200, x2: 300, y2: 200,
+      yTarget: 150, yStop: 250,
+      state: "normal",
+    };
+  }
+
+  it("the position's right corners grab the position, not the profile underneath", () => {
+    const entries = [
+      position("pos"),
+      profile("outer", 150, 100, 350, 300, [{ x: 150, y: 100 }, { x: 350, y: 300 }]),
+    ];
+    expect(hitTest(entries, { x: 300, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time2", priceKey: "targetPrice" } });
+    expect(hitTest(entries, { x: 300, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time2", priceKey: "stopPrice" } });
+    // The left corners are the existing level handles.
+    expect(hitTest(entries, { x: 100, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: null, priceKey: "targetPrice" } });
+    expect(hitTest(entries, { x: 100, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: null, priceKey: "stopPrice" } });
+  });
+
+  it("a body point inside both still takes the topmost profile", () => {
+    const entries = [
+      position("pos"),
+      profile("outer", 150, 100, 350, 300, [{ x: 150, y: 100 }, { x: 350, y: 300 }]),
+    ];
+    expect(hitTest(entries, { x: 250, y: 200 })).toEqual({ id: "outer", region: { kind: "body" } });
+  });
+});

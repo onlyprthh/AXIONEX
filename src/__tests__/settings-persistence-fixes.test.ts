@@ -37,9 +37,13 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
     } as unknown as DrawingLine;
     expect(pickStyle(position)).toMatchObject({
       accountSize: 5000, lotSize: 2, riskPct: 10, riskMode: "amount", riskAmount: 50,
-      leverage: 500, pointValue: 10, qtyPrecision: 2, positionTextColor: "#123456",
+      leverage: 500, qtyPrecision: 2, positionTextColor: "#123456",
       positionFontSize: 14, positionStats: ["a"], compactStats: true,
     });
+    // Point value is not a schema field (TV's Inputs has no such row, A-029
+    // part 6), so templates/defaults no longer carry it — a stored drawing
+    // keeps its own value for the sizing math.
+    expect(pickStyle(position)).not.toHaveProperty("pointValue");
     const fib = {
       id: "f", type: "fibonacci", price: 100, price2: 90,
       fibLevelsWidth: 3, fibLevelsLineStyle: "dashed", fibLevelOpacities: { "0.618": 0.5 },
@@ -120,8 +124,9 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
       lineStyle: "dashed", textAlignH: "left", textAlignV: "bottom",
       showStats: true, statsFields: { price: true },
     });
-    expect(validateStylePatch("position", { riskMode: "all-in", qtyPrecision: 9 })).toEqual({});
+    expect(validateStylePatch("position", { riskMode: "all-in", qtyPrecision: 11 })).toEqual({});
     expect(validateStylePatch("position", { riskMode: "amount", qtyPrecision: 3 })).toEqual({ riskMode: "amount", qtyPrecision: 3 });
+    expect(validateStylePatch("position", { riskMode: "amount", qtyPrecision: 10 })).toEqual({ riskMode: "amount", qtyPrecision: 10 });
     expect(validateStylePatch("fibonacci", { fibLevelsLineStyle: "dotted", middleLineStyle: "wavy" })).toEqual({ fibLevelsLineStyle: "dotted" });
   });
 

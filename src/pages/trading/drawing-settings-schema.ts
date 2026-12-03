@@ -1,4 +1,13 @@
 import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, minimumDrawingWidth, maximumDrawingWidth, sharpDrawingWidth, DEFAULT_DRAWING_STROKE, MAX_DRAWING_STROKE, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
+import { POSITION_STATS_TV_DEFAULT } from "../../lib/chart-plugins/drawing-tools/position-math.ts";
+
+/** TradingView's account-currency list for the position Inputs tab (live-TV
+ * capture, 3 Dec 2026): "Default" plus these codes, in TV's order. The
+ * currency is display-only — no conversion is applied. */
+export const POSITION_CURRENCIES = [
+  "Default", "USD", "EUR", "AUD", "GBP", "NZD", "CAD", "CHF", "HKD", "JPY",
+  "NOK", "RUB", "SEK", "SGD", "TRY", "ZAR", "BTC", "ETH", "MYR", "KRW", "USDT", "INR",
+] as const;
 
 /** Line-style samples for the dialog's style buttons. */
 export const LINE_STYLES: Array<{ style: DrawingLineStyle; dash: string }> = [
@@ -594,21 +603,21 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
     "position",
     [
       { key: "accountSize", kind: "number", label: "Account size", tab: "inputs", default: 1000, clamp: [1, 1e12], consumes: "position-math.ts:positionSizing" },
+      { key: "accountCurrency", kind: "select", label: "Currency", tab: "inputs", default: undefined, consumes: "DrawingToolsOverlay.tsx:PositionInputs" },
       { key: "lotSize", kind: "number", label: "Lot size", tab: "inputs", default: 1, clamp: [0.01, 1e6], consumes: "position-math.ts:positionSizing" },
       { key: "riskPct", kind: "number", label: "Risk %", tab: "inputs", default: 25, clamp: [0, 100], consumes: "position-math.ts:positionSizing" },
       { key: "riskMode", kind: "select", label: "Risk mode", tab: "inputs", default: "percent", consumes: "position-math.ts:positionSizing" },
       { key: "riskAmount", kind: "number", label: "Risk amount", tab: "inputs", default: undefined, clamp: [0.01, 1e12], consumes: "position-math.ts:positionSizing" },
       { key: "leverage", kind: "number", label: "Leverage", tab: "inputs", default: 10000, clamp: [1, 1e6], consumes: "position-math.ts:positionSizing" },
-      { key: "pointValue", kind: "number", label: "Point value", tab: "inputs", default: 1, clamp: [0.000001, 1e6], consumes: "position-math.ts:positionSizing" },
       { key: "qtyPrecision", kind: "select", label: "QTY precision", tab: "inputs", default: undefined, consumes: "position-math.ts:formatQty" },
-      // TV's first Style row is "Lines (grey, solid)" (live-TV settings
-      // test, 29 Nov 2026): the entry line and level edges. The dialog
-      // already renders the generic Color / Width / Style rows for
-      // positions, but the schema omitted them, so "Set as default" and
-      // templates never captured the Lines row. The line follows the
-      // global default width (A-018: the owner's 2px default governs;
-      // TV's own Lines row is 1px).
-      ...lineFields("#787b86", DEFAULT_DRAWING_STROKE, "renderers.ts:renderPosition"),
+      // TV's first Style row is "Lines" (live-TV capture, 3 Dec 2026):
+      // #808080, 100%, solid, thinnest (1px) — the entry line and both
+      // level edges. The dialog already renders the generic Color / Width /
+      // Style rows for positions, but the schema used to carry the old
+      // #787b86 / 2px factory values, so "Set as default" and templates
+      // never captured TV's Lines row. Stored drawings keep their own
+      // Lines values; only new drawings get these.
+      ...lineFields("#808080", 1, "renderers.ts:renderPosition"),
       { key: "positionProfitColor", kind: "color", label: "Profit zone", tab: "style", default: "#089981", consumes: "renderers.ts:renderPosition" },
       { key: "positionProfitOpacity", kind: "opacity", label: "Profit zone opacity", tab: "style", default: 0.2, clamp: [0, 1], consumes: "renderers.ts:renderPosition" },
       { key: "positionStopColor", kind: "color", label: "Stop zone", tab: "style", default: "#f23645", consumes: "renderers.ts:renderPosition" },
@@ -616,7 +625,7 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       { key: "positionTextColor", kind: "color", label: "Text color", tab: "style", default: "#ffffff", consumes: "renderers.ts:renderPosition" },
       { key: "positionFontSize", kind: "fontSize", label: "Text font size", tab: "style", default: 12, clamp: [8, 40], consumes: "renderers.ts:renderPosition" },
       { key: "showPriceLabels", kind: "toggle", label: "Price labels", tab: "style", default: true, consumes: "drawings-primitive.ts:appendAxisViews" },
-      { key: "positionStats", kind: "positionStats", label: "Stats", tab: "style", default: undefined, consumes: "renderers.ts:renderPosition" },
+      { key: "positionStats", kind: "positionStats", label: "Stats", tab: "style", default: [...POSITION_STATS_TV_DEFAULT], consumes: "renderers.ts:renderPosition" },
       { key: "compactStats", kind: "toggle", label: "Compact stats mode", tab: "style", default: false, consumes: "renderers.ts:renderPosition" },
       { key: "alwaysShowStats", kind: "toggle", label: "Always show statistics", tab: "style", default: false, consumes: "renderers.ts:renderPosition" },
     ],
@@ -739,6 +748,7 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   textAlignH: ["left", "center", "right"],
   textAlignV: ["top", "middle", "bottom"],
   riskMode: ["percent", "amount"],
+  accountCurrency: ["Default", "USD", "EUR", "AUD", "GBP", "NZD", "CAD", "CHF", "HKD", "JPY", "NOK", "RUB", "SEK", "SGD", "TRY", "ZAR", "BTC", "ETH", "MYR", "KRW", "USDT", "INR"],
   statsPosition: ["end", "middle", "start", "auto"],
   profileVolumeMode: ["upDown", "total", "delta"],
   profilePlacement: ["left", "right"],
@@ -778,7 +788,7 @@ export function validateStylePatch(
       continue;
     }
     if (key === "qtyPrecision") {
-      if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 8) out[key] = value;
+      if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 10) out[key] = value;
       continue;
     }
     if (key === "fibLevelOrder") {

@@ -463,15 +463,20 @@ function pointHit(e: ResolvedEntry, timeKey: TimeKey | null, priceKey: PriceKey 
 }
 
 // Position handles: target / entry / stop on the left edge; the entry's right
-// end resizes the width. Body = anywhere inside the entry↔stop↔target span.
+// end resizes the width. The box's two RIGHT corners are handles too
+// (A-029): dragging one resizes the width and moves that level, so a corner
+// grab on a position overlapping a volume profile takes the position, not
+// the profile underneath — the two-pass hitTest prefers any handle over
+// every body. Body = anywhere inside the entry↔stop↔target span.
 // Overlapping handles resolve to the NEAREST (M5), not first-match.
 function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const { x1, x2, y1, yStop, yTarget } = e;
   if (x1 === null || x2 === null || y1 === null) return null;
   const xa = Math.min(x1, x2);
   const xb = Math.max(x1, x2);
-  // Handles sit on the left edge (target, entry, stop) and at the entry's
-  // right end (width), as on TradingView.
+  // Handles sit on the left edge (target, entry, stop), at the entry's
+  // right end (width), and on the box's two right corners (width + level),
+  // as on TradingView.
   const handle = nearest<Hit>(
     [
       ...(yTarget != null
@@ -482,6 +487,12 @@ function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
         : []),
       { dist: dist(p, { x: xa, y: y1 }), value: pointHit(e, "time", "price") },
       { dist: dist(p, { x: xb, y: y1 }), value: pointHit(e, "time2", null) },
+      ...(yTarget != null
+        ? [{ dist: dist(p, { x: xb, y: yTarget }), value: pointHit(e, "time2", "targetPrice") }]
+        : []),
+      ...(yStop != null
+        ? [{ dist: dist(p, { x: xb, y: yStop }), value: pointHit(e, "time2", "stopPrice") }]
+        : []),
     ],
     tol.handle,
   );

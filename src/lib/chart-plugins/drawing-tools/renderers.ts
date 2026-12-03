@@ -468,14 +468,20 @@ function renderText(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): v
 }
 
 // ── Position tool (long/short risk-reward) ───────────────────────────────────
-// TradingView's look: 20 % profit / stop zones without borders, a cold-grey
-// entry line, the stretch already played filled once more up to the close,
-// a dashed path from entry to close, square level handles and circle entry
-// handles on the left edge, and stats labels while hovered or selected.
+// TradingView's look (live-TV capture, 3 Dec 2026): two stacked translucent
+// boxes (profit #089981 20%, stop #f23645 20%), thin SOLID grey lines
+// (#808080, 1px) for the entry line and both level edges, solid price-axis
+// tags (target teal, entry grey, stop red), stats pills only while
+// selected/hovered (or "Always show stats"), and 4 handles when selected
+// (white squares with a blue outline, blue circle at the entry's left
+// end). No dotted line, no arrowhead, no re-filled "played" stretch, and
+// no title text on the chart — the old entry→close dashed path with its
+// 12px arrowhead is what the owner flagged as the white cross + dotted
+// line, and it is gone.
 
 const POS_PROFIT = "#089981";
 const POS_STOP = "#f23645";
-const POS_LINE = "#787b86";
+const POS_LINES = "#808080";
 const POS_FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
 
 function renderPosition(
@@ -541,29 +547,16 @@ function renderPosition(
     else break;
   }
   const outcome = positionOutcome(input, t1, t2, bars, lastPrice);
-  // P7: price → y through the series (correct on a log scale), falling
-  // back to the entry/target interpolation only when no mapper exists.
-  const yOf = (price: number) =>
-    info.priceToY?.(price) ??
-    (d.targetPrice === d.price ? y1 : y1 + ((price - d.price) * (yTarget - y1)) / (d.targetPrice! - d.price));
 
-  if (outcome.entryBar) {
-    const xe = info.timeToX(outcome.entryBar.time);
-    const xc = info.timeToX(outcome.closeTime);
-    if (xe !== null && xc !== null) {
-      const yc = yOf(outcome.closePrice);
-      posFill(scope, Math.max(xa, xe), Math.min(xb, xc), y1, yc, hexToRgba(outcome.pnl >= 0 ? d.positionProfitColor ?? POS_PROFIT : d.positionStopColor ?? POS_STOP, outcome.pnl >= 0 ? profitAlpha : stopAlpha));
-      // Entry → close path: dashed, ending in an arrow (TradingView's rightend Arrow).
-      const pa = toBitmap(scope, xe, y1);
-      const pb = toBitmap(scope, xc, yc);
-      strokeLine(scope, pa, pb, POS_LINE, 1, [4, 4]);
-      if (pa.x !== pb.x || pa.y !== pb.y) drawArrowhead(scope, pa, pb, POS_LINE);
-    }
-  }
-  // Level edges in the zone colours, then the entry line.
-  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), hexToRgba(d.positionProfitColor ?? POS_PROFIT, profitAlpha), d.width ?? 1);
-  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), hexToRgba(d.positionStopColor ?? POS_STOP, stopAlpha), d.width ?? 1);
-  strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xb, y1), d.color, d.width ?? 1, dashFor(d.lineStyle, d.width ?? 1));
+  // The three lines — entry, target edge, stop edge — are all the Style-tab
+  // Lines row (TV: #808080, solid, thinnest by default), never the zone
+  // colours and never dashed.
+  const lineColor = d.color ?? POS_LINES;
+  const lineWidth = d.width ?? 1;
+  const lineDash = dashFor(d.lineStyle, lineWidth);
+  strokeLine(scope, toBitmap(scope, xa, yTarget), toBitmap(scope, xb, yTarget), lineColor, lineWidth, lineDash);
+  strokeLine(scope, toBitmap(scope, xa, yStop), toBitmap(scope, xb, yStop), lineColor, lineWidth, lineDash);
+  strokeLine(scope, toBitmap(scope, xa, y1), toBitmap(scope, xb, y1), lineColor, lineWidth, lineDash);
 
   // Drawn in TradingView's order: lines, then the labels over them, then the
   // drag handles on top of everything.
@@ -573,10 +566,15 @@ function renderPosition(
     renderPositionLabels(scope, e, info, input, outcome, { xa, xb, y1, yTarget: clampY(yTarget), yStop: clampY(yStop) });
   }
   if (showHandles(e)) {
-    drawSquareHandle(scope, toBitmap(scope, xa, yTarget));
-    drawSquareHandle(scope, toBitmap(scope, xa, yStop));
-    drawHandle(scope, toBitmap(scope, xa, y1));
-    drawHandle(scope, toBitmap(scope, xb, y1));
+    // TV's 4 handles (live-TV capture, 3 Dec 2026): a white square with a
+    // blue outline at the left end of the target line, a solid blue circle
+    // at the left end of the entry line, a white square at the right end
+    // of the entry line, and a white square at the left end of the stop
+    // line.
+    drawPositionSquareHandle(scope, toBitmap(scope, xa, yTarget));
+    drawPositionSquareHandle(scope, toBitmap(scope, xa, yStop));
+    drawPositionCircleHandle(scope, toBitmap(scope, xa, y1));
+    drawPositionSquareHandle(scope, toBitmap(scope, xb, y1));
   }
 }
 
@@ -664,7 +662,7 @@ function renderPositionLabels(
   if (target.length) posLabel(scope, xm, yTarget, targetAbove ? "above" : "below", target, d.positionProfitColor ?? POS_PROFIT, undefined, levelGap, fontSize, textColor);
   if (stop.length) posLabel(scope, xm, yStop, targetAbove ? "below" : "above", stop, d.positionStopColor ?? POS_STOP, undefined, levelGap, fontSize, textColor);
   // Grey at zero, else green / red, with a white border.
-  if (middle.length) posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? d.positionProfitColor ?? POS_PROFIT : pnl < 0 ? d.positionStopColor ?? POS_STOP : POS_LINE, "#39414f", 0, fontSize, textColor);
+  if (middle.length) posLabel(scope, xm, Math.round(yMid), "center", middle, pnl > 0 ? d.positionProfitColor ?? POS_PROFIT : pnl < 0 ? d.positionStopColor ?? POS_STOP : POS_LINES, "#39414f", 0, fontSize, textColor);
 }
 
 function posFill(
@@ -696,6 +694,33 @@ function drawSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void 
   ctx.lineWidth = HANDLE_LINE_WIDTH * scope.horizontalPixelRatio;
   ctx.strokeStyle = HANDLE_COLOR;
   ctx.stroke();
+  ctx.restore();
+}
+
+/** Position-tool handles (TV's look, live-TV capture 3 Dec 2026): white
+ * squares with a blue outline, and a solid blue circle at the entry's
+ * left end — unlike the dark graphite handles of every other tool. */
+function drawPositionSquareHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void {
+  const ctx = scope.context;
+  const r = HANDLE_RADIUS * scope.horizontalPixelRatio;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(p.x - r, p.y - r, r * 2, r * 2, 2 * scope.horizontalPixelRatio);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.lineWidth = HANDLE_LINE_WIDTH * scope.horizontalPixelRatio;
+  ctx.strokeStyle = HANDLE_COLOR;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPositionCircleHandle(scope: BitmapCoordinatesRenderingScope, p: BPt): void {
+  const ctx = scope.context;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, HANDLE_RADIUS * scope.horizontalPixelRatio, 0, Math.PI * 2);
+  ctx.fillStyle = HANDLE_COLOR;
+  ctx.fill();
   ctx.restore();
 }
 

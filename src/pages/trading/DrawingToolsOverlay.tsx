@@ -31,6 +31,7 @@ import {
 } from "./constants.ts";
 import {
   FONT_SIZES,
+  POSITION_CURRENCIES,
   SCHEMA_VERSION,
   getToolSchema,
   schemaDefaultsFor,
@@ -543,7 +544,6 @@ function PositionTicksRow({
 function PositionInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
   const long = drawing.side !== "short";
   const side = long ? ("long" as const) : ("short" as const);
-  const [accountError, setAccountError] = useState<string | null>(null);
   const check = (next: Partial<DrawingLine>) => {
     const merged = { ...drawing, ...next };
     return validatePosition({
@@ -563,13 +563,21 @@ function PositionInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
   };
   const riskMode = drawing.riskMode ?? "percent";
   const riskValue = riskMode === "amount" ? (drawing.riskAmount ?? "") : (drawing.riskPct ?? POSITION_DEFAULTS.riskPct);
-  // TradingView's Inputs-tab order (help pages, 28 Nov 2026): Account size,
-  // Lot size, Risk, Entry price, Leverage, then PROFIT LEVEL / STOP LEVEL
-  // (Ticks + Price each), then QTY precision. Point value stays after
-  // Leverage — TV's screenshot omits it, but the sizing needs it and the
-  // formulas document it.
+  // TradingView's Inputs-tab order (live-TV capture, 3 Dec 2026): Account
+  // size (+ currency dropdown), Lot size, Risk (% / USD), Entry price,
+  // Leverage, then PROFIT LEVEL / STOP LEVEL (Ticks + Price each), then
+  // QTY precision (Default, Integer, 1–10 decimals). TV has no Point
+  // value row — the sizing still defaults it to 1 in the math.
   return <div className="position-input-form space-y-3">
-    <SettingsRow label="Account size"><div className="flex gap-2 items-center"><input type="number" aria-label="Account size" min={1} step="any" value={drawing.accountSize??POSITION_DEFAULTS.accountSize} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n)&&n>0)patch({accountSize:n});}}/><span className="position-currency-note" title="Account and risk are calculated in the configured account currency. Currency conversion is not supported.">Default</span></div></SettingsRow>
+    <SettingsRow label="Account size"><div className="flex gap-2 items-center"><input type="number" aria-label="Account size" min={1} step="any" value={drawing.accountSize??POSITION_DEFAULTS.accountSize} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n)&&n>0)patch({accountSize:n});}}/><select
+      aria-label="Account currency"
+      title="Account and risk are calculated in the configured account currency. Currency conversion is not supported."
+      value={drawing.accountCurrency ?? "Default"}
+      onChange={(e) => patch({ accountCurrency: e.target.value === "Default" ? undefined : e.target.value })}
+      className="rounded border border-border bg-background px-2 py-1 text-xs"
+    >
+      {POSITION_CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+    </select></div></SettingsRow>
     <NumRow label="Lot size" value={drawing.lotSize ?? POSITION_DEFAULTS.lotSize} onChange={(v) => { if (v > 0) patch({ lotSize: v }); }} />
     <SettingsRow label="Risk">
       <div className="flex items-center gap-2">
@@ -593,20 +601,12 @@ function PositionInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
           className="rounded border border-border bg-background px-2 py-1 text-xs"
         >
           <option value="percent">%</option>
-          <option value="amount">$</option>
+          <option value="amount">USD</option>
         </select>
       </div>
     </SettingsRow>
     <PositionPriceRow key={`entry-${drawing.price}`} label="Entry price" value={drawing.price} tickSize={tickSize} onCommit={updateEntry} />
     <NumRow label="Leverage" value={drawing.leverage ?? POSITION_DEFAULTS.leverage} onChange={(v) => { if (v > 0) patch({ leverage: v }); }} />
-    <div>
-      <NumRow label="Point value" value={drawing.pointValue ?? 1} onChange={(v) => {
-        if (v > 0) { patch({ pointValue: v }); setAccountError(null); }
-        else setAccountError("Point value must be greater than 0.");
-      }} />
-      {accountError && <p role="alert" className="pt-1 text-right text-[11px] text-[#f23645]">{accountError}</p>}
-      <p className="pt-1 text-[11px] text-muted-foreground">Currency value of one price unit per lot. Default 1; set it for instruments where a point is not worth 1 currency unit.</p>
-    </div>
     <div className="space-y-3 border-t border-border pt-3">
       <div className="text-[11px] font-medium text-muted-foreground">PROFIT LEVEL</div>
       <PositionTicksRow key={`target:${drawing.targetPrice}:${drawing.price}`} label="Ticks" ariaLabel="Profit level ticks" level={drawing.targetPrice} entry={drawing.price} side={side} which="target" tickSize={tickSize} onCommit={(v) => {
@@ -646,7 +646,8 @@ function PositionInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
         className="rounded border border-border bg-background px-2 py-1 text-xs"
       >
         <option value="default">Default</option>
-        {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+        <option value="0">Integer</option>
+        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n}</option>)}
       </select>
     </SettingsRow>
   </div>;

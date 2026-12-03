@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DrawingToolsManager } from "../lib/chart-plugins/drawing-tools/manager.ts";
+import { POSITION_STATS_TV_DEFAULT } from "../lib/chart-plugins/drawing-tools/position-math.ts";
 import { fromChartTime, toChartTime } from "../lib/chart-time.ts";
 import type { DrawingLine, DrawingTool } from "../pages/trading/constants.ts";
 
@@ -113,6 +114,16 @@ describe("short position placement and drags (drawings-recon 05)", () => {
     const d = place();
     expect(Math.abs(d.targetPrice! - d.price) / Math.abs(d.price - d.stopPrice!)).toBeCloseTo(1, 9);
     expect(d.time2).toBe(T0 + 6000 + 15 * 3600);
+  });
+
+  it("places with TradingView's Lines + Stats defaults (A-029 part 6)", () => {
+    const d = place();
+    expect(d.color).toBe("#808080");
+    expect(d.width).toBe(1);
+    expect(d.lineStyle).toBe("solid");
+    expect(d.positionStats).toEqual([...POSITION_STATS_TV_DEFAULT]);
+    expect(d.positionStats).not.toContain("tpPl");
+    expect(d.positionStats).not.toContain("slPl");
   });
 
   it("entry drag moves the entry only, clamped between target and stop", () => {
