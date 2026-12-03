@@ -58,7 +58,7 @@ import {
   WidthButtons,
 } from "./drawing-settings-widgets.tsx";
 import { VISIBILITY_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
-import { profileValueAreaFor } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
+import { profileValueAreaFor, profilePoints } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import {
   displaceDrawings,
   isFillCapable,
@@ -841,6 +841,20 @@ function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEdit
   // volume profiles shows ONLY "#1 (bar)" and "#2 (bar)" for FRVP and
   // only "#1 (bar)" for AVP — bar borders, no Price/Time/Date rows.
   const isProfile = drawing.type === "frvp" || drawing.type === "avp";
+  if (isProfile) {
+    const anchors = profilePoints(drawing);
+    const updateTime = (index: number, time: number) => {
+      const points = anchors.map((p, i) => i === index ? { ...p, time } : p);
+      const first = points[0];
+      if (!first) return;
+      patch({ points, time: first.time, price: first.price, time2: points[1]?.time, price2: points[1]?.price });
+    };
+    return <div className="space-y-3">{anchors.map((point, index) => <div key={index} className="space-y-2 border-b border-border/50 pb-2">
+      <SettingsRow label={`#${index + 1} (price reference)`}><input aria-label={`Price ${index + 1}`} type="number" readOnly value={point.price} className="bg-secondary text-xs rounded px-1.5 py-1 w-28 text-right tabular-nums" /></SettingsRow>
+      {barIndexOf && barTimeAt && <NumRow label={`#${index + 1} (bar)`} value={barIndexOf(point.time) ?? undefined} onChange={bar => { const time = barTimeAt(Math.round(bar)); if (time != null) updateTime(index, time); }} />}
+      <DateTimeInput label={`Date ${index + 1}`} time={point.time} onChange={time => updateTime(index, time)} />
+    </div>)}<p className="text-[11px] text-muted-foreground">Price range is calculated from the candles in the selected time range.</p></div>;
+  }
   const setPoint = (index: number, p: Partial<{ time: number; price: number }>) => {
     if (!drawing.points?.length) return;
     const points = drawing.points.map((point, i) => i === index ? { ...point, ...p } : point);
@@ -1054,7 +1068,7 @@ function LineStyleSection({
         <SettingsRow label="Developing VA line style"><LineStyleButtons current={drawing.profileDevelopingVaLineStyle ?? "solid"} onPick={(profileDevelopingVaLineStyle) => patch({ profileDevelopingVaLineStyle })} /></SettingsRow>
         <ToggleRow label="Histogram box enabled" checked={drawing.profileShowBox !== false} onChange={(profileShowBox) => patch({ profileShowBox })} />
         <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#26c6da"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
-        <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.05} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.05) * 100)}%</span></div></SettingsRow>
+        <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.01} value={drawing.profileBoxOpacity ?? 0.05} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.05) * 100)}%</span></div></SettingsRow>
       </>
     );
   }

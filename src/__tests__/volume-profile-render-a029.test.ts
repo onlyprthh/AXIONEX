@@ -340,7 +340,7 @@ describe("A-029 part 3: per-tool TV colours, widths and row shapes", () => {
     expect(rowStrokes).toHaveLength(8);
     // Row bands are 3px tall (tick-aligned rowH 3: y 17–20, 14–17,
     // 11–14, 8–11 top-down); the lines sit on their centres, not tops.
-    expect(rowStrokes.map((s) => s.y1).sort((a, b) => a - b)).toEqual([9, 12, 15, 18, 9, 12, 15, 18].sort((a, b) => a - b));
+    expect(rowStrokes.map((s) => s.y1).sort((a, b) => a - b)).toEqual([9.5, 12.5, 15.5, 18.5, 9.5, 12.5, 15.5, 18.5].sort((a, b) => a - b));
     // Up segments start at the box's left edge; down segments follow them.
     expect(rowStrokes.filter((s) => s.x1 === 20)).toHaveLength(4);
     // Width 70% of the 20px box = 14px max row; each half (up/down 10 of

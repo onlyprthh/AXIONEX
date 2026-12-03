@@ -115,13 +115,15 @@ export function NumRow({
         type="number"
         aria-label={label}
         step="any"
+        min={min}
+        max={max}
         value={value != null && Number.isFinite(value) ? value : ""}
         onChange={(e) => {
           const v = Number.parseFloat(e.target.value);
           const c = clamp(v);
           if (c !== null) onChange(c);
         }}
-        className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right"
+        className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right tabular-nums"
       />
     </SettingsRow>
   );

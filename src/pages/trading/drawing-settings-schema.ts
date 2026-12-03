@@ -1,3 +1,4 @@
+import { profileFactoryDefaults } from "../../market/profileDefaults.ts";
 import { DEFAULT_FILL_OPACITY, TEXT_TOOLS, minimumDrawingWidth, maximumDrawingWidth, sharpDrawingWidth, DEFAULT_DRAWING_STROKE, MAX_DRAWING_STROKE, type DrawingLine, type DrawingLineStyle, type DrawingType } from "./constants.ts";
 import { POSITION_STATS_TV_DEFAULT } from "../../lib/chart-plugins/drawing-tools/position-math.ts";
 
@@ -292,140 +293,56 @@ const fibFields = (): SettingsField[] => [
       { key: "fibLevelStyles", kind: "lineStyle", label: "Level line styles", tab: "style", default: undefined, consumes: "resolve.ts:resolveFibLevels" },
 ];
 
+function profileFields(type: "frvp" | "avp"): SettingsField[] {
+  const defaults = profileFactoryDefaults(type);
+  const fields: SettingsField[] = [
+    { key: "profileRowLayout", kind: "select", label: "Rows layout", tab: "inputs", default: undefined, consumes: "volume-profile.ts:calculateVolumeProfile" },
+    { key: "profileRows", kind: "number", label: "Row size", tab: "inputs", default: undefined, clamp: [1, 500], consumes: "volume-profile.ts:calculateVolumeProfile" },
+    { key: "profileRowSize", kind: "number", label: "Row size", tab: "inputs", default: undefined, clamp: [0.000001, 1e6], consumes: "volume-profile.ts:calculateVolumeProfile" },
+    { key: "profileVolumeMode", kind: "select", label: "Volume", tab: "inputs", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileValueArea", kind: "number", label: "Value area volume", tab: "inputs", default: undefined, clamp: [1, 100], consumes: "volume-profile.ts:calculateVolumeProfile" },
+    ...(type === "frvp" ? [{ key: "profileExtendRight", kind: "toggle", label: "Extend right", tab: "inputs", default: undefined, consumes: "drawings-primitive.ts:resolveDrawing" }] : []),
+    { key: "profileShowHistogram", kind: "toggle", label: "Volume profile", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileShowValues", kind: "toggle", label: "Values", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileValuesColor", kind: "color", label: "Values", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileWidth", kind: "number", label: "Width (% of the box)", tab: "style", default: undefined, clamp: [0.01, 1], consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profilePlacement", kind: "select", label: "Placement", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileUpColor", kind: "color", label: "Up volume", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileDownColor", kind: "color", label: "Down volume", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileVaUpColor", kind: "color", label: "Value area up", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileVaDownColor", kind: "color", label: "Value area down", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileShowVah", kind: "toggle", label: "VAH", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileVahColor", kind: "color", label: "VAH", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: undefined, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileVahLineStyle", kind: "lineStyle", label: "VAH style", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileShowVal", kind: "toggle", label: "VAL", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileValColor", kind: "color", label: "VAL", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: undefined, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileValLineStyle", kind: "lineStyle", label: "VAL style", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileShowPoc", kind: "toggle", label: "POC", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profilePocColor", kind: "color", label: "POC", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profilePocWidth", kind: "number", label: "POC width", tab: "style", default: undefined, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profilePocLineStyle", kind: "lineStyle", label: "POC style", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileExtendPocRight", kind: "toggle", label: "Extend POC right", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileShowDevelopingPoc", kind: "toggle", label: "Developing POC", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileDevelopingPocColor", kind: "color", label: "Developing POC", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: undefined, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileDevelopingPocLineStyle", kind: "lineStyle", label: "Developing POC style", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileShowDevelopingVa", kind: "toggle", label: "Developing VA", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileDevelopingVaColor", kind: "color", label: "Developing VA", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: undefined, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileShowBox", kind: "toggle", label: "Histogram box enabled", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: undefined, consumes: "measuretools.ts:renderMeasureTool" },
+    { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: undefined, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
+    ...(type === "avp" ? [{ key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "inputs", default: undefined, consumes: "drawings-primitive.ts:_rebuildAxisViews" }] : []),
+  ];
+  return fields.map(field => ({ ...field, default: defaults[field.key as keyof DrawingLine] }));
+}
+
 export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
-  // Volume profiles (FRVP + AVP) share one dialog shape, rebuilt against
-  // the live TradingView capture (A-029, 3 Dec 2026, EURUSD 1h) — but the
-  // DEFAULTS are per-tool and differ in almost every row: VA 60 (FRVP)
-  // vs 62 (AVP), width 70% vs 30%, placement Left vs Right, Values
-  // unchecked vs checked, Up/Down and VA colours swapped, VAH/VAL
-  // #0F0F0F 1px vs #000000 2px, Developing POC checked vs unchecked.
-  // Inputs in TV order: Rows Layout / Row Size, Volume, Value Area
-  // Volume, Extend Right (FRVP-only — an anchored profile always grows
-  // to the last bar, so the toggle was a dead control there). Style in
-  // TV order: Volume Profile, Values, Width (% of the box), Placement,
-  // Up volume, Down volume, Value area up, Value area down, VAH, VAL,
-  // POC, Developing POC, Developing VA, Histogram Box. "Labels on price
-  // scale" is AVP-only (checked); FRVP has no such row. NO Text tab —
-  // TV has none for profiles, so no text/alignment controls, per the
-  // standing alignment rule. "Row size" is one visible field: the row
-  // count in rows mode, ticks per row in ticks mode (the dialog converts
-  // through the symbol's tick size; storage stays the price-based
-  // profileRowSize so saved drawings keep working). profileRows stays
-  // 24: our 24 rows match TV's visible rows exactly; TV's "100" Row
-  // Size carries no unit and is NOT a row count (capture, A-029).
-  // "Values" are the per-row numbers (total / "up, down" / delta,
-  // following the Volume mode). Width is stored as a fraction (renderer)
-  // and shown as % in the dialog.
-  // INFERRED defaults (capture marks them unreadable — do not present
-  // as verified TV values): FRVP Values colour #000000; FRVP Developing
-  // VA #26c6da 1px Solid; AVP Developing POC #000000 2px Solid; AVP
-  // Developing VA #26c6da 2px Solid; all line widths (1st of 4 ≈ 1px,
-  // 2nd of 4 ≈ 2px — the TV pickers carry no numeric labels).
-  frvp: schema(
-    "frvp",
-    [
-      { key: "profileRowLayout", kind: "select", label: "Rows layout", tab: "inputs", default: "rows", consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileRows", kind: "number", label: "Row size", tab: "inputs", default: 24, clamp: [1, 500], consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileRowSize", kind: "number", label: "Row size", tab: "inputs", default: undefined, clamp: [0.000001, 1e6], consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileVolumeMode", kind: "select", label: "Volume", tab: "inputs", default: "upDown", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValueArea", kind: "number", label: "Value area volume", tab: "inputs", default: 60, clamp: [1, 100], consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileExtendRight", kind: "toggle", label: "Extend right", tab: "inputs", default: false, consumes: "drawings-primitive.ts:resolveDrawing" },
-      { key: "profileShowHistogram", kind: "toggle", label: "Volume profile", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowValues", kind: "toggle", label: "Values", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValuesColor", kind: "color", label: "Values", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileWidth", kind: "number", label: "Width (% of the box)", tab: "style", default: 0.7, clamp: [0.01, 1], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePlacement", kind: "select", label: "Placement", tab: "style", default: "left", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileUpColor", kind: "color", label: "Up volume", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDownColor", kind: "color", label: "Down volume", tab: "style", default: "#0c3299", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVaUpColor", kind: "color", label: "Value area up", tab: "style", default: "#222222", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVaDownColor", kind: "color", label: "Value area down", tab: "style", default: "#0c3299", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowVah", kind: "toggle", label: "VAH", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahColor", kind: "color", label: "VAH", tab: "style", default: "#0F0F0F", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahLineStyle", kind: "lineStyle", label: "VAH style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowVal", kind: "toggle", label: "VAL", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValColor", kind: "color", label: "VAL", tab: "style", default: "#0F0F0F", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValLineStyle", kind: "lineStyle", label: "VAL style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowPoc", kind: "toggle", label: "POC", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocColor", kind: "color", label: "POC", tab: "style", default: "#801922", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocWidth", kind: "number", label: "POC width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocLineStyle", kind: "lineStyle", label: "POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileExtendPocRight", kind: "toggle", label: "Extend POC right", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowDevelopingPoc", kind: "toggle", label: "Developing POC", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocColor", kind: "color", label: "Developing POC", tab: "style", default: "#0F0F0F", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocLineStyle", kind: "lineStyle", label: "Developing POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowDevelopingVa", kind: "toggle", label: "Developing VA", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaColor", kind: "color", label: "Developing VA", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: 1, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowBox", kind: "toggle", label: "Histogram box enabled", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.05, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
-      // NO "Labels on price scale" here: the A-029 live capture shows no
-      // such row in the FRVP dialog (AVP-only — see the avp schema).
-    ],
-    {
-      title: () => "Fixed range volume profile",
-      tabs: ["inputs", "style", "coordinates", "visibility"],
-      defaultTab: "inputs",
-    },
-  ),
-  avp: schema(
-    "avp",
-    [
-      { key: "profileRowLayout", kind: "select", label: "Rows layout", tab: "inputs", default: "rows", consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileRows", kind: "number", label: "Row size", tab: "inputs", default: 24, clamp: [1, 500], consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileRowSize", kind: "number", label: "Row size", tab: "inputs", default: undefined, clamp: [0.000001, 1e6], consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileVolumeMode", kind: "select", label: "Volume", tab: "inputs", default: "upDown", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValueArea", kind: "number", label: "Value area volume", tab: "inputs", default: 62, clamp: [1, 100], consumes: "volume-profile.ts:calculateVolumeProfile" },
-      { key: "profileShowHistogram", kind: "toggle", label: "Volume profile", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowValues", kind: "toggle", label: "Values", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValuesColor", kind: "color", label: "Values", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileWidth", kind: "number", label: "Width (% of the box)", tab: "style", default: 0.3, clamp: [0.01, 1], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePlacement", kind: "select", label: "Placement", tab: "style", default: "right", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileUpColor", kind: "color", label: "Up volume", tab: "style", default: "#0c3299", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDownColor", kind: "color", label: "Down volume", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVaUpColor", kind: "color", label: "Value area up", tab: "style", default: "#0c3299", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVaDownColor", kind: "color", label: "Value area down", tab: "style", default: "#222222", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowVah", kind: "toggle", label: "VAH", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahColor", kind: "color", label: "VAH", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahWidth", kind: "number", label: "VAH width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileVahLineStyle", kind: "lineStyle", label: "VAH style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowVal", kind: "toggle", label: "VAL", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValColor", kind: "color", label: "VAL", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValWidth", kind: "number", label: "VAL width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileValLineStyle", kind: "lineStyle", label: "VAL style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowPoc", kind: "toggle", label: "POC", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocColor", kind: "color", label: "POC", tab: "style", default: "#801922", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocWidth", kind: "number", label: "POC width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profilePocLineStyle", kind: "lineStyle", label: "POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileExtendPocRight", kind: "toggle", label: "Extend POC right", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowDevelopingPoc", kind: "toggle", label: "Developing POC", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocColor", kind: "color", label: "Developing POC", tab: "style", default: "#000000", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocWidth", kind: "number", label: "Developing POC width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingPocLineStyle", kind: "lineStyle", label: "Developing POC style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowDevelopingVa", kind: "toggle", label: "Developing VA", tab: "style", default: false, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaColor", kind: "color", label: "Developing VA", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaWidth", kind: "number", label: "Developing VA width", tab: "style", default: 2, clamp: [0.5, MAX_DRAWING_STROKE], consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileDevelopingVaLineStyle", kind: "lineStyle", label: "Developing VA style", tab: "style", default: "solid", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileShowBox", kind: "toggle", label: "Histogram box enabled", tab: "style", default: true, consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxColor", kind: "color", label: "Histogram box", tab: "style", default: "#26c6da", consumes: "measuretools.ts:renderMeasureTool" },
-      { key: "profileBoxOpacity", kind: "opacity", label: "Histogram box", tab: "style", default: 0.05, clamp: [0, 1], consumes: "measuretools.ts:renderMeasureTool" },
-      // AVP-ONLY (A-029 live capture): TV shows "Labels on price scale"
-      // (checked) in the AVP dialog and no such row in the FRVP dialog.
-      // It gates the POC/VAH/VAL axis labels (drawings-primitive
-      // _rebuildAxisViews). Kept on the Inputs tab — the tab the dialog
-      // opens on — so it is found, not buried at the bottom of Style.
-      { key: "profileShowPriceScaleLabels", kind: "toggle", label: "Labels on price scale", tab: "inputs", default: true, consumes: "drawings-primitive.ts:_rebuildAxisViews" },
-    ],
-    {
-      title: () => "Anchored volume profile",
-      tabs: ["inputs", "style", "coordinates", "visibility"],
-      defaultTab: "inputs",
-    },
-  ),
+  frvp: schema("frvp", profileFields("frvp"), { title: () => "Fixed range volume profile", tabs: ["inputs", "style", "coordinates", "visibility"], defaultTab: "inputs" }),
+  avp: schema("avp", profileFields("avp"), { title: () => "Anchored volume profile", tabs: ["inputs", "style", "coordinates", "visibility"], defaultTab: "inputs" }),
   horzray: schema(
     "horzray",
     [

@@ -302,10 +302,11 @@ export function useQuoteStats(symbols: string[]): {
   // Re-read the last-known cache whenever the requested symbols or the
   // serving feed change — a mount-once read kept serving the previous
   // list's (or feed's) cache after a switch.
-  const [cached, setCached] = useState(() => readLastKnownStats());
-  useEffect(() => {
-    setCached(readLastKnownStats());
-  }, [keyJson, feedMode]);
+  const [cacheState, setCacheState] = useState(() => ({ keyJson, feedMode, cached: readLastKnownStats() }));
+  if (cacheState.keyJson !== keyJson || cacheState.feedMode !== feedMode) {
+    setCacheState({ keyJson, feedMode, cached: readLastKnownStats() });
+  }
+  const { cached } = cacheState;
   const [statsError, setStatsError] = useState<string | null>(null);
   const { data, status, isPlaceholderData } = useQuery({
     // The feed mode is part of the key: relay and backup stats are never

@@ -80,40 +80,89 @@ describe("A-029 schema defaults are per-tool (FRVP vs AVP)", () => {
     }
   });
 
-  it("FRVP defaults match the capture: VA 60, width 70%, Left, Values off, Dev POC on", () => {
+  it("FRVP factory defaults match the requested 70% VA and 30% width", () => {
     expect(schemaDefaultsFor("frvp")).toMatchObject({
-      profileRows: 24, profileRowLayout: "rows", profileVolumeMode: "upDown",
-      profileValueArea: 60, profileExtendRight: false,
+      profileRowLayout: "rows",
+      profileRows: 24,
+      profileVolumeMode: "upDown",
+      profileValueArea: 70,
       profileShowHistogram: true,
-      profileShowValues: false, profileValuesColor: "#000000",
-      profileWidth: 0.7, profilePlacement: "left",
-      profileUpColor: "#000000", profileDownColor: "#0c3299",
-      profileVaUpColor: "#222222", profileVaDownColor: "#0c3299",
-      profileShowVah: true, profileVahColor: "#0F0F0F", profileVahWidth: 1, profileVahLineStyle: "solid",
-      profileShowVal: true, profileValColor: "#0F0F0F", profileValWidth: 1, profileValLineStyle: "solid",
-      profileShowPoc: true, profilePocColor: "#801922", profilePocWidth: 2, profilePocLineStyle: "solid",
-      profileShowDevelopingPoc: true, profileDevelopingPocColor: "#0F0F0F", profileDevelopingPocWidth: 1, profileDevelopingPocLineStyle: "solid",
-      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 1, profileDevelopingVaLineStyle: "solid",
-      profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
+      profileShowValues: false,
+      profileValuesColor: "#787b86",
+      profileWidth: 0.3,
+      profilePlacement: "left",
+      profileUpColor: "#2962ff80",
+      profileDownColor: "#ff980080",
+      profileVaUpColor: "#2962ffd9",
+      profileVaDownColor: "#ff9800d9",
+      profileShowVah: true,
+      profileVahColor: "#2962ff",
+      profileVahWidth: 1,
+      profileVahLineStyle: "solid",
+      profileShowVal: true,
+      profileValColor: "#2962ff",
+      profileValWidth: 1,
+      profileValLineStyle: "solid",
+      profileShowPoc: true,
+      profilePocColor: "#f23645",
+      profilePocWidth: 2,
+      profilePocLineStyle: "solid",
+      profileExtendPocRight: false,
+      profileShowDevelopingPoc: false,
+      profileDevelopingPocColor: "#f23645",
+      profileDevelopingPocWidth: 1,
+      profileDevelopingPocLineStyle: "solid",
+      profileShowDevelopingVa: false,
+      profileDevelopingVaColor: "#2962ff",
+      profileDevelopingVaWidth: 1,
+      profileDevelopingVaLineStyle: "solid",
+      profileShowBox: true,
+      profileBoxColor: "#2962ff",
+      profileBoxOpacity: 0.08,
+      profileExtendRight: false,
     });
     expect(schemaDefaultsFor("frvp")).not.toHaveProperty("profileShowPriceScaleLabels");
   });
 
-  it("AVP defaults match the capture: VA 62, width 30%, Right, Values on, Dev POC off, colours swapped", () => {
+  it("AVP factory defaults match the requested 70% VA and 30% width", () => {
     expect(schemaDefaultsFor("avp")).toMatchObject({
-      profileRows: 24, profileRowLayout: "rows", profileVolumeMode: "upDown",
-      profileValueArea: 62,
+      profileRowLayout: "rows",
+      profileRows: 24,
+      profileVolumeMode: "upDown",
+      profileValueArea: 70,
       profileShowHistogram: true,
-      profileShowValues: true, profileValuesColor: "#000000",
-      profileWidth: 0.3, profilePlacement: "right",
-      profileUpColor: "#0c3299", profileDownColor: "#000000",
-      profileVaUpColor: "#0c3299", profileVaDownColor: "#222222",
-      profileShowVah: true, profileVahColor: "#000000", profileVahWidth: 2, profileVahLineStyle: "solid",
-      profileShowVal: true, profileValColor: "#000000", profileValWidth: 2, profileValLineStyle: "solid",
-      profileShowPoc: true, profilePocColor: "#801922", profilePocWidth: 2, profilePocLineStyle: "solid",
-      profileShowDevelopingPoc: false, profileDevelopingPocColor: "#000000", profileDevelopingPocWidth: 2, profileDevelopingPocLineStyle: "solid",
-      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 2, profileDevelopingVaLineStyle: "solid",
-      profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
+      profileShowValues: false,
+      profileValuesColor: "#787b86",
+      profileWidth: 0.3,
+      profilePlacement: "left",
+      profileUpColor: "#2962ff80",
+      profileDownColor: "#ff980080",
+      profileVaUpColor: "#2962ffd9",
+      profileVaDownColor: "#ff9800d9",
+      profileShowVah: true,
+      profileVahColor: "#2962ff",
+      profileVahWidth: 1,
+      profileVahLineStyle: "solid",
+      profileShowVal: true,
+      profileValColor: "#2962ff",
+      profileValWidth: 1,
+      profileValLineStyle: "solid",
+      profileShowPoc: true,
+      profilePocColor: "#f23645",
+      profilePocWidth: 2,
+      profilePocLineStyle: "solid",
+      profileExtendPocRight: false,
+      profileShowDevelopingPoc: false,
+      profileDevelopingPocColor: "#f23645",
+      profileDevelopingPocWidth: 1,
+      profileDevelopingPocLineStyle: "solid",
+      profileShowDevelopingVa: false,
+      profileDevelopingVaColor: "#2962ff",
+      profileDevelopingVaWidth: 1,
+      profileDevelopingVaLineStyle: "solid",
+      profileShowBox: true,
+      profileBoxColor: "#2962ff",
+      profileBoxOpacity: 0.08,
       profileShowPriceScaleLabels: true,
     });
     expect(schemaDefaultsFor("avp")).not.toHaveProperty("profileExtendRight");
@@ -276,16 +325,16 @@ describe("A-029 dialog shows the per-tool defaults for a new drawing", () => {
     expect(num("Histogram box opacity")).toBe("0.06");
   });
 
-  it("Apply defaults writes the per-tool TV defaults into the draft", async () => {
+  it("Apply defaults writes the new factory defaults into the draft", async () => {
     const { onUpdate } = renderDialog({ ...frvp, profileValueArea: 70 });
     fireEvent.change(screen.getByLabelText("Template"), { target: { value: "__defaults__" } });
     fireEvent.click(screen.getByRole("button", { name: "Ok" }));
     expect(onUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
-        profileValueArea: 60, profileWidth: 0.7, profilePlacement: "left",
-        profileShowValues: false, profileUpColor: "#000000", profileDownColor: "#0c3299",
-        profilePocColor: "#801922", profilePocWidth: 2, profileShowDevelopingPoc: true,
-        profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
+        profileValueArea: 70, profileWidth: 0.3, profilePlacement: "left",
+        profileShowValues: false, profileUpColor: "#2962ff80", profileDownColor: "#ff980080",
+        profilePocColor: "#f23645", profilePocWidth: 2, profileShowDevelopingPoc: false,
+        profileBoxColor: "#2962ff", profileBoxOpacity: 0.08,
       }),
     );
   });

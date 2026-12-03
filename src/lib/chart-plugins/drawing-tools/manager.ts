@@ -1,3 +1,4 @@
+import { profileFactoryDefaults } from "../../../market/profileDefaults.ts";
 import type {
   HandleScaleOptions,
   HandleScrollOptions,
@@ -648,7 +649,8 @@ export class DrawingToolsManager {
 
   // Build a drawing, then merge the user's saved style default for its type.
   private makeNew(tool: DrawingTool, p1: DataPoint, p2: DataPoint): DrawingLine {
-    const d = this.buildNew(tool, p1, p2);
+    const built = this.buildNew(tool, p1, p2);
+    const d = built.type === "frvp" || built.type === "avp" ? { ...built, ...profileFactoryDefaults(built.type) } : built;
     const def = d.type === "position" ? {...this.styleDefaults.position,...this.styleDefaults[`position:${d.side === "short" ? "short" : "long"}`]} : this.styleDefaults[d.type];
     return normalizeDrawingStrokeWidths(def ? { ...d, ...definedOnly(def) } : d);
   }
@@ -734,6 +736,7 @@ export class DrawingToolsManager {
         price2: anchors[1]!.price,
       };
     }
+    if (type === "frvp" || type === "avp") d = { ...d, ...profileFactoryDefaults(type) };
     const def = this.styleDefaults[type];
     // TradingView's Path ends in an arrow by default (TV blog, 2020); the
     // stored per-type default still wins via the spread below, and the

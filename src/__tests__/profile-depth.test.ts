@@ -14,9 +14,9 @@ import { schemaDefaultsFor } from "../pages/trading/drawing-settings-schema.ts";
  * and independent rows-layout values.
  */
 describe("POC default colour (profile-depth P4, A-029)", () => {
-  it("defaults the POC line to dark red #801922, TradingView's default — not gold, not black", () => {
-    expect(schemaDefaultsFor("frvp").profilePocColor).toBe("#801922");
-    expect(schemaDefaultsFor("avp").profilePocColor).toBe("#801922");
+  it("defaults the new POC line to the requested red #f23645", () => {
+    expect(schemaDefaultsFor("frvp").profilePocColor).toBe("#f23645");
+    expect(schemaDefaultsFor("avp").profilePocColor).toBe("#f23645");
   });
 });
 

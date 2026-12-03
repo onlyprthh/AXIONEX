@@ -451,6 +451,21 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
 
       const vp = result.profile;
       const isAvp = type === "avp";
+      // Snap axis-aligned strokes in physical pixels, not CSS pixels.
+      const snap = (v: number, width: number, ratio: number) => {
+        const physical = width * ratio;
+        if (!Number.isInteger(physical)) return v;
+        return (physical % 2 ? Math.floor(v * ratio) + 0.5 : Math.round(v * ratio)) / ratio;
+      };
+      const profileLine = (a: P, b: P, color: string, w: number, dash: number[] = []) => {
+        if (a.y === b.y) {
+          const y = snap(a.y, w, scope.verticalPixelRatio);
+          line({ ...a, y }, { ...b, y }, color, w, dash);
+        } else if (a.x === b.x) {
+          const x = snap(a.x, w, scope.horizontalPixelRatio);
+          line({ ...a, x }, { ...b, x }, color, w, dash);
+        } else line(a, b, color, w, dash);
+      };
       // A-029 (live TradingView capture, EURUSD 1h, 3 Dec 2026): the
       // per-tool renderer fallbacks, used only when a drawing carries
       // no explicit value — saved settings are never rewritten.
@@ -506,7 +521,7 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
             const fill = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
             if (!isAvp) {
               const x0 = placeRight ? histogramRight - offset - len : left + offset;
-              line({ x: x0, y: y + h / 2 }, { x: x0 + len, y: y + h / 2 }, fill, 1);
+              profileLine({ x: x0, y: y + h / 2 }, { x: x0 + len, y: y + h / 2 }, fill, 1);
               return;
             }
             const x = placeRight ? histogramRight - offset - len : left + offset;
@@ -559,14 +574,14 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       const lineEnd = isAvp ? scope.mediaSize.width : d.profileExtendRight ? scope.mediaSize.width : right;
       const lineStart = isAvp ? 0 : left;
       const dash = (style: string | undefined, width: number) => style === "dashed" ? [width * 5, width * 3] : style === "dotted" ? [width, width * 2] : [];
-      const levelLine = (price: number, color: string, width: number, style?: string, extend = false) => {
+      const levelLine = (price: number, color: string, width: number, style?: string, extend?: boolean) => {
         const y = yOf(price);
         if (y === null) return;
-        line({ x: lineStart, y }, { x: extend ? scope.mediaSize.width : lineEnd, y }, color, width, dash(style, width));
+        profileLine({ x: extend === false ? left : lineStart, y }, { x: extend === true ? scope.mediaSize.width : extend === false ? right : lineEnd, y }, color, width, dash(style, width));
       };
       // A-029 per-tool fallbacks (TV capture): POC #801922 2px both
       // tools; FRVP VAH/VAL #0F0F0F 1px, AVP VAH/VAL #000000 2px.
-      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#801922", d.profilePocWidth ?? 2, d.profilePocLineStyle, d.profileExtendPocRight === true);
+      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#801922", d.profilePocWidth ?? 2, d.profilePocLineStyle, d.profileExtendPocRight);
       if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileVahWidth ?? (isAvp ? 2 : 1), d.profileVahLineStyle);
       if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileValWidth ?? (isAvp ? 2 : 1), d.profileValLineStyle);
       const developingLine = (key: "pocPrice" | "vaHighPrice" | "vaLowPrice", color: string, width: number, style?: string) => {
@@ -575,8 +590,8 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           const x = info.timeToX(point.time), y = yOf(point[key]);
           if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) { previous = null; continue; }
           if (previous) {
-            line(previous, { x, y: previous.y }, color, width, dash(style, width));
-            if (previous.y !== y) line({ x, y: previous.y }, { x, y }, color, width, dash(style, width));
+            profileLine(previous, { x, y: previous.y }, color, width, dash(style, width));
+            if (previous.y !== y) profileLine({ x, y: previous.y }, { x, y }, color, width, dash(style, width));
           }
           previous = { x, y };
         }
