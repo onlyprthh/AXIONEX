@@ -353,16 +353,34 @@ describe("volume profile drawing settings", () => {
       id: drawing.id, region: { kind: "body" },
     });
     renderMeasureTool(scope, entry, info);
-    expect(fills).toHaveLength(9);
-    expect(fills.slice(1).every((color) => color.endsWith("0.75)"))).toBe(true);
+    if (type === "avp") {
+      // AVP rows are full-height solid bars: 1 box tint + 4 rows ×
+      // up/down = 9 fills, all in the value area at 75%.
+      expect(fills).toHaveLength(9);
+      expect(fills.slice(1).every((color) => color.endsWith("0.75)"))).toBe(true);
+    } else {
+      // A-029: FRVP rows are thin 1px strokes, not fills — only the
+      // histogram box is a fill (TV #26c6da at 5%). 4 rows × up/down
+      // strokes + 3 level lines (POC/VAH/VAL) = 11 strokes.
+      expect(fills).toHaveLength(1);
+      expect(fills[0]).toBe("rgba(38, 198, 218, 0.05)");
+      expect(context.stroke.mock.calls).toHaveLength(11);
+    }
     fills.length = 0;
+    context.stroke.mockClear();
     renderMeasureTool(scope, primitive.resolveDrawing({ ...drawing, profileRows: 8, profileValueArea: 1 }, ctx, "normal"), info);
     // Profile-depth P5 (TradingView's Number-of-Rows tick-rounding): this
     // range is only 10 ticks at the test context's tick size of 1, so 8
     // requested rows round to 1 tick/row and add remainder rows → 10 rows
     // (1 box tint + 10 rows × up/down = 21 fills), not the old exact 8.
-    expect(fills).toHaveLength(21);
-    expect(fills.slice(1).filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
+    if (type === "avp") {
+      expect(fills).toHaveLength(21);
+      expect(fills.slice(1).filter((color) => color.endsWith("0.75)"))).toHaveLength(2);
+    } else {
+      // FRVP: 1 box fill + 10 rows × 2 thin strokes + 3 level lines.
+      expect(fills).toHaveLength(1);
+      expect(context.stroke.mock.calls).toHaveLength(23);
+    }
   });
 
   it("never prints 0 × 0 for unobserved rows on a tick-derived profile", () => {

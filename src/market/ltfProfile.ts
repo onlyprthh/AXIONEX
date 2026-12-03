@@ -19,12 +19,15 @@
  * timeframe is used. Limited LTF history deep in history falls back to
  * the chart timeframe.
  *
- * This module is pure: ladder selection, provenance and labelling. The
- * fetch lives in useProfileTickBackfill, which hands the computed
- * profile to the primitive as a snapshot — the same shape as the tick
- * backfill (issue #20). Nothing here fabricates volume: LTF bars are
- * real provider candles, and a failed or empty fetch falls back to the
- * chart bars with an honest label, never to invented values.
+ * This module is pure: ladder selection, provenance and completeness
+ * verification. The fetch lives in useProfileTickBackfill, which hands
+ * the computed profile to the primitive as a snapshot — the same shape
+ * as the tick backfill (issue #20). Nothing here fabricates volume:
+ * LTF bars are real provider candles, and a failed or empty fetch falls
+ * back to the chart bars with an honest label, never to invented values.
+ * (A-029: the LTF title / completeness / capped label helpers are
+ * deleted — profiles render no data-status notice at all, so nothing
+ * builds those lines any more. The computation itself is untouched.)
  *
  * Completeness is VERIFIED, not declared (2 Dec 2026, owner's GBPUSD 1m
  * FRVP: the tooltip used to say "Lower-timeframe history completeness
@@ -288,26 +291,4 @@ export function ltfErrorSnapshot(
     return { status: "error", result: prev.result, provenance: prev.provenance, error };
   }
   return { status: "error", result: null, provenance, error };
-}
-
-/** Exact labels. An LTF profile says which timeframe fed it — never just "Volume". */
-export function ltfTitle(provenance: LtfProvenance): string {
-  return `Lower timeframe · ${provenance.timeframe} · ${provenance.barCount.toLocaleString("en-US")} bars`;
-}
-
-export function ltfCappedLine(provenance: LtfProvenance): string | null {
-  if (!provenance.capped) return null;
-  return "Range exceeds 5,000 bars even at 1D — oldest bars omitted";
-}
-
-/**
- * The completeness line for an LTF profile: null when the fetched
- * series was verified complete — a complete profile carries no
- * completeness qualifier at all. Only provably missing bars (see
- * verifyLtfCompleteness) are labelled partial, with the count.
- */
-export function ltfCompletenessLine(provenance: LtfProvenance): string | null {
-  if (provenance.missingBars <= 0) return null;
-  const n = provenance.missingBars;
-  return `Partial lower-timeframe history · ${n.toLocaleString("en-US")} bar${n === 1 ? "" : "s"} missing`;
 }

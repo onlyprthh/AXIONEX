@@ -14,9 +14,9 @@ import { pruneTextBox, pruneTextBoxes } from "./annotationtools.ts";
 import { renderEntry } from "./renderers";
 import { makeResolveCtx, resolveEntry, timeToX, type ResolveCtx } from "./resolve";
 import type { DrawCtxInfo, EntryState, ResolvedEntry } from "./types";
-import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, type TimedVolumeBar } from "./volume-profile";
+import { calculateVolumeProfile, isVolumeProfile, profilePoints, profileRange, profileValueAreaFor, type TimedVolumeBar } from "./volume-profile";
 import { TICK_VOLUME_TOOLTIP, tickCoverageLine, tickCoveredSpanLine, tickPartialLine, tickVolumeTitle, type TickProfileSnapshot } from "../../../market/tickVolume.ts";
-import { ltfCappedLine, ltfCompletenessLine, ltfTitle, type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
+import { type LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
 
 class DrawingsPaneRenderer implements ISeriesPrimitivePaneRenderer {
   private readonly _entries: ResolvedEntry[];
@@ -402,8 +402,6 @@ export class DrawingsPrimitive extends PluginBase {
     result: ReturnType<typeof calculateVolumeProfile>;
     /** Exact "Tick volume · N ticks" lines when the profile is tick-derived (issue #20). */
     tickLines?: string[];
-    /** "Lower timeframe · 1h · 4,770 bars" lines when the profile is LTF-derived (profile-depth P2). */
-    ltfLines?: string[];
   }>();
 
   /** Tick-volume snapshots per profile drawing (issue #20). */
@@ -427,6 +425,12 @@ export class DrawingsPrimitive extends PluginBase {
       this._ltfProfiles.set(id, snapshot);
     }
     this._profiles.delete(id);
+    // A-029: the resolved entry is cached separately (resolveEntries) and
+    // its cache key does not include the LTF snapshot, so without this the
+    // profile keeps rendering its pre-fetch rows until some unrelated
+    // setDrawings flushes the cache — the new profile appears only when
+    // the user happens to open/close a dialog or pan.
+    this._entriesCache.delete(id);
     this.requestUpdate();
   }
 
@@ -434,6 +438,7 @@ export class DrawingsPrimitive extends PluginBase {
     if (this._ltfProfiles.size === 0) return;
     this._ltfProfiles.clear();
     this._profiles.clear();
+    this._entriesCache.clear();
     this.requestUpdate();
   }
 
@@ -452,6 +457,9 @@ export class DrawingsPrimitive extends PluginBase {
       this._tickProfiles.set(id, snapshot);
     }
     this._profiles.delete(id);
+    // A-029: see setLtfProfile — the entries cache must go too, or the
+    // tick-volume profile does not re-render when its snapshot lands.
+    this._entriesCache.delete(id);
     this.requestUpdate();
   }
 
@@ -459,6 +467,7 @@ export class DrawingsPrimitive extends PluginBase {
     if (this._tickProfiles.size === 0) return;
     this._tickProfiles.clear();
     this._profiles.clear();
+    this._entriesCache.clear();
     this.requestUpdate();
   }
 
@@ -533,14 +542,17 @@ export class DrawingsPrimitive extends PluginBase {
     const from = extendRight ? Math.min(start.time, end?.time ?? start.time) : start.time;
     const to = anchored || extendRight ? undefined : (end?.time ?? start.time);
     const tickSize = this.tickSize();
+    // A-029: an AVP with no stored value computes at its tool default 62
+    // (FRVP 60) — the same value the settings dialog shows.
+    const valueArea = profileValueAreaFor(drawing);
     let cached = this._profiles.get(drawing.id);
     if (!cached || cached.start !== from || cached.end !== to ||
         cached.extendRight !== extendRight ||
-        cached.rows !== drawing.profileRows || cached.valueArea !== drawing.profileValueArea ||
+        cached.rows !== drawing.profileRows || cached.valueArea !== valueArea ||
         cached.rowLayout !== drawing.profileRowLayout || cached.rowSize !== drawing.profileRowSize ||
         cached.tickSize !== tickSize) {
       const range = profileRange(this.bars(), from, to, ctx.intervalSec, this._profileMonths);
-      let result = calculateVolumeProfile(range.bars, drawing.profileRows, drawing.profileValueArea, tickSize, {
+      let result = calculateVolumeProfile(range.bars, drawing.profileRows, valueArea, tickSize, {
         rowLayout: drawing.profileRowLayout, rowSize: drawing.profileRowSize,
       });
       // A tick-count profile, counted from Deriv quote ticks (issue #20) —
@@ -591,44 +603,26 @@ export class DrawingsPrimitive extends PluginBase {
       // every range change flashed the coarser chart-bar profile
       // meanwhile, and the owner's AVP top row flipped 329×292 (1m) to
       // 647×647 (15m fallback) on exactly that flash.
-      let ltfLines: string[] | undefined;
+      // A-029: the LTF computation is kept, but it surfaces NO label
+      // lines any more — no LTF title / completeness / capped /
+      // unavailable lines are built or rendered for a profile.
       const ltfSnap = this._ltfProfiles.get(drawing.id) ?? null;
       if (result.kind === "profile" && !tickLines && ltfSnap?.result?.kind === "profile") {
         result = ltfSnap.result;
-        if (ltfSnap.provenance) {
-          // Completeness is verified over the fetched series (see
-          // verifyLtfCompleteness): a complete profile carries no
-          // completeness line at all, and only provably missing bars
-          // are labelled partial. The old hardcoded "completeness
-          // unverified" line is gone — it cried wolf on every profile,
-          // including complete ones (owner's GBPUSD 1m FRVP, 2 Dec 2026).
-          ltfLines = [ltfTitle(ltfSnap.provenance)];
-          const completeness = ltfCompletenessLine(ltfSnap.provenance);
-          if (completeness) ltfLines.push(completeness);
-          const capped = ltfCappedLine(ltfSnap.provenance);
-          if (capped) ltfLines.push(capped);
-          // A failed refresh keeps the last good snapshot visible (never
-          // drops to the coarser chart-bar profile), but says so: the
-          // rows are the previous fetch's, not the latest.
-          if (ltfSnap.status === "error") ltfLines.push("Lower timeframe unavailable — showing last fetch");
-        }
-      } else if (result.kind === "profile" && ltfSnap?.status === "error") {
-        ltfLines = ["Lower timeframe unavailable — using chart bars", (ltfSnap.error ?? "fetch failed").slice(0, 60)];
       }
       cached = {
-        start: from, end: to, extendRight, rows: drawing.profileRows, valueArea: drawing.profileValueArea,
+        start: from, end: to, extendRight, rows: drawing.profileRows, valueArea,
         rowLayout: drawing.profileRowLayout, rowSize: drawing.profileRowSize, tickSize,
         partialHistory: range.partialHistory,
         result,
         tickLines,
-        ltfLines,
       };
       this._profiles.set(drawing.id, cached);
     }
 
     // Only time anchors are authoritative. Derive their prices from the
     // currently displayed candles, including after replay and interval changes.
-    const { result, partialHistory, tickLines, ltfLines } = cached;
+    const { result, partialHistory, tickLines } = cached;
     const profile = result.kind === "profile" ? result.profile : null;
     const firstIsLeft = start.time <= (end?.time ?? start.time);
     const first = { ...start, price: profile ? (anchored ? profile.pocPrice : firstIsLeft ? profile.hi : profile.lo) : start.price };
@@ -660,7 +654,7 @@ export class DrawingsPrimitive extends PluginBase {
     };
     const top = highY === null || lowY === null ? label.y - 14 : Math.min(highY, lowY);
     const bottom = highY === null || lowY === null ? label.y + 14 : Math.max(highY, lowY);
-    entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory, tickLines, ltfLines };
+    entry.volumeProfile = { left, right, top, bottom, label, result, partialHistory, tickLines };
     // POC/VAH/VAL axis labels only exist once the profile is resolved,
     // which happens after selection — rebuild them when the levels move.
     const key = profile ? `${profile.pocPrice}:${profile.vaHighPrice}:${profile.vaLowPrice}` : "";
@@ -783,22 +777,23 @@ export class DrawingsPrimitive extends PluginBase {
   private _rebuildAxisViews(): void {
     const views: PriceAxisLabelView[] = [];
     for (const d of this._drawings) if (!d.hidden && !isVolumeProfile(d)) appendAxisViews(views, d, this._selectedIds, this);
-    // Selected volume profile: POC / VAH / VAL axis labels (P3 step 11),
-    // in the profile's own colours. Both tools show them whenever the
-    // profile is resolved, unless the user turns them off: FRVP used to
-    // show them only while selected (no "Labels on price scale" setting
-    // existed for it), so an unselected FRVP printed no numeric POC/VAH/
-    // VAL values while AVP did — the two tools now share one gate.
+    // Selected volume profile: POC / VAH / VAL axis labels (P3 step 11).
+    // A-029 (live TV capture): FRVP has NO price-axis labels at all —
+    // its dialog has no "Labels on price scale" row — so FRVP is gated
+    // out entirely, whatever its toggle says. AVP labels follow the new
+    // level colours: black #000000 tags for VAH/VAL, red #801922 for
+    // POC (PriceAxisLabelView renders white text on the given colour).
     const one = this._selectedOne();
     for (const drawing of this._drawings) {
       if (drawing.hidden || !isVolumeProfile(drawing)) continue;
+      if (drawing.type === "frvp") continue;
       if (drawing.profileShowPriceScaleLabels === false) continue;
       const cached = this._profiles.get(drawing.id);
       const profile = cached?.result.kind === "profile" ? cached.result.profile : null;
       if (!profile) continue;
-      if (drawing.profileShowVah !== false) views.push(new PriceAxisLabelView(this, profile.vaHighPrice, drawing.profileVahColor ?? "#089981"));
-      if (drawing.profileShowPoc !== false) views.push(new PriceAxisLabelView(this, profile.pocPrice, drawing.profilePocColor ?? "#000000"));
-      if (drawing.profileShowVal !== false) views.push(new PriceAxisLabelView(this, profile.vaLowPrice, drawing.profileValColor ?? "#f23645"));
+      if (drawing.profileShowVah !== false) views.push(new PriceAxisLabelView(this, profile.vaHighPrice, drawing.profileVahColor ?? "#000000"));
+      if (drawing.profileShowPoc !== false) views.push(new PriceAxisLabelView(this, profile.pocPrice, drawing.profilePocColor ?? "#801922"));
+      if (drawing.profileShowVal !== false) views.push(new PriceAxisLabelView(this, profile.vaLowPrice, drawing.profileValColor ?? "#000000"));
     }
     this._axisViews = views;
     const selectedTimes = one ? spanTimes(one).map((t) => new TimeAxisLabelView(this, t, AXIS_SELECTION_COLOR)) : [];

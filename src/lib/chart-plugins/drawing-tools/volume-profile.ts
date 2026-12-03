@@ -5,6 +5,16 @@ export { tickAlignedRows } from "../../../market/profileRows.ts";
 
 export const VOLUME_PROFILE_DEFAULTS = { rows: 24, valueArea: 60 };
 
+/**
+ * A-029 live capture (3 Dec 2026): Value area volume default is per tool —
+ * FRVP 60, AVP 62. A drawing with no stored value computes at its tool's
+ * default, matching what the settings dialog shows. A stored value always
+ * wins; existing stored drawings are untouched.
+ */
+export function profileValueAreaFor(drawing: DrawingLine): number {
+  return drawing.profileValueArea ?? (drawing.type === "avp" ? 62 : 60);
+}
+
 
 interface VolumeBar {
   time?: number;

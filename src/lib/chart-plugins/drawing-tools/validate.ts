@@ -124,7 +124,8 @@ export function validateDrawing(d: DrawingLine): DrawingLine {
   }
   if (out.profileValueArea != null && (!Number.isFinite(out.profileValueArea) || out.profileValueArea < 1 || out.profileValueArea > 100)) {
     warn(`profileValueArea ${out.profileValueArea} clamped to 1–100`);
-    out = { ...out, profileValueArea: clampNum(out.profileValueArea, 1, 100, 60) };
+    // A-029: the repair fallback is the tool's default — AVP 62, FRVP 60.
+    out = { ...out, profileValueArea: clampNum(out.profileValueArea, 1, 100, out.type === "avp" ? 62 : 60) };
   }
   if (out.profileVolumeMode != null && !["upDown", "total", "delta"].includes(out.profileVolumeMode)) {
     warn(`profileVolumeMode ${out.profileVolumeMode} dropped`);

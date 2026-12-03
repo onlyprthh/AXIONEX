@@ -38,7 +38,6 @@ import {
 } from "./drawing-settings-schema.ts";
 import { FILLABLE_TYPES } from "./drawing-settings-schema.ts";
 import { formatAxisTime } from "../../lib/chart-plugins/drawing-tools/drawings-primitive.ts";
-import { VOLUME_PROFILE_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import { resolveRangeStatsFields } from "../../lib/chart-plugins/drawing-tools/range-stats.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { ColorPicker } from "../chart/ColorPicker.tsx";
@@ -58,6 +57,7 @@ import {
   WidthButtons,
 } from "./drawing-settings-widgets.tsx";
 import { VISIBILITY_DEFAULTS } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
+import { profileValueAreaFor } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import {
   displaceDrawings,
   isFillCapable,
@@ -681,20 +681,21 @@ function ProfileInputs({ drawing, patch, tickSize }: DrawingEditorProps) {
       else patch({ profileRows: Math.round(v) });
     }} />
     <SettingsRow label="Volume"><select aria-label="Volume" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profileVolumeMode ?? "upDown"} onChange={(e) => patch({ profileVolumeMode: e.target.value as "upDown" | "total" | "delta" })}><option value="upDown">Up/Down</option><option value="total">Total</option><option value="delta">Delta</option></select></SettingsRow>
-    {/* The display must use the shared computation default (60): a stored
-        drawing with no profileValueArea computes its VA at 60, so a stale
-        literal here (it used to read 70) showed a value the profile never
-        used. VOLUME_PROFILE_DEFAULTS is the single source of truth. */}
-    <NumRow label="Value area volume" value={drawing.profileValueArea ?? VOLUME_PROFILE_DEFAULTS.valueArea} min={1} max={100} onChange={(v) => patch({ profileValueArea: v })} />
+    {/* A-029 live capture: Value Area Volume is per-tool — FRVP 60,
+        AVP 62. The dialog and the computation both resolve through
+        profileValueAreaFor, so a drawing with no stored value shows and
+        computes at its tool's default. */}
+    <NumRow label="Value area volume" value={profileValueAreaFor(drawing)} min={1} max={100} onChange={(v) => patch({ profileValueArea: v })} />
     {/* TV's AVP help page lists no Extend Right input (an anchored profile
         always grows to the last bar) — the toggle is FRVP-only. */}
     {drawing.type !== "avp" && <ToggleRow label="Extend right" checked={drawing.profileExtendRight ?? false} onChange={(profileExtendRight) => patch({ profileExtendRight })} />}
     {/* "Labels on price scale" sits here on Inputs — the tab the dialog
         opens on — not buried at the bottom of Style (live check 1 Dec
         2026: the dialog showed only Rows + Value area and the toggle
-        was never found). Default on; it gates the POC/VAH/VAL axis
-        labels for both FRVP and AVP. */}
-    <ToggleRow label="Labels on price scale" checked={drawing.profileShowPriceScaleLabels !== false} onChange={(profileShowPriceScaleLabels) => patch({ profileShowPriceScaleLabels })} />
+        was never found). AVP-ONLY per the A-029 live capture: TV shows
+        it (checked) in the AVP dialog and no such row in the FRVP
+        dialog. Default on; it gates the POC/VAH/VAL axis labels. */}
+    {drawing.type === "avp" && <ToggleRow label="Labels on price scale" checked={drawing.profileShowPriceScaleLabels !== false} onChange={(profileShowPriceScaleLabels) => patch({ profileShowPriceScaleLabels })} />}
   </div>;
 }
 
@@ -995,44 +996,62 @@ function LineStyleSection({
   // Toggle + colour share a TV row; this layout uses distinct labels
   // ("VAH" toggle, "VAH color") so each control stays addressable.
   if (drawing.type === "frvp" || drawing.type === "avp") {
-    const widthPct = Math.round((drawing.profileWidth ?? 0.3) * 100);
+    // A-029 (live TV capture, 3 Dec 2026, EURUSD 1h): FRVP and AVP share
+    // the dialog shape but NOT the defaults — colours are swapped between
+    // the tools, VA is 60 (FRVP) vs 62 (AVP), width 70% vs 30%, placement
+    // Left vs Right, Values unchecked vs checked, Developing POC checked
+    // vs unchecked. Opacities live in the stored hex alpha (Up/Down 50%,
+    // Value area 75%) or a separate key (Histogram box 5%, Values 100%);
+    // the fallbacks below are the plain TV hexes.
+    const isAvp = drawing.type === "avp";
+    const upColor = isAvp ? "#0c3299" : "#000000";
+    const downColor = isAvp ? "#000000" : "#0c3299";
+    const vaUpColor = isAvp ? "#0c3299" : "#222222";
+    const vaDownColor = isAvp ? "#222222" : "#0c3299";
+    const vahValColor = isAvp ? "#000000" : "#0F0F0F";
+    const devPocColor = isAvp ? "#000000" : "#0F0F0F";
+    // Line widths (A-029: 1st of 4 ≈ 1px, 2nd of 4 ≈ 2px — inferred, the
+    // TV pickers carry no numeric labels): FRVP VAH/VAL/DevPOC/DevVA 1px
+    // and POC 2px; AVP all five 2px.
+    const thinWidth = isAvp ? 2 : 1;
+    const widthPct = Math.round((drawing.profileWidth ?? (isAvp ? 0.3 : 0.7)) * 100);
     return (
       <>
         <ToggleRow label="Volume profile" checked={drawing.profileShowHistogram !== false} onChange={(profileShowHistogram) => patch({ profileShowHistogram })} />
-        <ToggleRow label="Values" checked={drawing.profileShowValues !== false} onChange={(profileShowValues) => patch({ profileShowValues })} />
-        <ColorRow label="Values color" value={drawing.profileValuesColor ?? "#d1d4dc"} onChange={(profileValuesColor) => patch({ profileValuesColor })} />
+        <ToggleRow label="Values" checked={drawing.profileShowValues ?? isAvp} onChange={(profileShowValues) => patch({ profileShowValues })} />
+        <ColorRow label="Values color" value={drawing.profileValuesColor ?? "#000000"} onChange={(profileValuesColor) => patch({ profileValuesColor })} />
         <NumRow label="Width (% of the box)" value={widthPct} min={5} max={100} onChange={(v) => patch({ profileWidth: v / 100 })} />
         <SettingsRow label="Placement"><select aria-label="Placement" className="rounded border border-border bg-background px-2 py-1 text-xs" value={drawing.profilePlacement ?? (drawing.type === "avp" ? "right" : "left")} onChange={(e) => patch({ profilePlacement: e.target.value as "left" | "right" })}><option value="left">Left</option><option value="right">Right</option></select></SettingsRow>
-        <SettingsRow label="Up volume"><input aria-label="Up volume" type="color" value={baseHex(drawing.profileUpColor ?? "#57b7a5")} onChange={(e) => patch({ profileUpColor: withOpacity(e.target.value, (drawing.profileUpColor ?? "#57b7a5").length === 9 ? hexAlpha(drawing.profileUpColor ?? "#57b7a5") : 0.5) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
-        <OpacitySlider label="Up volume opacity" value={(drawing.profileUpColor ?? "#57b7a5").length === 9 ? hexAlpha(drawing.profileUpColor ?? "#57b7a5") : 0.5} onChange={(o) => patch({ profileUpColor: withOpacity(baseHex(drawing.profileUpColor ?? "#57b7a5"), o) })} />
-        <SettingsRow label="Down volume"><input aria-label="Down volume" type="color" value={baseHex(drawing.profileDownColor ?? "#ce7a82")} onChange={(e) => patch({ profileDownColor: withOpacity(e.target.value, (drawing.profileDownColor ?? "#ce7a82").length === 9 ? hexAlpha(drawing.profileDownColor ?? "#ce7a82") : 0.5) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
-        <OpacitySlider label="Down volume opacity" value={(drawing.profileDownColor ?? "#ce7a82").length === 9 ? hexAlpha(drawing.profileDownColor ?? "#ce7a82") : 0.5} onChange={(o) => patch({ profileDownColor: withOpacity(baseHex(drawing.profileDownColor ?? "#ce7a82"), o) })} />
-        <SettingsRow label="Value area up"><input aria-label="Value area up" type="color" value={baseHex(drawing.profileVaUpColor ?? drawing.profileUpColor ?? "#57b7a5")} onChange={(e) => patch({ profileVaUpColor: withOpacity(e.target.value, (drawing.profileVaUpColor ?? drawing.profileUpColor ?? "#57b7a5").length === 9 ? hexAlpha(drawing.profileVaUpColor ?? drawing.profileUpColor ?? "#57b7a5") : 0.75) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
-        <OpacitySlider label="Value area up opacity" value={(drawing.profileVaUpColor ?? drawing.profileUpColor ?? "#57b7a5").length === 9 ? hexAlpha(drawing.profileVaUpColor ?? drawing.profileUpColor ?? "#57b7a5") : 0.75} onChange={(o) => patch({ profileVaUpColor: withOpacity(baseHex(drawing.profileVaUpColor ?? drawing.profileUpColor ?? "#57b7a5"), o) })} />
-        <SettingsRow label="Value area down"><input aria-label="Value area down" type="color" value={baseHex(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82")} onChange={(e) => patch({ profileVaDownColor: withOpacity(e.target.value, (drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82").length === 9 ? hexAlpha(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82") : 0.75) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
-        <OpacitySlider label="Value area down opacity" value={(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82").length === 9 ? hexAlpha(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82") : 0.75} onChange={(o) => patch({ profileVaDownColor: withOpacity(baseHex(drawing.profileVaDownColor ?? drawing.profileDownColor ?? "#ce7a82"), o) })} />
+        <SettingsRow label="Up volume"><input aria-label="Up volume" type="color" value={baseHex(drawing.profileUpColor ?? upColor)} onChange={(e) => patch({ profileUpColor: withOpacity(e.target.value, (drawing.profileUpColor ?? upColor).length === 9 ? hexAlpha(drawing.profileUpColor ?? upColor) : 0.5) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
+        <OpacitySlider label="Up volume opacity" value={(drawing.profileUpColor ?? upColor).length === 9 ? hexAlpha(drawing.profileUpColor ?? upColor) : 0.5} onChange={(o) => patch({ profileUpColor: withOpacity(baseHex(drawing.profileUpColor ?? upColor), o) })} />
+        <SettingsRow label="Down volume"><input aria-label="Down volume" type="color" value={baseHex(drawing.profileDownColor ?? downColor)} onChange={(e) => patch({ profileDownColor: withOpacity(e.target.value, (drawing.profileDownColor ?? downColor).length === 9 ? hexAlpha(drawing.profileDownColor ?? downColor) : 0.5) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
+        <OpacitySlider label="Down volume opacity" value={(drawing.profileDownColor ?? downColor).length === 9 ? hexAlpha(drawing.profileDownColor ?? downColor) : 0.5} onChange={(o) => patch({ profileDownColor: withOpacity(baseHex(drawing.profileDownColor ?? downColor), o) })} />
+        <SettingsRow label="Value area up"><input aria-label="Value area up" type="color" value={baseHex(drawing.profileVaUpColor ?? vaUpColor)} onChange={(e) => patch({ profileVaUpColor: withOpacity(e.target.value, (drawing.profileVaUpColor ?? vaUpColor).length === 9 ? hexAlpha(drawing.profileVaUpColor ?? vaUpColor) : 0.75) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
+        <OpacitySlider label="Value area up opacity" value={(drawing.profileVaUpColor ?? vaUpColor).length === 9 ? hexAlpha(drawing.profileVaUpColor ?? vaUpColor) : 0.75} onChange={(o) => patch({ profileVaUpColor: withOpacity(baseHex(drawing.profileVaUpColor ?? vaUpColor), o) })} />
+        <SettingsRow label="Value area down"><input aria-label="Value area down" type="color" value={baseHex(drawing.profileVaDownColor ?? vaDownColor)} onChange={(e) => patch({ profileVaDownColor: withOpacity(e.target.value, (drawing.profileVaDownColor ?? vaDownColor).length === 9 ? hexAlpha(drawing.profileVaDownColor ?? vaDownColor) : 0.75) })} className="h-6 w-10 cursor-pointer bg-transparent border-0 p-0" /></SettingsRow>
+        <OpacitySlider label="Value area down opacity" value={(drawing.profileVaDownColor ?? vaDownColor).length === 9 ? hexAlpha(drawing.profileVaDownColor ?? vaDownColor) : 0.75} onChange={(o) => patch({ profileVaDownColor: withOpacity(baseHex(drawing.profileVaDownColor ?? vaDownColor), o) })} />
         <ToggleRow label="VAH" checked={drawing.profileShowVah !== false} onChange={(profileShowVah) => patch({ profileShowVah })} />
-        <ColorRow label="VAH color" value={drawing.profileVahColor ?? "#089981"} onChange={(profileVahColor) => patch({ profileVahColor })} />
-        <NumRow label="VAH width" value={drawing.profileVahWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileVahWidth) => patch({ profileVahWidth })} />
+        <ColorRow label="VAH color" value={drawing.profileVahColor ?? vahValColor} onChange={(profileVahColor) => patch({ profileVahColor })} />
+        <NumRow label="VAH width" value={drawing.profileVahWidth ?? thinWidth} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileVahWidth) => patch({ profileVahWidth })} />
         <SettingsRow label="VAH line style"><LineStyleButtons current={drawing.profileVahLineStyle ?? "solid"} onPick={(profileVahLineStyle) => patch({ profileVahLineStyle })} /></SettingsRow>
         <ToggleRow label="VAL" checked={drawing.profileShowVal !== false} onChange={(profileShowVal) => patch({ profileShowVal })} />
-        <ColorRow label="VAL color" value={drawing.profileValColor ?? "#f23645"} onChange={(profileValColor) => patch({ profileValColor })} />
-        <NumRow label="VAL width" value={drawing.profileValWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileValWidth) => patch({ profileValWidth })} />
+        <ColorRow label="VAL color" value={drawing.profileValColor ?? vahValColor} onChange={(profileValColor) => patch({ profileValColor })} />
+        <NumRow label="VAL width" value={drawing.profileValWidth ?? thinWidth} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileValWidth) => patch({ profileValWidth })} />
         <SettingsRow label="VAL line style"><LineStyleButtons current={drawing.profileValLineStyle ?? "solid"} onPick={(profileValLineStyle) => patch({ profileValLineStyle })} /></SettingsRow>
         <ToggleRow label="POC" checked={drawing.profileShowPoc !== false} onChange={(profileShowPoc) => patch({ profileShowPoc })} />
-        <ColorRow label="POC color" value={drawing.profilePocColor ?? "#000000"} onChange={(profilePocColor) => patch({ profilePocColor })} />
-        <NumRow label="POC width" value={drawing.profilePocWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profilePocWidth) => patch({ profilePocWidth })} />
+        <ColorRow label="POC color" value={drawing.profilePocColor ?? "#801922"} onChange={(profilePocColor) => patch({ profilePocColor })} />
+        <NumRow label="POC width" value={drawing.profilePocWidth ?? 2} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profilePocWidth) => patch({ profilePocWidth })} />
         <SettingsRow label="POC line style"><LineStyleButtons current={drawing.profilePocLineStyle ?? "solid"} onPick={(profilePocLineStyle) => patch({ profilePocLineStyle })} /></SettingsRow>
-        <ToggleRow label="Developing POC" checked={drawing.profileShowDevelopingPoc ?? false} onChange={(profileShowDevelopingPoc) => patch({ profileShowDevelopingPoc })} />
-        <ColorRow label="Developing POC color" value={drawing.profileDevelopingPocColor ?? "#000000"} onChange={(profileDevelopingPocColor) => patch({ profileDevelopingPocColor })} />
-        <NumRow label="Developing POC width" value={drawing.profileDevelopingPocWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingPocWidth) => patch({ profileDevelopingPocWidth })} />
+        <ToggleRow label="Developing POC" checked={drawing.profileShowDevelopingPoc ?? !isAvp} onChange={(profileShowDevelopingPoc) => patch({ profileShowDevelopingPoc })} />
+        <ColorRow label="Developing POC color" value={drawing.profileDevelopingPocColor ?? devPocColor} onChange={(profileDevelopingPocColor) => patch({ profileDevelopingPocColor })} />
+        <NumRow label="Developing POC width" value={drawing.profileDevelopingPocWidth ?? thinWidth} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingPocWidth) => patch({ profileDevelopingPocWidth })} />
         <SettingsRow label="Developing POC line style"><LineStyleButtons current={drawing.profileDevelopingPocLineStyle ?? "solid"} onPick={(profileDevelopingPocLineStyle) => patch({ profileDevelopingPocLineStyle })} /></SettingsRow>
         <ToggleRow label="Developing VA" checked={drawing.profileShowDevelopingVa ?? false} onChange={(profileShowDevelopingVa) => patch({ profileShowDevelopingVa })} />
-        <ColorRow label="Developing VA color" value={drawing.profileDevelopingVaColor ?? "#089981"} onChange={(profileDevelopingVaColor) => patch({ profileDevelopingVaColor })} />
-        <NumRow label="Developing VA width" value={drawing.profileDevelopingVaWidth ?? DEFAULT_DRAWING_STROKE} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingVaWidth) => patch({ profileDevelopingVaWidth })} />
+        <ColorRow label="Developing VA color" value={drawing.profileDevelopingVaColor ?? "#26c6da"} onChange={(profileDevelopingVaColor) => patch({ profileDevelopingVaColor })} />
+        <NumRow label="Developing VA width" value={drawing.profileDevelopingVaWidth ?? thinWidth} min={0.5} max={MAX_DRAWING_STROKE} onChange={(profileDevelopingVaWidth) => patch({ profileDevelopingVaWidth })} />
         <SettingsRow label="Developing VA line style"><LineStyleButtons current={drawing.profileDevelopingVaLineStyle ?? "solid"} onPick={(profileDevelopingVaLineStyle) => patch({ profileDevelopingVaLineStyle })} /></SettingsRow>
-        <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#37a6ef"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
-        <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.06} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.06) * 100)}%</span></div></SettingsRow>
+        <ColorRow label="Histogram box" value={drawing.profileBoxColor ?? "#26c6da"} onChange={(profileBoxColor) => patch({ profileBoxColor })} />
+        <SettingsRow label="Histogram box opacity"><div className="flex items-center gap-2"><input aria-label="Histogram box opacity" type="range" min={0} max={1} step={0.05} value={drawing.profileBoxOpacity ?? 0.05} onChange={(e) => patch({ profileBoxOpacity: Number(e.target.value) })} /><span className="w-9 text-right text-xs tabular-nums">{Math.round((drawing.profileBoxOpacity ?? 0.05) * 100)}%</span></div></SettingsRow>
       </>
     );
   }
@@ -2055,9 +2074,9 @@ export function MultiDrawingSettingsDialog({
               )}
               {hasFill && profileSource && (
                 <>
-                  <ColorRow label="Histogram box" value={profileSource.profileBoxColor ?? "#37a6ef"} onChange={(profileBoxColor) => patch((d) => (isProfile(d) ? { profileBoxColor } : null))} />
+                  <ColorRow label="Histogram box" value={profileSource.profileBoxColor ?? "#26c6da"} onChange={(profileBoxColor) => patch((d) => (isProfile(d) ? { profileBoxColor } : null))} />
                   <SettingsRow label="Histogram box opacity">
-                    <OpacitySlider label="Histogram box opacity" value={profileSource.profileBoxOpacity ?? 0.06} onChange={(profileBoxOpacity) => patch((d) => (isProfile(d) ? { profileBoxOpacity } : null))} />
+                    <OpacitySlider label="Histogram box opacity" value={profileSource.profileBoxOpacity ?? 0.05} onChange={(profileBoxOpacity) => patch((d) => (isProfile(d) ? { profileBoxOpacity } : null))} />
                   </SettingsRow>
                 </>
               )}

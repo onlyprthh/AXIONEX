@@ -7,11 +7,11 @@ import {
 import { fromChartTime, toChartTime } from "../lib/chart-time.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
-// FRVP price-scale labels (small-leftovers fix): an FRVP used to print its
-// POC/VAH/VAL axis labels only while selected — it had no "Labels on price
-// scale" setting, so an unselected FRVP showed no numeric values while an
-// AVP did. Both tools now share one gate (labels on unless
-// profileShowPriceScaleLabels === false), and FRVP has the toggle too.
+// Volume-profile price-scale labels (A-029, live TV capture 3 Dec 2026):
+// FRVP has NO price-axis labels at all — its dialog has no "Labels on
+// price scale" row — so an FRVP prints no POC/VAH/VAL tags whether
+// selected or not. AVP does (its dialog has the toggle, checked by
+// default): black #000000 tags for VAH/VAL, red #801922 for POC.
 
 const T0 = 1_700_000_000;
 const HOUR = 3600;
@@ -83,17 +83,49 @@ function frvpDrawing(overrides: Partial<DrawingLine> = {}): DrawingLine {
   return Object.assign(base, overrides);
 }
 
-describe("FRVP price-scale labels", () => {
-  it("shows POC/VAH/VAL axis labels without selection, like AVP", () => {
-    const { primitive, data } = buildPrimitive();
+function avpDrawing(overrides: Partial<DrawingLine> = {}): DrawingLine {
+  const base: DrawingLine = {
+    id: "avp1",
+    type: "avp",
+    color: "#2962ff",
+    price: 65000,
+    time: T0 + 10 * HOUR,
+    // One anchor only — an AVP grows to the last loaded bar.
+    points: [{ time: T0 + 10 * HOUR, price: 65100 }],
+  };
+  return Object.assign(base, overrides);
+}
+
+describe("FRVP price-scale labels (A-029)", () => {
+  it("shows NO axis labels for FRVP, selected or not", () => {
+    const { primitive } = buildPrimitive();
     primitive.setDrawings([frvpDrawing()]);
+    primitive.resolveEntries();
+    expect(primitive.priceAxisViews()).toHaveLength(0);
+    primitive.setSelected(["frvp1"]);
+    expect(primitive.priceAxisViews()).toHaveLength(0);
+  });
+
+  it("shows NO axis labels for FRVP even with 'Labels on price scale' on", () => {
+    const { primitive } = buildPrimitive();
+    primitive.setDrawings([frvpDrawing({ profileShowPriceScaleLabels: true })]);
+    primitive.resolveEntries();
+    expect(primitive.priceAxisViews()).toHaveLength(0);
+  });
+});
+
+describe("AVP price-scale labels (A-029)", () => {
+  it("shows POC/VAH/VAL axis labels without selection, in the TV level colours", () => {
+    const { primitive, data } = buildPrimitive();
+    primitive.setDrawings([avpDrawing()]);
     primitive.resolveEntries();
     const views = primitive.priceAxisViews();
     expect(views).toHaveLength(3);
     // The primitive converts series (chart) times back to real UTC for the
-    // profile range; mirror that here for the expected values.
+    // profile range; mirror that here for the expected values. An AVP
+    // runs from its anchor to the last loaded bar.
     const utcBars = data.map((b) => ({ ...b, time: fromChartTime(b.time) }));
-    const range = profileRange(utcBars, T0 + 10 * HOUR, T0 + 50 * HOUR, 3600);
+    const range = profileRange(utcBars, T0 + 10 * HOUR, undefined, 3600);
     const expected = calculateVolumeProfile(range.bars, 24, 60, 0.01);
     expect(expected.kind).toBe("profile");
     if (expected.kind !== "profile") return;
@@ -102,30 +134,31 @@ describe("FRVP price-scale labels", () => {
         .map(String)
         .sort(),
     );
-    expect(views.map((v) => v.backColor()).sort()).toEqual(["#000000", "#089981", "#f23645"].sort());
+    // VAH/VAL black tags, POC red tag (live TV capture).
+    expect(views.map((v) => v.backColor()).sort()).toEqual(["#000000", "#000000", "#801922"].sort());
   });
 
   it("hides the labels when 'Labels on price scale' is off, and keeps them when selected", () => {
     const { primitive } = buildPrimitive();
-    primitive.setDrawings([frvpDrawing({ profileShowPriceScaleLabels: false })]);
+    primitive.setDrawings([avpDrawing({ profileShowPriceScaleLabels: false })]);
     primitive.resolveEntries();
     expect(primitive.priceAxisViews()).toHaveLength(0);
-    primitive.setSelected(["frvp1"]);
+    primitive.setSelected(["avp1"]);
     expect(primitive.priceAxisViews()).toHaveLength(0);
-    primitive.setDrawings([frvpDrawing()]);
+    primitive.setDrawings([avpDrawing()]);
     primitive.resolveEntries();
     expect(primitive.priceAxisViews()).toHaveLength(3);
-    primitive.setSelected(["frvp1"]);
+    primitive.setSelected(["avp1"]);
     expect(primitive.priceAxisViews()).toHaveLength(3);
   });
 
   it("honours the individual VAH/POC/VAL toggles", () => {
     const { primitive } = buildPrimitive();
-    primitive.setDrawings([frvpDrawing({ profileShowPoc: false })]);
+    primitive.setDrawings([avpDrawing({ profileShowPoc: false })]);
     primitive.resolveEntries();
     expect(primitive.priceAxisViews()).toHaveLength(2);
     expect(primitive.priceAxisViews().map((v) => v.backColor()).sort()).toEqual(
-      ["#089981", "#f23645"].sort(),
+      ["#000000", "#000000"].sort(),
     );
   });
 });

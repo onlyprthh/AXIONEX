@@ -9,24 +9,32 @@ import { tickVolumeProfile, type DerivTick } from "../market/tickVolume.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
 
 /**
- * Value-area percent default regression (2 Dec 2026).
+ * Value-area percent default regression (2 Dec 2026, corrected 3 Dec 2026
+ * by A-029).
  *
- * Premise correction: the live FX:GBPUSD volume profiles have NO stored
- * `profileValueArea` (null in Supabase `public.drawings` — zero drawings
- * anywhere carry the field), and both computation paths fall back to the
- * shared 60% default when it is undefined. The settings dialog used to
- * display a stale literal 70 for such drawings (`drawing.profileValueArea
+ * Premise correction (2 Dec): the live FX:GBPUSD volume profiles have NO
+ * stored `profileValueArea` (null in Supabase `public.drawings` — zero
+ * drawings anywhere carry the field), and both computation paths fell back
+ * to the shared 60% default when it is undefined. The settings dialog used
+ * to display a stale literal 70 for such drawings (`drawing.profileValueArea
  * ?? 70`), showing a value the profile never computed at. The dialog now
- * displays VOLUME_PROFILE_DEFAULTS.valueArea (60).
+ * displays the per-tool default.
  *
- * These tests pin the effective 60% on every path for an undefined
+ * A-029 correction (3 Dec, live TradingView capture): the default is
+ * PER TOOL — FRVP 60, AVP 62. An AVP with no stored value now computes at
+ * 62% (rows 0–12 on this fixture, VAH 1.30554), resolved at the call sites
+ * via profileValueAreaFor; the shared function-level default in
+ * calculateVolumeProfile stays 60. The FRVP path below still pins 60%.
+ *
+ * These tests pin the effective percent on every path for an undefined
  * profileValueArea — chart-bar (resolveDrawing), LTF backfill job
- * (calculateVolumeProfile as useProfileTickBackfill calls it), and tick
- * (tickVolumeProfile) — and pin the dialog display at 60 (see
- * drawing-settings-dialog.test.tsx). No test here asserts 70% for these
- * drawings: 70% would REGRESS the AVP away from live TV (overshoot at
- * 70% from the max-row POC gives rows 0–13, VAH 1.30589, not TV's
- * 1.30519).
+ * (calculateVolumeProfile as useProfileTickBackfill calls it — now with
+ * the per-tool value resolved), and tick (tickVolumeProfile) — and pin
+ * the dialog display at the per-tool default (see
+ * drawing-settings-dialog.test.tsx and volume-profile-defaults-a029.test.tsx).
+ * No test here asserts 70% for these drawings: 70% would REGRESS the AVP
+ * away from live TV (overshoot at 70% from the max-row POC gives rows
+ * 0–13, VAH 1.30589).
  *
  * The FRVP's remaining gap vs live TV (TV rows 1–13, VAH 1.30589 /
  * VAL 1.30134) is the known POC-seed limitation, not a percent bug:
@@ -73,7 +81,7 @@ function profileOf(entry: ReturnType<typeof resolveOnFixture>) {
   return result.profile;
 }
 
-describe("undefined profileValueArea computes the value area at 60%", () => {
+describe("undefined profileValueArea computes the value area at the tool default (FRVP 60%, AVP 62%)", () => {
   it("chart-bar path (resolveDrawing): FRVP with no stored value area gives VA rows 0–11", () => {
     const bars = fixtureBars();
     const first = bars[0]!;
@@ -105,7 +113,7 @@ describe("undefined profileValueArea computes the value area at 60%", () => {
     expect(profile.vaLowPrice).toBeCloseTo(direct.profile.vaLowPrice, 10);
   });
 
-  it("chart-bar path (resolveDrawing): AVP with no stored value area stays at rows 0–11 (live TV match)", () => {
+  it("chart-bar path (resolveDrawing): AVP with no stored value area computes at 62% → rows 0–12 (A-029 live capture)", () => {
     const bars = fixtureBars();
     const first = bars[0]!;
     const drawing: DrawingLine = {
@@ -119,16 +127,23 @@ describe("undefined profileValueArea computes the value area at 60%", () => {
     };
     const profile = profileOf(resolveOnFixture(drawing));
     expect(profile.vaLow).toBe(0);
-    expect(profile.vaHigh).toBe(11);
-    expect(profile.vaHighPrice).toBeCloseTo(1.30519, 5);
+    expect(profile.vaHigh).toBe(12);
+    expect(profile.vaHighPrice).toBeCloseTo(1.30554, 5);
     expect(profile.vaLowPrice).toBeCloseTo(1.30099, 5);
+    // And it agrees with the same computation at an explicit 62.
+    const direct = calculateVolumeProfile(bars, 24, 62, 0.00001);
+    if (direct.kind !== "profile") throw new Error(`expected a profile, got ${direct.kind}`);
+    expect(profile.vaLow).toBe(direct.profile.vaLow);
+    expect(profile.vaHigh).toBe(direct.profile.vaHigh);
+    expect(profile.vaHighPrice).toBeCloseTo(direct.profile.vaHighPrice, 10);
+    expect(profile.vaLowPrice).toBeCloseTo(direct.profile.vaLowPrice, 10);
   });
 
-  it("LTF backfill path: calculateVolumeProfile as the backfill job calls it (valueArea undefined) gives rows 0–11", () => {
+  it("LTF backfill path: calculateVolumeProfile called directly with undefined still falls back to the shared 60% function default", () => {
     const bars = fixtureBars();
-    // useProfileTickBackfill.ts:401 — calculateVolumeProfile(gridBars,
-    // ltfJob.rows, ltfJob.valueArea, tickSize, ...) with
-    // ltfJob.valueArea = d.profileValueArea, undefined here.
+    // The function-level default is 60; the per-tool resolution happens
+    // at the call sites via profileValueAreaFor (useProfileTickBackfill
+    // passes the resolved value — AVP 62, FRVP 60 — never raw undefined).
     const result = calculateVolumeProfile(bars, 24, undefined, 0.00001);
     expect(result.kind).toBe("profile");
     if (result.kind !== "profile") throw new Error(`expected a profile, got ${result.kind}`);

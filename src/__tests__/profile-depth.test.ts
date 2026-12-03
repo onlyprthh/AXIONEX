@@ -3,7 +3,7 @@ import {
   calculateVolumeProfile,
   tickAlignedRows,
 } from "../lib/chart-plugins/drawing-tools/volume-profile.ts";
-import { ltfCappedLine, ltfCompletenessLine, ltfTitle, selectLtfGranularity, verifyLtfCompleteness } from "../market/ltfProfile.ts";
+import { resolveLtfFetchSnapshot, selectLtfGranularity, verifyLtfCompleteness, type LtfProvenance } from "../market/ltfProfile.ts";
 import { tickVolumeProfile } from "../market/tickVolume.ts";
 import { schemaDefaultsFor } from "../pages/trading/drawing-settings-schema.ts";
 
@@ -13,10 +13,10 @@ import { schemaDefaultsFor } from "../pages/trading/drawing-settings-schema.ts";
  * tick-rounding, uniform overlap allocation with the stateful doji rule,
  * and independent rows-layout values.
  */
-describe("POC default colour (profile-depth P4)", () => {
-  it("defaults the POC line to black, TradingView's default — not gold", () => {
-    expect(schemaDefaultsFor("frvp").profilePocColor).toBe("#000000");
-    expect(schemaDefaultsFor("avp").profilePocColor).toBe("#000000");
+describe("POC default colour (profile-depth P4, A-029)", () => {
+  it("defaults the POC line to dark red #801922, TradingView's default — not gold, not black", () => {
+    expect(schemaDefaultsFor("frvp").profilePocColor).toBe("#801922");
+    expect(schemaDefaultsFor("avp").profilePocColor).toBe("#801922");
   });
 });
 
@@ -269,8 +269,15 @@ describe("lower-timeframe ladder selection (profile-depth P2)", () => {
     ).toBeNull();
   });
 
-  it("labels the LTF provenance honestly, including the capped case", () => {
-    const provenance = {
+  it("keeps the LTF computation but builds no label lines for it (A-029)", () => {
+    // A-029 removed the data-status notice from volume profiles: the
+    // LTF title / completeness / capped label helpers are deleted, and
+    // a profile renders no "Lower timeframe · …" line even when the
+    // fetch was capped or provably incomplete. The computation itself
+    // is untouched — the snapshot still resolves, and the provenance
+    // still records the cap and the missing bars for the (label-free)
+    // renderer to consume via the profile geometry.
+    const provenance: LtfProvenance = {
       source: "ltf-candles" as const,
       provider: "bybit",
       symbol: "BTCUSD",
@@ -286,18 +293,22 @@ describe("lower-timeframe ladder selection (profile-depth P2)", () => {
       complete: true,
       missingBars: 0,
     };
-    expect(ltfTitle(provenance)).toBe("Lower timeframe · 1h · 4,776 bars");
-    expect(ltfCappedLine(provenance)).toBeNull();
-    expect(ltfCompletenessLine(provenance)).toBeNull();
-    expect(ltfCompletenessLine({ ...provenance, complete: false, missingBars: 6 })).toBe(
-      "Partial lower-timeframe history · 6 bars missing",
+    const result = calculateVolumeProfile(
+      [{ low: 1, high: 2, open: 1, close: 2, volume: 100 }],
+      30, 70, 0.01,
     );
-    expect(ltfCompletenessLine({ ...provenance, complete: false, missingBars: 1 })).toBe(
-      "Partial lower-timeframe history · 1 bar missing",
-    );
-    expect(ltfCappedLine({ ...provenance, capped: true })).toBe(
-      "Range exceeds 5,000 bars even at 1D — oldest bars omitted",
-    );
+    expect(result.kind).toBe("profile");
+    if (result.kind !== "profile") return;
+    const snapshot = resolveLtfFetchSnapshot(null, result, provenance);
+    expect(snapshot.status).toBe("ready");
+    expect(snapshot.result).toBe(result);
+    expect(snapshot.provenance).toBe(provenance);
+    // The capped / incomplete provenance still resolves the same way —
+    // it just never becomes a rendered line any more.
+    const capped = resolveLtfFetchSnapshot(null, result, { ...provenance, capped: true, complete: false, missingBars: 6 });
+    expect(capped.status).toBe("ready");
+    expect(capped.provenance?.capped).toBe(true);
+    expect(capped.provenance?.missingBars).toBe(6);
   });
 });
 

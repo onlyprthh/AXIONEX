@@ -477,10 +477,10 @@ describe("per-tool defaults and templates", () => {
     expect(s.title({} as DrawingLine)).toBe("Fixed range volume profile");
     const byTab = (tab: string) => s.fields.filter((f) => f.tab === tab).map((f) => f.key);
     // TV Inputs order: Rows Layout / Row Size, Volume, Value Area Volume,
-    // Extend Right. TV Style order: Volume Profile, Values, Width,
+    // Extend Right (FRVP-only). TV Style order: Volume Profile, Values, Width,
     // Placement, Up/Down, Value area up/down, VAH, VAL, POC, Histogram Box.
     expect(byTab("inputs")).toEqual([
-      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileExtendRight", "profileShowPriceScaleLabels",
+      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileExtendRight",
     ]);
     expect(byTab("style")).toEqual([
       "profileShowHistogram", "profileShowValues", "profileValuesColor", "profileWidth", "profilePlacement",
@@ -494,15 +494,48 @@ describe("per-tool defaults and templates", () => {
     expect(s.fields.map((f) => f.key)).not.toContain("profileShowLabels");
     expect(s.fields.map((f) => f.key)).not.toContain("color");
     expect(s.fields.map((f) => f.key)).not.toContain("width");
+    // A-029 live capture (3 Dec 2026, EURUSD 1h): FRVP defaults. The full
+    // per-tool table is pinned in volume-profile-defaults-a029.test.ts.
     expect(schemaDefaultsFor("frvp")).toMatchObject({
       profileRows: 24, profileValueArea: 60, profileVolumeMode: "upDown", profileExtendRight: false,
-      profileShowValues: true, profileShowHistogram: true, profileShowVah: true, profileShowVal: true, profileShowPoc: true,
-      profileShowPriceScaleLabels: true,
+      profileShowValues: false, profileValuesColor: "#000000", profileWidth: 0.7, profilePlacement: "left",
+      profileUpColor: "#000000", profileDownColor: "#0c3299", profileVaUpColor: "#222222", profileVaDownColor: "#0c3299",
+      profileVahColor: "#0F0F0F", profileVahWidth: 1, profileValColor: "#0F0F0F", profileValWidth: 1,
+      profilePocColor: "#801922", profilePocWidth: 2,
+      profileShowDevelopingPoc: true, profileDevelopingPocColor: "#0F0F0F", profileDevelopingPocWidth: 1,
+      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 1,
+      profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
+      profileShowHistogram: true, profileShowVah: true, profileShowVal: true, profileShowPoc: true,
     });
-    // The anchored profile shares the dialog; only the title differs.
+    // FRVP has no "Labels on price scale" field at all (A-029).
+    expect(schemaDefaultsFor("frvp")).not.toHaveProperty("profileShowPriceScaleLabels");
+    // The anchored profile shares the dialog shape and title pattern, but
+    // its defaults differ per tool (A-029): VA 62, width 30%, placement
+    // Right, Values checked, Up/Down colours swapped vs FRVP, VAH/VAL
+    // #000000 2px, Developing POC unchecked. AVP has no Extend Right
+    // and keeps "Labels on price scale" (checked); FRVP is the reverse.
     expect(getToolSchema("avp").tabs).toEqual(s.tabs);
     expect(getToolSchema("avp").title({} as DrawingLine)).toBe("Anchored volume profile");
-    expect(schemaDefaultsFor("avp")).toMatchObject({ profilePlacement: "right", profileShowPriceScaleLabels: true });
+    const avpByTab = (tab: string) => getToolSchema("avp").fields.filter((f) => f.tab === tab).map((f) => f.key);
+    expect(avpByTab("inputs")).toEqual([
+      "profileRowLayout", "profileRows", "profileRowSize", "profileVolumeMode", "profileValueArea", "profileShowPriceScaleLabels",
+    ]);
+    expect(avpByTab("style")).toEqual(byTab("style"));
+    expect(schemaDefaultsFor("avp")).toMatchObject({
+      profileRows: 24, profileValueArea: 62, profileVolumeMode: "upDown",
+      profileShowValues: true, profileValuesColor: "#000000", profileWidth: 0.3, profilePlacement: "right",
+      profileUpColor: "#0c3299", profileDownColor: "#000000", profileVaUpColor: "#0c3299", profileVaDownColor: "#222222",
+      profileVahColor: "#000000", profileVahWidth: 2, profileValColor: "#000000", profileValWidth: 2,
+      profilePocColor: "#801922", profilePocWidth: 2,
+      profileShowDevelopingPoc: false, profileDevelopingPocColor: "#000000", profileDevelopingPocWidth: 2,
+      profileShowDevelopingVa: false, profileDevelopingVaColor: "#26c6da", profileDevelopingVaWidth: 2,
+      profileBoxColor: "#26c6da", profileBoxOpacity: 0.05,
+      profileShowHistogram: true, profileShowPriceScaleLabels: true,
+    });
+    expect(schemaDefaultsFor("avp")).not.toHaveProperty("profileExtendRight");
+    // "Labels on price scale" is not a FRVP field: a stored FRVP patch
+    // carrying it is dropped, an AVP patch keeps it.
+    expect(validateStylePatch("frvp", { profileShowPriceScaleLabels: true })).toEqual({});
     expect(validateStylePatch("avp", { profileShowDevelopingPoc: true, profileDevelopingPocWidth: 9, profileShowPriceScaleLabels: false })).toEqual({ profileShowDevelopingPoc: true, profileDevelopingPocWidth: 2, profileShowPriceScaleLabels: false });
     // Delta mode and placement survive validation; bad values are dropped.
     expect(validateStylePatch("frvp", {

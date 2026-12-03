@@ -52,6 +52,19 @@ function hitSegs(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
 /**
  * Topmost (last-drawn) drawing wins, matching visual stacking order.
  * `scale` > 1 means touch input.
+ *
+ * Handles beat bodies ACROSS drawings (A-029): when two boxes overlap,
+ * the outer box's body used to swallow the inner box's corner, so the
+ * inner box could never be grabbed. Now pass 1 collects a handle hit
+ * (corner / vertex / anchor / edge midpoint) from ANY drawing first,
+ * and only when no drawing has a handle under the cursor does pass 2
+ * fall through to bodies, topmost-first as before. TradingView behaves
+ * the same way: the drawing whose corner or handle you are touching is
+ * the one you get. Within one drawing handles already win over its own
+ * body (each hitEntry checks handles first), so pass 1 only changes
+ * the cross-drawing order. A horizontal/vertical line or a text tool
+ * returns a "point" hit for its body grab, not a handle, so those are
+ * excluded from pass 1 and compete as bodies in pass 2.
  */
 export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1): Hit | null {
   const t = scale > 1 ? TOUCH : MOUSE;
@@ -60,9 +73,24 @@ export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1): Hit | null 
     if (e.unresolved) continue;
     const half = (e.d.width ?? 2) / 2;
     const hit = hitEntry(e, p, { handle: t.anchorRadius + t.anchor, line: t.line + half, curve: t.curve });
+    if (hit && hit.region.kind !== "body" && !isBodyPoint(e, hit)) return hit;
+  }
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!;
+    if (e.unresolved) continue;
+    const half = (e.d.width ?? 2) / 2;
+    const hit = hitEntry(e, p, { handle: t.anchorRadius + t.anchor, line: t.line + half, curve: t.curve });
     if (hit) return hit;
   }
   return null;
+}
+
+/** A "point" hit that is the drawing's body grab, not a handle: a
+ * horizontal or vertical line is grabbed anywhere along it, and a text
+ * tool anywhere in its text area. Every other type's "point" hit sits
+ * on an anchor and is a handle. */
+function isBodyPoint(e: ResolvedEntry, hit: Hit): boolean {
+  return hit.region.kind === "point" && (e.d.type === "horizontal" || e.d.type === "vertical" || e.d.type === "text");
 }
 
 function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
@@ -264,8 +292,38 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
     }
     case "frvp":
     case "avp": {
-      const vertex = hitVertices(e, p, tol);
       const profile = e.volumeProfile;
+      // All four box corners are handles (A-029): the resolved anchors
+      // (e.pts) are only two opposite corners — the derived hi/lo
+      // corners for FRVP, the anchor at POC height for AVP — so the
+      // other two corners were body-only and an overlapping outer box
+      // swallowed them. Each corner maps to the anchor sharing its time
+      // (the box's left edge belongs to the first anchor, the right edge
+      // to the second), so dragging a corner resizes the range from that
+      // side exactly like dragging the anchor itself; the price is
+      // re-derived from the profile on every resolve, as for the
+      // existing vertex handles. An AVP's right edge is the latest bar,
+      // not a stored anchor, so its right corners have no anchor to map
+      // to and stay body-only. The anchor itself (AVP: POC height) is
+      // still a handle via hitVertices below; nearest wins across both.
+      if (profile) {
+        const { left, right, top, bottom } = profile;
+        const pts = e.pts ?? [];
+        const corner = nearest<Hit>(
+          [
+            { x: left, y: top }, { x: right, y: top },
+            { x: left, y: bottom }, { x: right, y: bottom },
+          ].flatMap((c) => {
+            const idx = pts.findIndex((pt) => Math.abs(pt.x - c.x) < 0.5);
+            return idx < 0
+              ? []
+              : [{ dist: dist(p, c), value: { id: e.d.id, region: { kind: "vertex", index: idx } } as Hit }];
+          }),
+          tol.handle,
+        );
+        if (corner) return corner;
+      }
+      const vertex = hitVertices(e, p, tol);
       if (vertex || !profile) return vertex;
       const { left, right, top, bottom, label, result } = profile;
       const inside = result.kind === "profile"

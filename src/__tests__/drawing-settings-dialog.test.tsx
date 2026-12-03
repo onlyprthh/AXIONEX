@@ -986,12 +986,14 @@ describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
     );
   });
 
-  it("shows 'Labels on price scale' on the Inputs tab, default on, and it patches the drawing", async () => {
-    // Live check 1 Dec 2026: the toggle sat at the bottom of the long
-    // Style list and was never found — the dialog opens on Inputs, so
-    // the toggle lives there now (schema tab + ProfileInputs).
+  it("shows 'Labels on price scale' on the Inputs tab for AVP only, default on, and it patches the drawing", async () => {
+    // A-029 live capture: TV shows the toggle (checked) in the AVP dialog
+    // and no such row in the FRVP dialog. Live check 1 Dec 2026: the
+    // toggle sat at the bottom of the long Style list and was never
+    // found — the dialog opens on Inputs, so the toggle lives there now
+    // (schema tab + ProfileInputs).
     const user = userEvent.setup();
-    const { onUpdate } = renderDialog(frvp);
+    const { onUpdate } = renderDialog({ ...frvp, type: "avp" });
     const toggle = screen.getByLabelText("Labels on price scale") as HTMLInputElement;
     expect(toggle.checked).toBe(true);
     await user.click(toggle);
@@ -999,6 +1001,11 @@ describe("volume profile dialog (drawings-recon 04 P2, frvp recon 09)", () => {
     expect(onUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ profileShowPriceScaleLabels: false }),
     );
+  });
+
+  it("has no 'Labels on price scale' row for FRVP (A-029)", () => {
+    renderDialog(frvp);
+    expect(screen.queryByLabelText("Labels on price scale")).toBeNull();
   });
 
   it("does not duplicate 'Labels on price scale' on the Style tab", async () => {

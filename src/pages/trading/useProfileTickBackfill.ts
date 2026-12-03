@@ -16,7 +16,7 @@ import {
   type ProfileBar,
   type TickProfileSnapshot,
 } from "../../market/tickVolume.ts";
-import { calculateVolumeProfile } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
+import { calculateVolumeProfile, profileValueAreaFor } from "../../lib/chart-plugins/drawing-tools/volume-profile.ts";
 import type { DrawingToolsManager } from "../../lib/chart-plugins/drawing-tools/manager.ts";
 import { isDrawingVisibleOn } from "../../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { Candle } from "../../services/schemas.ts";
@@ -310,7 +310,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
             end: clampedEnd,
             selection: ltfSelection,
             rows: d.profileRows,
-            valueArea: d.profileValueArea,
+            valueArea: profileValueAreaFor(d),
             rowLayout: d.profileRowLayout,
             rowSize: d.profileRowSize,
           });
@@ -345,7 +345,7 @@ export function useProfileTickBackfill(input: ProfileTickBackfillInput): void {
         drawnRange: range,
         rangeBars: clamped.rangeBars,
         rows: d.profileRows,
-        valueArea: d.profileValueArea,
+        valueArea: profileValueAreaFor(d),
         rowLayout: d.profileRowLayout,
         rowSize: d.profileRowSize,
         ltf:

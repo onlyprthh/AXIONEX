@@ -430,36 +430,47 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
     case "avp": {
       const geometry = e.volumeProfile;
       if (!geometry) break;
-      const { left, right, top, bottom, result, label, partialHistory, tickLines, ltfLines } = geometry;
+      // A-029: a profile renders no data-status notice at all — no
+      // "Partial history", no "Partial volume", no LTF title /
+      // completeness / capped / unavailable lines, no developing-levels
+      // lines. The only annotation box left is the tick-volume identity
+      // ("Tick volume · N ticks", kept) and the non-profile error boxes
+      // below. The LTF computation itself is untouched (see
+      // drawings-primitive resolveDrawing).
+      const { left, right, top, bottom, result, label, tickLines } = geometry;
       const annotations: string[] = [];
-      if (partialHistory) annotations.push("Partial history · loaded bars only");
       if (result.kind !== "profile") {
         if (tickLines) {
-          box([...tickLines, ...annotations], label, "#24302f", "#dfece8");
+          box(tickLines, label, "#24302f", "#dfece8");
           break;
         }
         const reason = result.kind === "empty" ? "No loaded bars in range" : result.kind === "zero" ? "No volume recorded" : "Volume data unavailable";
-        box([reason, ...annotations], label, "#24302f", "#dfece8");
+        box([reason], label, "#24302f", "#dfece8");
         break;
       }
 
       const vp = result.profile;
-      // TradingView's "Histogram Box": background colour + opacity of the
-      // profile area (defaults keep the old look: #37a6ef at 6%).
-      ctx.fillStyle = rgba(d.profileBoxColor ?? "#37a6ef", d.profileBoxOpacity ?? 0.06);
+      const isAvp = type === "avp";
+      // A-029 (live TradingView capture, EURUSD 1h, 3 Dec 2026): the
+      // per-tool renderer fallbacks, used only when a drawing carries
+      // no explicit value — saved settings are never rewritten.
+      // Histogram box #26c6da at 5% for both tools; FRVP/AVP swap
+      // their up/down colours. FRVP Developing POC #0F0F0F 1px and
+      // Developing VA #26c6da 1px, AVP Developing POC #000000 2px and
+      // Developing VA #26c6da 2px, are INFERRED defaults (the capture
+      // could not read those swatches — both toggles were unchecked),
+      // not verified TV values.
+      ctx.fillStyle = rgba(d.profileBoxColor ?? "#26c6da", d.profileBoxOpacity ?? 0.05);
       ctx.fillRect(left, top, right - left, bottom - top);
       // Profile width / colours are real settings now (D4/D6); the
-      // defaults keep the old look pixel-identical (FRVP 30%, AVP 96%,
-      // teal/red rows, black POC).
-      const width = (right - left) * (d.profileWidth ?? 0.3);
-      const upColor = d.profileUpColor ?? "#57b7a5";
-      const downColor = d.profileDownColor ?? "#ce7a82";
+      // fallbacks are TV's per-tool defaults (FRVP 70%, AVP 30%).
+      const width = (right - left) * (d.profileWidth ?? (isAvp ? 0.3 : 0.7));
+      const upColor = d.profileUpColor ?? (isAvp ? "#0c3299" : "#000000");
+      const downColor = d.profileDownColor ?? (isAvp ? "#000000" : "#0c3299");
       // Rows inside the value area use TradingView's "Value area up/down"
-      // colours; rows outside use the up/down colours. The VA colours
-      // default to the up/down colours, so a fresh profile looks exactly
-      // as before.
-      const vaUpColor = d.profileVaUpColor ?? upColor;
-      const vaDownColor = d.profileVaDownColor ?? downColor;
+      // colours; rows outside use the up/down colours.
+      const vaUpColor = d.profileVaUpColor ?? (isAvp ? "#0c3299" : "#222222");
+      const vaDownColor = d.profileVaDownColor ?? (isAvp ? "#222222" : "#0c3299");
       const mode = d.profileVolumeMode === "delta" ? "delta" : d.profileVolumeMode === "total" ? "total" : "upDown";
       const { rows: rowValues, scale } = profileRowValues(vp, mode);
       const placeRight = (d.profilePlacement ?? (type === "avp" ? "right" : "left")) === "right";
@@ -482,11 +493,22 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           const downC = rv.inValueArea ? vaDownColor : downColor;
           // Bar segments are measured from the anchor edge: the left
           // border for Placement left, the right border for Placement
-          // right (mirrored — up stays on the outside edge).
+          // right (mirrored — up stays on the outside edge). AVP rows
+          // are full-height solid bars growing from the right; FRVP
+          // rows are THIN 1px horizontal lines centred in the row band,
+          // growing from the left (live TV capture, A-029) — drawn with
+          // the line() helper so device-pixel-ratio handling matches
+          // the level lines.
           const seg = (offset: number, len: number, color: string) => {
             if (len <= 0) return;
+            const fill = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
+            if (!isAvp) {
+              const x0 = placeRight ? histogramRight - offset - len : left + offset;
+              line({ x: x0, y: y + h / 2 }, { x: x0 + len, y: y + h / 2 }, fill, 1);
+              return;
+            }
             const x = placeRight ? histogramRight - offset - len : left + offset;
-            ctx.fillStyle = /^#[0-9a-f]{8}$/i.test(color) ? color : rgba(color, alpha);
+            ctx.fillStyle = fill;
             ctx.fillRect(x, y, len, h);
           };
           if (mode === "delta") {
@@ -529,16 +551,22 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
       // POC / VAH / VAL lines (D5), each with a price label at the right
       // end; extend-right stretches them to the pane edge when enabled.
       // The labels ride with their line's toggle, as on TradingView.
-      const lineEnd = d.profileExtendRight || (type === "avp" && placeRight) ? scope.mediaSize.width : right;
+      // A-029: AVP level lines span the ENTIRE chart width (x = 0 to
+      // pane width); FRVP lines stay confined to the box (left → right;
+      // extendRight still stretches them to the pane edge).
+      const lineEnd = isAvp ? scope.mediaSize.width : d.profileExtendRight ? scope.mediaSize.width : right;
+      const lineStart = isAvp ? 0 : left;
       const dash = (style: string | undefined, width: number) => style === "dashed" ? [width * 5, width * 3] : style === "dotted" ? [width, width * 2] : [];
       const levelLine = (price: number, color: string, width: number, style?: string) => {
         const y = yOf(price);
         if (y === null) return;
-        line({ x: left, y }, { x: lineEnd, y }, color, width, dash(style, width));
+        line({ x: lineStart, y }, { x: lineEnd, y }, color, width, dash(style, width));
       };
-      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#000000", d.profilePocWidth ?? 0.75, d.profilePocLineStyle);
-      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? "#089981", d.profileVahWidth ?? 0.75, d.profileVahLineStyle);
-      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? "#f23645", d.profileValWidth ?? 0.75, d.profileValLineStyle);
+      // A-029 per-tool fallbacks (TV capture): POC #801922 2px both
+      // tools; FRVP VAH/VAL #0F0F0F 1px, AVP VAH/VAL #000000 2px.
+      if (d.profileShowPoc !== false) levelLine(vp.pocPrice, d.profilePocColor ?? "#801922", d.profilePocWidth ?? 2, d.profilePocLineStyle);
+      if (d.profileShowVah !== false) levelLine(vp.vaHighPrice, d.profileVahColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileVahWidth ?? (isAvp ? 2 : 1), d.profileVahLineStyle);
+      if (d.profileShowVal !== false) levelLine(vp.vaLowPrice, d.profileValColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileValWidth ?? (isAvp ? 2 : 1), d.profileValLineStyle);
       const developingLine = (key: "pocPrice" | "vaHighPrice" | "vaLowPrice", color: string, width: number, style?: string) => {
         let previous: P | null = null;
         for (const point of vp.developing ?? []) {
@@ -551,33 +579,21 @@ export function renderMeasureTool(scope: BitmapCoordinatesRenderingScope, e: Res
           previous = { x, y };
         }
       };
-      if (d.profileShowDevelopingPoc) developingLine("pocPrice", d.profileDevelopingPocColor ?? "#000000", d.profileDevelopingPocWidth ?? 0.75, d.profileDevelopingPocLineStyle);
+      // A-029: Developing POC / VA fallbacks are INFERRED (capture
+      // could not read the unchecked swatches): FRVP Dev POC #0F0F0F
+      // 1px, AVP Dev POC #000000 2px, Dev VA #26c6da both (FRVP 1px,
+      // AVP 2px).
+      if (d.profileShowDevelopingPoc) developingLine("pocPrice", d.profileDevelopingPocColor ?? (isAvp ? "#000000" : "#0F0F0F"), d.profileDevelopingPocWidth ?? (isAvp ? 2 : 1), d.profileDevelopingPocLineStyle);
       if (d.profileShowDevelopingVa) {
-        developingLine("vaHighPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 0.75, d.profileDevelopingVaLineStyle);
-        developingLine("vaLowPrice", d.profileDevelopingVaColor ?? "#089981", d.profileDevelopingVaWidth ?? 0.75, d.profileDevelopingVaLineStyle);
+        developingLine("vaHighPrice", d.profileDevelopingVaColor ?? "#26c6da", d.profileDevelopingVaWidth ?? (isAvp ? 2 : 1), d.profileDevelopingVaLineStyle);
+        developingLine("vaLowPrice", d.profileDevelopingVaColor ?? "#26c6da", d.profileDevelopingVaWidth ?? (isAvp ? 2 : 1), d.profileDevelopingVaLineStyle);
       }
       if (tickLines) {
         // Tick-derived: the exact "Tick volume · N ticks" lines are the
         // label — never "Volume", never the OHLCV-estimate note, and never
-        // mixed with traded-volume coverage.
+        // mixed with traded-volume coverage. This is the only annotation
+        // a profile still renders (A-029 removed the rest).
         annotations.unshift(...tickLines);
-      } else {
-        if (vp.coveredBars < vp.rangeBars) annotations.push(`Partial volume · ${vp.coveredBars}/${vp.rangeBars} bars`);
-        // No "OHLCV estimate" note: the volume is the provider's real
-        // per-bar volume — TradingView's own tick volume on forex (a
-        // count of price updates, per TV's volume-profile help page),
-        // traded volume elsewhere — passed through verbatim by the
-        // relay, and the per-row split is the same overlap allocation
-        // TradingView itself uses to build a profile from LTF bars.
-        // Labelling that real volume an "estimate" on every profile
-        // was the defect (owner's GBPUSD 1m FRVP, 2 Dec 2026). The
-        // tick-derived path above still says "Tick volume" explicitly,
-        // and a range with no volume at all still shows N/A, never 0.
-      }
-      // LTF-derived: which timeframe fed the profile, first in the box.
-      if (ltfLines) annotations.unshift(...ltfLines);
-      if (d.profileShowDevelopingPoc || d.profileShowDevelopingVa) {
-        annotations.push(vp.developing?.length ? "Developing levels · sampled fixed price grid" : "Developing levels unavailable");
       }
       if (annotations.length) box(annotations, label, "#24302f", "#dfece8");
       break;
