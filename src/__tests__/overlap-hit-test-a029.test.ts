@@ -107,9 +107,10 @@ describe("A-029 long position overlapping a volume profile: the position's corne
     ];
     expect(hitTest(entries, { x: 300, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time2", priceKey: "targetPrice" } });
     expect(hitTest(entries, { x: 300, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time2", priceKey: "stopPrice" } });
-    // The left corners are the existing level handles.
-    expect(hitTest(entries, { x: 100, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: null, priceKey: "targetPrice" } });
-    expect(hitTest(entries, { x: 100, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: null, priceKey: "stopPrice" } });
+    // The left corners are corner handles too (time + level), like the
+    // right ones — dragging one resizes the width and moves that level.
+    expect(hitTest(entries, { x: 100, y: 150 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time", priceKey: "targetPrice" } });
+    expect(hitTest(entries, { x: 100, y: 250 })).toEqual({ id: "pos", region: { kind: "point", timeKey: "time", priceKey: "stopPrice" } });
   });
 
   it("a body point inside both still takes the topmost profile", () => {

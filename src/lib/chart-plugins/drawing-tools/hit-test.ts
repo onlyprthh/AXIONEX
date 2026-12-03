@@ -463,11 +463,13 @@ function pointHit(e: ResolvedEntry, timeKey: TimeKey | null, priceKey: PriceKey 
 }
 
 // Position handles: target / entry / stop on the left edge; the entry's right
-// end resizes the width. The box's two RIGHT corners are handles too
-// (A-029): dragging one resizes the width and moves that level, so a corner
-// grab on a position overlapping a volume profile takes the position, not
-// the profile underneath — the two-pass hitTest prefers any handle over
-// every body. Body = anywhere inside the entry↔stop↔target span.
+// end resizes the width. The box's four corners are handles too (A-029):
+// dragging one resizes the width and moves that level, so a corner grab on
+// a position overlapping a volume profile — or another position — takes the
+// position, not the drawing underneath; the two-pass hitTest prefers any
+// handle over every body, and when two positions' handles coincide the
+// topmost (last-drawn) one wins, because pass 1 scans topmost-first.
+// Body = anywhere inside the entry↔stop↔target span.
 // Overlapping handles resolve to the NEAREST (M5), not first-match.
 function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const { x1, x2, y1, yStop, yTarget } = e;
@@ -475,15 +477,16 @@ function hitPosition(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   const xa = Math.min(x1, x2);
   const xb = Math.max(x1, x2);
   // Handles sit on the left edge (target, entry, stop), at the entry's
-  // right end (width), and on the box's two right corners (width + level),
-  // as on TradingView.
+  // right end (width), and on the box's four corners (width + level), as
+  // on TradingView: a corner square drags both its edge and its level,
+  // so the left corners carry the time key as well as the level key.
   const handle = nearest<Hit>(
     [
       ...(yTarget != null
-        ? [{ dist: dist(p, { x: xa, y: yTarget }), value: pointHit(e, null, "targetPrice") }]
+        ? [{ dist: dist(p, { x: xa, y: yTarget }), value: pointHit(e, "time", "targetPrice") }]
         : []),
       ...(yStop != null
-        ? [{ dist: dist(p, { x: xa, y: yStop }), value: pointHit(e, null, "stopPrice") }]
+        ? [{ dist: dist(p, { x: xa, y: yStop }), value: pointHit(e, "time", "stopPrice") }]
         : []),
       { dist: dist(p, { x: xa, y: y1 }), value: pointHit(e, "time", "price") },
       { dist: dist(p, { x: xb, y: y1 }), value: pointHit(e, "time2", null) },
