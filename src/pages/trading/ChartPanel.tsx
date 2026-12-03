@@ -109,7 +109,7 @@ import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
 import { syncSeries, type SeriesSink } from "../../lib/series-sync.ts";
-import { shouldRefitPaneHistory } from "../../lib/chart-panes.ts";
+import { shouldRefitOnWidthChange, shouldRefitPaneHistory } from "../../lib/chart-panes.ts";
 
 const loadChartSettings = () => import("./ChartSettingsDialog.tsx");
 const ChartSettingsDialog = lazy(() => loadChartSettings().then((m) => ({ default: m.ChartSettingsDialog })));
@@ -183,6 +183,7 @@ import { useNewsOverlay } from "./useNewsOverlay.ts";
 import { useSlTpDrag } from "./useSlTpDrag.ts";
 import {
   carriedVisibleRange,
+  defaultInitialBarSpan,
   defaultPriceRange,
   formatTimeAxisTick,
   getMinMove,
@@ -190,7 +191,7 @@ import {
   replayFollowsAtEdge,
   toUnixMs,
   toUnixSeconds,
-  visibleBarsRange,
+  visibleFitRange,
 } from "./utils.ts";
 import { uid } from "../../lib/uid.ts";
 
@@ -957,7 +958,10 @@ function initialView(chart: IChartApi | null, barCount: number, margin: number):
   // range so far that the EURUSD axis step coarsened to 0.002 while real TV
   // shows 0.001 (Phase 7 issue 1: Deriv EURUSD 1h range is 0.037 over 360
   // bars but 0.022 over 240, matching real TV's 1.087–1.109 window).
-  const fit = ts.width() / 6;
+  // A-037: a zero width (not laid out yet) means the 240-bar default,
+  // never a zero span — a zero-width range made the price fit fall back
+  // to the whole loaded history.
+  const fit = defaultInitialBarSpan(ts.width());
   return scrollToLatest(chart, barCount, margin, barCount > fit ? fit : barCount + margin);
 }
 
@@ -3169,7 +3173,18 @@ export function ChartPanel({
       // geometry so a later data tick cannot mistake panel resize for a
       // fresh history load and reset the visible logical range.
       const fitted = fittedRangeRef.current;
+      // A-037: a fit computed at a transient width (first paint before the
+      // layout settled, a tab return) goes stale — the visible bars moved
+      // but the price window still fits the old ones, so the candles sit
+      // small and off-centre in a blown-out window. Re-fit the DEFAULT
+      // window (never a manual pan/zoom) once the width has moved
+      // materially since the fit; the width is recorded first so the
+      // refit itself does not re-trigger.
+      const fittedWidth = fitted?.width ?? 0;
       if (fitted && scaleWidth > 0) fittedRangeRef.current = { ...fitted, width: scaleWidth };
+      if (fitted && shouldRefitOnWidthChange({ ...fitted, width: fittedWidth }, priceOverrideRef.current, scaleWidth)) {
+        applyDefaultRangeRef.current?.();
+      }
     });
     ro.observe(containerRef.current);
 
@@ -3260,17 +3275,11 @@ export function ChartPanel({
       // An explicit range (Reset) wins over a live read: the time scale can
       // still report the pre-reset range in the same tick it was set.
       const vis = range ?? chart.timeScale().getVisibleLogicalRange();
-      let win = vis ? visibleBarsRange(data, vis.from, vis.to) : null;
-      if (!win) {
-        // No bars in the view (empty chart) — fall back to all loaded bars.
-        let high = -Infinity;
-        let low = Infinity;
-        for (const bar of data) {
-          if (Number.isFinite(bar.high) && bar.high > high) high = bar.high;
-          if (Number.isFinite(bar.low) && bar.low < low) low = bar.low;
-        }
-        win = high > low ? { low, high } : null;
-      }
+      // A-037: fit the visible bars only. When the view has no bars yet
+      // the fallback covers the bars the view is about to show — never
+      // the whole loaded (deep) history, whose extremes blow the price
+      // scale out and leave the candles flat in an empty pane.
+      const win = visibleFitRange(data, vis, chart.timeScale().width());
       if (!win) return;
       // The last price is inside the visible bars by definition (the view
       // is scrolled to latest), so centring on the visible midpoint keeps

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { getAdapter, hasAdapter } from "../adapter/registry.ts";
 import { api } from "./api";
 import type { JournalEntriesResponse } from "./api";
-import type { MarketDataCandlesPayload } from "./api";
+import type { MarketDataCandle, MarketDataCandlesPayload } from "./api";
 import type {
   Candle,
   ClosedPosition,
@@ -173,6 +173,48 @@ export function useCandles(symbol: string, timeframe: string, limit?: number) {
 }
 
 /**
+ * A-037: never let a refetch shrink the history the chart already serves
+ * for the same symbol/timeframe. The deep query refetches every 5 minutes
+ * (and on tab return, after its interval was paused while hidden); a
+ * partial window from the relay can come back shorter than the history
+ * already loaded, and the existing guard only compares the deep payload
+ * against the *first* window — not against the deep history already
+ * served. A shrink drops bars drawings anchor to: a Long/Short whose
+ * entry predates the new first bar extrapolates off-screen left, so its
+ * boxes stretch across the whole chart after switching back to the tab.
+ * Keep the dropped bars (union by time, the new bars win on duplicates)
+ * and remember the merged set as the served history. A longer fetch is
+ * authoritative and replaces it; a symbol/timeframe change resets it.
+ * A history-PROVIDER change also resets it: bars from another provider
+ * (deriv vs biquote, TV relay vs backup) must never be retained into the
+ * new provider's window — the new provider's data is authoritative.
+ *
+ * The served set lives in a WeakMap keyed by the QueryClient (one entry
+ * per app instance, GC'd with the client) — not in a ref, so the hook
+ * never reads or writes a ref during render, and the merged history is
+ * what the render returns, with no one-frame flash of the short data.
+ */
+const servedHistoryByClient = new WeakMap<object, { key: string; candles: MarketDataCandle[]; provider?: string }>();
+
+export function retainServedHistory(
+  prev: { key: string; candles: MarketDataCandle[]; provider?: string } | null,
+  key: string,
+  payload: MarketDataCandlesPayload | undefined,
+): { payload: MarketDataCandlesPayload | undefined; served: { key: string; candles: MarketDataCandle[]; provider?: string } | null } {
+  if (!payload) return { payload, served: prev };
+  const next = payload.candles;
+  const provider = payload.metadata.historyProvider;
+  if (!prev || prev.key !== key || prev.provider !== provider) return { payload, served: { key, candles: next, provider } };
+  if (next.length === 0) return { payload: { ...payload, candles: prev.candles }, served: prev };
+  if (next.length >= prev.candles.length) return { payload, served: { key, candles: next, provider } };
+  const byTime = new Map<number, MarketDataCandle>();
+  for (const c of prev.candles) byTime.set(c.time, c);
+  for (const c of next) byTime.set(c.time, c);
+  const merged = [...byTime.values()].sort((a, b) => a.time - b.time);
+  return { payload: { ...payload, candles: merged }, served: { key, candles: merged, provider } };
+}
+
+/**
  * Give the first window a chance to arrive on a slow connection before
  * deepening. Re-entering a cached view uses its deep window immediately.
  */
@@ -208,17 +250,23 @@ export function useChartHistoryState(symbol: string, timeframe: string, firstLim
     return () => window.cancelAnimationFrame(frame);
   }, [enabled, hasFirst, hasDeep, deepenedFor, key, firstLimit, deepLimit]);
   const loading = deep.isFetching || first.isFetching;
+  let selected: MarketDataCandlesPayload | undefined;
   if (deep.data && first.data && deep.data.metadata.historyProvider === first.data.metadata.historyProvider && deep.data.candles.length < first.data.candles.length) {
     const shortfall = deep.data.metadata.historyShortfall;
     const firstBar = first.data.candles[0];
     const lastBar = first.data.candles.at(-1);
-    return { data: { ...first.data, metadata: { ...first.data.metadata,
+    selected = { ...first.data, metadata: { ...first.data.metadata,
       historyCooldownMs: deep.data.metadata.historyCooldownMs,
       historyShortfall: shortfall ? { ...shortfall, loaded: first.data.candles.length,
         oldestLoaded: firstBar ? firstBar.time * 1000 : undefined,
-        newestLoaded: lastBar ? lastBar.time * 1000 : undefined } : null } }, loading };
+        newestLoaded: lastBar ? lastBar.time * 1000 : undefined } : null } };
+  } else {
+    selected = hasDeep ? deep.data : first.data;
   }
-  return { data: hasDeep ? deep.data : first.data, loading };
+  // A-037: a shorter refetch must not drop bars the chart already serves.
+  const retained = retainServedHistory(servedHistoryByClient.get(client) ?? null, key, selected);
+  if (retained.served) servedHistoryByClient.set(client, retained.served);
+  return { data: retained.payload, loading };
 }
 
 export function useChartHistory(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): MarketDataCandlesPayload | undefined {

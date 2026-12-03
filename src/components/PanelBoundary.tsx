@@ -17,5 +17,7 @@ class PanelErrorBoundary extends Component<{children:ReactNode},{error:Error|nul
   }
 }
 export function PanelBoundary({children,fallback}:Props){
-  return <PanelErrorBoundary><Suspense fallback={fallback??<div role="status" className="pointer-events-none absolute top-8 right-3 z-20 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow">Opening panel…</div>}>{children}</Suspense></PanelErrorBoundary>;
+  // A-036: a lazy panel renders nothing while its chunk loads — no
+  // "Opening panel…" chip and no loading page on a panel/route change.
+  return <PanelErrorBoundary><Suspense fallback={fallback ?? null}>{children}</Suspense></PanelErrorBoundary>;
 }

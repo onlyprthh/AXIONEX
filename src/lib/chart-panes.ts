@@ -43,3 +43,19 @@ export function effectivePaneValues<T>(slots:readonly T[],active:number,value:T,
 export function shouldRefitPaneHistory(followRight:boolean, carriedTf:boolean, bars:number, fitted:{bars:number;min:number;max:number}|null, override:{min:number;max:number}|null):boolean {
  return followRight && !carriedTf && fitted!==null && bars-fitted.bars>50 && override?.min===fitted.min && override?.max===fitted.max;
 }
+
+/** Refit the default price window after the layout settles (A-037): the
+ * fit was computed at a transient width — first paint before the sidebar
+ * laid out, a tab return — so the visible bars, and the price window
+ * that fits them, have moved since. Only while the override is still
+ * the default fit; a manual pan/zoom is the user's range and is never
+ * refit. A width move under 30px / 5% is layout noise, not a new view. */
+export function shouldRefitOnWidthChange(
+  fitted: { min: number; max: number; width: number } | null,
+  override: { min: number; max: number } | null,
+  width: number,
+): boolean {
+  if (!fitted || !override || width <= 0 || fitted.width <= 0) return false;
+  if (override.min !== fitted.min || override.max !== fitted.max) return false;
+  return Math.abs(width - fitted.width) > Math.max(30, fitted.width * 0.05);
+}

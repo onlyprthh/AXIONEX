@@ -165,6 +165,44 @@ export function defaultPriceRange(
   return { min: centre - widened / 2, max: centre + widened / 2 };
 }
 
+/**
+ * High−low of the bars the price fit must cover (A-037): the *visible*
+ * bars, never the whole loaded history. When the visible window has no
+ * bars — an empty or degenerate range, e.g. the chart had no width yet at
+ * first paint so the initial view was zero-wide — the fallback covers
+ * the bars the view is about to show: the last `widthPx / 6` bars at
+ * TradingView's default 6px zoom, or the last 240 bars when the width is
+ * not known yet. It must never fall back to all loaded bars: on a deep
+ * history their extremes blow the price scale out (BTCUSD 1h fitted
+ * 50,000–66,000 from the deep history instead of the visible
+ * 50,700–64,500, leaving the candles small and flat in a big empty
+ * lavender pane), and that blown-out fit then sticks until 50+ new bars
+ * load. Returns null only when there are no bars at all.
+ */
+export function visibleFitRange(
+  bars: CandlestickData<Time>[],
+  vis: { from: number; to: number } | null,
+  widthPx?: number,
+): { low: number; high: number } | null {
+  const win = vis ? visibleBarsRange(bars, vis.from, vis.to) : null;
+  if (win) return win;
+  if (bars.length === 0) return null;
+  const count =
+    widthPx != null && widthPx > 0 ? Math.max(1, Math.floor(widthPx / 6)) : 240;
+  return visibleBarsRange(bars, bars.length - count, bars.length - 1);
+}
+
+/**
+ * Bars across the pane at TradingView's default 6px zoom. A zero width
+ * (the chart has not been laid out yet — first paint, hidden tab) means
+ * the standard 240-bar default, never zero: a zero span set a zero-width
+ * visible range, and the price fit then fell back to the whole loaded
+ * history (A-037).
+ */
+export function defaultInitialBarSpan(widthPx: number): number {
+  return widthPx > 0 ? widthPx / 6 : 240;
+}
+
 /** Short month names for the time-axis labels ("21 Oct", "Nov '26"). */
 const AXIS_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

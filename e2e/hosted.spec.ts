@@ -37,14 +37,19 @@ test("renews a fixture owner session, reopens on the same origin and denies a no
     const privateRequests: string[] = [];
     rejected.on("request", request => {
       const url = new URL(request.url());
-      // The public JS chunk can preload during auth. The security boundary is
-      // owner-only mounting and access to private data, not static assets.
-      if ((url.origin === fixtureAuthHost && url.pathname.startsWith("/rest/v1/")) ||
-          (url.origin === baseURL && url.pathname.startsWith("/api/market/tv/"))) privateRequests.push(url.pathname);
+      // A-036 addendum: the chart opens without a login page, so market
+      // data is public chart data now. The security boundary is owner-only
+      // access to private data (Supabase drawings/prefs), not static
+      // assets and not the market feed.
+      if (url.origin === fixtureAuthHost && url.pathname.startsWith("/rest/v1/")) privateRequests.push(url.pathname);
     });
     await rejected.goto(chartRoute);
+    // The denied session is cleared from storage, so the chart opens
+    // unsigned-in with no owner data — and the header sign-in explains why.
+    await expect(rejected.locator(".nexus-shell")).toBeVisible();
+    await expect(rejected.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    await rejected.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(rejected.getByRole("alert")).toContainText("no workstation access");
-    await expect(rejected.locator(".nexus-shell")).toHaveCount(0);
     expect(privateRequests).toHaveLength(0);
   } finally {
     await denied.close();
@@ -57,12 +62,14 @@ test("denies a cached approved owner when the Auth server revokes the claim", as
   const privateRequests: string[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
-    if ((url.origin === fixtureAuthHost && url.pathname.startsWith("/rest/v1/")) ||
-        (url.origin === baseURL && url.pathname.startsWith("/api/market/tv/"))) privateRequests.push(url.pathname);
+    if (url.origin === fixtureAuthHost && url.pathname.startsWith("/rest/v1/")) privateRequests.push(url.pathname);
   });
   await page.goto(chartRoute);
+  // The revoked session is cleared from storage, so the chart opens
+  // unsigned-in with no owner data — and the header sign-in explains why.
+  await expect(page.locator(".nexus-shell")).toBeVisible();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("no workstation access");
-  await expect(page.locator(".nexus-shell")).toHaveCount(0);
   expect(privateRequests).toHaveLength(0);
 });
 
@@ -96,9 +103,14 @@ test("an in-place non-owner account switch denies access and restores owner draw
 
   await fixture.switchOwner(page, "22222222-2222-4222-8222-222222222222");
   await expect.poll(() => firstChart!.evaluate(element => element.isConnected)).toBe(false);
+  // The workspace remounts for the new identity and stays open
+  // unsigned-in; the owner's drawings are gone and the header sign-in
+  // explains the denial.
+  await expect(page.locator(".nexus-shell")).toBeVisible();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("no workstation access");
-  await expect(page.locator(".nexus-shell")).toHaveCount(0);
   await expect(drawing).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   await fixture.switchOwner(page, fixtureOwnerId);
   await waitHostedReady(page);
@@ -790,10 +802,8 @@ test("keeps feed access and selected quote columns usable in a phone inspector",
   await expect(page.locator(".nexus-chart-surface canvas").first()).toBeVisible();
 });
 
-test("holds the live startup phase during a delayed module and releases it when ready", async ({ page, context, baseURL }) => {
+test("a delayed module shows no startup overlay (A-036)", async ({ page, context, baseURL }) => {
   await mockHosted(context, baseURL!);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.clock.install();
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/assets/OwnerAccess-*.js", async route => {
@@ -801,29 +811,19 @@ test("holds the live startup phase during a delayed module and releases it when 
     await route.continue();
   });
   await page.goto(chartRoute, { waitUntil: "domcontentloaded" });
-  const overlay = page.locator(".axionex-boot");
   try {
-    await expect(overlay.getByRole("status")).toContainText("Checking workstation access");
-    await expect(overlay).toHaveCSS("width", "1440px");
-    const centers = async () => overlay.evaluate(el => {
-      const midpoint = (selector: string) => { const r = el.querySelector(selector)!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
-      return { signature: midpoint(".axionex-boot-signature"), light: midpoint(".axionex-boot-light"), phase: midpoint(".axionex-boot-phase"), viewport: el.getBoundingClientRect().width / 2 };
-    });
-    for (const viewport of [{ width: 1440, height: 900 }, { width: 768, height: 700 }, { width: 320, height: 568 }]) {
-      await page.setViewportSize(viewport);
-      const c = await centers();
-      for (const part of [c.signature, c.light, c.phase]) expect(Math.abs(part.x - c.viewport)).toBeLessThanOrEqual(1);
-    }
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const beforeStall = await centers();
-    await page.clock.fastForward(25_100);
-    await expect(overlay.getByRole("button", { name: "Reload workspace" })).toBeVisible();
-    expect(Math.abs((await centers()).signature.y - beforeStall.signature.y)).toBeLessThanOrEqual(1);
+    // While the access module is held there is no loading page at all:
+    // no boot splash, no startup overlay, no "Checking workstation
+    // access" text — the workspace simply appears once the chunk lands.
+    await expect(page.locator(".axionex-boot")).toHaveCount(0);
+    await expect(page.locator(".nexus-startup")).toHaveCount(0);
+    await expect(page.getByText(/Checking workstation access/)).toHaveCount(0);
   } finally {
     release();
   }
   await waitHostedReady(page);
-  await expect(overlay).toHaveCount(0);
+  await expect(page.locator(".axionex-boot")).toHaveCount(0);
+  await expect(page.locator(".nexus-startup")).toHaveCount(0);
 });
 
 

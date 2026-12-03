@@ -766,7 +766,7 @@ export function LeftToolbar(p: LeftToolbarProps) {
             ))}
             <MenuDivider />
             {open === "icons" && (
-              <Suspense fallback={<div role="status" className="px-3 py-2 text-xs">Loading icons…</div>}>
+              <Suspense fallback={null}>
                 <IconsPicker
                   onPick={(kind) => {
                     p.onDrawingTool(kind);

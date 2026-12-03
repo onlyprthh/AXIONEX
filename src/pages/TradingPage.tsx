@@ -79,8 +79,10 @@ function PanelMotion({ open, axis, size, hosted, children, className = "" }: {
     <div className="axionex-panel-inner">{children}</div>
   </div>;
 }
+// A-036: a lazy panel renders nothing while its chunk loads — no
+// "Opening panel…" chip and no loading page on a panel/route change.
 function PanelLoading() {
-  return <div className="axionex-panel-loading" role="status">Opening panel…</div>;
+  return null;
 }
 
 const BOTTOM_H_KEY = "bottomPanelHeight";

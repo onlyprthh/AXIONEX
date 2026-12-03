@@ -4,8 +4,6 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-atmosphere{color:#eceef0;background:radial-gradient(ellipse at 18% 20%,#37383b66,transparent 52%),radial-gradient(ellipse at 90% 80%,#33353844,transparent 48%),#08090a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-sizing:border-box;isolation:isolate}
 .nexus-atmosphere::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(#ffffff07 1px,transparent 1px),linear-gradient(90deg,#ffffff07 1px,transparent 1px);background-size:64px 64px;mask-image:radial-gradient(ellipse at 25% 50%,black,transparent 76%)}
 .nexus-login{position:relative;display:flex;flex-direction:column;height:100dvh;overflow:auto;padding:clamp(22px,4.4vw,64px)}
-.nexus-brand{display:flex;align-items:center;gap:12px;color:#f1f2f3;font-size:20px;font-weight:650;letter-spacing:.16em;line-height:1.2}
-.nexus-brand small{display:block;margin-top:5px;color:#9ea0a5;font-size:8px;letter-spacing:.15em;font-weight:500}
 .nexus-login-header,.nexus-footer{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .nexus-eyebrow,.nexus-footer,.nexus-login-caption{font-size:10px;color:#a0a2a6;letter-spacing:.17em;font-weight:600}
 .nexus-login-grid{flex:1;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(290px,.75fr);gap:clamp(40px,8vw,125px);align-items:center;width:min(1100px,100%);margin:35px auto;animation:nexus-arrive .65s ease-out both}
@@ -24,9 +22,6 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-login-security span{width:6px;height:6px;background:#7bc9af;border-radius:50%}
 .nexus-login-error{margin-top:12px;font-size:13px;line-height:1.5;color:#f1bbad}
 @keyframes nexus-arrive{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
-.nexus-brand-compact{font-size:11px;letter-spacing:.1em;gap:7px;white-space:nowrap;color:inherit;flex-shrink:0}
-.nexus-brand-compact svg{width:28px;height:28px;flex-shrink:0}
-.nexus-brand-compact small{font-size:7px;margin-top:3px;color:hsl(var(--muted-foreground))}
 /* Hosted chrome and detached portals share the same surface roles. */
 .opencharts.nexus-hosted,.opencharts.nexus-settings-portal{
   --nexus-surface:#f6f6f7;--nexus-edge:#d9dade;--nexus-sheen:#fff;--nexus-ink:#202124;
@@ -97,8 +92,8 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-shell :is([role="toolbar"],.nexus-inspector-panel){font-variant-numeric:tabular-nums}
 .nexus-shell [data-testid="watchlist-header"]{font-size:11px;letter-spacing:.02em}
 @media(max-width:1050px){.nexus-profile-name{display:none}.nexus-command{gap:5px;padding:0 7px}.nexus-workspace-nav{margin-left:0}.nexus-workspace-nav button{padding:0 6px}}
-@media(max-width:767px){.nexus-shell{padding:3px;gap:4px}.nexus-workspace-nav,.nexus-command-divider,.nexus-command-view>span,.nexus-brand-compact small{display:none}.nexus-brand-compact span{font-size:9px}.nexus-command-end{gap:3px}.nexus-login-grid{grid-template-columns:1fr;gap:24px}.nexus-login-hero h1{font-size:42px}.nexus-market-art,.nexus-login-caption{display:none}.nexus-footer{font-size:8px;letter-spacing:.08em}}
-@media(prefers-reduced-motion:reduce){.nexus-atmosphere *,.nexus-startup,.nexus-shell button{animation:none!important;transition:none!important}}
+@media(max-width:767px){.nexus-shell{padding:3px;gap:4px}.nexus-workspace-nav,.nexus-command-divider,.nexus-command-view>span{display:none}.nexus-command-end{gap:3px}.nexus-login-grid{grid-template-columns:1fr;gap:24px}.nexus-login-hero h1{font-size:42px}.nexus-market-art,.nexus-login-caption{display:none}.nexus-footer{font-size:8px;letter-spacing:.08em}}
+@media(prefers-reduced-motion:reduce){.nexus-atmosphere *,.nexus-shell button{animation:none!important;transition:none!important}}
 
 /* Keep the plot free of cloud status overlays; the header exposes diagnostics. */
 .nexus-shell .nexus-chart-sync-overlay{display:none}
@@ -198,8 +193,6 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 .nexus-starred-tool[data-reorder-target="true"]{outline:none;background:transparent}
 
 .nexus-shell .nexus-command{min-height:44px;gap:9px;padding:0 9px;border-radius:9px;background:linear-gradient(116deg,var(--nexus-sheen),var(--nexus-surface) 66%);box-shadow:inset 0 1px #ffffff0c}
-.nexus-shell .nexus-brand-compact{letter-spacing:.13em;font-weight:650}
-.nexus-shell .nexus-brand-compact small{letter-spacing:.14em;font-weight:500}
 .nexus-shell .nexus-instrument-summary{text-align:left;padding:3px 6px;border-radius:5px;flex-shrink:0}
 .nexus-shell .nexus-instrument-summary:hover{background:hsl(var(--secondary))}
 .nexus-shell .nexus-command-view>span{font-size:8px;letter-spacing:.095em}
@@ -328,8 +321,6 @@ body{background:#ebebeb}html.dark body{background:#08090a}
 /* Single hosted chart toolbar; workspace navigation lives beside the inspector. */
 .nexus-shell .nexus-unified-toolbar{height:42px;min-height:42px;gap:4px;padding:0 5px}
 .nexus-shell .nexus-toolbar-brand{display:flex;align-items:center;flex-shrink:0;padding:0 3px}
-.nexus-shell .nexus-toolbar-brand .nexus-brand-compact{gap:4px}
-.nexus-shell .nexus-toolbar-brand .nexus-brand-compact>span{display:none}
 .nexus-shell .nexus-unified-toolbar>.nexus-command-end{flex:0 1 auto;min-width:0;max-width:32%;gap:4px;padding-left:4px;border-left:1px solid var(--nexus-edge)}
 .nexus-shell .nexus-unified-toolbar .nexus-command-end>.nexus-command-feeds{flex:none;overflow:visible}
 .nexus-shell .nexus-unified-toolbar .nexus-command-end>.nexus-profile-trigger,.nexus-shell .nexus-unified-toolbar .nexus-sync-chip{flex-shrink:0}

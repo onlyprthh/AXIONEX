@@ -4,8 +4,20 @@ import { useSyncStatus } from "../hooks/useSyncStatus.ts";
 import { MenuDivider, MenuItem, Popover } from "../pages/chart/ui.tsx";
 import { useOwnerProfile } from "./profile-context.ts";
 
+/** The Google "G" mark, as on the former sign-in page. */
+function GoogleMark() {
+  return (
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
+      <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.5 6.1 29.5 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z" />
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.5 6.1 29.5 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z" />
+    </svg>
+  );
+}
+
 export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
-  const owner = useOwnerProfile();
+  const auth = useOwnerProfile();
   const sync = useSyncStatus();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -13,7 +25,9 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
   const [allowPending, setAllowPending] = useState(false);
   const [failedAvatar, setFailedAvatar] = useState("");
   const [avatarMessage, setAvatarMessage] = useState("");
-  if (!owner) return null;
+  // No auth provider (the embeddable chart library): no sign-in affordance.
+  if (!auth) return null;
+  const { profile: owner, signIn, signingIn, message, access, denied, authAvailable, retryRestore } = auth;
 
   async function signOut(keepPending = false) {
     if (!owner || busy) return;
@@ -28,6 +42,46 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  // A-036 addendum: no login page blocks the chart, so the header is where
+  // sign-in lives. The chart works unsigned-in (local drawings, market
+  // data); signing in restores the private workspace sync.
+  if (!owner) {
+    return (
+      <Popover open={open} onClose={() => { if (!signingIn) setOpen(false); }} align="right" className="w-[265px]" trigger={
+        <button type="button" aria-label="Sign in" aria-haspopup="menu" aria-expanded={open} title="Sign in" onClick={() => setOpen(!open)}
+          className="nexus-profile-trigger mx-1 flex h-8 shrink-0 items-center rounded px-2.5 text-sm font-medium text-foreground hover:bg-secondary">
+          Sign in
+        </button>
+      }>
+        <div className="px-3 py-2">
+          <div className="text-sm font-semibold">Sign in</div>
+          <div className="mt-1 text-xs text-muted-foreground">Sign in to restore your private workspace.</div>
+        </div>
+        <MenuDivider />
+        <div className="px-3 py-2">
+          {!authAvailable ? (
+            <p role="alert" className="text-xs leading-relaxed text-foreground">Owner access is unavailable. Check the workstation authentication configuration.</p>
+          ) : (
+            <>
+              {access === "error" && (
+                <button type="button" className="mb-2 w-full rounded border border-border px-2 py-1.5 text-xs font-medium hover:bg-secondary" onClick={() => { retryRestore(); }}>Retry saved session</button>
+              )}
+              {denied && (
+                <p role="alert" className="mb-2 text-xs leading-relaxed text-foreground">This Google account has no workstation access. Use the authorized owner account.</p>
+              )}
+              <button type="button" onClick={() => { void signIn(); }} disabled={signingIn}
+                className="flex w-full items-center justify-center gap-2 rounded border border-border bg-secondary px-2 py-2 text-sm font-semibold text-foreground hover:bg-accent disabled:opacity-60">
+                <GoogleMark />
+                {signingIn ? "Opening Google…" : "Sign in with Google"}
+              </button>
+              {message && <p role="status" className="mt-2 text-xs leading-relaxed text-muted-foreground">{message}</p>}
+            </>
+          )}
+        </div>
+      </Popover>
+    );
   }
 
   return (

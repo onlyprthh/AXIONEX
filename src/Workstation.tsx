@@ -1,12 +1,10 @@
-import { useCallback, useContext, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { createLiveAdapter } from "./adapter/live.ts";
 import { OpenChartsProvider } from "./adapter/provider.tsx";
 import type { OpenChartsAdapter } from "./adapter/types.ts";
 import { Terminal } from "./terminal/Terminal.tsx";
 import { TerminalProvider } from "./terminal/context.tsx";
 import { TradingPage } from "./pages/TradingPage.tsx";
-import { StartupStage } from "./owner/StartupScreen.tsx";
-import { StartupPhaseContext } from "./owner/startup-context.ts";
 import { initPaperPersistence } from "./services/paperSync.ts";
 import { resetDiagnosticHistory } from "./services/persistence.ts";
 
@@ -26,13 +24,9 @@ function createAdapter(): OpenChartsAdapter {
 }
 
 // The authenticated shell can open independently of candle availability.
-// TradingPage owns chart loading and error states; never block the entire UI
-// or subscribe the startup overlay to every subsequent candle update.
+// TradingPage owns chart loading and error states; never block the entire UI.
 function HostedChartStartup() {
-  return <>
-    <TradingPage hosted />
-    <StartupStage phase={null} />
-  </>;
+  return <TradingPage hosted />;
 }
 
 export function Workstation() {
@@ -44,11 +38,9 @@ export function Workstation() {
     if (import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1") resetDiagnosticHistory(true);
     return initPaperPersistence();
   }, []);
-  const report = useContext(StartupPhaseContext);
-  const onBootError = useCallback(() => report?.(null), [report]);
   return (
-    <OpenChartsProvider adapter={adapter} onBootError={onBootError} className={import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? "nexus-hosted" : undefined}>
-      {import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? <TerminalProvider><HostedChartStartup /></TerminalProvider>  : <><StartupStage phase={null} /><Terminal /></>}
+    <OpenChartsProvider adapter={adapter} className={import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? "nexus-hosted" : undefined}>
+      {import.meta.env.VITE_NEXUS_OWNER_ACCESS === "1" ? <TerminalProvider><HostedChartStartup /></TerminalProvider>  : <Terminal />}
     </OpenChartsProvider>
   );
 }

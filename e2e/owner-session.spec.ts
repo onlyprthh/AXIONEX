@@ -61,6 +61,9 @@ test("starts same-origin Google sign-in and restores, refreshes, and signs out a
     if (url.pathname.startsWith("/rest/v1/")) cloudTokens.push(request.headers().authorization ?? "");
   });
   await page.goto(chartRoute);
+  // A-036 addendum: no login page — the chart opens straight away and
+  // sign-in lives in the header.
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page.locator(".nexus-shell")).toBeVisible();
   await expect.poll(() => cloudTokens.some(value => /^Bearer header\./.test(value))).toBe(true);
@@ -74,8 +77,9 @@ test("starts same-origin Google sign-in and restores, refreshes, and signs out a
   await expect.poll(() => sessions).toBeGreaterThan(previous);
   await second.getByRole("button", { name: "Account profile" }).click();
   await second.getByText("Sign out", { exact: true }).click();
-  await expect(second.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+  // The chart stays open after sign-out; the header offers sign-in again.
+  await expect(second.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.locator("html")).not.toHaveAttribute("data-legacy-auth-read");
   await expect(second.locator("html")).not.toHaveAttribute("data-legacy-auth-read");
   expect(signedOut).toBe(1);

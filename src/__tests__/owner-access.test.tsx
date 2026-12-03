@@ -2,10 +2,17 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { useState, type ComponentType, type ReactNode } from "react";
 import { useOwnerProfile } from "../owner/profile-context.ts";
+import { OwnerProfile } from "../owner/OwnerProfile.tsx";
 
 function ProfileProbe() {
-  const owner = useOwnerProfile();
-  return <button type="button" onClick={() => { void owner?.signOut(); }}>End owner session</button>;
+  const auth = useOwnerProfile();
+  return (
+    <div>
+      <div>{auth?.profile ? `Owner: ${auth.profile.name}` : "signed out"}</div>
+      {auth?.denied && <div>denied</div>}
+      {auth?.profile && <button type="button" onClick={() => { void auth.profile?.signOut(); }}>End owner session</button>}
+    </div>
+  );
 }
 
 const auth = vi.hoisted(() => {
@@ -48,33 +55,41 @@ afterEach(() => { auth.signInWithOAuth.mockClear(); auth.signOut.mockClear(); au
 const ownerSession = { access_token: "owner-fixture-token", user: { id: "7d25ea41-6e15-4047-b12c-6aa4f4e17dd7", email: "cyberproggrame@gmail.com", app_metadata: { nexus_owner: true }, user_metadata: { workstation_avatar: "graphite" } } };
 
 describe("private workstation access", () => {
-  it("opens only after the server verifies the persisted owner session", async () => {
+  it("opens the workspace immediately and attaches the owner profile once the server verifies the persisted session", async () => {
     auth.getUser.mockResolvedValueOnce({ data: { user: ownerSession.user }, error: null });
     auth.getSession.mockResolvedValueOnce({ data: { session: ownerSession }, error: null });
-    render(<OwnerAccess><div>Workspace</div></OwnerAccess>);
-    expect(screen.queryByText("Workspace")).toBeNull();
-    expect(await screen.findByText("Workspace")).toBeVisible();
+    render(<OwnerAccess><><div>Workspace</div><ProfileProbe /></></OwnerAccess>);
+    // A-036 addendum: no login page blocks the chart — it is visible while
+    // the session is still being checked.
+    expect(screen.getByText("Workspace")).toBeVisible();
+    expect(screen.getByText("signed out")).toBeVisible();
+    expect(await screen.findByText("Owner: cyberproggrame@gmail.com")).toBeVisible();
     expect(auth.getUser).toHaveBeenCalledWith(ownerSession.access_token);
     expect(screen.queryByRole("button", { name: /Sign in with Google/ })).toBeNull();
   });
 
-  it("rejects a locally approved claim revoked by the server",async()=>{
-    auth.getSession.mockResolvedValueOnce({data:{session:ownerSession},error:null});
-    auth.getUser.mockResolvedValueOnce({data:{user:{...ownerSession.user,app_metadata:{nexus_owner:false}}},error:null});
-    render(<OwnerAccess><div>Workspace</div></OwnerAccess>);
-    expect(await screen.findByRole("alert")).toHaveTextContent("no workstation access");
-    expect(screen.queryByText("Workspace")).toBeNull();
+  it("rejects a locally approved claim revoked by the server, keeps the workspace open and clears the denied session", async () => {
+    auth.getSession.mockResolvedValueOnce({ data: { session: ownerSession }, error: null });
+    auth.getUser.mockResolvedValueOnce({ data: { user: { ...ownerSession.user, app_metadata: { nexus_owner: false } } }, error: null });
+    render(<OwnerAccess><><div>Workspace</div><ProfileProbe /></></OwnerAccess>);
+    expect(screen.getByText("Workspace")).toBeVisible();
+    expect(await screen.findByText("denied")).toBeVisible();
+    expect(screen.getByText("signed out")).toBeVisible();
+    // The denied session must not linger in storage: the data layer syncs
+    // by stored user id and would otherwise keep serving the owner's
+    // drawings to the revoked session.
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 
-  it("signs out through the actual auth client and returns to the login screen", async () => {
+  it("signs out through the actual auth client and keeps the workspace open unsigned-in", async () => {
     auth.getUser.mockResolvedValueOnce({ data: { user: ownerSession.user }, error: null });
     auth.getSession.mockResolvedValueOnce({ data: { session: ownerSession }, error: null });
     render(<OwnerAccess><ProfileProbe /></OwnerAccess>);
     const signOut = await screen.findByRole("button", { name: "End owner session" });
     await act(async () => fireEvent.click(signOut));
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
-    expect(screen.getByRole("button", { name: /Sign in with Google/ })).toBeVisible();
-    expect(screen.queryByText("End owner session")).toBeNull();
+    expect(screen.getByText("signed out")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "End owner session" })).toBeNull();
   });
 
   it("unmounts the protected workspace when the authenticated identity changes", async () => {
@@ -84,28 +99,35 @@ describe("private workstation access", () => {
     }
     auth.getUser.mockResolvedValueOnce({ data: { user: ownerSession.user }, error: null });
     auth.getSession.mockResolvedValueOnce({ data: { session: ownerSession }, error: null });
-    render(<OwnerAccess><SessionWorkspace /></OwnerAccess>);
+    render(<OwnerAccess><><SessionWorkspace /><ProfileProbe /></></OwnerAccess>);
     const draft = await screen.findByRole("textbox", { name: "Workspace session draft" });
     fireEvent.change(draft, { target: { value: "first owner draft" } });
     await act(async () => auth.changeSession({
       user: { ...ownerSession.user, id: "22222222-2222-4222-8222-222222222222" },
     }));
-    expect(screen.queryByRole("textbox", { name: "Workspace session draft" })).toBeNull();
-    expect(screen.getByRole("alert")).toHaveTextContent("no workstation access");
+    // The workspace remounts fresh (the per-user draft is discarded) and
+    // stays open unsigned-in; the denial is recorded for the header sign-in.
+    const fresh = await screen.findByRole("textbox", { name: "Workspace session draft" });
+    expect(fresh).toHaveValue("");
+    expect(screen.getByText("denied")).toBeVisible();
+    expect(screen.getByText("signed out")).toBeVisible();
   });
 
   it("rejects a different email even if the session has the owner flag and owner ID", async () => {
     auth.getSession.mockResolvedValueOnce({ data: { session: { user: { ...ownerSession.user, email: "other@example.com" } } }, error: null });
-    render(<OwnerAccess><div>Workspace</div></OwnerAccess>);
-    expect(await screen.findByRole("alert")).toHaveTextContent("no workstation access");
-    expect(screen.queryByText("Workspace")).toBeNull();
+    render(<OwnerAccess><><div>Workspace</div><ProfileProbe /></></OwnerAccess>);
+    expect(screen.getByText("Workspace")).toBeVisible();
+    expect(await screen.findByText("denied")).toBeVisible();
+    expect(screen.getByText("signed out")).toBeVisible();
   });
 
-  it("blocks non-owner sessions and offers Google sign-in", async () => {
+  it("blocks non-owner sessions and offers Google sign-in from the header", async () => {
     auth.getSession.mockResolvedValueOnce({ data: { session: { user: { app_metadata: {}, user_metadata: { nexus_owner: true } } } }, error: null });
-    render(<OwnerAccess><div>Workspace</div></OwnerAccess>);
+    render(<OwnerAccess><OwnerProfile onSettings={() => {}} /></OwnerAccess>);
+    const signIn = await screen.findByRole("button", { name: /^Sign in$/ });
+    expect(signIn).toBeVisible();
+    fireEvent.click(signIn);
     expect(await screen.findByRole("alert")).toHaveTextContent("no workstation access");
-    expect(screen.queryByText("Workspace")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Sign in with Google/ }));
     expect(auth.signInWithOAuth).toHaveBeenCalledWith({
       provider: "google",

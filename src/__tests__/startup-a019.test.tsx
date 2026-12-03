@@ -4,6 +4,7 @@ import type { ComponentType, ReactNode } from "react";
 import { __clearAdapter, setAdapter } from "../adapter/registry.ts";
 import { OpenChartsProvider } from "../adapter/provider.tsx";
 import { wsClient } from "../services/ws.ts";
+import { OwnerProfile } from "../owner/OwnerProfile.tsx";
 
 vi.mock("../Workstation.tsx", () => ({
   Workstation: () => <div>Mocked workstation</div>,
@@ -176,29 +177,46 @@ describe("owner session restore is bounded (A-019)", () => {
     vi.useRealTimers();
   });
 
-  it("shows the sign-in card with retry when session restore hangs", async () => {
+  it("opens the workspace immediately and offers retry in the header sign-in when session restore hangs", async () => {
     vi.useFakeTimers();
     auth.getSession.mockImplementation(() => new Promise(() => {}));
-    render(<OwnerAccess><div>Workspace</div></OwnerAccess>);
-    expect(screen.queryByText("Workspace")).toBeNull();
+    render(<OwnerAccess><><div>Workspace</div><OwnerProfile onSettings={() => {}} /></></OwnerAccess>);
+    // A-036 addendum: no login page blocks the chart — the workspace is
+    // visible while the restore hangs, with no overlay and no
+    // "Checking your session" text.
+    expect(screen.getByText("Workspace")).toBeVisible();
+    expect(document.querySelector(".axionex-boot")).toBeNull();
+    expect(document.querySelector(".nexus-startup")).toBeNull();
+    expect(document.querySelector(".nexus-login")).toBeNull();
+    expect(screen.queryByText(/Checking your session/)).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(12_000);
     });
+    // After the bounded timeout the header sign-in offers the retry (and
+    // the Google flow); the workspace stays open throughout.
+    fireEvent.click(screen.getByRole("button", { name: /^Sign in$/ }));
     expect(screen.getByRole("button", { name: "Retry saved session" })).toBeVisible();
     expect(screen.getByRole("button", { name: /Sign in with Google/ })).toBeVisible();
-    expect(screen.queryByText("Workspace")).toBeNull();
+    expect(screen.getByText("Workspace")).toBeVisible();
   });
 
-  it("shows the sign-in card with retry when session verification hangs", async () => {
+  it("opens the workspace immediately and offers retry in the header sign-in when session verification hangs", async () => {
     vi.useFakeTimers();
     auth.getSession.mockResolvedValue({ data: { session: ownerSession }, error: null });
     auth.getUser.mockImplementation(() => new Promise(() => {}));
-    render(<OwnerAccess><div>Workspace</div></OwnerAccess>);
+    render(<OwnerAccess><><div>Workspace</div><OwnerProfile onSettings={() => {}} /></></OwnerAccess>);
+    // A-036: no loading page while the session is being verified either.
+    expect(screen.getByText("Workspace")).toBeVisible();
+    expect(document.querySelector(".axionex-boot")).toBeNull();
+    expect(document.querySelector(".nexus-startup")).toBeNull();
+    expect(document.querySelector(".nexus-login")).toBeNull();
+    expect(screen.queryByText(/Checking your session/)).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(12_000);
     });
+    fireEvent.click(screen.getByRole("button", { name: /^Sign in$/ }));
     expect(screen.getByRole("button", { name: "Retry saved session" })).toBeVisible();
-    expect(screen.queryByText("Workspace")).toBeNull();
+    expect(screen.getByText("Workspace")).toBeVisible();
   });
 
   it("still opens the workspace when restore is fast", async () => {
@@ -211,13 +229,20 @@ describe("owner session restore is bounded (A-019)", () => {
 
 // --- root: no loading page -----------------------------------------------
 
-describe("root shows no loading page (A-019)", () => {
+describe("root shows no loading page (A-019, A-036)", () => {
   it("mounts the workstation without any startup overlay", async () => {
     const { Root } = await import("../Root.tsx");
     render(<Root />);
     expect(screen.queryByText(/Preparing workspace/)).toBeNull();
+    expect(screen.queryByText(/Checking workstation access/)).toBeNull();
+    expect(screen.queryByText(/Initializing workspace/)).toBeNull();
     expect(document.querySelector(".axionex-boot")).toBeNull();
+    expect(document.querySelector(".nexus-startup")).toBeNull();
+    // A-036 addendum: no login page either — the chart opens straight away.
+    expect(document.querySelector(".nexus-login")).toBeNull();
     expect(await screen.findByText("Mocked workstation")).toBeVisible();
     expect(document.querySelector(".axionex-boot")).toBeNull();
+    expect(document.querySelector(".nexus-startup")).toBeNull();
+    expect(document.querySelector(".nexus-login")).toBeNull();
   });
 });
