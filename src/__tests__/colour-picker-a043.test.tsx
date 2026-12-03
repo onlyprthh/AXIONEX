@@ -43,8 +43,7 @@ function renderDrawingPicker(color = "#0c3299", opacity = 0.5) {
 }
 
 function openDrawingEditor() {
-  // getByText, not getByRole("Add custom color"): the "+" button also
-  // carries that name via its title attribute.
+  // getByText: the "+" button is named "Open custom color editor".
   fireEvent.click(screen.getByText("Add custom color"));
   return screen.getByLabelText("Hex color") as HTMLInputElement;
 }
@@ -214,8 +213,7 @@ function renderSettingsPicker(color = "#0c3299") {
 }
 
 function openSettingsEditor() {
-  // getByText, not getByRole("Add custom color"): the "+" button also
-  // carries that name via its aria-label.
+  // getByText: the "+" button is named "Open custom color editor".
   fireEvent.click(screen.getByText("Add custom color"));
   return screen.getByLabelText("Hex color") as HTMLInputElement;
 }

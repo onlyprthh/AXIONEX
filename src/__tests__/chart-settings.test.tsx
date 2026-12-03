@@ -112,6 +112,10 @@ describe("chart settings and indicator library", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rising candle borders" }));
     fireEvent.click(screen.getByRole("button", { name: "Add custom color" }));
     fireEvent.change(screen.getByLabelText("Hex color"), { target: { value: "#234567" } });
+    // A-043: the custom editor is staged (as on TradingView) — typing the
+    // hex only stages it; "Add" applies it to the draft, and "Apply" below
+    // commits the draft to storage.
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(getChartPreferencesFromStorage().candleBorderUpColor).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Canvas" }));
     expect(screen.getByRole("checkbox", { name: "Vertical grid lines" })).not.toBeChecked();

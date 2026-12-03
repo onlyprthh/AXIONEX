@@ -544,7 +544,11 @@ export function ColorPicker({
   const plus = (
     <button
       type="button"
-      title="Add custom color"
+      // Distinct from the "Add custom color" text button below (same action,
+      // opening the editor): two elements with one accessible name broke
+      // getByRole("Add custom color") in chart-settings.test.tsx.
+      aria-label="Open custom color editor"
+      title="Open custom color editor"
       onClick={() => setEditing(true)}
       className="relative m-[3px] flex h-[17px] w-[17px] items-center justify-center rounded-[2px] transition-colors duration-[350ms] hover:bg-secondary"
     >

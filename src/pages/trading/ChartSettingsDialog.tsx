@@ -896,8 +896,12 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
           ))}
           <button
             type="button"
-            aria-label="Add custom color"
-            title="Add custom color"
+            // Distinct from the "Add custom color" text button below (same
+            // action, opening the editor): two elements with one accessible
+            // name broke getByRole("Add custom color") in
+            // chart-settings.test.tsx.
+            aria-label="Open custom color editor"
+            title="Open custom color editor"
             onClick={() => setCustomOpen((o) => !o)}
             className="grid h-[18px] w-[18px] place-items-center rounded-[3px] border border-[var(--settings-edge)] text-[var(--settings-ink)] hover:bg-[var(--settings-field)]"
           >
