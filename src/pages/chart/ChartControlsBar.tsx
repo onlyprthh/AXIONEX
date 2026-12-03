@@ -8,6 +8,7 @@ import {
   Flag,
   Pause,
   Play,
+  Rewind,
   RotateCcw,
   StepForward,
   ZoomIn,
@@ -179,6 +180,9 @@ function ReplayToolbar({
   const picking = replay.mode === "picking";
   const running = replay.mode === "running";
   const atEnd = !!replay.snapshot && replay.snapshot.state.index >= replay.snapshot.state.total - 1;
+  const atStart = !!replay.snapshot && replay.snapshot.state.index <= 0;
+  // A-041: reverse play is active while the replay is playing backwards.
+  const reversing = replay.direction === "reverse" && replay.playing;
   const close = () => setMenu(null);
 
   return (
@@ -253,12 +257,33 @@ function ReplayToolbar({
 
       <button
         type="button"
-        title={replay.playing ? "Pause (Shift + ↓)" : "Play (Shift + ↓)"}
+        title={replay.playing && replay.direction === "forward" ? "Pause (Shift + ↓)" : "Play (Shift + ↓)"}
         disabled={!running || (atEnd && !replay.playing)}
         onClick={replay.toggle}
         className="flex h-[30px] w-[30px] items-center justify-center rounded hover:bg-secondary disabled:opacity-40"
       >
-        {replay.playing ? <Pause className="h-[18px] w-[18px]" strokeWidth={1.5} /> : <Play className="h-[18px] w-[18px]" strokeWidth={1.5} />}
+        {replay.playing && replay.direction === "forward" ? <Pause className="h-[18px] w-[18px]" strokeWidth={1.5} /> : <Play className="h-[18px] w-[18px]" strokeWidth={1.5} />}
+      </button>
+      {/*
+       * A-041: reverse play — the bars play backwards at the replay speed,
+       * shrinking the replayed series as the cursor moves back. Pressing it
+       * while playing forward switches to reverse; pressing it while
+       * reversing pauses (like the play button pauses forward play).
+       * Pressing play while reversing switches back to forward play.
+       */}
+      <button
+        type="button"
+        title={reversing ? "Pause reverse" : "Play in reverse"}
+        aria-label={reversing ? "Pause reverse" : "Play in reverse"}
+        aria-pressed={reversing}
+        disabled={!running || (atStart && !reversing)}
+        onClick={() => (reversing ? replay.pause() : replay.reverse())}
+        className={cn(
+          "flex h-[30px] w-[30px] items-center justify-center rounded hover:bg-secondary disabled:opacity-40",
+          reversing && "bg-secondary",
+        )}
+      >
+        <Rewind className="h-[18px] w-[18px]" strokeWidth={1.5} />
       </button>
       <button
         type="button"

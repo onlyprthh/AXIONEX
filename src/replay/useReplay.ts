@@ -169,6 +169,10 @@ export function mergeReplayCandles(
 export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }: Options) {
   const [mode, setMode] = useState<ReplayMode>("off");
   const [playing, setPlaying] = useState(false);
+  /** Which way the cursor moves while playing: forward (the only direction
+   *  replay had before A-041) or reverse (A-041: play the bars backwards,
+   *  shrinking the replayed series as the cursor moves back). */
+  const [direction, setDirection] = useState<"forward" | "reverse">("forward");
   const [speed, setSpeedState] = useState(readSpeed);
   // Bumped on every change to the engine or the account: the engine is
   // mutable, so the snapshot is re-derived whenever `version` moves.
@@ -234,6 +238,9 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     appliedFingerprintRef.current = null;
     setEngine(null);
     setPlaying(false);
+    // A fresh replay always starts forward; a reversed session leaves no
+    // direction behind (exit / pick-again both go through here).
+    setDirection("forward");
   }, [save, setEngine]);
 
   const exit = useCallback(() => {
@@ -303,13 +310,36 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
   }, [move]);
 
   const play = useCallback(() => {
-    if (engineRef.current && !engineRef.current.atEnd) setPlaying(true);
+    // Playing always means forward: calling play while reversing switches
+    // to forward play and keeps playing (A-041).
+    if (engineRef.current && !engineRef.current.atEnd) {
+      setDirection("forward");
+      setPlaying(true);
+    }
   }, []);
   const pause = useCallback(() => setPlaying(false), []);
+  /**
+   * Start (or switch to) reverse play: step the cursor backwards through
+   * history at the replay speed, shrinking the replayed series. A reverse
+   * step rewinds the engine — open positions close where they stand and
+   * the paper curve starts again, exactly as scrubbing backwards does
+   * (engine.seek); reverse cannot undo trades. No-op at the first bar.
+   */
+  const reverse = useCallback(() => {
+    const engine = engineRef.current;
+    if (engine && engine.index > 0) {
+      setDirection("reverse");
+      setPlaying(true);
+    }
+  }, []);
   const toggle = useCallback(() => {
-    if (playing) setPlaying(false);
+    // The Play/Pause button and Shift+↓ do the same thing in every state:
+    // pause forward play, otherwise play forward. So pressing play while
+    // reversing switches to forward play; pausing while reversing is the
+    // Reverse button's job (it pauses when reversing).
+    if (playing && direction === "forward") setPlaying(false);
     else play();
-  }, [playing, play]);
+  }, [playing, direction, play]);
 
   const setSpeed = useCallback((value: number) => {
     setSpeedState(value);
@@ -333,16 +363,30 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
   }, []);
 
   // The pace: one move per tick, several bars per move at the top speeds.
+  // Reverse plays at the same speed, stepping backwards: the engine rewinds
+  // (see reverse()), and play stops when the cursor reaches the first bar.
+  // The ChartPanel follow gate (replayFollowsAtEdge) is direction-agnostic
+  // and already covers reverse ticks — a tick moves one bar, so an anchored
+  // view stays anchored on the new (earlier) latest bar and a panned view
+  // is never snapped back — so no follow change is needed here.
   useEffect(() => {
     if (!playing || mode !== "running") return;
     const perTick = Math.max(1, Math.ceil(speed / MAX_TICKS_PER_SECOND));
     const gap = (1000 * perTick) / speed;
     const id = window.setInterval(() => {
-      const moved = move(perTick);
-      if (!moved || moved.state.index >= moved.state.total - 1) setPlaying(false);
+      const moved = move(direction === "reverse" ? -perTick : perTick);
+      if (!moved) {
+        setPlaying(false);
+        return;
+      }
+      const done =
+        direction === "reverse"
+          ? moved.state.index <= 0
+          : moved.state.index >= moved.state.total - 1;
+      if (done) setPlaying(false);
     }, gap);
     return () => window.clearInterval(id);
-  }, [playing, speed, mode, move]);
+  }, [playing, speed, mode, move, direction]);
 
   // ── following the chart ──────────────────────────────────
 
@@ -484,6 +528,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
   return {
     mode,
     playing,
+    direction,
     speed,
     snapshot,
     profiles: profileList,
@@ -497,6 +542,7 @@ export function useReplay({ symbol, timeframe, candles, contractSize, onClosed }
     step,
     jumpToEnd,
     play,
+    reverse,
     pause,
     toggle,
     setSpeed,
