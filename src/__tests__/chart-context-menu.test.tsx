@@ -54,16 +54,18 @@ describe("chart context menu",()=>{
   });
   it("renders every menu item and the trade actions still fire",()=>{
     const f=setupFull();
-    // Anchored names: "Remove 2 drawings" is a substring of the combined
-    // "Remove 2 drawings & 1 indicator" item, so unanchored matches are ambiguous.
-    for(const label of ["Reset chart view","Copy price 65168.05","Paste","Add alert on BTCUSD at 65168.05…","Buy 1 BTCUSD @ 65168.05 limit","Sell 1 BTCUSD @ 65168.05 limit","Add order on BTCUSD at 65168.05…","Remove 2 drawings","Remove 1 indicator","Remove 2 drawings & 1 indicator","Settings…"]) {
-      expect(screen.getByRole("button",{name:new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}$`)})).toBeTruthy();
+    // Exact accessible names: several items carry a keyboard-shortcut suffix
+    // ("Reset chart view Alt + R"), so anchored label-only regexes fail.
+    // Exact strings keep "Remove 2 drawings" distinct from the combined
+    // "Remove 2 drawings & 1 indicator" item.
+    for(const label of ["Reset chart view Alt + R","Copy price 65168.05","Paste Ctrl + V","Add alert on BTCUSD at 65168.05… Alt + A","Buy 1 BTCUSD @ 65168.05 limit Alt + Shift + B","Sell 1 BTCUSD @ 65168.05 limit","Add order on BTCUSD at 65168.05… Shift + T","Remove 2 drawings","Remove 1 indicator","Remove 2 drawings & 1 indicator","Settings…"]) {
+      expect(screen.getByRole("button",{name:label})).toBeTruthy();
     }
     fireEvent.click(screen.getByRole("button",{name:/Buy 1 BTCUSD @ 65168.05 limit/}));
     expect(f.quick).toHaveBeenCalledWith("BUY","LIMIT",65168.05);
     fireEvent.click(screen.getByRole("button",{name:/Sell 1 BTCUSD @ 65168.05 limit/}));
     expect(f.quick).toHaveBeenCalledWith("SELL","LIMIT",65168.05);
-    fireEvent.click(screen.getByRole("button",{name:"Reset chart view"}));
+    fireEvent.click(screen.getByRole("button",{name:"Reset chart view Alt + R"}));
     expect(f.reset).toHaveBeenCalledTimes(1);
   });
 });
