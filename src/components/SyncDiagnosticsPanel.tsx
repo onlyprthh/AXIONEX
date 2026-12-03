@@ -27,6 +27,12 @@ import { summarizeSync, HEALTH_TEXT, HEALTH_DOT } from "../lib/diagnostics-prese
  * The diagnostics module is loaded lazily (dynamic import) so the panel
  * adds nothing to the first-load payload; it only appears when the owner
  * opens it.
+ *
+ * The main window stays small on purpose (A-045): sync status, the three
+ * counts, the drawings match and the other-devices line. The preserved
+ * list and the diagnostics sections live behind collapsed entries and
+ * only render when the owner expands them — nothing is deleted and
+ * restore still works exactly as before once expanded.
  */
 
 function formatTime(iso: string | null): string {
@@ -238,6 +244,14 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   };
 
   const summary = diag ? summarizeSync(diag) : null;
+  const preservedActive = diag ? diag.preserved.filter((e) => e.status === "preserved") : [];
+  // Collapsed by default: the preserved list can run to 156 entries and
+  // the diagnostics sections are long, and the owner wants a small window
+  // with only the valuable info. Nothing is deleted — the list and the
+  // sections only render once expanded, and restore/dismiss/retry keep
+  // working exactly as before.
+  const [showPreserved, setShowPreserved] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const realtimeLabel =
     diag?.realtime.status === "connected"
       ? "Realtime — live"
@@ -265,7 +279,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
         <div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${HEALTH_DOT[summary.tone]}`} /><span className={`text-sm font-semibold ${HEALTH_TEXT[summary.tone]}`}>{summary.title}</span></div>
         <p className="mt-2 leading-relaxed text-muted-foreground">{summary.detail}</p>
         <div className="mt-3 grid grid-cols-3 gap-2">
-          {[["Waiting to save",diag.pendingTotal],["Preserved for review",diag.preserved.filter((e)=>e.status==="preserved").length],["Need attention",diag.attentionTotal]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-2"><div className="text-lg font-semibold tabular-nums">{value}</div><div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div></div>)}
+          {[["Waiting to save",diag.pendingTotal],["Preserved for review",preservedActive.length],["Need attention",diag.attentionTotal]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-2"><div className="text-lg font-semibold tabular-nums">{value}</div><div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div></div>)}
         </div>
         <p className="mt-3 border-t border-border pt-2">Other devices: <span className={diag.realtime.status==="connected"?"text-emerald-400":"text-muted-foreground"}>{diag.realtime.status==="connected"?"Live sync connected":diag.realtime.status==="polling"?"Periodic updates":diag.realtime.status==="connecting"?"Connecting…":"Live sync not confirmed"}</span></p>
       </section>}
@@ -296,16 +310,26 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
         <p className="mt-2 text-muted-foreground">Loading…</p>
       ) : (
         <div className="mt-2 space-y-3">
-          {recheckResult && <p role="status" className="text-muted-foreground">{recheckResult}</p>}
-          {/* Preserved for review — merged divergences, never silently discarded */}
-          {diag.preserved.filter((e) => e.status === "preserved").length > 0 && (
-            <div>
-              <p className="text-sm font-semibold text-amber-400">Preserved for review</p>
-              <p className="mt-1 text-muted-foreground">Two edits diverged, so the merge kept one version live and preserved the other here. Restoring brings it back as a copy — nothing is overwritten, nothing is deleted by dismissing.</p>
-              <button type="button" disabled={rechecking || preservedBusy !== null} onClick={()=>void recheck()} className="mt-2 rounded border border-border px-2 py-1">{rechecking?"Checking database…":"Recheck preserved copies against database"}</button>
-              {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
-              <div className="mt-1 space-y-1.5">
-                {diag.preserved.filter((e) => e.status === "preserved").map((e) => (
+          {/* Preserved for review — collapsed by default (see state above). */}
+          {preservedActive.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 p-3">
+              <button
+                type="button"
+                aria-expanded={showPreserved}
+                onClick={() => setShowPreserved((v) => !v)}
+                className="flex w-full cursor-pointer items-center gap-1 text-left font-medium text-amber-400"
+              >
+                <span aria-hidden="true">{showPreserved ? "▾" : "▸"}</span>
+                Preserved for review <span className="ml-1 font-normal text-muted-foreground">({preservedActive.length})</span>
+              </button>
+              {showPreserved && (
+                <div>
+                  <p className="mt-2 text-muted-foreground">Two edits diverged, so the merge kept one version live and preserved the other here. Restoring brings it back as a copy — nothing is overwritten, nothing is deleted by dismissing.</p>
+                  <button type="button" disabled={rechecking || preservedBusy !== null} onClick={()=>void recheck()} className="mt-2 rounded border border-border px-2 py-1">{rechecking?"Checking database…":"Recheck preserved copies against database"}</button>
+                  {recheckResult && <p role="status" className="mt-1 text-muted-foreground">{recheckResult}</p>}
+                  {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
+                  <div className="mt-1 space-y-1.5">
+                    {preservedActive.map((e) => (
                   <div key={e.id} className="rounded border border-amber-500/40 px-2 py-1.5">
                     <p>
                       {e.table} · {e.row_key}{e.field_key ? ` · key “${e.field_key}”` : ""} — {e.reason} · {new Date(e.created_at).toLocaleString()}.
@@ -330,11 +354,27 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                       </button>
                     </div>
                   </div>
-                ))}
-              </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
+          {/* The diagnostics sections live behind one collapsed entry so the
+              main window stays small; everything still works once expanded. */}
+          <div className="rounded-lg border border-border p-3">
+            <button
+              type="button"
+              aria-expanded={showDetails}
+              onClick={() => setShowDetails((v) => !v)}
+              className="flex w-full cursor-pointer items-center gap-1 text-left font-medium"
+            >
+              <span aria-hidden="true">{showDetails ? "▾" : "▸"}</span>
+              More details
+            </button>
+            {showDetails && (
+              <div className="mt-3 space-y-3">
           {/* Per-table state */}
           <details className="rounded-lg border border-border p-3" open={diag.tables.some(t=>t.state==="attention"||t.state==="offline"||t.state==="retrying") ? true : undefined}>
             <summary className="cursor-pointer font-medium">Saved data by category <span className="ml-1 font-normal text-muted-foreground">({diag.tables.filter(t=>t.state==="synced").length} with recorded saves)</span></summary>
@@ -490,6 +530,9 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
       </div>
             </div>
           </details>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
