@@ -11,6 +11,7 @@ import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
 export { CHART_PREFS_UPDATED_EVENT };
 import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { parseDetailSections, type DetailSectionVisibility } from "../pages/chart/detailSections.ts";
+import { parseVolumeVisibility } from "../pages/trading/volume-settings.ts";
 import {
   getEffectiveTraderPrefs,
   getTraderPrefsStorageKey,
@@ -102,6 +103,29 @@ export interface ChartPreferences {
   showWicks: boolean;
   showCandleBorders: boolean;
   showVolume: boolean;
+  /** Volume indicator settings (A-031, live-TV capture). Number fields are
+   * stored as strings, like every other numeric pref. */
+  volumeMaLength: string;
+  volumeColorPrevClose: boolean;
+  volumeGrowingColor: string;
+  volumeGrowingOpacity: string;
+  volumeGrowingWidth: string;
+  volumeGrowingStyle: string;
+  volumePlotStyle: string;
+  volumeFallingColor: string;
+  volumeFallingOpacity: string;
+  volumeFallingWidth: string;
+  volumeFallingStyle: string;
+  volumeMaEnabled: boolean;
+  volumeMaColor: string;
+  volumeMaOpacity: string;
+  volumeMaWidth: string;
+  volumeMaStyle: string;
+  volumePrecision: string;
+  volumeLabelsOnPriceScale: boolean;
+  volumeInputsInStatusLine: boolean;
+  volumeHeight: string;
+  volumeVisibility: string;
   showGrid: boolean;
   showVerticalGrid: boolean;
   showHorizontalGrid: boolean;
@@ -397,6 +421,30 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   showWicks: true,
   showCandleBorders: true,
   showVolume: false,
+  // Volume indicator (A-031): TradingView's fresh defaults from the live
+  // capture — Growing #26a69a 50%, Falling #ef5350 50%, MA #2962FF off,
+  // pane height ~16% of the chart.
+  volumeMaLength: "20",
+  volumeColorPrevClose: false,
+  volumeGrowingColor: "#26a69a",
+  volumeGrowingOpacity: "50",
+  volumeGrowingWidth: "1",
+  volumeGrowingStyle: "solid",
+  volumePlotStyle: "Columns",
+  volumeFallingColor: "#ef5350",
+  volumeFallingOpacity: "50",
+  volumeFallingWidth: "1",
+  volumeFallingStyle: "solid",
+  volumeMaEnabled: false,
+  volumeMaColor: "#2962FF",
+  volumeMaOpacity: "100",
+  volumeMaWidth: "1",
+  volumeMaStyle: "Line",
+  volumePrecision: "Default",
+  volumeLabelsOnPriceScale: true,
+  volumeInputsInStatusLine: true,
+  volumeHeight: "16",
+  volumeVisibility: "",
   showGrid: true,
   showVerticalGrid: true,
   showHorizontalGrid: true,
@@ -559,6 +607,10 @@ const BOOL_PREF_KEYS = [
   "showCandleBody",
   "colorByPreviousClose",
   "showVolume",
+  "volumeColorPrevClose",
+  "volumeMaEnabled",
+  "volumeLabelsOnPriceScale",
+  "volumeInputsInStatusLine",
   "showGrid",
   "showAxisBorders",
   "showWatermark",
@@ -656,6 +708,23 @@ const STRING_PREF_KEYS = [
   "topMargin",
   "bottomMargin",
   "rightMargin",
+  "volumeMaLength",
+  "volumeGrowingColor",
+  "volumeGrowingOpacity",
+  "volumeGrowingWidth",
+  "volumeGrowingStyle",
+  "volumePlotStyle",
+  "volumeFallingColor",
+  "volumeFallingOpacity",
+  "volumeFallingWidth",
+  "volumeFallingStyle",
+  "volumeMaColor",
+  "volumeMaOpacity",
+  "volumeMaWidth",
+  "volumeMaStyle",
+  "volumePrecision",
+  "volumeHeight",
+  "volumeVisibility",
   "indicatorBackgroundOpacity",
   "titleMode",
   "currencyUnitVisibility",
@@ -741,6 +810,10 @@ export const TEMPLATE_PREF_KEYS = [
   "showCandleBody",
   "colorByPreviousClose",
   "showVolume",
+  "volumeColorPrevClose",
+  "volumeMaEnabled",
+  "volumeLabelsOnPriceScale",
+  "volumeInputsInStatusLine",
   "showGrid",
   "showVerticalGrid",
   "showHorizontalGrid",
@@ -1302,6 +1375,9 @@ export function getChartPreferencesFromStorage(storedInput?: TraderPrefs): Chart
       result[key] = DEFAULT_CHART_PREFS[key];
     }
   }
+  // Volume visibility rows: any invalid or missing value falls back to the
+  // all-checked TV defaults, and the stored value is normalized to JSON.
+  result.volumeVisibility = JSON.stringify(parseVolumeVisibility(result.volumeVisibility));
   try {
     if (!Array.isArray(JSON.parse(result.recentSymbols))) result.recentSymbols = DEFAULT_CHART_PREFS.recentSymbols;
   } catch {

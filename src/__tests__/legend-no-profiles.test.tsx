@@ -50,7 +50,6 @@ function renderLegend() {
       onRemoveIndicator={vi.fn()}
       setVolumeHidden={vi.fn()}
       setSessionBreaksHidden={vi.fn()}
-      setVolumeHeight={vi.fn()}
       setIndicatorEditor={vi.fn()}
       setSettingsInitialSection={vi.fn()}
       setShowChartSettings={vi.fn()}
@@ -107,7 +106,6 @@ describe("A-020 legend: no volume-profile rows", () => {
         onRemoveIndicator={vi.fn()}
         setVolumeHidden={vi.fn()}
         setSessionBreaksHidden={vi.fn()}
-        setVolumeHeight={vi.fn()}
         setIndicatorEditor={vi.fn()}
         setSettingsInitialSection={vi.fn()}
         setShowChartSettings={vi.fn()}

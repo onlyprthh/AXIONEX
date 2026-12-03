@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Eye, EyeOff, Settings, Trash2 } from "lucide-react";
+import { Eye, EyeOff, MoreHorizontal, Settings, Trash2 } from "lucide-react";
 import { Modal } from "../chart/ui.tsx";
 import { FIELDS } from "../../lib/indicator-fields.ts";
 
@@ -13,6 +13,7 @@ export function ChartIndicatorRow({
   onToggle,
   onSettings,
   onRemove,
+  showMore,
 }: {
   label: string;
   value?: React.ReactNode;
@@ -26,10 +27,17 @@ export function ChartIndicatorRow({
   onToggle: () => void;
   onSettings: () => void;
   onRemove: () => void;
+  /**
+   * Show the "…" More options button (A-031: Volume's legend row, per
+   * TradingView's "More options" menu — Hide, Settings…, Remove). The
+   * menu reuses the row's own callbacks.
+   */
+  showMore?: boolean;
 }) {
   const visibilityLabel = `${hidden ? "Show" : "Hide"} ${label}`;
   const Visibility = hidden ? EyeOff : Eye;
   const buttonClass = "flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-secondary";
+  const [moreOpen, setMoreOpen] = useState(false);
   return (
     <div
       className="flex w-fit max-w-full items-center gap-1 rounded px-1 text-foreground"
@@ -47,6 +55,53 @@ export function ChartIndicatorRow({
         <button type="button" title={`Remove ${label}`} aria-label={`Remove ${label}`} onClick={onRemove} className={buttonClass}>
           <Trash2 aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
         </button>
+        {showMore && (
+          <div className="relative">
+            <button
+              type="button"
+              title={`More options for ${label}`}
+              aria-label={`More options for ${label}`}
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((o) => !o)}
+              className={buttonClass}
+            >
+              <MoreHorizontal aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+            {moreOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close more options"
+                  className="fixed inset-0 z-40 cursor-default"
+                  onClick={() => setMoreOpen(false)}
+                />
+                <div className="absolute right-0 z-50 mt-1 w-36 overflow-hidden rounded-lg border border-border bg-popover py-1 text-xs shadow-lg">
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-1.5 text-left hover:bg-secondary"
+                    onClick={() => { setMoreOpen(false); onToggle(); }}
+                  >
+                    {hidden ? "Show" : "Hide"}
+                  </button>
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-1.5 text-left hover:bg-secondary"
+                    onClick={() => { setMoreOpen(false); onSettings(); }}
+                  >
+                    Settings…
+                  </button>
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-1.5 text-left hover:bg-secondary"
+                    onClick={() => { setMoreOpen(false); onRemove(); }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -162,6 +162,21 @@ import { useChallengeLevels } from "./useChallengeLevels.ts";
 import { useIndicators } from "./useIndicators.ts";
 import { useProfileTickBackfill } from "./useProfileTickBackfill.ts";
 import { ChartIndicatorRow, ChartIndicatorSettings } from "./ChartIndicatorControls.tsx";
+import { VolumeIndicatorSettings } from "./VolumeIndicatorSettings.tsx";
+import {
+  isVolumeVisibleOn,
+  maPlotStyleSeries,
+  plotStyleSeries,
+  priceScaleMarginsForVolume,
+  volumeBarColor,
+  volumeHistogramColors,
+  volumeLinePoints,
+  volumeMaAreaPoints,
+  volumeMaPoints,
+  volumeScaleMargins,
+  volumeSettingsFromPrefs,
+  type VolumeSettings,
+} from "./volume-settings.ts";
 import { FIELDS } from "../../lib/indicator-fields.ts";
 import { useNewsOverlay } from "./useNewsOverlay.ts";
 import { useSlTpDrag } from "./useSlTpDrag.ts";
@@ -615,6 +630,9 @@ interface RtCtx {
   askLine: Ref<IPriceLine | null>;
   midLine: Ref<IPriceLine | null>;
   colors: ChartColors;
+  /** Volume indicator settings (A-031) — the live paths colour volume
+   * bars from these, not from the theme's volumeUp/volumeDown. */
+  volumeSettings: VolumeSettings;
   timeframe: Timeframe;
   symbol: string;
   qc: ReturnType<typeof useQueryClient>;
@@ -657,7 +675,7 @@ function paintServerVolume(live: LiveCandleData, barTime: Time, ctx: RtCtx): voi
     ctx.volume.update({
       time: barTime,
       value: live.volume,
-      color: live.close >= live.open ? ctx.colors.volumeUp : ctx.colors.volumeDown,
+      color: volumeBarColor(live.close, live.open, ctx.previousClose.current, ctx.volumeSettings),
     });
   } catch {
     /* safe to ignore */
@@ -753,7 +771,7 @@ function paintTickVolume(
     ctx.volume.update({
       time: bucketTime,
       value: ctx.legendVol.current,
-      color: bar.close >= bar.open ? ctx.colors.volumeUp : ctx.colors.volumeDown,
+      color: volumeBarColor(bar.close, bar.open, ctx.previousClose.current, ctx.volumeSettings),
     });
   } catch {
     /* safe to ignore */
@@ -1334,7 +1352,7 @@ function snapshotLegendLines(
         }] : []),
       ],
     },
-    ...(showVolume && prefs.showLegendVolume ? [{ text: "Vol", values: [{ value: compactVolume(legend.v), color }] }] : []),
+    ...(showVolume && prefs.showLegendVolume ? [{ text: "Vol", values: [{ value: compactVolume(legend.v, volumeSettingsFromPrefs(prefs).precision), color }] }] : []),
   ].filter((line) => line.text || line.values.length);
 }
 
@@ -1733,7 +1751,6 @@ export interface ChartLegendRowsProps {
   onRemoveIndicator: (type: IndicatorType) => void;
   setVolumeHidden: Dispatch<SetStateAction<boolean>>;
   setSessionBreaksHidden: Dispatch<SetStateAction<boolean>>;
-  setVolumeHeight: Dispatch<SetStateAction<number>>;
   setIndicatorEditor: Dispatch<SetStateAction<{ kind: "indicator"; type: IndicatorType } | { kind: "volume" } | null>>;
   setSettingsInitialSection: Dispatch<SetStateAction<ChartSettingsSection | undefined>>;
   setShowChartSettings: Dispatch<SetStateAction<boolean>>;
@@ -1757,32 +1774,38 @@ export function ChartLegendRows({
   onRemoveIndicator,
   setVolumeHidden,
   setSessionBreaksHidden,
-  setVolumeHeight,
   setIndicatorEditor,
   setSettingsInitialSection,
   setShowChartSettings,
 }: ChartLegendRowsProps) {
+  // Volume's settings (A-031): the legend label gains the MA length when
+  // the MA is on and "Inputs in status line" is checked — TV shows
+  // "Vol · Ticks 20" — and the value uses the Precision setting.
+  const volumeSettings = useMemo(() => volumeSettingsFromPrefs(chartPrefs), [chartPrefs]);
+  const volumeLabel = volumeSettings.maEnabled && volumeSettings.inputsInStatusLine
+    ? `Vol ${volumeSettings.maLength}`
+    : "Vol";
   return (
     <>
       {chartPrefs.showVolume && (
         <ChartIndicatorRow
-          label="Vol"
+          label={volumeLabel}
           hidden={volumeHidden}
           showTitle={chartPrefs.showIndicatorTitles}
           showBackground={chartPrefs.showIndicatorBackground}
           backgroundOpacity={Number(chartPrefs.indicatorBackgroundOpacity) || 0}
           value={legend && !volumeHidden && chartPrefs.showLegendVolume && (
-            <span className={cn("tabular-nums", legend.c >= legend.o ? "text-[#089981]" : "text-[#f23645]")}>
-              {compactVolume(legend.v)}
+            <span className="tabular-nums" style={{ color: volumeBarColor(legend.c, legend.o, undefined, volumeSettings) }}>
+              {compactVolume(legend.v, volumeSettings.precision)}
             </span>
           )}
           onToggle={() => setVolumeHidden((hidden) => !hidden)}
           onSettings={() => setIndicatorEditor({ kind: "volume" })}
           onRemove={() => {
             setVolumeHidden(false);
-            setVolumeHeight(25);
             updateChartPreferences({ showVolume: false });
           }}
+          showMore
         />
       )}
       {chartPrefs.sessionBreaks && (
@@ -1910,6 +1933,13 @@ export function ChartPanel({
     emptyWindows: 0,
   });
   const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  // A-031: the Volume plot style switches series — histogram for
+  // Columns/Histogram, line for the line variants, area for the Area
+  // variants — and the Volume MA has its own line/area series.
+  const volumeLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const volumeAreaSeriesRef = useRef<ISeriesApi<"Area"> | null>(null);
+  const volumeMaLineSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const volumeMaAreaSeriesRef = useRef<ISeriesApi<"Area"> | null>(null);
   const futureSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   // Alternate series for the non-candle chart types (Step 1): one series per
   // type, created once and toggled with `visible`. The CandlestickSeries
@@ -1976,8 +2006,12 @@ export function ChartPanel({
     return () => { window.removeEventListener("nexus-open-sync", diagnostics); window.removeEventListener("nexus-open-migration", migration); };
   }, [paneActive]);
   const [volumeHidden, setVolumeHidden] = useState(false);
-  const [volumeHeight, setVolumeHeight] = useState(25);
   const chartPrefs = useChartPreferences();
+  // Volume's settings come from the server-synced prefs (A-031): the pane
+  // height is a pref now, not local state, so it survives a reload — and
+  // the saved height never resets when Volume is hidden or removed.
+  const volumeSettings = useMemo(() => volumeSettingsFromPrefs(chartPrefs), [chartPrefs]);
+  const volumeHeight = volumeSettings.height;
   // Session breaks is a LISTED indicator (legend row, like Vol): the eye
   // hides it per pane without touching the pref, so it can be shown again
   // from the legend. Like an indicator's hidden flag, the eye state
@@ -1991,7 +2025,9 @@ export function ChartPanel({
   const displayDigits = chartPrefs.pricePrecision !== "" && Number.isInteger(configuredDigits) && configuredDigits >= 0 && configuredDigits <= 15 ? configuredDigits : pipDigits;
   const rightMargin = rightMarginBars(timeframe, chartPrefs.rightMargin);
   const rightMarginRef = useRef(rightMargin);
-  const showVolume = chartPrefs.showVolume && !volumeHidden;
+  // Volume shows when the pref is on, the legend eye has not hidden it,
+  // and the current interval is inside its Visibility-tab rows.
+  const showVolume = chartPrefs.showVolume && !volumeHidden && isVolumeVisibleOn(timeframe, volumeSettings.visibility);
   // True once the legend has been restored to the latest bar after the crosshair
   // left the series — prevents re-setting (and re-rendering) on every off-series
   // mouse move while the cursor sits outside the plotted data.
@@ -2373,7 +2409,7 @@ export function ChartPanel({
   );
   const { chartData, volumeData, lastVolume } = useChartData(
     allCandles,
-    colors,
+    volumeSettings,
     clock,
     chartPrefs.timeHoursFormat === "12-hours",
     chartPrefs.dateFormat,
@@ -2909,6 +2945,43 @@ export function ChartPanel({
       scaleMargins: { top: 0.75, bottom: 0 },
     });
     volumeSeriesRef.current = volumeSeries;
+    // A-031: the Volume plot style switches series — histogram for
+    // Columns/Histogram, a line for the line variants (per-point colours
+    // from the bar colours), an area for the Area variants — and the
+    // Volume MA has its own line/area series. All share the "volume"
+    // scale; visibility and colours are applied by the volume effect.
+    volumeLineSeriesRef.current = chart.addLineSeries({
+      priceScaleId: "volume",
+      lastValueVisible: false,
+      priceLineVisible: false,
+      color: "#26a69a",
+      lineWidth: 1,
+    });
+    volumeAreaSeriesRef.current = chart.addAreaSeries({
+      priceScaleId: "volume",
+      lastValueVisible: false,
+      priceLineVisible: false,
+      topColor: "rgba(38, 166, 154, 0.5)",
+      bottomColor: "rgba(38, 166, 154, 0)",
+      lineColor: "#26a69a",
+      lineWidth: 1,
+    });
+    volumeMaLineSeriesRef.current = chart.addLineSeries({
+      priceScaleId: "volume",
+      lastValueVisible: false,
+      priceLineVisible: false,
+      color: "#2962FF",
+      lineWidth: 1,
+    });
+    volumeMaAreaSeriesRef.current = chart.addAreaSeries({
+      priceScaleId: "volume",
+      lastValueVisible: false,
+      priceLineVisible: false,
+      topColor: "#2962FF",
+      bottomColor: "rgba(41, 98, 255, 0)",
+      lineColor: "#2962FF",
+      lineWidth: 1,
+    });
     // Volume gets the same current / last-visible labels as TradingView's.
     // emptyText: a feed with no volume shows N/A on the axis, never 0.
     // Volume remains available in the legend/data window when enabled.
@@ -3344,6 +3417,10 @@ export function ChartPanel({
       chartRef.current = null;
       candleSeriesRef.current = null;
       volumeSeriesRef.current = null;
+      volumeLineSeriesRef.current = null;
+      volumeAreaSeriesRef.current = null;
+      volumeMaLineSeriesRef.current = null;
+      volumeMaAreaSeriesRef.current = null;
       futureSeriesRef.current = null;
       lineSeriesRef.current = null;
       areaSeriesRef.current = null;
@@ -3608,13 +3685,51 @@ export function ChartPanel({
     haSeriesRef.current?.applyOptions({ priceFormat: format });
   }, [displayDigits, pipDigits, chartEpoch]);
 
+  // A-031: the volume band is one price scale ("volume") shared by the
+  // histogram / line / area / MA series. Exactly one plot series is
+  // visible at a time (the plot style picks it); the MA series show only
+  // when the MA is on. "Labels on price scale" is the histogram's
+  // last-value label.
   useEffect(() => {
     const volumeSeries = volumeSeriesRef.current;
     if (!volumeSeries) return;
-    volumeSeries.applyOptions({ visible: showVolume });
-    volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 1 - volumeHeight / 100, bottom: 0 } });
+    const style = plotStyleSeries(volumeSettings.plotStyle);
+    const maStyle = maPlotStyleSeries(volumeSettings.maStyle);
+    const histColors = volumeHistogramColors(volumeSettings);
+    volumeSeries.applyOptions({
+      visible: showVolume && style === "histogram",
+      lastValueVisible: volumeSettings.labelsOnPriceScale,
+    });
+    volumeSeries.priceScale().applyOptions({ scaleMargins: volumeScaleMargins(volumeHeight) });
+    volumeLineSeriesRef.current?.applyOptions({
+      visible: showVolume && style === "line",
+      color: histColors.up,
+      lineWidth: volumeSettings.growingWidth as LineWidth,
+      lineStyle: toGridLineStyle(volumeSettings.growingStyle),
+    });
+    volumeAreaSeriesRef.current?.applyOptions({
+      visible: showVolume && style === "area",
+      topColor: histColors.up,
+      bottomColor: withOpacity(volumeSettings.growingColor, 0),
+      lineColor: histColors.up,
+      lineWidth: volumeSettings.growingWidth as LineWidth,
+    });
+    const maVisible = showVolume && volumeSettings.maEnabled;
+    const maColor = withOpacity(volumeSettings.maColor, volumeSettings.maOpacity / 100);
+    volumeMaLineSeriesRef.current?.applyOptions({
+      visible: maVisible && maStyle === "line",
+      color: maColor,
+      lineWidth: volumeSettings.maWidth as LineWidth,
+    });
+    volumeMaAreaSeriesRef.current?.applyOptions({
+      visible: maVisible && maStyle === "area",
+      topColor: maColor,
+      bottomColor: withOpacity(volumeSettings.maColor, 0),
+      lineColor: maColor,
+      lineWidth: volumeSettings.maWidth as LineWidth,
+    });
     volumeLabelRef.current?.setVisible(showVolume);
-  }, [showVolume, volumeHeight, chartEpoch]);
+  }, [showVolume, volumeHeight, volumeSettings, chartEpoch]);
 
   const { showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels, colorScaleLines, scalesPlacement, gridLineStyle } = chartPrefs;
   useEffect(() => {
@@ -3622,7 +3737,11 @@ export function ChartPanel({
     const left = scalesPlacement === "Left" || scalesPlacement === "Stack on the left";
     const timeBorderVisible = showAxisBorders || colorScaleLines !== "";
     const priceBorderColor = colorScaleLines || colors.text;
-    const margins = { top: Number(topMargin) / 100, bottom: Number(bottomMargin) / 100 };
+    // The price scale's bottom margin grows by the volume pane height
+    // while Volume is shown, so the candles sit above the volume band
+    // (no overlap, like TV's separate pane); hiding Volume drops the
+    // extra margin and the chart expands into the freed space.
+    const margins = priceScaleMarginsForVolume(Number(topMargin), Number(bottomMargin), volumeHeight, showVolume);
     const priceScaleId = left ? "left" : "right";
     candleSeriesRef.current?.applyOptions({ priceScaleId });
     lineSeriesRef.current?.applyOptions({ priceScaleId });
@@ -3658,7 +3777,7 @@ export function ChartPanel({
     });
     countdownRef.current?.setAlignLabels(alignPriceLabels);
     volumeLabelRef.current?.setAlignLabels(alignPriceLabels);
-  }, [showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, alignPriceLabels, colorScaleLines, scalesPlacement, gridLineStyle, colors, chartEpoch]);
+  }, [showVerticalGrid, showHorizontalGrid, showAxisBorders, scaleFontSize, topMargin, bottomMargin, volumeHeight, showVolume, alignPriceLabels, colorScaleLines, scalesPlacement, gridLineStyle, colors, chartEpoch]);
 
   useEffect(() => {
     const previous = rightMarginRef.current;
@@ -3750,12 +3869,13 @@ export function ChartPanel({
       askLine: askLineRef,
       midLine: midLineRef,
       colors,
+      volumeSettings,
       timeframe,
       symbol: selectedSymbol,
       qc: queryClient,
       setLegend: setLegendCoalesced,
     }),
-    [colors, timeframe, selectedSymbol, queryClient, chartPrefs.colorByPreviousClose, setLegendCoalesced],
+    [colors, volumeSettings, timeframe, selectedSymbol, queryClient, chartPrefs.colorByPreviousClose, setLegendCoalesced],
   );
 
   // Keep the session rule current for live multi-day bucketing: the
@@ -3787,6 +3907,10 @@ export function ChartPanel({
     shownTimeframeRef.current = timeframe;
     candleSeriesRef.current?.setData([]);
     volumeSeriesRef.current?.setData([]);
+    volumeLineSeriesRef.current?.setData([]);
+    volumeAreaSeriesRef.current?.setData([]);
+    volumeMaLineSeriesRef.current?.setData([]);
+    volumeMaAreaSeriesRef.current?.setData([]);
     // No bars on screen: the volume label reads N/A until new data lands.
     volumeLabelRef.current?.setEmpty(true);
     // Real-time bookkeeping refs, as in the data effect below.
@@ -3824,6 +3948,20 @@ export function ChartPanel({
       ? chartData.map((bar, index) => colorCandle(bar, chartData[index - 1]?.close, ctx.colors.candles))
       : chartData);
     if (volumeSeriesRef.current) syncSeries(volumeSeriesRef.current, volumeData);
+    // A-031: the line/area plot series and the MA series sync from the same
+    // bars. The line points carry each bar's histogram colour and a
+    // whitespace point where a bar has no volume, so "Line with breaks"
+    // actually breaks; the MA breaks on missing volume the same way.
+    const volByTime = new Map(volumeData.map((d) => [d.time as number, d]));
+    const volumeBars = chartData.map((c) => {
+      const v = volByTime.get(c.time as number);
+      return { time: c.time, volume: v?.value ?? null, color: v?.color };
+    });
+    const volumeLineData = volumeLinePoints(volumeBars);
+    if (volumeLineSeriesRef.current) syncSeries(volumeLineSeriesRef.current, volumeLineData);
+    if (volumeAreaSeriesRef.current) syncSeries(volumeAreaSeriesRef.current, volumeLineData);
+    if (volumeMaLineSeriesRef.current) syncSeries(volumeMaLineSeriesRef.current, volumeMaPoints(volumeBars, volumeSettings.maLength));
+    if (volumeMaAreaSeriesRef.current) syncSeries(volumeMaAreaSeriesRef.current, volumeMaAreaPoints(volumeBars, volumeSettings.maLength));
     // The axis volume label shows N/A while the newest bar has no volume.
     volumeLabelRef.current?.setEmpty(lastVolume == null);
     if (futureSeriesRef.current) syncSeries(futureSeriesRef.current,
@@ -3939,7 +4077,7 @@ export function ChartPanel({
     liveCandleTsRef.current = 0;
     replayBufferedLive(buffered, chartData, ctx);
     return scheduleStaleRefetch(chartData, ctx);
-  }, [chartData, volumeData, lastVolume, selectedSymbol, timeframe, makeRtCtx, isReplaying, initialPaneRange]);
+  }, [chartData, volumeData, lastVolume, selectedSymbol, timeframe, makeRtCtx, isReplaying, initialPaneRange, volumeSettings]);
 
   // ── Real-time candle updates ──────────────────────────
 
@@ -4227,7 +4365,6 @@ export function ChartPanel({
           onRemoveIndicator={onRemoveIndicator}
           setVolumeHidden={setVolumeHidden}
           setSessionBreaksHidden={setSessionBreaksHidden}
-          setVolumeHeight={setVolumeHeight}
           setIndicatorEditor={setIndicatorEditor}
           setSettingsInitialSection={setSettingsInitialSection}
           setShowChartSettings={setShowChartSettings}
@@ -4258,12 +4395,7 @@ export function ChartPanel({
       )}
 
       {indicatorEditor?.kind === "volume" && chartPrefs.showVolume && (
-        <ChartIndicatorSettings
-          label="Vol"
-          values={{ height: volumeHeight }}
-          onSave={({ height }) => setVolumeHeight(height!)}
-          onClose={() => setIndicatorEditor(null)}
-        />
+        <VolumeIndicatorSettings open onClose={() => setIndicatorEditor(null)} />
       )}
       {editedIndicator && editedConfig && (
         <ChartIndicatorSettings
@@ -4526,8 +4658,8 @@ function dedupeByTime(sorted: CandleRow[]): CandleRow[] {
 
 function useChartData(
   candles: Candle[],
-  colors: { volumeUp: string; volumeDown: string },
-  clock:ChartClock,
+  volume: VolumeSettings,
+  clock: ChartClock,
   hour12: boolean,
   dateFormat: string,
   showDayOfWeek: boolean,
@@ -4548,14 +4680,18 @@ function useChartData(
     // would still feed a "0" into the axis label. The newest bar's volume
     // (null when missing) drives the legend and the label's empty state.
     const volumeData: HistogramData<Time>[] = deduped
-      .filter((c) => c.volume != null)
-      .map((c) => ({
+      .map((c, i) => ({ c, prevClose: i > 0 ? deduped[i - 1]!.close : undefined }))
+      .filter(({ c }) => c.volume != null)
+      .map(({ c, prevClose }) => ({
         time: c.time,
         value: c.volume!,
-        color: c.close >= c.open ? colors.volumeUp : colors.volumeDown,
+        // A-031: TV's Volume colours — Growing #26a69a / Falling #ef5350
+        // at 50% by default, by the bar's own close vs open (or the
+        // previous bar's close when "Color based on previous close" is on).
+        color: volumeBarColor(c.close, c.open, prevClose, volume),
       }));
     const lastVolume = deduped.length > 0 ? deduped[deduped.length - 1]!.volume : null;
 
     return { chartData, volumeData, lastVolume };
-  }, [candles, colors.volumeUp, colors.volumeDown, clock, hour12, dateFormat, showDayOfWeek]);
+  }, [candles, volume, clock, hour12, dateFormat, showDayOfWeek]);
 }

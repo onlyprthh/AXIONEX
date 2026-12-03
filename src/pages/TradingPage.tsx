@@ -788,6 +788,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             intervalLabel={intervalShort(t.timeframe).replace(/m$/, "")}
             indicators={t.activeIndicators}
             showVolume={t.chartPrefs.showVolume}
+            onRemoveVolume={() => updateChartPreferences({ showVolume: false })}
             onRemoveIndicator={t.removeIndicator}
             showSessionBreaks={t.chartPrefs.sessionBreaks}
             onRemoveSessionBreaks={() => updateChartPreferences({ sessionBreaks: false })}
@@ -1134,6 +1135,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         open={indicatorsOpen}
         sessionBreaksActive={t.chartPrefs.sessionBreaks}
         onToggleSessionBreaks={() => updateChartPreferences({ sessionBreaks: !t.chartPrefs.sessionBreaks })}
+        volumeActive={t.chartPrefs.showVolume}
+        onToggleVolume={() => updateChartPreferences({ showVolume: !t.chartPrefs.showVolume })}
         onSelectProfile={(type) => {
           t.setDrawingTool(type);
           setIndicatorsOpen(false);

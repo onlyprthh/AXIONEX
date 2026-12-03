@@ -22,6 +22,7 @@ import {
   applyTick,
   pickLiveBarForDataWindow,
 } from "../pages/trading/ChartPanel.tsx";
+import { VOLUME_TV_DEFAULTS } from "../pages/trading/volume-settings.ts";
 import { createChartClock, registerChartClock } from "../lib/chart-time.ts";
 
 type Ctx = Parameters<typeof applyTick>[1];
@@ -67,6 +68,7 @@ function makeCtx(
     askLine: { current: null },
     midLine: { current: null },
     colors: {} as Ctx["colors"],
+    volumeSettings: VOLUME_TV_DEFAULTS,
     timeframe: "1h" as Ctx["timeframe"],
     symbol: "FX:GBPUSD",
     qc: new QueryClient(),

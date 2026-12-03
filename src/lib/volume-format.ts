@@ -14,11 +14,15 @@ export function axisVolume(v: number): string {
   return v.toFixed(abs < 10 ? 2 : 0);
 }
 
-/** The legend / data-window volume: 1.23 K, 1.20 M, 3.40 B — or N/A when missing. */
-export function compactVolume(v: number | null): string {
+/** The legend / data-window volume: 1.23 K, 1.20 M, 3.40 B — or N/A when missing.
+ * `precision` is the Volume indicator's Precision setting ("Default" or
+ * "0"–"8"); "Default" keeps the historical 2-decimal behaviour. */
+export function compactVolume(v: number | null, precision: string = "Default"): string {
   if (v == null) return "N/A";
-  if (v >= 1e9) return `${(v / 1e9).toFixed(2)} B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(2)} M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(2)} K`;
-  return v.toFixed(v < 10 ? 2 : 0);
+  const p = precision !== "Default" && /^[0-8]$/.test(precision) ? Number(precision) : null;
+  const f = (x: number, unit: string) => (p == null ? `${x.toFixed(2)} ${unit}` : `${x.toFixed(p)} ${unit}`);
+  if (v >= 1e9) return f(v / 1e9, "B");
+  if (v >= 1e6) return f(v / 1e6, "M");
+  if (v >= 1e3) return f(v / 1e3, "K");
+  return p == null ? v.toFixed(v < 10 ? 2 : 0) : v.toFixed(p);
 }

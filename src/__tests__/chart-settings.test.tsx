@@ -336,14 +336,15 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("button", { name: "mine" })).toBeInTheDocument();
   });
 
-  it("lists only Session Breaks, drops the On chart tab, and selects a Volume Profile tool", () => {
+  it("lists Volume and Session Breaks, drops the On chart tab, and selects a Volume Profile tool", () => {
     const onToggleSessionBreaks = vi.fn();
+    const onToggleVolume = vi.fn();
     const onSelectProfile = vi.fn();
-    const renderDialog = (sessionBreaksActive: boolean) =>
-      render(<IndicatorsDialog open sessionBreaksActive={sessionBreaksActive} onToggleSessionBreaks={onToggleSessionBreaks} onSelectProfile={onSelectProfile} onClose={() => {}} />);
+    const renderDialog = (sessionBreaksActive: boolean, volumeActive = false) =>
+      render(<IndicatorsDialog open sessionBreaksActive={sessionBreaksActive} onToggleSessionBreaks={onToggleSessionBreaks} volumeActive={volumeActive} onToggleVolume={onToggleVolume} onSelectProfile={onSelectProfile} onClose={() => {}} />);
     const { unmount } = renderDialog(false);
     // The removed library indicators are gone from the Indicators tab, and
-    // the On chart tab is gone entirely (A-015).
+    // the On chart tab is gone entirely (A-015). Volume stays listed (A-031).
     for (const label of [
       "Simple Moving Average",
       "Exponential Moving Average",
@@ -357,19 +358,24 @@ describe("chart settings and indicator library", () => {
       expect(screen.queryByRole("button", { name: label })).toBeNull();
     }
     expect(screen.queryByRole("button", { name: "On chart" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Volume Volume · Ticks" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "Session Breaks" })).toHaveAttribute("aria-pressed", "false");
     // Favoriting does not add it; toggling does.
     fireEvent.click(screen.getByRole("button", { name: "Add Session Breaks to favorites" }));
     fireEvent.click(screen.getByRole("button", { name: "Favorites" }));
     expect(screen.getByRole("button", { name: "Session Breaks" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Volume Volume · Ticks" })).toBeNull();
     expect(onToggleSessionBreaks).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Indicators" }));
     fireEvent.click(screen.getByRole("button", { name: "Session Breaks" }));
     expect(onToggleSessionBreaks).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Volume Volume · Ticks" }));
+    expect(onToggleVolume).toHaveBeenCalledTimes(1);
     unmount();
     // The on state is visible, exactly like any other indicator row.
-    renderDialog(true);
+    renderDialog(true, true);
     expect(screen.getByRole("button", { name: "Session Breaks" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Volume Volume · Ticks" })).toHaveAttribute("aria-pressed", "true");
     // The Volume profiles tab is unchanged.
     fireEvent.click(screen.getByRole("button", { name: "Volume profiles" }));
     fireEvent.click(screen.getByRole("button", { name: /Anchored volume profile/ }));
