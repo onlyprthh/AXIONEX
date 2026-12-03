@@ -30,6 +30,7 @@ const legend = (props: { tick?: { bid: number; ask: number; timestamp: number } 
       isReplaying={false}
       availableWidth={680}
       symbolCategory="forex"
+      hasIndicatorRows={false}
     />
   </QueryClientProvider>
 );

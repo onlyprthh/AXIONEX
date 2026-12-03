@@ -30,7 +30,6 @@ import {
 } from "lightweight-charts";
 import { Scissors } from "lucide-react";
 import {
-  Children,
   lazy,
   type Dispatch,
   type MouseEvent as ReactMouseEvent,
@@ -1431,6 +1430,7 @@ export function ChartLegendHeader({
   availableWidth,
   symbolCategory,
   children,
+  hasIndicatorRows,
 }: {
   /** The legend's available width (px), which picks its layout as TradingView's does. */
   availableWidth: number;
@@ -1451,6 +1451,15 @@ export function ChartLegendHeader({
   /** Instrument category ("forex", "commodity", …) for the closure fallback when sessions are unavailable. */
   symbolCategory?: string;
   children?: React.ReactNode;
+  /**
+   * Whether the legend has at least one indicator row (Vol, Session breaks,
+   * or a library indicator) — passed by the caller, which knows the real
+   * rows. A-040: this must NOT be derived from Children.toArray(children):
+   * production passes a single <ChartLegendRows> element, so that count was
+   * always 1 and the "^" toggle always rendered, even with zero rows. The
+   * toggle shows only when there is at least one indicator row.
+   */
+  hasIndicatorRows: boolean;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   // The market status pill needs the symbol's sessions (TradingView's symbol info).
@@ -1483,7 +1492,6 @@ export function ChartLegendHeader({
   // buttons" (tradingBuySellButtons) are the same buttons surfaced in two
   // tabs — either one turns them on. The Trading one used to be ignored.
   const hasQuotes = (prefs.showQuoteButtons || prefs.tradingBuySellButtons) && bid != null && ask != null;
-  const hasIndicatorRows = Children.toArray(children).length > 0;
   // The legend's width modes (LegendRenderer.updateMode).
   const stacked = availableWidth < 542;
   const hideUnimportant = availableWidth <= 272;
@@ -1596,7 +1604,7 @@ export function ChartLegendHeader({
         </div>
       )}
 
-      {(hasValues || hasQuotes || hasIndicatorRows) && <button
+      {hasIndicatorRows && <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
         title={collapsed ? "Show legend" : "Hide legend"}
@@ -4408,6 +4416,11 @@ export function ChartPanel({
         prefs={chartPrefs}
         prevDayClose={dayLevels?.prevDayClose ?? null}
         availableWidth={legendWidth}
+        hasIndicatorRows={
+          chartPrefs.showVolume ||
+          chartPrefs.sessionBreaks ||
+          indicators.some(({ type }) => INDICATOR_REGISTRY.some((config) => config.type === type))
+        }
       >
         <ChartLegendRows
           chartPrefs={chartPrefs}
