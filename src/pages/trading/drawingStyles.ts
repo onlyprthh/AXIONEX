@@ -64,7 +64,10 @@ function persist(key: string, value: unknown): void {
 /** Style-only fields of a drawing, pruned to its tool's schema keys.
  * Derived from the schema (`styleFieldKeysFor`), never hand-listed: the
  * allow-list is the schema itself, so a per-tool rebuild that adds a
- * field automatically carries it into defaults and templates. */
+ * field automatically carries it into defaults and templates. Content
+ * keys (`text`, `fibLevelTexts`) are excluded by `styleFieldKeysFor`
+ * (A-039): a label is per-drawing content, not style, and a saved
+ * default must never carry one into a new drawing. */
 export function pickStyle(d: DrawingLine): StylePatch {
   const out: Record<string, unknown> = {};
   const rec = d as unknown as Record<string, unknown>;

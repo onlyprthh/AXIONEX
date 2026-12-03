@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONTENT_FIELD_KEYS,
   NUMERIC_CLAMPS,
   numericClampFor,
   TOOL_SCHEMAS,
@@ -19,6 +20,13 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
       const drawing = { id: "t", type: tool, price: 100, ...defaults } as DrawingLine;
       const picked = pickStyle(drawing) as Record<string, unknown>;
       for (const [key, value] of Object.entries(defaults)) {
+        // Content keys are per-drawing content, not style (A-039): the
+        // schema still declares them (the dialog's Text tab), but a saved
+        // default never carries them into a new drawing.
+        if (CONTENT_FIELD_KEYS.has(key)) {
+          expect(picked, `${tool}.${key}`).not.toHaveProperty(key);
+          continue;
+        }
         expect(picked[key], `${tool}.${key}`).toEqual(value);
       }
       // And the picked keys are exactly the schema's keys (nothing extra).
@@ -53,10 +61,13 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
     } as unknown as DrawingLine;
     expect(pickStyle(fib)).toMatchObject({
       fibLevelsWidth: 2, fibLevelsLineStyle: "dashed", fibLevelOpacities: { "0.618": 0.5 },
-      fibLevelTexts: { "0.618": "golden" }, fibLevelStyles: { "0.618": { width: 2 } },
+      fibLevelStyles: { "0.618": { width: 2 } },
       fibShowText: false, fibTextSide: "right", fibShowBackground: false, fibLabelFontSize: 16,
       extendLeft: true, extendRight: true,
     });
+    // A-039: per-level label strings are content, not style — the level
+    // styling rides the default, the custom texts do not.
+    expect(pickStyle(fib)).not.toHaveProperty("fibLevelTexts");
     const rect = {
       id: "r", type: "rectangle", price: 100,
       textBg: true, textBgColor: "#112233", textBorder: true, textBorderColor: "#445566",
@@ -91,10 +102,14 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
     expect(schemaDefaultsFor("trendline")).toMatchObject({ textAlignH: "right", textAlignV: "middle", textColor: "#2962ff" });
     expect(schemaDefaultsFor("rectangle")).toMatchObject({ textAlignH: "center", textAlignV: "middle", textColor: "#9c27b0" });
     expect(schemaDefaultsFor("arrow")).toMatchObject({ textAlignH: "center", textAlignV: "top", textColor: "#07BCD4" });
-    // Generic text tools get the shared text fields (not just the line).
+    // Generic text tools get the shared text fields (not just the line) —
+    // in the SCHEMA (the dialog's Text tab). The saved-default keys
+    // exclude the label itself (A-039): content, not style.
     expect(styleFieldKeysFor("horizontal")).toEqual(
-      expect.arrayContaining(["text", "textColor", "textAlignH", "textAlignV", "fontSize", "bold", "italic", "textBg", "textBorder"]),
+      expect.arrayContaining(["textColor", "textAlignH", "textAlignV", "fontSize", "bold", "italic", "textBg", "textBorder"]),
     );
+    expect(styleFieldKeysFor("horizontal")).not.toContain("text");
+    expect(getToolSchema("horizontal").fields.map((f) => f.key)).toContain("text");
   });
 
   it("M11: every schema clamp equals its effective tool-aware clamp; font sizes top at 40", () => {

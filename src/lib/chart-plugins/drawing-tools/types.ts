@@ -145,6 +145,12 @@ export interface DrawingCallbacks {
   onToolFinished: () => void;
   /** Selection changed (click select, multi-select, deselect, delete). */
   onSelectionChange?: (ids: string[]) => void;
+  /**
+   * Hover moved onto a drawing, or off all drawings (A-039): the host
+   * shows the floating toolbar for the hovered drawing, like
+   * TradingView. Hover never changes the selection.
+   */
+  onHover?: (id: string | null) => void;
   /** Double-click on a drawing — open its settings dialog. */
   onRequestSettings?: (id: string) => void;
   /** Open the in-place text editor on a text drawing (a table's cell row / column). */

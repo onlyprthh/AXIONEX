@@ -2103,6 +2103,9 @@ export function ChartPanel({
 
   // ── Drawing selection (floating toolbar / settings dialog / object tree) ──
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<string[]>([]);
+  // A-039: the drawing under the cursor. The floating toolbar shows for
+  // it while nothing is selected (TradingView) — hover never selects.
+  const [hoveredDrawingId, setHoveredDrawingId] = useState<string | null>(null);
   const [showDrawingSettings, setShowDrawingSettings] = useState(false);
   /** Tab the multi-select ("Selected Drawings") dialog opens on. */
   const [multiSettingsTab, setMultiSettingsTab] = useState<MultiSettingsTab>("style");
@@ -2221,6 +2224,32 @@ export function ChartPanel({
     [drawings, selectedDrawingIds],
   );
 
+  // A-039: the hovered drawing feeds the floating toolbar while nothing
+  // is selected (TradingView: hovering a drawing shows its toolbar).
+  // Suppressed while a selection exists or the settings dialog is open,
+  // so a hover can never steal or swap the dialog's drawing.
+  const hoveredDrawing = useMemo(
+    () =>
+      selectedDrawingIds.length === 0 && !showDrawingSettings
+        ? (drawings.find((d) => d.id === hoveredDrawingId) ?? null)
+        : null,
+    [drawings, hoveredDrawingId, selectedDrawingIds, showDrawingSettings],
+  );
+
+  // The drawings the floating toolbar anchors to and acts on: the
+  // selection when there is one, else the hovered drawing, else none.
+  const toolbarDrawing = selectedDrawing ?? hoveredDrawing;
+  const toolbarDrawings = selectedDrawings.length > 0 ? selectedDrawings : hoveredDrawing ? [hoveredDrawing] : [];
+  const toolbarDrawingIds = useMemo(
+    () =>
+      selectedDrawingIds.length > 0
+        ? selectedDrawingIds
+        : hoveredDrawingId
+          ? [hoveredDrawingId]
+          : [],
+    [selectedDrawingIds, hoveredDrawingId],
+  );
+
   // A-032: the floating toolbar anchors to the selected drawing's screen
   // bbox (just above it, clamped in-pane by DrawingToolbar). Recomputed
   // whenever the selection, the drawings, or the view changes — the
@@ -2231,10 +2260,10 @@ export function ChartPanel({
   const [toolbarBounds, setToolbarBounds] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const recomputeToolbarAnchorRef = useRef<() => void>(() => {});
   useEffect(() => {
-    const recompute = () => setToolbarBounds(drawingManagerRef.current?.drawingScreenBounds(selectedDrawingIds) ?? null);
+    const recompute = () => setToolbarBounds(drawingManagerRef.current?.drawingScreenBounds(toolbarDrawingIds) ?? null);
     recomputeToolbarAnchorRef.current = recompute;
     recompute();
-  }, [selectedDrawingIds, drawings, timeframe, chartEpoch, showDrawingSettings]);
+  }, [toolbarDrawingIds, drawings, timeframe, chartEpoch, showDrawingSettings]);
 
   // Drawings actually shown on this chart: not hidden, and visible on this
   // timeframe (scope + the Visibility tab's per-interval ranges).
@@ -2393,7 +2422,8 @@ export function ChartPanel({
   // Clone the selected drawing(s), offset 5 bars right so the copy is visible.
   const handleCloneDrawing = useCallback(() => {
     const offsetSec = ((timeframeMs(timeframe) || 60_000) / 1000) * 5;
-    const targets = selectedDrawings.length > 1 ? selectedDrawings : selectedDrawing ? [selectedDrawing] : [];
+    // A-039: the hover toolbar's clone works on the hovered drawing too.
+    const targets = selectedDrawings.length > 1 ? selectedDrawings : selectedDrawing ? [selectedDrawing] : hoveredDrawing ? [hoveredDrawing] : [];
     for (const d of targets) {
       onAddDrawing({
         ...d,
@@ -2402,7 +2432,7 @@ export function ChartPanel({
         time2: d.time2 != null ? d.time2 + offsetSec : undefined,
       });
     }
-  }, [selectedDrawing, selectedDrawings, timeframe, onAddDrawing]);
+  }, [selectedDrawing, selectedDrawings, hoveredDrawing, timeframe, onAddDrawing]);
 
   // Z-order: bring to front = above the current max, send to back = below min.
   const handleReorderDrawing = useCallback(
@@ -3217,6 +3247,9 @@ export function ChartPanel({
           setShowDrawingSettings(false);
           if (!ids.length) { setContextMenu(null); setChartMenu(null); }
         },
+        // A-039: hover drives the floating toolbar only — never the
+        // selection, and never while the settings dialog is open.
+        onHover: (id) => setHoveredDrawingId(id),
         onRequestSettings: (id) => {
           setSelectedDrawingIds([id]);
           setTextEdit(null);
@@ -4498,10 +4531,14 @@ export function ChartPanel({
         </div>
       )}
 
-      {/* Selected-drawing floating toolbar / settings dialog */}
+      {/* Selected-drawing floating toolbar / settings dialog — A-039:
+        the toolbar also shows for the hovered drawing while nothing is
+        selected (TradingView). Opening settings from the hover toolbar
+        selects the drawing first, so the dialog stays mounted on it
+        once the hover is gone. */}
       <DrawingOverlays
-        drawing={selectedDrawing}
-        drawings={selectedDrawings}
+        drawing={toolbarDrawing}
+        drawings={toolbarDrawings}
         anchorBounds={toolbarBounds}
         savedPosition={toolbarPosition}
         onPositionChange={(pos: ToolbarPosition) => updateChartPreferences({ drawingToolbarPosition: serializeToolbarPosition(pos) })}
@@ -4515,10 +4552,10 @@ export function ChartPanel({
         onUpdateMany={(ds) => onUpdateDrawingsRef.current?.(ds)}
         onClone={handleCloneDrawing}
         onCloneMany={handleCloneDrawing}
-        onRemove={() => selectedDrawing && onRemoveDrawing?.(selectedDrawing.id)}
+        onRemove={() => toolbarDrawing && onRemoveDrawing?.(toolbarDrawing.id)}
         onRemoveMany={(ids) => onRemoveDrawingsRef.current?.(ids)}
-        onOpenSettings={() => { setMultiSettingsTab("style"); setShowDrawingSettings(true); }}
-        onOpenVisibilitySettings={() => { setMultiSettingsTab("visibility"); setShowDrawingSettings(true); }}
+        onOpenSettings={() => { if (!selectedDrawing && hoveredDrawing) drawingManagerRef.current?.setSelection([hoveredDrawing.id]); setMultiSettingsTab("style"); setShowDrawingSettings(true); }}
+        onOpenVisibilitySettings={() => { if (!selectedDrawing && hoveredDrawing) drawingManagerRef.current?.setSelection([hoveredDrawing.id]); setMultiSettingsTab("visibility"); setShowDrawingSettings(true); }}
         onCloseSettings={() => setShowDrawingSettings(false)}
         onPreview={(d) => {
           // Live preview only: swap the draft into the manager's local

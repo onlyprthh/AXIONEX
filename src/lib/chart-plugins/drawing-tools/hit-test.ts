@@ -14,6 +14,12 @@ import type { Hit, HitRegion, PriceKey, ResolvedEntry, TimeKey } from "./types";
 // half its width.
 const MOUSE = { anchorRadius: 6, anchor: 2, line: 3, curve: 3 };
 const TOUCH = { anchorRadius: 13, anchor: 13, line: 13, curve: 13 };
+// Hover affordance (A-039): the pointer highlights a drawing from a little
+// farther away than a click grabs it — a 1px line is almost impossible to
+// hover exactly, and TradingView shows its floating toolbar on a
+// near-hover. Click / drag / double-click keep the tight MOUSE tolerances;
+// only the hover path uses these.
+const HOVER = { anchorRadius: 6, anchor: 2, line: 8, curve: 8 };
 
 /** Pixel tolerances for one drawing. */
 interface Tol {
@@ -66,8 +72,8 @@ function hitSegs(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
  * returns a "point" hit for its body grab, not a handle, so those are
  * excluded from pass 1 and compete as bodies in pass 2.
  */
-export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1): Hit | null {
-  const t = scale > 1 ? TOUCH : MOUSE;
+export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1, hover = false): Hit | null {
+  const t = hover ? HOVER : scale > 1 ? TOUCH : MOUSE;
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]!;
     if (e.unresolved) continue;

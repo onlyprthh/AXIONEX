@@ -17,6 +17,7 @@ import {
   type DrawingType,
   type MagnetMode,
 } from "../../../pages/trading/constants";
+import { stripContentFields } from "../../../pages/trading/drawing-settings-schema.ts";
 import { DrawingsPrimitive } from "./drawings-primitive";
 import { clampPositionLevel } from "./position-math";
 import { dist, type Pt, snapAngle } from "./geometry";
@@ -158,6 +159,23 @@ function definedOnly<T extends object>(obj: T): Partial<T> {
   }
   return out;
 }
+
+/**
+ * Tools whose text is edited in place on the chart (TradingView): the Text
+ * tool itself, rectangles ("+ Add text"), arrows and horizontal rays, and
+ * the text-editing annotations (note / pin / table / callout / comment /
+ * signpost). Every other tool's text lives in the settings Text tab
+ * only — the standing rule (owner decision 28 Nov 2026): NO inline text
+ * editing for trendlines (nor horizontal / vertical lines, shapes,
+ * channels, …). Their edit path is hover → floating toolbar → settings
+ * (A-039), like TradingView. This mirrors the schema's `inlineText`
+ * capability plus the Text tool, whose schema leaves it false even
+ * though the tool is itself an inline text box.
+ */
+const INLINE_TEXT_EDIT_TYPES: ReadonlySet<string> = new Set([
+  "text", "rectangle", "arrow", "horzray",
+  "textnote", "pin", "table", "callout", "comment", "signpost",
+]);
 
 /**
  * A-032: screen bbox of one resolved drawing in pane pixels, intersected
@@ -515,7 +533,17 @@ export class DrawingToolsManager {
   }
 
   setStyleDefaults(defaults: Record<string, Partial<DrawingLine>>): void {
-    this.styleDefaults = defaults;
+    // Content is not style (A-039): a saved default that still carries a
+    // label — "MS" from before the fix, re-asserted from another
+    // browser's localStorage — must never leak into a new drawing via
+    // the makeNew merge. Style keys still inherit; only the literal
+    // label strings are dropped, here at the merge boundary, so the
+    // guarantee holds no matter which caller hands the defaults over.
+    const clean: Record<string, Partial<DrawingLine>> = {};
+    for (const [key, patch] of Object.entries(defaults)) {
+      clean[key] = stripContentFields(patch as Record<string, unknown>) as Partial<DrawingLine>;
+    }
+    this.styleDefaults = clean;
   }
 
   setStayInDrawingMode(enabled: boolean): void {
@@ -907,8 +935,12 @@ export class DrawingToolsManager {
     if (this.tool === "none") {
       const hit = hitTest(this.resolveAll(), pos);
       // A Ctrl+click is a selection gesture, not an edit gesture: the
-      // editor must not arm under it.
-      if (!e.ctrlKey && !e.metaKey && hit && this.selectedIds.includes(hit.id) && this.inTextBox(hit.id, pos)) {
+      // editor must not arm under it. And inline text editing is only
+      // for the tools in INLINE_TEXT_EDIT_TYPES — a trendline's text is
+      // edited in the settings Text tab only (standing rule, 28 Nov
+      // 2026), never in place on the chart.
+      const hitDrawing = hit ? this.drawings.find((d) => d.id === hit.id) : undefined;
+      if (!e.ctrlKey && !e.metaKey && hit && hitDrawing && INLINE_TEXT_EDIT_TYPES.has(hitDrawing.type) && this.selectedIds.includes(hit.id) && this.inTextBox(hit.id, pos)) {
         this.cancelPendingTextEdit();
         const id = hit.id;
         this.pendingTextEdit = {
@@ -1007,7 +1039,9 @@ export class DrawingToolsManager {
         const point = this.hoverPosition;
         if (point && !this.drag && !this.placing && (this.tool === "none" || this.tool === "eraser")) {
           const entries = this.resolveAll();
-          const hit = hitTest(entries, point);
+          // Hover uses the wider tolerance (A-039): near the line is
+          // enough to show the toolbar — a click still needs the tight hit.
+          const hit = hitTest(entries, point, 1, true);
           this.hoverHit(hit, entries.find(entry => entry.d.id === hit?.id));
         }
       });
@@ -2317,7 +2351,7 @@ export class DrawingToolsManager {
     this.endGestureCaches();
     if (!drag.isTouch && this.hoverPosition) {
       const entries = this.resolveAll();
-      const hit = hitTest(entries, this.hoverPosition);
+      const hit = hitTest(entries, this.hoverPosition, 1, true);
       this.hoverHit(hit, entries.find(entry => entry.d.id === hit?.id));
     } else this.applyCursor(null);
     if (!drag.moved) {
@@ -2700,6 +2734,10 @@ export class DrawingToolsManager {
     if (id !== this.hoveredId) {
       this.hoveredId = id;
       this.primitive.setHovered(id);
+      // TradingView shows the floating toolbar for the drawing under the
+      // cursor (A-039): the host learns about hover through this
+      // callback. Hover never changes the selection.
+      this.cb.onHover?.(id);
     }
     this.applyCursor(hit && this.tool !== "eraser" ? drawingInteractionCursor(hit, entry) : null);
   }

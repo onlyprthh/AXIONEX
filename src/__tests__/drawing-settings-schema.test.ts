@@ -203,10 +203,12 @@ describe("drawing settings schemas", () => {
       fibLevelsLineStyle: "dashed",
       fibLevelsMode: "percents",
       fibLevelOpacities: { "0.618": 0.5 },
-      fibLevelTexts: { "0.618": "Golden pocket" },
       fibShowText: true,
       fibTextSide: "right",
     });
+    // A-039: per-level label strings are content, not style — a saved
+    // default never carries them, even when the level styling does ride.
+    expect("fibLevelTexts" in patched).toBe(false);
     expect("fibLevelsModeBad" in patched).toBe(false);
     expect(
       validateStylePatch("fibonacci", { fibLevelsMode: "sideways", fibTextSide: "middle", fibLevelOpacities: "nope", fibLevelTexts: 42 }),
@@ -227,7 +229,9 @@ describe("drawing settings schemas", () => {
       fibLevels: [0, 1],
     };
     const picked = pickStyle(d);
-    expect(picked.text).toBe("QM");
+    // A-039: the label itself is per-drawing content, not style — a
+    // saved default never carries it, so a new drawing starts unlabeled.
+    expect(picked).not.toHaveProperty("text");
     expect(picked.textColor).toBe("#ff0000");
     expect(picked.showStats).toBe(true);
     expect("fibLevels" in picked).toBe(false);
