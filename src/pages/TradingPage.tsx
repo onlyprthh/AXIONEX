@@ -4,7 +4,7 @@ import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { CHART_PANE_KEY, paneLayout, normalizePaneSymbols, replacePaneSymbol, paneSpan, normalizePaneSync, effectivePaneValues, type PaneLayoutId, type PaneSyncOptions } from "../lib/chart-panes.ts";
-import { AlarmClock, ArrowLeftRight, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Settings, Wallet, Wrench, X } from "lucide-react";
+import { AlarmClock, ArrowLeftRight, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Moon, Rewind, Settings, Sun, Wallet, Wrench, X } from "lucide-react";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
@@ -1394,8 +1394,9 @@ function ShellStatusBar({ provider, quoteTimestamp, syncLabel, theme, onToggleTh
       ) : (
         <span className="ml-auto text-[var(--text-secondary)]">{syncLabel}</span>
       )}
-      <button type="button" onClick={onToggleTheme} title="Switch appearance" className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-        {theme === "dark" ? "Light" : "Dark"}
+      <button type="button" onClick={onToggleTheme} title="Switch appearance" className="flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+        {theme === "dark" ? <Moon size={13} aria-hidden /> : <Sun size={13} aria-hidden />}
+        {theme === "dark" ? "Dark" : "Light"}
       </button>
     </div>
   );
