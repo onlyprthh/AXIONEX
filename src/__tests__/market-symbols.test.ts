@@ -3,6 +3,7 @@ import { parseProviders, providersForMode, BROWSER_PROVIDERS, getDefaultSymbol, 
 import {
   aggregateCandles,
   barsWanted,
+  canonicalSymbolId,
   cleanCandles,
   fromYahooTicker,
   normalizeCategory,
@@ -104,6 +105,27 @@ describe("symbol ids", () => {
     expect(toTradingViewSymbolId("NASDAQ:AAPL")).toBe("NASDAQ:AAPL");
     expect(normalizeSymbolIds(["DERIV:frxEURUSD", "FX:EURUSD", "DERIV:R_100"])).toEqual(["FX:EURUSD", "DERIV:R_100"]);
   });
+
+  it("canonicalises the legacy FX: spot metals to TradingView's FX_IDC: listing", () => {
+    // 4 Dec 2026, verified live against the relay: the FX: (FXCM) silver
+    // feed sits ~0.14 below TradingView's own FX_IDC:XAGUSD on every 15m
+    // bar, while FX_IDC: agrees with OANDA/CAPITALCOM within 0.025.
+    expect(canonicalSymbolId("FX:XAUUSD")).toBe("FX_IDC:XAUUSD");
+    expect(canonicalSymbolId("FX:XAGUSD")).toBe("FX_IDC:XAGUSD");
+    // Explicitly chosen variants and everything else pass through untouched.
+    expect(canonicalSymbolId("OANDA:XAUUSD")).toBe("OANDA:XAUUSD");
+    expect(canonicalSymbolId("CAPITALCOM:XAGUSD")).toBe("CAPITALCOM:XAGUSD");
+    expect(canonicalSymbolId("FX:EURUSD")).toBe("FX:EURUSD");
+    expect(canonicalSymbolId("FX_IDC:XAUUSD")).toBe("FX_IDC:XAUUSD");
+    expect(canonicalSymbolId("  fx:xagusd ")).toBe("FX_IDC:XAGUSD");
+    // Saved lists canonicalise on load, so a stored FX: metal id serves
+    // the canonical price without rewriting the stored value.
+    expect(normalizeSymbolIds(["FX:XAUUSD", "FX:XAGUSD", "FX:EURUSD"])).toEqual([
+      "FX_IDC:XAUUSD",
+      "FX_IDC:XAGUSD",
+      "FX:EURUSD",
+    ]);
+  });
 });
 
 describe("providers config", () => {
@@ -116,7 +138,7 @@ describe("providers config", () => {
     // Prtha's default watchlist (30 Nov 2026): his 4 core pairs first,
     // then a varied handful — flat, in exactly this order.
     expect(sections).toHaveLength(1);
-    expect(symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD", "FX:AUDUSD", "FX:USDCAD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "SP:SPX", "NASDAQ:NDX", "FX:XAGUSD", "TVC:DXY"]);
+    expect(symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX_IDC:XAUUSD", "FX:AUDUSD", "FX:USDCAD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "SP:SPX", "NASDAQ:NDX", "FX_IDC:XAGUSD", "TVC:DXY"]);
   });
 
   it("defaults to the relay only", () => {

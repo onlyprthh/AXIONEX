@@ -590,7 +590,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     if (!chartHasHistory || isReplaying || import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1") return;
     // Warm the four main FX views only after the current chart has painted.
     // Idle scheduling and the composite's per-key limits protect foreground work.
-    return warmPanels(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD"]
+    return warmPanels(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX_IDC:XAUUSD"]
       .filter(symbol => symbol !== selectedSymbol)
       .map(symbol => () => Promise.resolve(prefetchSymbol(symbol))));
   }, [chartHasHistory, isReplaying, selectedSymbol, prefetchSymbol]);

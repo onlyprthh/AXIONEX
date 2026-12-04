@@ -11,7 +11,7 @@ export const PANE_LAYOUTS=[
 export type PaneLayoutId=typeof PANE_LAYOUTS[number]["id"];
 export const paneLayout=(id:unknown)=>PANE_LAYOUTS.find(l=>l.id===id)??PANE_LAYOUTS[5];
 export function normalizePaneSymbols(value:unknown,primary:string):string[]{
- const defaults=[primary,...["FX:EURUSD","FX:GBPUSD","FX:USDJPY","FX:XAUUSD"].filter(s=>s!==primary)].slice(0,4);
+ const defaults=[primary,...["FX:EURUSD","FX:GBPUSD","FX:USDJPY","FX_IDC:XAUUSD"].filter(s=>s!==primary)].slice(0,4);
  const raw=Array.isArray(value)?value:[];
  return defaults.map((fallback,i)=>typeof raw[i]==="string"&&raw[i].trim()?raw[i]:fallback);
 }

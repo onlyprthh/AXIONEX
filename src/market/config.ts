@@ -67,7 +67,9 @@ export interface WatchlistSection {
 /**
  * The default watchlist, rebuilt fresh from TradingView's own symbols
  * (30 Nov 2026 — the old provider-prefixed lists are deleted, not patched).
- * Every id below is a real TradingView symbol: forex and metals as `FX:`,
+ * Every id below is a real TradingView symbol: forex as `FX:`, metals as
+ * `FX_IDC:` (TradingView's canonical spot listing — the `FX:` aggregate
+ * feed sits ~0.14 below it for silver, verified live 4 Dec 2026),
  * indices as `SP:`/`NASDAQ:`/`DJ:`/`TVC:`/`XETR:`, stocks as `NASDAQ:`,
  * crypto as `BINANCE:`, futures as `COMEX:`/`NYMEX:` and oil as `TVC:USOIL`.
  * The relay serves all of them, so Symbol Search can open any of them too —
@@ -76,7 +78,7 @@ export interface WatchlistSection {
  */
 const LIVE_WATCHLIST: WatchlistSection[] = [
   { section: "FOREX", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:AUDUSD", "FX:USDCAD", "FX:USDCHF", "FX:NZDUSD", "FX:EURGBP", "FX:EURJPY", "FX:GBPJPY"] },
-  { section: "METALS", symbols: ["FX:XAUUSD", "FX:XAGUSD"] },
+  { section: "METALS", symbols: ["FX_IDC:XAUUSD", "FX_IDC:XAGUSD"] },
   { section: "INDICES", symbols: ["SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY", "XETR:DAX", "TVC:NI225"] },
   { section: "STOCKS", symbols: ["NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "NASDAQ:TSLA", "NASDAQ:AMZN", "NASDAQ:META", "NASDAQ:NFLX", "NASDAQ:GOOGL"] },
   { section: "CRYPTO", symbols: ["BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT"] },
@@ -100,12 +102,12 @@ export const LIVE_WATCHLIST_SECTIONS: readonly WatchlistSection[] = LIVE_WATCHLI
  * is untouched — this is only which pairs the default watchlist shows.
  */
 const DEFAULT_WATCHLIST_ORDER: string[] = [
-  "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD",
+  "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX_IDC:XAUUSD",
   "FX:AUDUSD", "FX:USDCAD",
   "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT",
   "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA",
   "SP:SPX", "NASDAQ:NDX",
-  "FX:XAGUSD", "TVC:DXY",
+  "FX_IDC:XAGUSD", "TVC:DXY",
 ];
 
 /** The full 34-symbol TradingView catalog the default order is drawn from. */
