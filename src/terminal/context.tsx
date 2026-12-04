@@ -3,6 +3,7 @@ import { warmPanels } from "../lib/warm-panels.ts";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsFeedConnected } from "../components/ConnectionIndicator.tsx";
 import { TerminalContext, type TerminalContextValue } from "./use-terminal.ts";
+import { useChartTimeframe } from "./use-chart-timeframe.ts";
 import { useChartDrawings } from "../hooks/useChartDrawings.ts";
 import {
   getChartPreferencesFromStorage,
@@ -15,8 +16,6 @@ import type { ActiveIndicator, IndicatorSettings, IndicatorType } from "../lib/i
 import type { CreateJournalEntryInput, UpdateJournalEntryInput } from "../services/api.ts";
 import { api } from "../services/api.ts";
 import { loadIndicatorSettings, saveIndicatorSettings, SYNC_REMOTE_EVENT } from "../services/persistence.ts";
-import { prefsScope, recordWritten } from "../services/revisions.ts";
-import { canSyncToSupabase, supabasePrefs } from "../services/supabase.ts";
 import { workspaceKey, workspaceScope } from "../services/workspace-scope.ts";
 import {
   useCancelOrder,
@@ -38,7 +37,6 @@ import { toast } from "../services/toast.ts";
 import {
   type DrawingTool,
   type MagnetMode,
-  isTimeframe,
   type Timeframe,
 } from "../pages/trading/constants.ts";
 import { getPipDigits } from "../pages/trading/utils.ts";
@@ -46,7 +44,7 @@ import { getAdapter } from "../adapter/registry.ts";
 import type { LiveMarketData } from "../market/composite.ts";
 import type { ClosedTrade } from "../replay/paper.ts";
 import { mergeReplayCandles, useReplay, type HistoricalExtra } from "../replay/useReplay.ts";
-import { readChartUrl, writeLastSymbol } from "../routing.ts";
+import { writeLastSymbol } from "../routing.ts";
 import {
   CHART_PREFS_UPDATED_EVENT,
   readSyncedPref,
@@ -108,12 +106,6 @@ function replayMarkers(snap: NonNullable<ReturnType<typeof useReplay>["snapshot"
   return out;
 }
 
-/** Stored timeframe for a symbol, or the 15m default. */
-function readStoredTimeframe(symbol: string): Timeframe {
-  const saved = safeStorage.getItem(workspaceKey(`tf_${symbol}`));
-  return isTimeframe(saved) ? saved : "15m";
-}
-
 function getErrorMessage(err: unknown): string {
   if (err && typeof err === "object" && "message" in err) {
     const message = (err as { message?: string }).message;
@@ -159,57 +151,18 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   const updateTick = useTradingStore((s) => s.updateTick);
   const activeAccountId = useTradingStore((s) => s.activeAccountId);
 
-  // ── Timeframe, held per symbol so switching reads the stored one in render
-  // The URL's ?interval= applies to the symbol the page opened on.
-  const [timeframeBySymbol, setTimeframeBySymbol] = useState<Partial<Record<string, Timeframe>>>(
-    () => {
-      const url = readChartUrl();
-      return url.timeframe ? { [selectedSymbol]: url.timeframe } : {};
-    },
-  );
+  // ── Timeframe, held at chart level: switching symbols never resets it
+  // (TradingView keeps the chart's timeframe). A parallel pane may still
+  // override it for its own symbol (activatePaneSymbol).
+  const { timeframe: chartTimeframe, setTimeframe: setChartTimeframe } = useChartTimeframe(selectedSymbol);
   const timeframe: Timeframe =
-    (paneInterval?.symbol===selectedSymbol?paneInterval.timeframe:undefined) ?? timeframeBySymbol[selectedSymbol] ?? readStoredTimeframe(selectedSymbol);
-  // Per-symbol timeframe stays in the workspace's offline cache and
-  // follows the owner across devices through its chart_preferences row.
-  const symbolTimeframeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!canSyncToSupabase()) return;
-    const scope = workspaceScope();
-    const key = workspaceKey(`tf_${selectedSymbol}`, scope);
-    const before = safeStorage.getItem(key);
-    let cancelled = false;
-    void supabasePrefs.lookup(selectedSymbol).then((row) => {
-      if (cancelled || workspaceScope() !== scope || safeStorage.getItem(key) !== before || !row) return;
-      recordWritten(prefsScope(selectedSymbol), row.revision, row.prefs);
-      if (row.deleted_at) return;
-      const tf = typeof row.prefs?.timeframe === "string" ? row.prefs.timeframe : null;
-      if (!tf || !isTimeframe(tf)) return;
-      const local = readStoredTimeframe(selectedSymbol);
-      if (tf === local) return;
-      setTimeframeBySymbol((prev) => ({ ...prev, [selectedSymbol]: tf }));
-      safeStorage.setItem(key, tf);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSymbol]);
+    (paneInterval?.symbol === selectedSymbol ? paneInterval.timeframe : undefined) ?? chartTimeframe;
   const setTimeframe = useCallback(
     (tf: Timeframe) => {
-      if(paneInterval?.symbol===selectedSymbol)setPaneInterval({symbol:selectedSymbol,timeframe:tf});
-      setTimeframeBySymbol((prev) => ({ ...prev, [selectedSymbol]: tf }));
-      const scope = workspaceScope();
-      safeStorage.setItem(workspaceKey(`tf_${selectedSymbol}`, scope), tf);
-      if (canSyncToSupabase()) {
-        if (symbolTimeframeTimerRef.current) clearTimeout(symbolTimeframeTimerRef.current);
-        const symbol = selectedSymbol;
-        symbolTimeframeTimerRef.current = setTimeout(() => {
-          if (workspaceScope() === scope) {
-            void supabasePrefs.save(symbol, { timeframe: tf });
-          }
-        }, 800);
-      }
+      if (paneInterval?.symbol === selectedSymbol) setPaneInterval({ symbol: selectedSymbol, timeframe: tf });
+      setChartTimeframe(tf);
     },
-    [selectedSymbol,paneInterval],
+    [selectedSymbol, paneInterval, setChartTimeframe],
   );
 
   // A bare /chart/ reopens the last symbol, as TradingView does. The
@@ -580,11 +533,13 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (connection?.saveData || connection?.effectiveType?.endsWith("2g")) return;
     const md = getAdapter().marketData as Partial<LiveMarketData>;
-    const tf = timeframeBySymbol[symbol] ?? readStoredTimeframe(symbol);
+    // Prefetch at the chart's current timeframe: that is what the chart
+    // shows when the user switches to this symbol.
+    const tf = timeframe;
     const cached = queryClient.getQueryState([...queryKeys.market.candles(symbol, tf), firstPaintCandleLimit]);
     if (cached?.status === "success" && Date.now() - cached.dataUpdatedAt < 30_000) return;
     return md.prefetchChartHistory?.({ symbol, timeframe: tf, limit: firstPaintCandleLimit });
-  }, [isReplaying, selectedSymbol, timeframeBySymbol, firstPaintCandleLimit, queryClient]);
+  }, [isReplaying, selectedSymbol, timeframe, firstPaintCandleLimit, queryClient]);
   const chartHasHistory = candles.length > 0;
   useEffect(() => {
     if (!chartHasHistory || isReplaying || import.meta.env.VITE_NEXUS_OWNER_ACCESS !== "1") return;

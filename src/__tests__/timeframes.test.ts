@@ -12,7 +12,7 @@ import {
   timeframeSeconds,
 } from "../market/timeframes.ts";
 import { ruleForSessionSpec } from "../lib/session-calendar.ts";
-import { buildChartUrl, intervalToTimeframe, timeframeToInterval } from "../routing.ts";
+import { buildChartUrl, intervalToTimeframe, timeframeToInterval, writeChartInterval } from "../routing.ts";
 import { parseIntervalInput } from "../market/intervalInput.ts";
 import type { Candle } from "../services/schemas.ts";
 
@@ -426,6 +426,26 @@ describe("chart URL intervals (issue #18)", () => {
     expect(intervalToTimeframe("abc")).toBeNull();
     expect(intervalToTimeframe("-5")).toBeNull();
     expect(intervalToTimeframe(" 5m ")).toBe("5m");
+  });
+  it("keeps ?interval= in step with the chart without adding history entries", () => {
+    window.history.replaceState(null, "", "/chart/?symbol=FX%3AEURUSD&interval=15m");
+    const len = window.history.length;
+    writeChartInterval("4h");
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("interval")).toBe("240");
+    expect(params.get("symbol")).toBe("FX:EURUSD");
+    expect(window.history.length).toBe(len);
+    // No-op when the interval already matches.
+    writeChartInterval("4h");
+    expect(new URLSearchParams(window.location.search).get("interval")).toBe("240");
+  });
+  it("adds ?interval= when the URL has none, keeping other parameters", () => {
+    window.history.replaceState(null, "", "/chart/?symbol=FX%3AEURUSD&foo=bar");
+    writeChartInterval("1d");
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("interval")).toBe("D");
+    expect(params.get("symbol")).toBe("FX:EURUSD");
+    expect(params.get("foo")).toBe("bar");
   });
   it("keeps the URL and dialog m conventions distinct by design", () => {
     // URL: 5m = 5 minutes. Dialog (market/intervalInput.ts): 5m = 5 months.
