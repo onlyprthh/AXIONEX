@@ -3096,6 +3096,8 @@ export function ChartPanel({
       upColor: colors.up,
       downColor: colors.down,
       labelColor: chartPrefs.colorSymbolLabel || getThemeToken("--accent-primary", isDark ? "#E5E5E5" : "#303030"),
+      darkInk: getThemeToken("--price-pill-ink-dark", "black"),
+      lightInk: getThemeToken("--price-pill-ink-light", "white"),
       background: colors.background,
     });
     candleSeries.attachPrimitive(countdownLabel);

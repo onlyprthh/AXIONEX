@@ -7,8 +7,6 @@ import {
   type SeriesType,
 } from "lightweight-charts";
 import { PluginBase } from "./plugin-base";
-import { baseHex } from "../../pages/chart/colors.ts";
-import { getThemeToken } from "../theme-tokens.ts";
 
 /**
  * TradingView's price-scale labels for a series, drawn in place of
@@ -32,7 +30,7 @@ export const LAST_PRICE_PILL_WIDTH = 58;
 export const LAST_PRICE_PILL_HEIGHT = 31;
 /** Pick the higher-contrast ink for the actual opaque label fill. */
 export function priceLabelInk(fill: string): "dark" | "light" {
-  const hex = baseHex(fill);
+  const hex = solid(fill);
   const match = /^#([0-9a-f]{6})$/i.exec(hex);
   if (!match) return "light";
   const value = Number.parseInt(match[1]!, 16);
@@ -44,10 +42,10 @@ export function priceLabelInk(fill: string): "dark" | "light" {
   return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? "dark" : "light";
 }
 
-function labelInk(fill: string): string {
+function labelInk(fill: string, opts: SeriesLabelOptions): string {
   return priceLabelInk(fill) === "dark"
-    ? getThemeToken("--price-pill-ink-dark", "black")
-    : getThemeToken("--price-pill-ink-light", "white");
+    ? opts.darkInk ?? "black"
+    : opts.lightInk ?? "white";
 }
 
 export interface SeriesLabelOptions {
@@ -62,6 +60,9 @@ export interface SeriesLabelOptions {
    * volume label does (its bars carry their own colours).
    */
   labelColor?: string;
+  /** Resolved opaque foreground tokens, injected by the chart owner. */
+  darkInk?: string;
+  lightInk?: string;
   /** Chart background, the fill of the outlined label. */
   background: string;
   alignLabels?: boolean;
@@ -131,7 +132,16 @@ interface Bar {
 
 /** Remove alpha from supported picker colors so the contrast is predictable. */
 function solid(color: string): string {
-  return baseHex(color);
+  const value = color.trim();
+  const hex = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(value);
+  if (hex) return "#" + hex[1];
+  const short = /^#([0-9a-f]{3})(?:[0-9a-f])?$/i.exec(value);
+  if (short) return "#" + short[1]!.split("").map((c) => c + c).join("");
+  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$/i.exec(value);
+  if (rgb) return "#" + rgb.slice(1, 4).map((c) => Math.min(255, Number(c)).toString(16).padStart(2, "0")).join("");
+  if (value.toLowerCase() === "black") return "#000000";
+  if (value.toLowerCase() === "white") return "#ffffff";
+  return value;
 }
 
 interface LabelBox {
@@ -242,7 +252,7 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
             const textX = Math.round(pillLeft + TEXT_LEFT * h);
             ctx.fillStyle = fill;
             ctx.fillRect(pillLeft, Math.round(top * v), pillW, Math.round(LINE_BOX * v));
-            ctx.fillStyle = labelInk(fill);
+            ctx.fillStyle = labelInk(fill, src.opts);
             ctx.fillText(text, textX, Math.round((top + HALF_LINE) * v));
           });
         },
@@ -307,7 +317,7 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           ctx.fillRect(pillLeft, Math.round(lastTop * v), pillW, Math.round(lastH * v));
           // Canvas does not inherit CSS text colors. Use the actual fill, including
           // user-selected colors, to keep both price and countdown readable.
-          ctx.fillStyle = labelInk(fill);
+          ctx.fillStyle = labelInk(fill, src.opts);
           ctx.fillText(format.format(value(last)), textX, Math.round(((lastBox.priceTextY ?? lastTop + HALF_LINE) + shift) * v));
           if (countdown) {
             ctx.fillText(countdown, textX, Math.round(((lastBox.countdownTextY ?? lastTop + COUNTDOWN_DY) + shift) * v));
