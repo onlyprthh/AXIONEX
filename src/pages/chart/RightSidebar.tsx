@@ -261,6 +261,9 @@ export function WatchlistPage({
   // "Extended Hours" header) inflate its track past the 332px panel
   // minimum and clip the price column off the edge. The symbol track keeps
   // a 52px floor so the ticker never collapses when extra columns are on.
+  // The symbol cell keeps pl-2, not pl-3: forex rows carry a 28px
+  // dual-flag pair, and AUDUSD's ticker needs 54px in the 98px cell
+  // (12px padding left it 2px short, truncated in hosted mode).
   const tracks = ["minmax(52px, 1fr)", ...enabledColumns.map((c) => `${c.width}px`), "24px"].join(" ");
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
   // Tick sizes for the rows come from the already-resolved symbol list
@@ -374,7 +377,7 @@ export function WatchlistPage({
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="axionex-watch-table" style={{ gridTemplateColumns: tracks }}>
           <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground">
-            <span className="min-w-0 pl-3">Symbol</span>
+            <span className="min-w-0 pl-2">Symbol</span>
             {enabledColumns.map(c=><span key={c.key} className="h-full truncate border-l border-border pr-2 text-right leading-[28px]" title={c.label}>{c.shortLabel}</span>)}
             <span className="h-full border-l border-border" aria-label="Row actions" />
           </div>
@@ -955,7 +958,7 @@ function WatchRow({
         active ? "bg-secondary ring-1 ring-inset ring-border" : "hover:bg-secondary",
       )}
     >
-      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden pl-3">
+      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden pl-2">
         {display.showLogo && !narrow && <SymbolFlags symbol={symbol} size={18} />}
         <span className="nexus-watch-symbol truncate" title={label}>{label}</span>
       </span>
