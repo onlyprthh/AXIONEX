@@ -4,7 +4,7 @@ import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { CHART_PANE_KEY, paneLayout, normalizePaneSymbols, replacePaneSymbol, paneSpan, normalizePaneSync, effectivePaneValues, type PaneLayoutId, type PaneSyncOptions } from "../lib/chart-panes.ts";
-import { AlarmClock, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Wallet, X } from "lucide-react";
+import { AlarmClock, ArrowLeftRight, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Settings, Wallet, Wrench, X } from "lucide-react";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
@@ -25,7 +25,7 @@ import { useTerminal } from "../terminal/use-terminal.ts";
 import { ChartControlsBar, ReplayToolbarRow, useLocalClock, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
-import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
+import { type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
 import { chartClockFor, utcOffsetLabel } from "../lib/chart-time.ts";
 import type { LegendLine } from "../lib/chart-snapshot.ts";
 import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
@@ -172,6 +172,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const [settingsRequest, setSettingsRequest] = useState(0);
   const [sidePage, setSidePageState] = useState<SidePage | null>(readSidePage);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  // Layout v2: the drawing tools live in a floating card over the chart
+  // (not a fixed dock column), collapsible to a single button.
+  const [toolsOpen, setToolsOpen] = useState(true);
   const setSidePage = (p: SidePage | null) => {
     // The mobile bottom sheet opens on narrow screens in dev and hosted
     // alike — the inspector is otherwise unreachable below md.
@@ -844,21 +847,37 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "layout-reset", title: "Reset panel dimensions", group: "Layout", run: () => { const next = clampSideWidth(300, window.innerWidth); lastWideSideWidthRef.current = next; setSideWidth(next); setBottomHeight(clampBottomHeight(260, window.innerHeight)); } },
   ];
 
-  const mainMenu = (
-    <MainMenu
-      hosted={hosted}
-      dark={theme === "dark"}
-      onToggleTheme={toggleTheme}
-      onShortcuts={() => setShortcutsOpen(true)}
-      onSettings={() => setSettingsRequest((n) => n + 1)}
-    />
-  );
-
   return (
-    <div data-focus={hosted && focusMode} className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
+    <div data-focus={hosted && focusMode} className={`flex h-full overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
       <ActivePriceAlarm />
+      {/* Layout v2 — the app rail (far left, full height): the menu, panel
+          switches, trading actions and session live here. The top bar is
+          just the market bar, and the chart owns the viewport. The rail
+          keeps the hosted nav's class + aria-label so its locators survive. */}
+      <nav className="nexus-utility-rail nexus-workspace-rail ax-app-rail" data-ax-rail="app" aria-label="Workspace panels">
+        <div role="group" aria-label="Menu" className="axionex-rail-group">
+          <MainMenu compact hosted={hosted} dark={theme === "dark"} onToggleTheme={toggleTheme} onShortcuts={() => setShortcutsOpen(true)} onSettings={() => setSettingsRequest((n) => n + 1)} />
+        </div>
+        <div role="group" aria-label="Inspectors" className="axionex-rail-group">
+          <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
+          <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onPointerEnter={() => { void loadObjectTree().catch(() => undefined); }} onFocus={() => { void loadObjectTree().catch(() => undefined); }} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
+        </div>
+        <div role="group" aria-label="Trading actions" className="axionex-rail-group">
+          <button type="button" title="Alerts" aria-label="Alerts" data-alert-toggle="" aria-pressed={alertPanelOpen} onClick={() => alertPanelOpen ? setAlertPanelOpen(false) : addAlert()}><AlarmClock size={22} strokeWidth={1.4}/></button>
+          <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleTrade}><Wallet size={21} strokeWidth={1.4}/></button>
+          <button type="button" title="Order ticket" aria-label="Order ticket" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleTrade}><ArrowLeftRight size={21} strokeWidth={1.4}/></button>
+        </div>
+        <div role="group" aria-label="Workspace tools" className="axionex-rail-group">
+          <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
+          <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={21} strokeWidth={1.4}/></button>
+        </div>
+        <div role="group" aria-label="Session" className="axionex-rail-group">
+          <button type="button" title="Chart settings" aria-label="Chart settings" onClick={() => setSettingsRequest((n) => n + 1)}><Settings size={21} strokeWidth={1.4}/></button>
+          {hosted && <OwnerProfile compact onSettings={() => setSettingsRequest(n => n + 1)} />}
+        </div>
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <div className={`ax-topbar flex h-10 shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
-        {mainMenu}
         {/* The mobile commands button is the mobile route to the
             watchlist/inspector (command palette → "Open watchlist"); it
             renders in dev too, not only hosted. */}
@@ -907,50 +926,55 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           feedCurrentSource={activeProvider}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
-        {hosted && (
-          <div className="nexus-command-end">
-            <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
-            <div className="nexus-command-feeds"><FeedStatusStrip compact currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
-            <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}</button>
-            <OwnerProfile onSettings={() => setSettingsRequest(n => n + 1)} />
-          </div>
-        )}
+        {/* Layout v2: the market bar keeps only the quote health (the menu
+            lives in the app rail, the feed lights + sync chip in the
+            status bar, the profile at the rail's foot). */}
+        <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
         <ChangeIntervalBox symbol={t.selectedSymbol} onTimeframe={t.setTimeframe} />
-        {/* The market-closure chip stays in the single toolbar in both modes. */}
-        {!hosted && <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />}
       </div>
 
-      {/* The feed-status lights live in the top toolbar's right area
-          (Phase 4 issue 1, revised) — no separate strip row. */}
+      {/* The feed-status lights live in the status bar now (layout v2) —
+          no separate strip row. */}
       <HistoryShortfallBanner shortfall={t.historyShortfall} engineState={{ inFlight: t.historyLoading, cooldownMs: t.historyCooldownMs }} />
 
-      {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
-      <div className={`flex min-h-0 flex-1${hosted ? " nexus-workspace-body" : ""}`}>
-        <div className="nexus-drawing-dock hidden w-[52px] shrink-0 bg-card md:block">
-          <LeftToolbar
-            drawingTool={t.drawingTool}
-            onDrawingTool={t.setDrawingTool}
-            favorites={drawingFavorites.favorites}
-            onToggleFavorite={drawingFavorites.toggle}
-            cursorMode={t.chartPrefs.cursorMode}
-            onCursorMode={selectCursor}
-            magnetMode={t.chartPrefs.magnetMode}
-            onMagnetMode={(m) => updateChartPreferences({ magnetMode: m })}
-            stayInDrawingMode={t.chartPrefs.stayInDrawingMode}
-            onToggleStayInDrawingMode={() => updateChartPreferences({ stayInDrawingMode: !t.chartPrefs.stayInDrawingMode })}
-            drawings={t.drawings}
-            onUpdateDrawing={t.updateDrawing}
-            onClearDrawings={t.clearDrawings}
-            indicatorCount={t.activeIndicators.length}
-            onClearIndicators={t.clearIndicators}
-            positionsShown={positionsShown}
-            onTogglePositions={() => updateChartPreferences({ overlayPositionsOnChart: !positionsShown })}
-            onZoomIn={() => navigateChart("zoomIn")}
-          />
-        </div>
-
+      {/* ── Body: full-bleed chart with floating tools + overlay drawers ── */}
+      <div className={`relative flex min-h-0 flex-1${hosted ? " nexus-workspace-body" : ""}`}>
         <div className="nexus-chart-stack flex min-w-0 flex-1 flex-col">
-          <div className="nexus-chart-surface ax-chart-surface flex min-h-[200px] flex-1 flex-col overflow-hidden bg-card">
+          <div className="nexus-chart-surface ax-chart-surface relative flex min-h-[200px] flex-1 flex-col overflow-hidden bg-card">
+            {/* Layout v2 — the drawing tools float over the chart in a
+                collapsible card instead of a fixed dock column, so the
+                chart spans the full body width. */}
+            <div className="ax-floating-tools absolute left-2 top-[88px] z-20 hidden md:block">
+              {toolsOpen ? (
+                <div className="flex h-[min(600px,calc(100%-104px))] w-[52px] flex-col overflow-hidden rounded-[var(--settings-radius)] border border-[var(--border-hairline)] bg-[var(--surface-panel)] shadow-[var(--shadow-popover)]">
+                  <button type="button" title="Collapse drawing tools" aria-label="Collapse drawing tools" onClick={() => setToolsOpen(false)} className="flex h-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"><ChevronUp className="h-4 w-4" strokeWidth={1.5} /></button>
+                  <div className="min-h-0 flex-1">
+                    <LeftToolbar
+                      drawingTool={t.drawingTool}
+                      onDrawingTool={t.setDrawingTool}
+                      favorites={drawingFavorites.favorites}
+                      onToggleFavorite={drawingFavorites.toggle}
+                      cursorMode={t.chartPrefs.cursorMode}
+                      onCursorMode={selectCursor}
+                      magnetMode={t.chartPrefs.magnetMode}
+                      onMagnetMode={(m) => updateChartPreferences({ magnetMode: m })}
+                      stayInDrawingMode={t.chartPrefs.stayInDrawingMode}
+                      onToggleStayInDrawingMode={() => updateChartPreferences({ stayInDrawingMode: !t.chartPrefs.stayInDrawingMode })}
+                      drawings={t.drawings}
+                      onUpdateDrawing={t.updateDrawing}
+                      onClearDrawings={t.clearDrawings}
+                      indicatorCount={t.activeIndicators.length}
+                      onClearIndicators={t.clearIndicators}
+                      positionsShown={positionsShown}
+                      onTogglePositions={() => updateChartPreferences({ overlayPositionsOnChart: !positionsShown })}
+                      onZoomIn={() => navigateChart("zoomIn")}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <button type="button" title="Drawing tools" aria-label="Open drawing tools" onClick={() => setToolsOpen(true)} className="flex h-10 w-10 items-center justify-center rounded-[var(--settings-radius)] border border-[var(--border-hairline)] bg-[var(--surface-panel)] text-[var(--text-secondary)] shadow-[var(--shadow-popover)] hover:text-[var(--text-primary)]"><Wrench className="h-[18px] w-[18px]" strokeWidth={1.5} /></button>
+              )}
+            </div>
             <div className={overviewOn ? `grid min-h-0 flex-1 ${activeLayout.grid} gap-[4px] overflow-hidden bg-background` : "flex min-h-0 flex-1 flex-col"}>
             {displayedSlots.map(index=>{
               const active=index===activePane;
@@ -1036,7 +1060,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           </PanelMotion>
         </div>
 
-        <PanelMotion hosted={hosted} open={showOrder} axis="x" size={318} className="axionex-order-motion hidden md:block">
+        {/* Layout v2 — the order ticket overlays the chart's right edge
+            (a drawer), so the chart keeps its full width when it opens. */}
+        <div className="ax-drawer ax-drawer-order absolute inset-y-0 right-0 z-40 hidden md:block">
+        <PanelMotion hosted={hosted} open={showOrder} axis="x" size={318} className="axionex-order-motion">
           <div className="nexus-order-surface h-full hidden shrink-0 overflow-hidden md:block">
             <PanelBoundary fallback={<PanelLoading />}><OrderTicketPanel
               key={t.selectedSymbol}
@@ -1053,9 +1080,15 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             /></PanelBoundary>
           </div>
         </PanelMotion>
+        </div>
 
+        {/* Layout v2 — the inspector is a drawer overlaying the chart's
+            right edge (it slides over the chart instead of reserving a
+            column); when the order drawer is open it shifts left by the
+            order drawer's width. The mobile bottom-sheet behaviour is
+            unchanged. */}
         <div
-          className="nexus-inspector relative hidden shrink-0 md:flex"
+          className={`nexus-inspector ax-drawer ax-drawer-inspector absolute inset-y-0 right-0 z-30 hidden md:block${showOrder ? " ax-drawer-offset" : ""}`}
           data-mobile-open={mobileInspectorOpen && !!sidePage && !focusMode}
           data-empty={!sidePage || (hosted && focusMode)}
           style={
@@ -1114,26 +1147,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               </div>
             </>
           </PanelMotion>
-          {!hosted && <div className="nexus-utility-rail w-[45px] border-l border-background bg-card">
-            <RightRail page={sidePage} onPage={setSidePage} />
-          </div>}
         </div>
-        {hosted && (
-          <nav className="nexus-utility-rail nexus-workspace-rail" aria-label="Workspace panels">
-            <div role="group" aria-label="Inspectors" className="axionex-rail-group">
-              <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
-              <button type="button" title="Objects / Data window" aria-label="Objects" aria-pressed={!focusMode && sidePage === "objtree"} onPointerEnter={() => { void loadObjectTree().catch(() => undefined); }} onFocus={() => { void loadObjectTree().catch(() => undefined); }} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "objtree" ? null : "objtree"); }}><Layers size={22} strokeWidth={1.4}/></button>
-            </div>
-            <div role="group" aria-label="Trading actions" className="axionex-rail-group">
-              <button type="button" title="Alerts" aria-label="Alerts" data-alert-toggle="" aria-pressed={alertPanelOpen} onClick={() => alertPanelOpen ? setAlertPanelOpen(false) : addAlert()}><AlarmClock size={22} strokeWidth={1.4}/></button>
-              <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleTrade}><Wallet size={21} strokeWidth={1.4}/></button>
-            </div>
-            <div role="group" aria-label="Workspace tools" className="axionex-rail-group">
-              <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
-              <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={21} strokeWidth={1.4}/></button>
-            </div>
-          </nav>
-        )}
       </div>
 
       <ShellStatusBar
@@ -1142,7 +1156,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         syncLabel={cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}
         theme={theme}
         onToggleTheme={toggleTheme}
+        statusCluster={hosted ? (<>
+          <div className="nexus-command-feeds"><FeedStatusStrip compact currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
+          <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}</button>
+        </>) : undefined}
       />
+      </div>
       <PanelBoundary fallback={null}>
       {alertPanelOpen && <CreateAlertPanel key={`${t.selectedSymbol}:${alertDraft.request}`} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={(alertDraft.symbol===t.selectedSymbol?alertDraft.price:undefined) ?? titlePrice} digits={t.pipDigits} />}
       {search.open && <SymbolSearchDialog
@@ -1229,16 +1248,20 @@ function MainMenu({
   onToggleTheme,
   onShortcuts,
   onSettings,
+  compact,
 }: {
   hosted: boolean;
   dark: boolean;
   onToggleTheme: () => void;
   onShortcuts: () => void;
   onSettings: () => void;
+  // Compact (layout v2): the menu trigger lives in the 43px app rail, so
+  // the trigger shrinks to rail width and drops the chevron.
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className={hosted ? "axionex-menu" : "flex w-[52px] shrink-0 justify-center"}>
+    <div className={compact ? "flex w-[36px] shrink-0 justify-center" : hosted ? "axionex-menu" : "flex w-[52px] shrink-0 justify-center"}>
       <Popover
         open={open}
         onClose={() => setOpen(false)}
@@ -1249,10 +1272,14 @@ function MainMenu({
             title="Open menu"
             aria-label="Open menu"
             onClick={() => setOpen((v) => !v)}
-            className="group flex h-[38px] w-[52px] items-center justify-center"
+            className={`group flex h-[38px] items-center justify-center${compact ? " w-[36px]" : " w-[52px]"}`}
           >
             {hosted ? (
-              <><img src="/axionex-mark.svg" width="28" height="28" alt="Axionex" /><ChevronDown size={11} /></>
+              compact ? (
+                <img src="/axionex-mark.svg" width="28" height="28" alt="Axionex" />
+              ) : (
+                <><img src="/axionex-mark.svg" width="28" height="28" alt="Axionex" /><ChevronDown size={11} /></>
+              )
             ) : (
               <span className="flex h-[34px] w-[34px] items-center justify-center rounded group-hover:bg-secondary">
                 <Menu className="h-[22px] w-[22px]" strokeWidth={1.4} />
@@ -1343,12 +1370,16 @@ function isTextInput(target: EventTarget | null): boolean {
  * footer to the bottom of the shell, with the feed source and sync state
  * beside it — one 28px hairline-divided strip on the sunken surface, same
  * pastel tokens and tabular numerals as the rest of the shell. */
-function ShellStatusBar({ provider, quoteTimestamp, syncLabel, theme, onToggleTheme }: {
+function ShellStatusBar({ provider, quoteTimestamp, syncLabel, theme, onToggleTheme, statusCluster }: {
   provider: string | null;
   quoteTimestamp?: number;
   syncLabel: string;
   theme: string;
   onToggleTheme: () => void;
+  // Layout v2: the feed lights + sync chip move out of the top bar into
+  // the status bar's right end. When present, the chip carries the sync
+  // state, so the plain sync label is omitted.
+  statusCluster?: ReactNode;
 }) {
   const clock = useLocalClock();
   return (
@@ -1358,7 +1389,11 @@ function ShellStatusBar({ provider, quoteTimestamp, syncLabel, theme, onToggleTh
         <span className="ax-live-dot inline-block h-[7px] w-[7px] rounded-full bg-[var(--feed-online)]" />
         {provider} · {quoteTimestamp ? "Live" : "Awaiting quote"}
       </span>
-      <span className="ml-auto text-[var(--text-secondary)]">{syncLabel}</span>
+      {statusCluster ? (
+        <span className="ml-auto flex items-center gap-2">{statusCluster}</span>
+      ) : (
+        <span className="ml-auto text-[var(--text-secondary)]">{syncLabel}</span>
+      )}
       <button type="button" onClick={onToggleTheme} title="Switch appearance" className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
         {theme === "dark" ? "Light" : "Dark"}
       </button>

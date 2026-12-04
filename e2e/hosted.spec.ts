@@ -697,7 +697,7 @@ test("rapidly reverses workspace panel transitions without replacing the chart",
   await expect(page.locator(".axionex-order-motion > .axionex-panel-inner")).toHaveCSS("animation-name", "none");
 });
 
-test("hosted workstation uses one toolbar and a functional right navigation rail", async ({ page, context, baseURL }) => {
+test("hosted workstation uses one toolbar and a functional left app rail", async ({ page, context, baseURL }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await mockHosted(context, baseURL!);
   await openHosted(page);
@@ -707,11 +707,14 @@ test("hosted workstation uses one toolbar and a functional right navigation rail
   await expect(rail).toBeVisible();
   const toolbar = page.locator(".nexus-unified-toolbar");
   await expect(toolbar.getByRole("toolbar", { name: "Chart toolbar" })).toBeVisible();
-  await expect(toolbar.locator(".nexus-command-end")).toBeVisible();
   await expect(toolbar.locator(".nexus-quote-health")).toBeVisible();
-  await expect(toolbar.locator(".nexus-sync-chip")).toBeVisible();
+  // Layout v2: the feed lights + sync chip moved out of the toolbar into
+  // the status bar's right end.
+  const statusbar = page.locator(".ax-statusbar");
+  await expect(statusbar.locator(".nexus-command-feeds")).toBeVisible();
+  await expect(statusbar.locator(".nexus-sync-chip")).toBeVisible();
   await expect(toolbar.getByRole("navigation", { name: "Workspace panels" })).toHaveCount(0);
-  for (const name of ["Markets", "Alerts", "Objects", "Paper trading", "Focus", "Open workspace commands"]) {
+  for (const name of ["Markets", "Alerts", "Objects", "Paper trading", "Order ticket", "Focus", "Open workspace commands"]) {
     await expect(rail.getByRole("button", { name, exact: true })).toBeVisible();
   }
   const market = rail.getByRole("button", { name: "Markets", exact: true });
@@ -723,7 +726,10 @@ test("hosted workstation uses one toolbar and a functional right navigation rail
   await expect(page.locator(".nexus-inspector-panel")).toBeVisible();
   const inspector = (await page.locator(".nexus-inspector-panel").boundingBox())!;
   const railBox = (await rail.boundingBox())!;
-  expect(railBox.x).toBeGreaterThanOrEqual(inspector.x + inspector.width - 1);
+  // Layout v2: the app rail is the far-left column and the inspector is an
+  // overlay drawer on the chart's right edge.
+  expect(railBox.x).toBeLessThanOrEqual(5);
+  expect(inspector.x + inspector.width).toBeGreaterThanOrEqual(1595);
   await rail.getByRole("button", { name: "Focus", exact: true }).click();
   await expect(page.locator(".nexus-inspector-panel")).toBeHidden();
   await rail.getByRole("button", { name: "Exit focus" }).click();

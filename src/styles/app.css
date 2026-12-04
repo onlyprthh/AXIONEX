@@ -89,12 +89,15 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .nexus-shell .nexus-bottom-panel{border-top:1px solid var(--nexus-edge)}
 .nexus-shell .nexus-order-surface{border-left:1px solid var(--nexus-edge)}
 .nexus-shell .nexus-utility-rail{border-left:1px solid var(--nexus-edge)}
+/* Layout v2: the app rail sits at the far left, so its hairline moves to
+   its right edge. */
+.nexus-shell .nexus-workspace-rail.ax-app-rail{border-left:0;border-right:1px solid var(--nexus-edge)}
 .nexus-shell :is(.nexus-drawing-dock,.nexus-inspector-panel,.nexus-utility-rail){background:var(--nexus-surface)}
 .nexus-shell .nexus-chart-surface{border:0}
 .nexus-shell .nexus-drawing-dock{overflow-y:auto;scrollbar-width:none}
 .nexus-shell :is(.nexus-resize-x,.nexus-resize-y){touch-action:none}
 .nexus-shell :is(.nexus-resize-x,.nexus-resize-y):hover{background:hsl(var(--muted-foreground)/.3)}
-.nexus-shell[data-focus="true"] :is(.nexus-drawing-dock,.nexus-inspector,.nexus-bottom-panel,.nexus-order-surface){display:none}
+.nexus-shell[data-focus="true"] :is(.nexus-drawing-dock,.nexus-inspector,.nexus-bottom-panel,.nexus-order-surface,.ax-floating-tools,.ax-drawer-order){display:none}
 .nexus-hosted button:focus-visible{outline:2px solid hsl(var(--ring));outline-offset:-2px}
 .nexus-shell :is([role="toolbar"],.nexus-inspector-panel){font-variant-numeric:tabular-nums}
 .nexus-shell [data-testid="watchlist-header"]{font-size:11px;letter-spacing:.02em}
@@ -360,7 +363,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .nexus-shell .nexus-workspace-rail button:hover,.nexus-shell .nexus-workspace-rail button[aria-pressed="true"]{color:hsl(var(--foreground));background:hsl(var(--secondary));border-color:var(--nexus-edge)}
 .nexus-shell .nexus-workspace-rail button:disabled{opacity:.4;cursor:not-allowed}
 .nexus-shell .nexus-rail-divider{height:1px;width:25px;background:var(--nexus-edge);margin:2px 0;flex-shrink:0}
-.nexus-shell[data-focus="true"] .nexus-workspace-rail button:not([aria-label="Exit focus"]):not([aria-label="Open workspace commands"]),.nexus-shell[data-focus="true"] .nexus-rail-divider{display:none}
+.nexus-shell[data-focus="true"] .nexus-workspace-rail button:not([aria-label="Exit focus"]):not([aria-label="Open workspace commands"]):not([aria-label="Open menu"]),.nexus-shell[data-focus="true"] .nexus-rail-divider{display:none}
 @media(max-width:1500px){.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:32%}}
 @media(max-width:1100px){.nexus-shell .nexus-unified-toolbar .nexus-profile-name{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:23%}.nexus-shell .nexus-unified-toolbar [aria-label="Starred intervals"] button{min-width:24px;padding:0 3px}}
 @media(max-width:767px){.nexus-shell .nexus-workspace-rail{display:none}.nexus-shell .nexus-mobile-commands{display:flex;align-items:center;justify-content:center;width:30px;height:32px;flex-shrink:0}.nexus-shell .nexus-toolbar-brand{display:none}.nexus-shell .nexus-unified-toolbar .nexus-command-end{max-width:27%}.nexus-shell .nexus-unified-toolbar .nexus-sync-chip{display:none}}
@@ -377,7 +380,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .axionex-rail-group { display: grid; justify-items: center; gap: 2px; width: 100%; }
 .axionex-rail-group + .axionex-rail-group { border-top: 1px solid var(--nexus-edge); padding-top: 5px; margin-top: 4px; }
 .axionex-rail-group:last-child { margin-top: auto; }
-.nexus-shell[data-focus="true"] .axionex-rail-group:not(:last-child) { display: none; }
+.nexus-shell[data-focus="true"] .axionex-rail-group:not([aria-label="Workspace tools"]):not([aria-label="Menu"]) { display: none; }
 .nexus-shell .nexus-unified-toolbar .nexus-command-feeds{min-width:0}
 .nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"]{font-weight:500}
 .nexus-shell .nexus-unified-toolbar [aria-label="Chart toolbar"]>button{font-size:13px}
@@ -555,6 +558,20 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
     position: fixed; top: 42px; right: 0; bottom: 0; z-index: 40; width: 318px; height: auto;
     border-left: 1px solid var(--nexus-edge); box-shadow: -12px 0 40px #0005;
   }
+}
+/* Layout v2 (redesign/layout-structure-v2) — the inspector and order
+   panels are overlay drawers over the chart (not reserved columns), and
+   the drawing tools float in a card over the chart. The drawer shells are
+   flex columns so their panels fill the body height; the 768–1023px fixed
+   drawer rule above is neutralised inside a drawer shell (the shell
+   already positions it), and the inspector shifts left by the order
+   drawer's width when both are open. */
+@media (min-width: 768px) {
+  .nexus-shell .ax-drawer { display: flex; flex-direction: column; }
+  .nexus-shell .ax-drawer > .axionex-panel-motion { flex: 1 1 auto; min-height: 0; }
+  .nexus-shell .ax-drawer-inspector.ax-drawer-offset { right: 318px; }
+  .nexus-shell .ax-drawer .axionex-panel-motion.axionex-order-motion { position: static; inset: auto; }
+  .nexus-shell .ax-drawer .nexus-order-surface { position: static; inset: auto; height: 100%; box-shadow: none; }
 }
 /* The mobile commands button (command palette entry point, the mobile
    route to the watchlist/inspector) is hidden on wide screens and shown
