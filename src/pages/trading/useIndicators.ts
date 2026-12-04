@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { IChartApi, ISeriesApi, CandlestickData, Time } from "lightweight-charts";
 import { LineStyle } from "lightweight-charts";
-import { INDICATOR_REGISTRY, type ActiveIndicator } from "../../lib/indicators.ts";
+import { INDICATOR_REGISTRY, resolveIndicatorColor, type ActiveIndicator } from "../../lib/indicators.ts";
+import { getThemeToken } from "../../lib/theme-tokens.ts";
 import { computeIndicators, type IndicatorResults } from "../../lib/indicator-compute.ts";
 import type { HistogramData } from "lightweight-charts";
 import { toIndicatorCandles } from "./utils.ts";
@@ -73,6 +74,10 @@ export function useIndicators(
       if (settings.hidden) continue;
       const config = INDICATOR_REGISTRY.find((r) => r.type === type);
       if (!config) continue;
+      // Feel Pass: series colours come from the semantic tokens, with the
+      // registry literal as fallback. (A-031 stands: this does not list
+      // anything new in the Indicators dialog.)
+      const indicatorColor = resolveIndicatorColor(config);
       const params = { ...config.defaultParams, ...settings.params };
 
       switch (type) {
@@ -80,7 +85,7 @@ export function useIndicators(
           const data = computed.SMA ?? [];
           const s = line("SMA", {
             ...labelOptions,
-            color: config.color,
+            color: indicatorColor,
             lineWidth: 1,
             priceScaleId: "right",
           });
@@ -91,7 +96,7 @@ export function useIndicators(
           const data = computed.EMA ?? [];
           const s = line("EMA", {
             ...labelOptions,
-            color: config.color,
+            color: indicatorColor,
             lineWidth: 1,
             priceScaleId: "right",
           });
@@ -101,11 +106,11 @@ export function useIndicators(
         case "RSI": {
           const data = computed.RSI ?? [];
           const s = line("RSI", {
-            ...labelOptions, color: config.color, lineWidth: 1, priceScaleId: "rsi" });
+            ...labelOptions, color: indicatorColor, lineWidth: 1, priceScaleId: "rsi" });
           s.setData(data.map((p) => ({ time: p.time as Time, value: p.value })));
           const refHigh = line("RSI-70", {
             ...labelOptions,
-            color: "#555",
+            color: getThemeToken("--text-muted", "#555"),
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             priceScaleId: "rsi",
@@ -113,7 +118,7 @@ export function useIndicators(
           refHigh.setData(data.map((p) => ({ time: p.time as Time, value: 70 })));
           const refLow = line("RSI-30", {
             ...labelOptions,
-            color: "#555",
+            color: getThemeToken("--text-muted", "#555"),
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             priceScaleId: "rsi",
@@ -125,14 +130,14 @@ export function useIndicators(
           const data = { macd: computed["MACD-line"] ?? [], signal: computed["MACD-signal"] ?? [], histogram: computed["MACD-hist"] ?? [] };
           const mLine = line("MACD-line", {
             ...labelOptions,
-            color: "#2196f3",
+            color: getThemeToken("--indicator-macd-line", "#2196f3"),
             lineWidth: 1,
             priceScaleId: "macd",
           });
           mLine.setData(data.macd.map((p) => ({ time: p.time as Time, value: p.value })));
           const sLine = line("MACD-signal", {
             ...labelOptions,
-            color: "#ff9800",
+            color: getThemeToken("--market-warn", "#ff9800"),
             lineWidth: 1,
             priceScaleId: "macd",
           });
@@ -151,21 +156,21 @@ export function useIndicators(
           const data = { upper: computed["BOLL-upper"] ?? [], middle: computed["BOLL-mid"] ?? [], lower: computed["BOLL-lower"] ?? [] };
           const upper = line("BOLL-upper", {
             ...labelOptions,
-            color: config.color + "80",
+            color: indicatorColor + "80",
             lineWidth: 1,
             priceScaleId: "right",
           });
           upper.setData(data.upper.map((p) => ({ time: p.time as Time, value: p.value })));
           const mid = line("BOLL-mid", {
             ...labelOptions,
-            color: config.color,
+            color: indicatorColor,
             lineWidth: 1,
             priceScaleId: "right",
           });
           mid.setData(data.middle.map((p) => ({ time: p.time as Time, value: p.value })));
           const lower = line("BOLL-lower", {
             ...labelOptions,
-            color: config.color + "80",
+            color: indicatorColor + "80",
             lineWidth: 1,
             priceScaleId: "right",
           });
@@ -175,7 +180,7 @@ export function useIndicators(
         case "ATR": {
           const data = computed.ATR ?? [];
           const s = line("ATR", {
-            ...labelOptions, color: config.color, lineWidth: 1, priceScaleId: "atr" });
+            ...labelOptions, color: indicatorColor, lineWidth: 1, priceScaleId: "atr" });
           s.setData(data.map((p) => ({ time: p.time as Time, value: p.value })));
           break;
         }
@@ -183,14 +188,14 @@ export function useIndicators(
           const data = { k: computed["STOCH-K"] ?? [], d: computed["STOCH-D"] ?? [] };
           const kLine = line("STOCH-K", {
             ...labelOptions,
-            color: "#ab47bc",
+            color: getThemeToken("--indicator-stoch", "#ab47bc"),
             lineWidth: 1,
             priceScaleId: "stoch",
           });
           kLine.setData(data.k.map((p) => ({ time: p.time as Time, value: p.value })));
           const dLine = line("STOCH-D", {
             ...labelOptions,
-            color: "#ff7043",
+            color: getThemeToken("--indicator-atr", "#ff7043"),
             lineWidth: 1,
             priceScaleId: "stoch",
           });
@@ -201,7 +206,7 @@ export function useIndicators(
           const data = computed.VWAP ?? [];
           const s = line("VWAP", {
             ...labelOptions,
-            color: config.color,
+            color: indicatorColor,
             lineWidth: ([1, 2, 3, 4] as const).find((width) => width === params.lineWidth) ?? 2,
             lineStyle: LineStyle.Dashed,
             priceScaleId: "right",

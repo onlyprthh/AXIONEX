@@ -1,0 +1,127 @@
+/**
+ * theme-tokens.test.ts — Feel Pass token resolver.
+ *
+ * Covers: fallback values when no CSS tokens are present (jsdom), cache
+ * invalidation on theme change, and that tokens.css defines every token
+ * the resolver and the brief require.
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  FALLBACK_CHART_COLORS,
+  getThemeToken,
+  invalidateThemeTokenCache,
+  onThemeChange,
+  resolveChartColors,
+  withAlpha,
+} from "../lib/theme-tokens.ts";
+import { CHART_COLORS } from "../pages/trading/constants.ts";
+
+const REQUIRED_TOKENS = [
+  "--surface-canvas",
+  "--surface-panel",
+  "--surface-elevated",
+  "--surface-hover",
+  "--border-hairline",
+  "--chart-grid-line",
+  "--chart-crosshair",
+  "--text-primary",
+  "--text-secondary",
+  "--text-muted",
+  "--accent-primary",
+  "--market-bull",
+  "--market-bear",
+  "--market-volume-bull",
+  "--market-volume-bear",
+  "--indicator-ma-fast",
+  "--indicator-ma-slow",
+  "--indicator-bb-band",
+  "--indicator-bb-fill",
+  "--indicator-rsi",
+  "--indicator-macd-line",
+  "--indicator-macd-signal",
+  "--surface-dialog",
+  "--border-dialog",
+  "--ease-cream",
+];
+
+describe("theme tokens", () => {
+  it("tokens.css defines every required semantic token", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
+    for (const token of REQUIRED_TOKENS) {
+      expect(css, `missing token ${token}`).toContain(token);
+    }
+    // One permanent theme: the dark defaults carry the live values.
+    expect(css).toContain("--market-bull: #089981");
+    expect(css).toContain("--market-bear: #f23645");
+    expect(css).toContain("--accent-primary: #2962ff");
+  });
+
+  it("font stacks are Inter-first with no Trebuchet in the stack", () => {
+    // The old stack landed on Trebuchet MS on Windows — the dry look.
+    const globalCss = readFileSync(resolve(process.cwd(), "src/styles/global.css"), "utf8");
+    const panel = readFileSync(resolve(process.cwd(), "src/pages/trading/ChartPanel.tsx"), "utf8");
+    const chartFont = /const CHART_FONT = "([^"]+)"/.exec(panel)?.[1] ?? "";
+    expect(globalCss).toContain("Inter");
+    expect(globalCss).not.toContain("Trebuchet");
+    expect(chartFont.startsWith("Inter")).toBe(true);
+    expect(chartFont).not.toContain("Trebuchet");
+  });
+
+  it("resolver falls back to the current live values with no CSS present", () => {
+    invalidateThemeTokenCache();
+    expect(getThemeToken("--market-bull", "#089981")).toBe("#089981");
+    expect(getThemeToken("--accent-primary", "#2962ff")).toBe("#2962ff");
+    const dark = resolveChartColors(true);
+    expect(dark.background).toBe("#101113");
+    expect(dark.up).toBe("#089981");
+    expect(dark.down).toBe("#f23645");
+    expect(dark.orderLine).toBe("#2962ff");
+    const light = resolveChartColors(false);
+    expect(light.background).toBe("#9d9fb6");
+  });
+
+  it("fallback snapshot stays identical to CHART_COLORS", () => {
+    expect(FALLBACK_CHART_COLORS.dark).toEqual(CHART_COLORS.dark);
+    expect(FALLBACK_CHART_COLORS.light).toEqual(CHART_COLORS.light);
+  });
+
+  it("reads live tokens off the .opencharts root, not <html>", () => {
+    // PostCSS scopes tokens.css under .opencharts; <html> carries none.
+    const root = document.createElement("div");
+    root.className = "opencharts";
+    root.style.setProperty("--market-bull", "#123456");
+    document.body.appendChild(root);
+    try {
+      invalidateThemeTokenCache();
+      expect(getThemeToken("--market-bull", "#089981")).toBe("#123456");
+    } finally {
+      root.remove();
+      invalidateThemeTokenCache();
+    }
+  });
+
+  it("cache invalidates on theme change and notifies listeners", () => {
+    invalidateThemeTokenCache();
+    let notified = 0;
+    const off = onThemeChange(() => {
+      notified += 1;
+    });
+    // Prime the cache, then invalidate: the next read re-reads the DOM.
+    expect(getThemeToken("--market-bull", "#089981")).toBe("#089981");
+    invalidateThemeTokenCache();
+    expect(notified).toBe(1);
+    expect(getThemeToken("--market-bull", "#089981")).toBe("#089981");
+    off();
+    invalidateThemeTokenCache();
+    expect(notified).toBe(1);
+  });
+
+  it("withAlpha renders hex and rgba inputs at the requested opacity", () => {
+    expect(withAlpha("#089981", 0.25)).toBe("rgba(8, 153, 129, 0.25)");
+    expect(withAlpha("rgba(8, 153, 129, 0.9)", 0)).toBe("rgba(8, 153, 129, 0)");
+    expect(withAlpha("#3179f526", 1)).toBe("rgba(49, 121, 245, 1)");
+    expect(withAlpha("not-a-colour", 0.5)).toBe("not-a-colour");
+  });
+});

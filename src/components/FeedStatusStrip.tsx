@@ -34,15 +34,15 @@ import { feedStatus, feedDisplayLabel, type FeedState, type FeedStatus } from ".
  */
 
 const DOT: Record<FeedState, string> = {
-  idle: "bg-[#636363]",
-  connecting: "bg-[#ff9800] animate-pulse",
-  online: "bg-[#089981]",
+  idle: "bg-[var(--feed-idle)]",
+  connecting: "bg-[var(--market-warn)] animate-pulse",
+  online: "bg-[var(--feed-online)] ax-live-dot",
   // Cached (poll-based fallback serving data): blue — distinct from the
   // green of a live stream and the amber of a reconnect. Phase 4 issue 1.
-  cached: "bg-[#2196f3]",
-  reconnecting: "bg-[#ff9800] animate-pulse",
-  offline: "bg-[#f23645]",
-  disconnected: "bg-[#636363]",
+  cached: "bg-[var(--feed-cached)]",
+  reconnecting: "bg-[var(--market-warn)] animate-pulse",
+  offline: "bg-[var(--market-bear)]",
+  disconnected: "bg-[var(--feed-idle)]",
 };
 
 /** Live feed statuses, re-rendered only when a state actually changes. */

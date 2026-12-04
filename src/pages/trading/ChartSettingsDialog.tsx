@@ -397,7 +397,7 @@ function Popup({ id, anchorRef, onClose, onEscape, width, preferAbove, children 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="nexus-settings-group space-y-2">
-      <h4 className="nexus-settings-group-title text-[12px] font-semibold tracking-[0.03em] text-[var(--settings-muted)]">{title}</h4>
+      <h4 className="nexus-settings-group-title text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--settings-muted)]">{title}</h4>
       <div>{children}</div>
     </section>
   );

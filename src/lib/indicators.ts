@@ -1,3 +1,5 @@
+import { getThemeToken } from "./theme-tokens.ts";
+
 /**
  * Technical Indicator Calculations
  * Pure functions for computing chart indicators from OHLCV candle data.
@@ -326,7 +328,10 @@ export interface IndicatorConfig {
   label: string;
   pane: IndicatorPane;
   defaultParams: Record<string, number>;
+  /** Fallback colour (== the token value); the live colour comes from colorToken. */
   color: string;
+  /** Semantic token in tokens.css that drives this indicator's colour. */
+  colorToken: string;
 }
 
 export const INDICATOR_REGISTRY: IndicatorConfig[] = [
@@ -336,6 +341,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "overlay",
     defaultParams: { period: 20 },
     color: "#f0b90b",
+    colorToken: "--indicator-ma-fast",
   },
   {
     type: "EMA",
@@ -343,6 +349,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "overlay",
     defaultParams: { period: 20 },
     color: "#e377c2",
+    colorToken: "--indicator-ma-slow",
   },
   {
     type: "RSI",
@@ -350,6 +357,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "below",
     defaultParams: { period: 14 },
     color: "#8884d8",
+    colorToken: "--indicator-rsi",
   },
   {
     type: "MACD",
@@ -357,6 +365,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "below",
     defaultParams: { fast: 12, slow: 26, signal: 9 },
     color: "#2196f3",
+    colorToken: "--indicator-macd-line",
   },
   {
     type: "BOLL",
@@ -364,6 +373,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "overlay",
     defaultParams: { period: 20, stdDev: 2 },
     color: "#26a69a",
+    colorToken: "--indicator-bb-band",
   },
   {
     type: "ATR",
@@ -371,6 +381,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "below",
     defaultParams: { period: 14 },
     color: "#ff7043",
+    colorToken: "--indicator-atr",
   },
   {
     type: "STOCH",
@@ -378,6 +389,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "below",
     defaultParams: { kPeriod: 14, dPeriod: 3 },
     color: "#ab47bc",
+    colorToken: "--indicator-stoch",
   },
   {
     type: "VWAP",
@@ -385,5 +397,16 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     pane: "overlay",
     defaultParams: { lineWidth: 2 },
     color: "#42a5f5",
+    colorToken: "--indicator-vwap",
   },
 ];
+
+/**
+ * Feel Pass: an indicator's live colour, read from its semantic token with
+ * the registry's literal as fallback. The registry colours are NOT
+ * re-listing anything in the UI (A-031 stands) — they only drive the
+ * series that are already active.
+ */
+export function resolveIndicatorColor(config: IndicatorConfig): string {
+  return getThemeToken(config.colorToken, config.color);
+}

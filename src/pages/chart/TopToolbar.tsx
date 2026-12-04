@@ -291,7 +291,10 @@ export function TopToolbar(p: TopToolbarProps) {
                 // pill 32px high, 5px padding each side, radius ~5px, 13–14px
                 // between neighbouring interval texts.
                 "h-[32px] shrink-0 rounded-[5px] px-[5px] text-[14px] font-normal leading-[18px] tabular-nums",
-                p.timeframe === interval ? "bg-[#303030] text-[#B8B8B8]" : "text-[#B8B8B8] hover:bg-secondary hover:text-foreground",
+                // FreeChart: the active timeframe is a FILLED accent pill
+                // with white text, not a grey pill — the accent is visible
+                // at a glance instead of hiding in the grey.
+                p.timeframe === interval ? "bg-[var(--accent-primary)] text-[var(--text-on-accent)]" : "text-[var(--text-secondary)] hover:bg-secondary hover:text-foreground",
               )}
             >
               {intervalShort(interval)}

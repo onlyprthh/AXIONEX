@@ -1,6 +1,7 @@
 // ── Trading Page Constants ────────────────────────────────────────────────────
 
 import { STANDARD_TIMEFRAMES, timeframeSeconds, type Timeframe } from "../../market/timeframes.ts";
+import { resolveChartColors } from "../../lib/theme-tokens.ts";
 
 export type { Timeframe };
 export { isTimeframe } from "../../market/timeframes.ts";
@@ -21,7 +22,7 @@ const CANDLE_COLORS = {
 export const CHART_COLORS = {
   dark: {
     background: "#101113",
-    text: "#d4d6da",
+    text: "#e0e0e0",
     candles: {
       upColor: "#57b7a5",
       downColor: "#ce7a82",
@@ -75,6 +76,18 @@ export const CHART_COLORS = {
 };
 
 export type ChartColors = (typeof CHART_COLORS)["dark"];
+
+/**
+ * Feel Pass: the theme's chart colours, sourced live from the semantic
+ * tokens in src/styles/tokens.css (via src/lib/theme-tokens.ts), with the
+ * CHART_COLORS literals above as fallbacks when CSS is unavailable.
+ * CHART_COLORS itself stays as the fallback snapshot — do not delete it.
+ * User chartPrefs overrides are still applied on top by mergeChartColors,
+ * so a saved preset always wins over the theme tokens.
+ */
+export function resolveThemeColors(isDark: boolean): ChartColors {
+  return resolveChartColors(isDark);
+}
 
 /**
  * Per-user color overrides (Chart Settings → Colors). Empty string = use the
