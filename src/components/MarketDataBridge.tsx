@@ -27,6 +27,8 @@ type MarketDataEvent =
       occurredAt?: number | string;
       priceBasis?: Quote["priceBasis"];
       source?: Quote["source"];
+      /** TradingView server time (ms) of the last price, when the relay carries it. */
+      serverTime?: number;
     }
   | {
       eventType: "CandleUpdate";
@@ -189,7 +191,7 @@ export function MarketDataBridge() {
       const wsEvent = event as MarketDataEvent;
       if (wsEvent.eventType === "MarketTick") {
         const timestamp = toTimestamp(wsEvent.occurredAt);
-        if (timestamp !== null) updateTick(wsEvent.symbol, wsEvent.bid, wsEvent.ask, timestamp, wsEvent.priceBasis, wsEvent.source);
+        if (timestamp !== null) updateTick(wsEvent.symbol, wsEvent.bid, wsEvent.ask, timestamp, wsEvent.priceBasis, wsEvent.source, wsEvent.serverTime);
       } else if ((wsEvent as { eventType: string }).eventType === "HftLiveTick") {
         const liveTick = wsEvent as unknown as { symbol: string; bid: number; ask: number; occurredAt?: number | string };
         const timestamp = toTimestamp(liveTick.occurredAt);

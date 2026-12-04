@@ -105,7 +105,7 @@ import { useSymbolSessions } from "../../market/index.ts";
 import { useActiveProvider } from "../../market/hooks.ts";
 import { useMarketClosure } from "../../hooks/useMarketClosure.ts";
 import { diagnostics as marketDiagnostics } from "../../market/diagnostics.ts";
-import { activeCandleRemainingSeconds, quoteAgeMs, resolveMarketClosure, scheduledClosure } from "../../lib/workspace-health.ts";
+import { activeCandleRemainingSeconds, isFreshServerStamp, quoteAgeMs, resolveMarketClosure, scheduledClosure, serverNowMs } from "../../lib/workspace-health.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
 import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
@@ -382,7 +382,7 @@ export interface ChartPanelProps {
   orders: Order[];
   draftExits?: DraftExits;
   onDraftExitDrag?: (field: "takeProfit" | "stopLoss", value: number) => void;
-  tick?: { bid: number; ask: number; timestamp: number; source?: string };
+  tick?: { bid: number; ask: number; timestamp: number; source?: string; serverTime?: number };
   liveCandle?: {
     open: number;
     high: number;
@@ -2857,9 +2857,22 @@ export function ChartPanel({
   const countdownSessions = useSymbolSessions(selectedSymbol);
   const countdownCategory = symbolInfo?.category;
   const countdownQuoteTime = useRef<number | undefined>(undefined);
+  /**
+   * TradingView server time of the latest tick + when it arrived locally.
+   * The countdown extrapolates "now" from this pair (serverNowMs) instead
+   * of the laptop clock: a laptop clock 1–2 s fast reads the countdown
+   * 1–2 s short vs tradingview.com. Cleared when a tick carries no server
+   * time (non-relay feed), and the countdown falls back to the laptop.
+   */
+  const countdownServerTime = useRef<{ serverMs: number; localMs: number } | null>(null);
   useEffect(() => {
-    countdownQuoteTime.current = !tick?.source || tick.source === activeProvider ? tick?.timestamp : undefined;
-  }, [selectedSymbol, activeProvider, tick?.source, tick?.timestamp]);
+    const useTick = !tick?.source || tick.source === activeProvider;
+    countdownQuoteTime.current = useTick ? tick?.timestamp : undefined;
+    countdownServerTime.current =
+      useTick && tick?.serverTime != null && Number.isFinite(tick.serverTime) && tick.serverTime > 0 && tick?.timestamp != null
+        ? { serverMs: tick.serverTime, localMs: tick.timestamp }
+        : null;
+  }, [selectedSymbol, activeProvider, tick?.source, tick?.timestamp, tick?.serverTime]);
   const lastLoadKeyRef = useRef<string>("");
   useEffect(() => {
     const label = countdownRef.current;
@@ -2872,14 +2885,19 @@ export function ChartPanel({
     let schedule: string | null = null;
     const update = () => {
       if (countdownRef.current !== label) return;
-      const now = Date.now();
+      // "Now" on TradingView's clock when the latest tick carried one —
+      // otherwise the laptop clock, as before. The event timestamp must be
+      // on the same clock, or the age / in-bar guards compare across clocks.
+      const server = countdownServerTime.current;
+      const onServerClock = server != null && isFreshServerStamp(server.serverMs, server.localMs);
+      const now = onServerClock ? serverNowMs(server.serverMs, server.localMs, Date.now()) : Date.now();
       const minute = Math.floor(now / 60_000);
       if (minute !== scheduleMinute) {
         scheduleMinute = minute;
         schedule = scheduledClosure(countdownSessions, countdownCategory, minute * 60_000);
       }
       const notice = marketDiagnostics.getMarketClosed(selectedSymbol, activeProvider, now);
-      const timestamp = countdownQuoteTime.current;
+      const timestamp = onServerClock ? server.serverMs : countdownQuoteTime.current;
       const closure = resolveMarketClosure(notice, schedule, quoteAgeMs(timestamp, now));
       const last = lastCandleRef.current;
       const left = last && lastLoadKeyRef.current === `${selectedSymbol}:${timeframe}`

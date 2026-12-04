@@ -11,6 +11,33 @@ export function quoteAgeMs(timestamp: number | undefined, now: number): number |
   return Math.max(0, now - ms);
 }
 
+/**
+ * A relay tick's server stamp is usable when it arrived within 10 s of its
+ * own server time. A much older stamp means the quote itself is stale (an
+ * illiquid symbol whose last price is minutes old), and the laptop clock is
+ * the safer "now" — the old behaviour. The 10 s bound is generous against
+ * the measured laptop skew (1–2 s) and the ~1 s tick interval.
+ */
+export function isFreshServerStamp(serverMs: number | undefined, receivedLocalMs: number | undefined): boolean {
+  if (serverMs == null || receivedLocalMs == null || !Number.isFinite(serverMs) || !Number.isFinite(receivedLocalMs)) return false;
+  return Math.abs(receivedLocalMs - serverMs) <= 10_000;
+}
+
+/**
+ * "Now" on the feed server's clock, extrapolated from the last tick that
+ * carried one. `serverMs` is the server timestamp of that tick and
+ * `receivedLocalMs` is when it arrived on this (possibly skewed) clock;
+ * the offset between the two clocks is constant over a tick's life, so the
+ * server's now is the tick's server time plus the local time elapsed since
+ * it arrived. Falls back to the local clock when no server time has been
+ * seen, or the stamp is stale — the old behaviour, used until the first
+ * fresh relay tick lands.
+ */
+export function serverNowMs(serverMs: number | undefined, receivedLocalMs: number | undefined, nowLocalMs: number): number {
+  if (!isFreshServerStamp(serverMs, receivedLocalMs) || !Number.isFinite(nowLocalMs)) return nowLocalMs;
+  return (serverMs as number) + (nowLocalMs - (receivedLocalMs as number));
+}
+
 /** A known session is authoritative. Use the standard NY FX week only for FX. */
 export function scheduledClosure(sessions: SymbolSessions | null, category: string | undefined, now: number): string | null {
   if (sessions) {

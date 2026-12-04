@@ -238,6 +238,12 @@ export type TickEntry = {
   timestamp: number;
   priceBasis?: Quote["priceBasis"];
   source?: Quote["source"];
+  /**
+   * TradingView server time (ms) of the last price, when the relay carries
+   * it — the bar countdown runs on this clock, not the laptop's. Absent
+   * for ticks that carry no server clock.
+   */
+  serverTime?: number;
   /** Pre-formatted with symbol-correct decimal places — avoids toFixed() during renders */
   bidFmt: string;
   askFmt: string;
@@ -282,7 +288,7 @@ interface TradingState {
   loadPositions: () => Promise<void>;
   loadOrders: () => Promise<void>;
   loadSymbols: () => Promise<void>;
-  updateTick: (symbolName: string, bid: number, ask: number, timestamp: number, priceBasis?: Quote["priceBasis"], source?: Quote["source"]) => void;
+  updateTick: (symbolName: string, bid: number, ask: number, timestamp: number, priceBasis?: Quote["priceBasis"], source?: Quote["source"], serverTime?: number) => void;
   updateLiveTick: (symbolName: string, bid: number, ask: number, timestamp: number) => void;
   updateCandleFromWs: (symbol: string, timeframe: string, bar: CandleBar) => void;
   setSelectedSymbol: (symbol: string) => void;
@@ -352,11 +358,14 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set({ symbols });
   },
 
-  updateTick: (symbolName, bid, ask, timestamp, priceBasis, source) => {
+  updateTick: (symbolName, bid, ask, timestamp, priceBasis, source, serverTime) => {
     if (![bid, ask, timestamp].every(Number.isFinite) || bid <= 0 || ask < bid || timestamp <= 0) return;
     const previous = _pendingTicks.get(symbolName) ?? get().ticks[symbolName];
+    // A tick with a newer server stamp is new even at an identical price:
+    // the countdown extrapolates "now" from that stamp, so dropping it
+    // would let the offset go stale by a tick.
     if (previous && previous.source === source && (timestamp < previous.timestamp ||
-      (timestamp === previous.timestamp && bid === previous.bid && ask === previous.ask && priceBasis === previous.priceBasis))) return;
+      (timestamp === previous.timestamp && bid === previous.bid && ask === previous.ask && priceBasis === previous.priceBasis && serverTime === previous.serverTime))) return;
     if (!_symbolDecimals.has(symbolName)) {
       const sym = get().symbols.find((s) => s.name === symbolName);
       if (sym) _symbolDecimals.set(symbolName, _pipDecimals(sym.tickSize));
@@ -368,6 +377,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       timestamp,
       priceBasis,
       source,
+      serverTime,
       bidFmt: bid.toFixed(decimals),
       askFmt: ask.toFixed(decimals),
     });
