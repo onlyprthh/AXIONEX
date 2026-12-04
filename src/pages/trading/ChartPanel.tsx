@@ -61,6 +61,7 @@ import { recordAlertFired } from "../../services/persistence.ts";
 import { queryKeys } from "../../services/queries.ts";
 import type { Candle, Order, Position, Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
+import { getThemeToken, withAlpha } from "../../lib/theme-tokens.ts";
 import {
   CHART_COLORS,
   type CursorMode,
@@ -68,6 +69,7 @@ import {
   type DrawingTool,
   type MagnetMode,
   mergeChartColors,
+  resolveThemeColors,
   timeframeMs,
   type Timeframe,
 } from "./constants.ts";
@@ -151,7 +153,10 @@ function toHeikinAshi(bars: CandlestickData<Time>[]): CandlestickData<Time>[] {
 /** How far the time scale runs past the newest bar. */
 const FUTURE_BARS = 1000;
 
-const CHART_FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
+// Feel Pass: the old stack landed on a dry Windows fallback font —
+// Inter-first (system-ui/Segoe UI when Inter is absent), the same stack
+// as TheFreeChart.
+const CHART_FONT = "Inter, 'SF Pro Text', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const loadDrawingSettings = () => import("./DrawingToolsOverlay.tsx");
 const DrawingContextMenu = lazy(() => loadDrawingSettings().then((m) => ({ default: m.DrawingContextMenu })));
 const DrawingSettingsDialog = lazy(() => loadDrawingSettings().then((m) => ({ default: m.DrawingSettingsDialog })));
@@ -552,9 +557,9 @@ export const FOCUS_CHART_EVENT = "tvclone:focus-chart";
 // ── Chart plugin overlays ─────────────────────────────────────────────────────
 
 function getForexSessionColor(utcHour: number): string {
-  if (utcHour >= 22 || utcHour < 8) return "rgba(255,200,50,0.04)";
-  if (utcHour >= 8 && utcHour < 16) return "rgba(50,200,255,0.04)";
-  if (utcHour >= 13) return "rgba(255,80,80,0.04)";
+  if (utcHour >= 22 || utcHour < 8) return withAlpha(getThemeToken("--session-asia", "#ffc832"), 0.04);
+  if (utcHour >= 8 && utcHour < 16) return withAlpha(getThemeToken("--session-london", "#32c8ff"), 0.04);
+  if (utcHour >= 13) return withAlpha(getThemeToken("--session-newyork", "#ff5050"), 0.04);
   return "transparent";
 }
 
@@ -564,7 +569,7 @@ const forexSessionHighlighter = (date: Time): string =>
 const PLUGIN_FACTORIES: Record<string, (ctx: PluginBuildCtx) => ISeriesPrimitive<Time> | null> = {
   crosshair: ({ isDark }) =>
     new CrosshairHighlightPrimitive({
-      color: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)",
+      color: getThemeToken("--chart-crosshair-highlight", isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)"),
     }),
   session: () => new SessionHighlighting(forexSessionHighlighter),
   "session-breaks": buildSessionBreaks,
@@ -853,7 +858,7 @@ function applyBidAskLines(
     // No title: the axis label shows the price only — the colour alone
     // identifies it (green = bid, red = ask).
     axisLabelColor: ctx.colors.bidLabelBg,
-    axisLabelTextColor: "#ffffff",
+    axisLabelTextColor: getThemeToken("--text-on-accent", "#ffffff"),
   });
   upsertPriceLine(ctx.askLine, series, prefs.showAskLine, {
     price: tick.ask,
@@ -863,7 +868,7 @@ function applyBidAskLines(
     axisLabelVisible: true,
     // No title: price only, colour identifies it.
     axisLabelColor: ctx.colors.askLabelBg,
-    axisLabelTextColor: "#ffffff",
+    axisLabelTextColor: getThemeToken("--text-on-accent", "#ffffff"),
   });
   // With both lines hidden the candle series shows its own last-price label
   // (TradingView's look), so no separate mid line is drawn.
@@ -1171,7 +1176,7 @@ function entryMarker(ev: ReplayTradeEvent, time: Time): SeriesMarker<Time> {
   return {
     time,
     position: isBuy ? "belowBar" : "aboveBar",
-    color: isBuy ? "#2196F3" : "#FF9800",
+    color: isBuy ? getThemeToken("--replay-buy", "#2196f3") : getThemeToken("--replay-sell", "#ff9800"),
     shape: isBuy ? "arrowUp" : "arrowDown",
     text: isBuy ? "B" : "S",
   };
@@ -1183,7 +1188,7 @@ function exitMarker(ev: ReplayTradeEvent, time: Time): SeriesMarker<Time> {
   return {
     time,
     position: profit ? "aboveBar" : "belowBar",
-    color: profit ? "#089981" : "#f23645",
+    color: profit ? getThemeToken("--market-bull", "#089981") : getThemeToken("--market-bear", "#f23645"),
     shape: "circle",
     text,
   };
@@ -1198,7 +1203,7 @@ function buildReplayMarker(ev: ReplayTradeEvent, timeframe: Timeframe, clock:Cha
   return {
     time,
     position: "aboveBar",
-    color: "#FF1744",
+    color: getThemeToken("--replay-rule", "#ff1744"),
     shape: "square",
     text: ev.ruleCode ?? "Rule",
   };
@@ -1229,14 +1234,14 @@ function ReplayPickOverlay({ x }: { x: PickLine }) {
   return (
     <div className="pointer-events-none absolute inset-0 z-[5]">
       <div className="absolute top-0 bg-card/65" style={{ left: x.x + 1, right: x.right, bottom: x.bottom }} />
-      <div className="absolute bottom-0 top-0 w-px bg-[#2962ff]" style={{ left: x.x }} />
+      <div className="absolute bottom-0 top-0 w-px bg-[var(--accent-primary)]" style={{ left: x.x }} />
       <Scissors
         className="absolute h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 -rotate-90 text-foreground"
         strokeWidth={1.5}
         style={{ left: x.x + 1, top: x.y }}
       />
       <div
-        className="absolute flex -translate-x-1/2 items-center whitespace-nowrap bg-[#2962ff] px-1.5 text-[12px] text-white"
+        className="absolute flex -translate-x-1/2 items-center whitespace-nowrap bg-[var(--accent-primary)] px-1.5 text-[12px] text-[var(--text-on-accent)]"
         style={{ left: x.x, bottom: 0, height: x.bottom - 2 }}
       >
         Re: {formatAxisTime(x.time, x.intraday)}
@@ -1332,7 +1337,7 @@ function snapshotLegendLines(
     ? [titleText, TF_LABEL[timeframe] ?? timeframe, exchange].filter(Boolean).join(" · ")
     : "";
   if (!legend) return text ? [{ text, values: [] }] : [];
-  const color = legend.c >= legend.o ? "#089981" : "#f23645";
+  const color = legend.c >= legend.o ? getThemeToken("--market-bull", "#089981") : getThemeToken("--market-bear", "#f23645");
   const change = legend.c - legend.o;
   const sign = (v: number) => (v >= 0 ? "+" : "−");
   const dayChange = prevDayClose != null ? legend.c - prevDayClose : null;
@@ -1352,7 +1357,7 @@ function snapshotLegendLines(
         }] : []),
         ...(prefs.showLastDayChange && dayChange != null && dayPct != null ? [{
           value: `${sign(dayChange)}${Math.abs(dayChange).toFixed(digits)} (${sign(dayPct)}${Math.abs(dayPct).toFixed(2)}%)`,
-          color: dayChange >= 0 ? "#089981" : "#f23645",
+          color: dayChange >= 0 ? getThemeToken("--market-bull", "#089981") : getThemeToken("--market-bear", "#f23645"),
         }] : []),
       ],
     },
@@ -1360,11 +1365,11 @@ function snapshotLegendLines(
   ].filter((line) => line.text || line.values.length);
 }
 
-function OhlcValue({ label, value, digits, tone }: { label: string; value: number; digits: number; tone: string }) {
+function OhlcValue({ label, value, digits, tone, flash }: { label: string; value: number; digits: number; tone: string; flash?: "up" | "down" | null }) {
   return (
     <span className="whitespace-nowrap">
       <span className="text-foreground">{label}</span>
-      <span className={tone}>{value.toFixed(digits)}</span>
+      <span className={cn(tone, flash === "up" ? "ax-flash-up" : flash === "down" ? "ax-flash-down" : undefined)}>{value.toFixed(digits)}</span>
     </span>
   );
 }
@@ -1396,11 +1401,11 @@ function QuoteBox({
         "pointer-events-auto flex h-[34px] min-w-[59px] flex-col items-center justify-center rounded-[6px] border bg-card px-[10px] pb-[2px] leading-none transition-colors",
         solid
           ? sell
-            ? "border-[#f23645] bg-[#f23645] text-white hover:brightness-110"
-            : "border-[#2962ff] bg-[#2962ff] text-white hover:brightness-110"
+            ? "ax-quote-solid-sell"
+            : "ax-quote-solid-buy"
           : sell
-            ? "border-[#f23645] text-[#f23645] hover:bg-[#f23645] hover:text-white"
-            : "border-[#2962ff] text-[#2962ff] hover:bg-[#2962ff] hover:text-white",
+            ? "ax-quote-outline-sell"
+            : "ax-quote-outline-buy",
         !onClick && "pointer-events-none",
       )}
     >
@@ -1478,11 +1483,26 @@ export function ChartLegendHeader({
   const ticker = displayTicker(selectedSymbol);
   const title = prefs.titleMode === "Ticker" ? ticker : prefs.titleMode === "Description" ? (description ?? ticker) : (description || ticker);
   const up = legend ? legend.c >= legend.o : true;
-  const tone = up ? "text-[#089981]" : "text-[#f23645]";
+  // Feel Pass — live price flash: the close value tints up/down on each
+  // tick and fades (ax-flash-up/down), so the legend breathes with the
+  // feed instead of swapping numbers silently. Subtle, 600ms, and off
+  // entirely under prefers-reduced-motion (tokens.css).
+  const prevCloseRef = useRef<number | null>(null);
+  const [closeFlash, setCloseFlash] = useState<"up" | "down" | null>(null);
+  useEffect(() => {
+    if (!legend) return;
+    const prev = prevCloseRef.current;
+    prevCloseRef.current = legend.c;
+    if (prev == null || prev === legend.c) return;
+    setCloseFlash(legend.c > prev ? "up" : "down");
+    const timer = setTimeout(() => setCloseFlash(null), 600);
+    return () => clearTimeout(timer);
+  }, [legend]);
+  const tone = up ? "text-[var(--market-bull)]" : "text-[var(--market-bear)]";
   const absChange = legend ? legend.c - legend.o : 0;
   const dayChange = legend && prevDayClose != null ? legend.c - prevDayClose : null;
   const dayPct = dayChange != null && prevDayClose !== 0 ? (dayChange / prevDayClose!) * 100 : null;
-  const dayTone = dayChange != null && dayChange >= 0 ? "text-[#089981]" : "text-[#f23645]";
+  const dayTone = dayChange != null && dayChange >= 0 ? "text-[var(--market-bull)]" : "text-[var(--market-bear)]";
   // In replay the quote boxes trade the close of the bar under the cursor.
   const bid = isReplaying ? replayPrice : tick?.bid;
   const ask = isReplaying ? replayPrice : tick?.ask;
@@ -1498,7 +1518,7 @@ export function ChartLegendHeader({
   const showIntervalAndExchange = availableWidth >= 442;
 
   return (
-    <div className="absolute top-1.5 left-2 z-10 select-none pointer-events-none text-[13px] leading-[20px]">
+    <div className="ax-legend ax-numeric absolute top-1.5 left-2 z-10 select-none pointer-events-none text-[13px] leading-[20px]">
       {/* TradingView's series row: the title block (it never wraps; its titles
           shrink, the exchange three times faster) then the values, which wrap
           onto their own line when they don't fit. Under 542px they always go
@@ -1545,15 +1565,15 @@ export function ChartLegendHeader({
             <span
               title={freshQuote ? "Live data" : quoteStatus}
               aria-label={freshQuote ? "Live data" : quoteStatus}
-              className={cn("flex h-[20px] shrink-0 items-center rounded-[10px] px-[7px]", freshQuote ? "bg-[#089981]/15" : "bg-pill")}
+              className={cn("flex h-[20px] shrink-0 items-center rounded-[10px] px-[7px]", freshQuote ? "bg-[color-mix(in_srgb,var(--market-bull)_15%,transparent)]" : "bg-pill")}
             >
-              <span className={cn("h-[7px] w-[7px] rounded-full", freshQuote ? "bg-[#089981]" : "bg-muted-foreground")} />
+              <span className={cn("h-[7px] w-[7px] rounded-full", freshQuote ? "bg-[var(--market-bull)] ax-live-dot" : "bg-muted-foreground")} />
             </span>
           )}
           {isReplaying && (
             <span
               title="Bar replay is on"
-              className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[#2962ff] text-white"
+              className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)]"
             >
               <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="currentColor" aria-hidden="true">
                 <path d="M8 3v10L1.5 8zM15 3v10L8.5 8z" />
@@ -1569,7 +1589,7 @@ export function ChartLegendHeader({
                 {!hideUnimportant && <OhlcValue label="O" value={legend.o} digits={pipDigits} tone={tone} />}
                 {!hideUnimportant && <OhlcValue label="H" value={legend.h} digits={pipDigits} tone={tone} />}
                 {!hideUnimportant && <OhlcValue label="L" value={legend.l} digits={pipDigits} tone={tone} />}
-                <OhlcValue label="C" value={legend.c} digits={pipDigits} tone={tone} />
+                <OhlcValue label="C" value={legend.c} digits={pipDigits} tone={tone} flash={closeFlash} />
               </>
             )}
             {prefs.showBarChange && <span className={cn("whitespace-nowrap", tone)}>
@@ -2077,7 +2097,7 @@ export function ChartPanel({
   // Everything downstream (chart options, bid/ask lines, position overlays,
   // volume bars) reads from this merged object.
   const colors = useMemo(
-    () => mergeChartColors(isDark ? CHART_COLORS.dark : CHART_COLORS.light, chartPrefs),
+    () => mergeChartColors(resolveThemeColors(isDark), chartPrefs),
     [isDark, chartPrefs],
   );
   // The theme the chart is (re)created with.
@@ -2199,7 +2219,7 @@ export function ChartPanel({
   // still sit close to the Ask label when the spread rounds to the same
   // displayed price — that is the screenshot's default, kept as-is.
   const symbolLabelMode = chartPrefs.symbolPriceLabelMode;
-  const symbolLabelColor = chartPrefs.colorSymbolLabel || (isDark ? "#35443f" : "#202328");
+  const symbolLabelColor = chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#35443f" : "#202328");
   useEffect(() => {
     candleSeriesRef.current?.applyOptions({
       lastValueVisible: false,
@@ -2899,14 +2919,14 @@ export function ChartPanel({
           // width/style come from Settings > Canvas and are applied live by
           // the theme effect below (they used to be hardcoded LargeDashed).
           style: LineStyle.Solid,
-          labelBackgroundColor: isDark ? "#36514e" : "#34485c",
+          labelBackgroundColor: getThemeToken("--chart-crosshair-label", isDark ? "#36514e" : "#34485c"),
           labelVisible: true,
         },
         horzLine: {
           color: colors.crosshair,
           width: 1,
           style: LineStyle.Solid,
-          labelBackgroundColor: isDark ? "#36514e" : "#34485c",
+          labelBackgroundColor: getThemeToken("--chart-crosshair-label", isDark ? "#36514e" : "#34485c"),
           labelVisible: true,
         },
       },
@@ -3004,7 +3024,7 @@ export function ChartPanel({
       lastValueVisible: false,
       priceLineVisible: false,
       priceLineWidth: 1,
-      priceLineColor: chartPrefs.colorSymbolLabel || (isDark ? "#35443f" : "#202328"),
+      priceLineColor: chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#35443f" : "#202328"),
       priceLineStyle: LineStyle.Dotted,
     });
     registerChartClock(candleSeries,clockRef.current);
@@ -3015,7 +3035,7 @@ export function ChartPanel({
       fontFamily: CHART_FONT,
       upColor: colors.up,
       downColor: colors.down,
-      labelColor: chartPrefs.colorSymbolLabel || (isDark ? "#35443f" : "#202328"),
+      labelColor: chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#35443f" : "#202328"),
       background: colors.background,
     });
     candleSeries.attachPrimitive(countdownLabel);
@@ -3044,32 +3064,32 @@ export function ChartPanel({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      color: "#26a69a",
+      color: getThemeToken("--market-volume-line", "#26a69a"),
       lineWidth: 1,
     });
     volumeAreaSeriesRef.current = chart.addAreaSeries({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      topColor: "rgba(38, 166, 154, 0.5)",
-      bottomColor: "rgba(38, 166, 154, 0)",
-      lineColor: "#26a69a",
+      topColor: withAlpha(getThemeToken("--market-volume-line", "#26a69a"), 0.5),
+      bottomColor: withAlpha(getThemeToken("--market-volume-line", "#26a69a"), 0),
+      lineColor: getThemeToken("--market-volume-line", "#26a69a"),
       lineWidth: 1,
     });
     volumeMaLineSeriesRef.current = chart.addLineSeries({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      color: "#2962FF",
+      color: getThemeToken("--accent-primary", "#2962ff"),
       lineWidth: 1,
     });
     volumeMaAreaSeriesRef.current = chart.addAreaSeries({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      topColor: "#2962FF",
-      bottomColor: "rgba(41, 98, 255, 0)",
-      lineColor: "#2962FF",
+      topColor: getThemeToken("--accent-primary", "#2962ff"),
+      bottomColor: withAlpha(getThemeToken("--accent-primary", "#2962ff"), 0),
+      lineColor: getThemeToken("--accent-primary", "#2962ff"),
       lineWidth: 1,
     });
     // Volume gets the same current / last-visible labels as TradingView's.
@@ -3137,12 +3157,12 @@ export function ChartPanel({
       autoscaleInfoProvider: () => null,
       priceFormat,
       baseValue: { type: "price", price: 0 },
-      topLineColor: "#089981",
-      topFillColor1: "rgba(8, 153, 129, 0.25)",
-      topFillColor2: "rgba(8, 153, 129, 0)",
-      bottomLineColor: "#f23645",
-      bottomFillColor1: "rgba(242, 54, 69, 0)",
-      bottomFillColor2: "rgba(242, 54, 69, 0.25)",
+      topLineColor: colors.up,
+      topFillColor1: withAlpha(colors.up, 0.25),
+      topFillColor2: withAlpha(colors.up, 0),
+      bottomLineColor: colors.down,
+      bottomFillColor1: withAlpha(colors.down, 0),
+      bottomFillColor2: withAlpha(colors.down, 0.25),
       lineWidth: 1,
       lastValueVisible: false,
       priceLineVisible: false,
@@ -3577,7 +3597,7 @@ export function ChartPanel({
     themeRef.current = { colors, isDark };
     const chart = chartRef.current;
     if (!chart) return;
-    const label = isDark ? "#36514e" : "#34485c";
+    const label = getThemeToken("--chart-crosshair-label", isDark ? "#36514e" : "#34485c");
     chart.applyOptions({
       layout: {
         background: chartPrefs.backgroundStyle === "Gradient"
@@ -4348,7 +4368,7 @@ export function ChartPanel({
     const pdc = chartPrefs.prevDayCloseMode;
     upsertPriceLine(prevDayCloseLineRef, series, pdc !== "Hidden" && dayLevels != null, {
       price: dayLevels?.prevDayClose ?? 0,
-      color: chartPrefs.colorPrevDayClose || "#787b86",
+      color: chartPrefs.colorPrevDayClose || getThemeToken("--text-muted", "#787b86"),
       // Settings → Scales and lines → Previous day close: the line picker
       // (width/style) used to be ignored — the line was always 1px dashed.
       lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.prevDayCloseLineWidth) || 1)) as LineWidth,
@@ -4359,7 +4379,7 @@ export function ChartPanel({
     const hl = chartPrefs.highLowMode;
     upsertPriceLine(dayHighLineRef, series, hl !== "Hidden" && dayLevels != null, {
       price: dayLevels?.dayHigh ?? 0,
-      color: chartPrefs.colorHighLowUp || "#089981",
+      color: chartPrefs.colorHighLowUp || getThemeToken("--market-bull", "#089981"),
       // Settings → Scales and lines → High and low: same — wire the picker.
       lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.highLowLineWidth) || 1)) as LineWidth,
       lineStyle: toGridLineStyle(chartPrefs.highLowLineStyle),
@@ -4368,7 +4388,7 @@ export function ChartPanel({
     });
     upsertPriceLine(dayLowLineRef, series, hl !== "Hidden" && dayLevels != null, {
       price: dayLevels?.dayLow ?? 0,
-      color: chartPrefs.colorHighLowDown || "#f23645",
+      color: chartPrefs.colorHighLowDown || getThemeToken("--market-bear", "#f23645"),
       lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.highLowLineWidth) || 1)) as LineWidth,
       lineStyle: toGridLineStyle(chartPrefs.highLowLineStyle),
       title: "L",
@@ -4531,13 +4551,13 @@ export function ChartPanel({
             className={cn(
               "px-2 py-1 rounded text-[11px] font-mono font-bold shadow-lg border",
               dragPrice.field === "TP"
-                ? "bg-[#089981]/20 text-[#089981] border-[#089981]/40"
-                : "bg-[#f23645]/20 text-[#f23645] border-[#f23645]/40",
+                ? "bg-[color-mix(in_srgb,var(--market-bull)_20%,transparent)] text-[var(--market-bull)] border-[color-mix(in_srgb,var(--market-bull)_40%,transparent)]"
+                : "bg-[color-mix(in_srgb,var(--market-bear)_20%,transparent)] text-[var(--market-bear)] border-[color-mix(in_srgb,var(--market-bear)_40%,transparent)]",
             )}
           >
             {dragPrice.field} → {dragPrice.price.toFixed(pipDigits)}
             <span
-              className={dragPrice.pnlUsd >= 0 ? "ml-1.5 text-[#089981]" : "ml-1.5 text-[#f23645]"}
+              className={dragPrice.pnlUsd >= 0 ? "ml-1.5 text-[var(--market-bull)]" : "ml-1.5 text-[var(--market-bear)]"}
             >
               {dragPrice.pnlUsd >= 0 ? "+" : ""}${dragPrice.pnlUsd.toFixed(2)}
             </span>
@@ -4689,7 +4709,7 @@ export function ChartPanel({
           setSettingsInitialSection("scales");
           setShowChartSettings(true);
         }}
-        className="absolute right-[14px] bottom-[7px] z-10 flex h-[15px] w-[15px] items-center justify-center text-[#787b86] hover:text-white"
+        className="absolute right-[14px] bottom-[7px] z-10 flex h-[15px] w-[15px] items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
       >
         <svg width="15" height="13" viewBox="0 0 15 13" fill="none" aria-hidden="true">
           <path d="M7.5 1 13 4v5l-5.5 3L2 9V4l5.5-3Z" stroke="currentColor" strokeWidth="1.2" />

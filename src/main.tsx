@@ -7,6 +7,9 @@ import { WorkspaceReloadButton } from "./components/WorkspaceReloadButton.tsx";
 import { Root } from "./Root.tsx";
 import { ensureChartPath } from "./routing.ts";
 import { setTheme } from "./hooks/useTheme.ts";
+// Feel Pass: tokens.css is the single colour + feel system and must load
+// before the styles that consume its custom properties.
+import "./styles/tokens.css";
 import "./styles/global.css";
 import "./styles/app.css";
 

@@ -1,0 +1,339 @@
+/**
+ * tokens.css — the ONE permanent colour + feel system for Axionex.
+ *
+ * Every colour in the app is a semantic CSS custom property defined here
+ * (or a user-saved chart preset, which overrides these at runtime via
+ * mergeChartColors — a saved preset is user DATA, never a hardcoded
+ * component colour). Components use var(--…) classes; canvas code reads
+ * the same values through src/lib/theme-tokens.ts. No hex / rgb() / hsl()
+ * literal belongs in any other stylesheet or component.
+ *
+ * Dark is the permanent TradingView-inspired default: deep, high-contrast,
+ * layered surfaces, saturated bull/bear/accent. Light is the same token
+ * set with light values. PostCSS scopes every rule under `.opencharts`
+ * (postcss.config.js), so the tokens land on the provider root; the
+ * .dark/.light class (and data-theme attribute) on <html> is what selects
+ * them. Canvas code must read them off `.opencharts`, never <html> —
+ * see src/lib/theme-tokens.ts.
+ *
+ * This file also carries the Feel layer: layered depth, 150ms ease motion,
+ * live price-flash + live-dot pulse, tabular numerals, and the
+ * prefers-reduced-motion guard. Feel is part of the permanent theme, not
+ * an option — there is one Axionex, and it feels alive.
+ */
+
+/* ── Semantic tokens ─────────────────────────────────────────────── */
+:root,
+[data-theme="dark"],
+.dark {
+  /* Surfaces: the chart sits a touch lighter than the shell, panels lift. */
+  --surface-canvas: #101113;
+  --surface-panel: #131722;
+  --surface-elevated: #1a1d29;
+  --surface-hover: #1e222d;
+  --surface-active: #303030;
+
+  /* Borders & grid. */
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --chart-grid-line: rgba(85, 88, 93, 0.2);
+  --chart-crosshair: rgba(156, 156, 156, 0.51);
+  --chart-crosshair-label: #36514e;
+  --chart-crosshair-highlight: rgba(255, 255, 255, 0.05);
+  --chart-price-line: #35443f;
+  --chart-watermark: rgba(255, 255, 255, 0.03);
+
+  /* Typography — FreeChart warmth: warm off-white, not cold grey. */
+  --text-primary: #e0e0e0;
+  --text-secondary: rgba(245, 242, 237, 0.88);
+  --text-muted: #787b86;
+  --text-active: #b8b8b8;
+  --text-on-accent: #ffffff;
+
+  /* Semantics & market states — TradingView's own values, kept exact. */
+  --accent-primary: #2962ff;
+  --market-bull: #089981;
+  --market-bear: #f23645;
+  --market-warn: #ff9800;
+  --market-volume-bull: rgba(8, 153, 129, 0.5);
+  --market-volume-bear: rgba(242, 54, 69, 0.5);
+  --market-volume-line: #26a69a;
+  --market-volume-falling: #ef5350;
+  --market-volume-ma: #2962ff;
+
+  /* Chart candles (dark). */
+  --chart-candle-up: #57b7a5;
+  --chart-candle-down: #ce7a82;
+  --chart-candle-up-border: #57b7a5;
+  --chart-candle-down-border: #ce7a82;
+  --chart-candle-up-wick: #79c6b5;
+  --chart-candle-down-wick: #de9297;
+
+  /* Sessions (base colour; alpha applied by the renderer). */
+  --session-asia: #ffc832;
+  --session-london: #32c8ff;
+  --session-newyork: #ff5050;
+
+  /* Replay markers. */
+  --replay-buy: #2196f3;
+  --replay-sell: #ff9800;
+  --replay-rule: #ff1744;
+
+  /* Indicators — tokenized registry colours (A-031: the Indicators dialog
+     still lists Session Breaks + Volume only; these tokens drive whatever
+     indicator series the app paints, they do not re-list anything). */
+  --indicator-ma-fast: #f0b90b;
+  --indicator-ma-slow: #e377c2;
+  --indicator-bb-band: #26a69a;
+  --indicator-bb-fill: rgba(38, 166, 154, 0.12);
+  --indicator-rsi: #8884d8;
+  --indicator-macd-line: #2196f3;
+  --indicator-macd-signal: #ff7043;
+  --indicator-atr: #ff7043;
+  --indicator-stoch: #ab47bc;
+  --indicator-vwap: #42a5f5;
+
+  /* Feed dots. */
+  --feed-idle: #636363;
+  --feed-online: #089981;
+  --feed-cached: #2196f3;
+
+  /* Settings dialog (FreeChart: flat dark panel, soft border, 6px). */
+  --surface-dialog: #0f1729;
+  --border-dialog: rgba(255, 255, 255, 0.12);
+
+  /* Cream motion — butter-smooth, never snappy. ease-cream is the only
+     easing in the app for interactive motion; hover is 150ms, panel and
+     dialog entrances 260ms. */
+  --ease-cream: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-hover: 150ms;
+  --duration-panel: 260ms;
+
+  /* Feel: shadows + price-flash tints. */
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 16px rgba(0, 0, 0, 0.25);
+  --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.45);
+  --flash-up: rgba(8, 153, 129, 0.28);
+  --flash-down: rgba(242, 54, 69, 0.28);
+}
+
+[data-theme="light"],
+.light {
+  --surface-canvas: #9d9fb6;
+  --surface-panel: #ffffff;
+  --surface-elevated: #f5f5f5;
+  --surface-hover: rgba(0, 0, 0, 0.05);
+  --surface-active: #303030;
+
+  --border-hairline: rgba(0, 0, 0, 0.12);
+  --chart-grid-line: rgba(26, 26, 26, 0.2);
+  --chart-crosshair: rgba(156, 156, 156, 0.51);
+  --chart-crosshair-label: #34485c;
+  --chart-crosshair-highlight: rgba(0, 0, 0, 0.05);
+  --chart-price-line: #202328;
+  --chart-watermark: rgba(0, 0, 0, 0.03);
+
+  --text-primary: #000000;
+  --text-secondary: #5d606b;
+  --text-muted: #787b86;
+  --text-active: #b8b8b8;
+  --text-on-accent: #ffffff;
+
+  --accent-primary: #2962ff;
+  --market-bull: #089981;
+  --market-bear: #f23645;
+  --market-warn: #ff9800;
+  --market-volume-bull: rgba(8, 153, 129, 0.5);
+  --market-volume-bear: rgba(242, 54, 69, 0.5);
+  --market-volume-line: #26a69a;
+  --market-volume-falling: #ef5350;
+  --market-volume-ma: #2962ff;
+
+  --chart-candle-up: #3179f526;
+  --chart-candle-down: #0f0f0fa9;
+  --chart-candle-up-border: #000000;
+  --chart-candle-down-border: #000000;
+  --chart-candle-up-wick: #000000;
+  --chart-candle-down-wick: #000000;
+
+  --session-asia: #ffc832;
+  --session-london: #32c8ff;
+  --session-newyork: #ff5050;
+
+  --replay-buy: #2196f3;
+  --replay-sell: #ff9800;
+  --replay-rule: #ff1744;
+
+  --indicator-ma-fast: #f0b90b;
+  --indicator-ma-slow: #e377c2;
+  --indicator-bb-band: #26a69a;
+  --indicator-bb-fill: rgba(38, 166, 154, 0.12);
+  --indicator-rsi: #8884d8;
+  --indicator-macd-line: #2196f3;
+  --indicator-macd-signal: #ff7043;
+  --indicator-atr: #ff7043;
+  --indicator-stoch: #ab47bc;
+  --indicator-vwap: #42a5f5;
+
+  --feed-idle: #636363;
+  --feed-online: #089981;
+  --feed-cached: #2196f3;
+
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.12), 0 4px 16px rgba(0, 0, 0, 0.1);
+  --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.22);
+  --flash-up: rgba(8, 153, 129, 0.22);
+  --flash-down: rgba(242, 54, 69, 0.22);
+
+  --surface-dialog: #ffffff;
+  --border-dialog: rgba(0, 0, 0, 0.12);
+
+  --ease-cream: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-hover: 150ms;
+  --duration-panel: 260ms;
+}
+
+/* ── Feel layer ──────────────────────────────────────────────────── */
+/* Dense, crisp, institutional. No padded bubbly cards, no wasted space. */
+
+/* Tabular numerals on every price, OHLC value, percentage and axis label,
+   so live ticks never jitter the layout sideways. */
+.ax-numeric,
+.nexus-chart-toolbar,
+.ax-legend,
+[data-numeric] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Top bar: a subtle vertical gradient + hairline, so the shell reads as a
+   surface above the chart instead of one flat plane. */
+.ax-topbar {
+  background: linear-gradient(180deg, var(--surface-elevated), var(--surface-panel));
+  border-bottom: 1px solid var(--border-hairline);
+  letter-spacing: -0.01em;
+}
+
+/* Chart surface: distinct from the shell, with a hairline frame. */
+.ax-chart-surface {
+  background: var(--surface-canvas);
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+}
+
+/* Elevated panels (dialogs, popovers, right dock sections). */
+.ax-elevated {
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-panel);
+  border: 1px solid var(--border-hairline);
+}
+
+/* Cream motion on every interactive surface — hover, press, focus.
+   No snappy jumps anywhere in the workstation: 150ms for hover colour,
+   200ms cream for transform, and a soft press scale so buttons feel
+   tactile instead of stiff. */
+.ax-motion,
+button,
+[role="button"],
+a {
+  transition:
+    background-color var(--duration-hover) var(--ease-cream),
+    color var(--duration-hover) var(--ease-cream),
+    border-color var(--duration-hover) var(--ease-cream),
+    opacity var(--duration-hover) var(--ease-cream),
+    transform 200ms var(--ease-cream),
+    box-shadow 200ms var(--ease-cream),
+    filter 200ms var(--ease-cream);
+}
+button:active {
+  transform: scale(0.97);
+}
+
+/* Quote-box (BUY/SELL) colours, token-driven. */
+.ax-quote-solid-buy {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+}
+.ax-quote-solid-buy:hover {
+  filter: brightness(1.1);
+}
+.ax-quote-solid-sell {
+  border-color: var(--market-bear);
+  background: var(--market-bear);
+  color: var(--text-on-accent);
+}
+.ax-quote-solid-sell:hover {
+  filter: brightness(1.1);
+}
+.ax-quote-outline-buy {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+.ax-quote-outline-buy:hover {
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+}
+.ax-quote-outline-sell {
+  border-color: var(--market-bear);
+  color: var(--market-bear);
+}
+.ax-quote-outline-sell:hover {
+  background: var(--market-bear);
+  color: var(--text-on-accent);
+}
+
+/* Live feedback: the connection dot breathes; the legend's close value
+   flashes a tint on each tick and fades, so the chart feels alive without
+   flashing the whole screen. */
+@keyframes ax-live-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--market-bull) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--market-bull) 0%, transparent);
+  }
+}
+.ax-live-dot {
+  animation: ax-live-pulse 2s ease-in-out infinite;
+}
+
+@keyframes ax-flash-up {
+  from {
+    background-color: var(--flash-up);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@keyframes ax-flash-down {
+  from {
+    background-color: var(--flash-down);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.ax-flash-up {
+  animation: ax-flash-up 600ms ease-out;
+  border-radius: 3px;
+}
+.ax-flash-down {
+  animation: ax-flash-down 600ms ease-out;
+  border-radius: 3px;
+}
+
+/* Legend typography: tighter, TradingView-like. */
+.ax-legend {
+  letter-spacing: -0.01em;
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ax-motion,
+  button,
+  [role="button"],
+  a,
+  .ax-live-dot,
+  .ax-flash-up,
+  .ax-flash-down {
+    transition: none !important;
+    animation: none !important;
+  }
+}

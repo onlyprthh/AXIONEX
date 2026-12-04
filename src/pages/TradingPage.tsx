@@ -857,7 +857,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   return (
     <div data-focus={hosted && focusMode} className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
       <ActivePriceAlarm />
-      <div className={`flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
+      <div className={`ax-topbar flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
         {mainMenu}
         {/* The mobile commands button is the mobile route to the
             watchlist/inspector (command palette → "Open watchlist"); it
@@ -948,7 +948,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         </div>
 
         <div className="nexus-chart-stack flex min-w-0 flex-1 flex-col gap-[4px]">
-          <div className="nexus-chart-surface flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
+          <div className="nexus-chart-surface ax-chart-surface flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
             <div className={overviewOn ? `grid min-h-0 flex-1 ${activeLayout.grid} gap-[4px] overflow-hidden bg-background` : "flex min-h-0 flex-1 flex-col"}>
             {displayedSlots.map(index=>{
               const active=index===activePane;
@@ -981,7 +981,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                     onCursorMode={selectCursor}
                   />}
                 </div>
-                {overviewOn&&active&&<div className="pointer-events-none absolute inset-0 z-20 ring-1 ring-inset ring-[#2962ff]" />}
+                {overviewOn&&active&&<div className="pointer-events-none absolute inset-0 z-20 ring-1 ring-inset ring-[var(--accent-primary)]" />}
               </div>;
             })}
             </div>

@@ -51,7 +51,7 @@ export default {
         sm: "calc(var(--radius) - 4px)",
       },
       fontFamily: {
-        sans: ["-apple-system", "BlinkMacSystemFont", '"Trebuchet MS"', "Roboto", "Ubuntu", "sans-serif"],
+        sans: ["Inter", '"SF Pro Text"', "system-ui", "-apple-system", '"Segoe UI"', "Roboto", "sans-serif"],
         mono: ["JetBrains Mono", "Fira Code", "SF Mono", "monospace"],
       },
       keyframes: {

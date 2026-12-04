@@ -58,7 +58,8 @@ describe("chart settings and indicator library", () => {
   it("uses the graphite dark palette and applies candle overrides by direction", () => {
     const colors = mergeChartColors(CHART_COLORS.dark, { ...DEFAULT_CHART_PREFS, candleUpColor: "#123456" });
     expect(colors.background).toBe("#101113");
-    expect(colors.text).toBe("#d4d6da");
+    // Feel Pass (4 Dec 2026): warm off-white, as measured on TheFreeChart.
+    expect(colors.text).toBe("#e0e0e0");
     expect(colors.candles).toEqual({
       upColor: "#123456",
       borderUpColor: "#57b7a5",
