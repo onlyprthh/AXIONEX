@@ -121,6 +121,15 @@ export interface Quote {
   /** Providers with a single price may repeat it in both legacy fields. */
   priceBasis?: PriceBasis;
   source?: string;
+  /**
+   * TradingView server time (ms) of the last price, when the relay
+   * provides it (bar messages carry the quote session's `lp_time`). The
+   * bar countdown runs on this clock instead of the laptop's, so a laptop
+   * clock 1–2 s fast can't read the countdown short vs tradingview.com.
+   * Absent for providers that carry no server clock — their ticks keep
+   * local receipt time.
+   */
+  serverTime?: number;
 }
 
 /** Pushed by `marketData.subscribe`. */

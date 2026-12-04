@@ -423,7 +423,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     };
     socket.onmessage = (event: MessageEvent) => {
       if (ws !== socket) return;
-      let msg: { type?: string; symbol?: string; timeframe?: string; bar?: RelayBar };
+      let msg: { type?: string; symbol?: string; timeframe?: string; bar?: RelayBar; serverTime?: number };
       try {
         msg = JSON.parse(String(event.data)) as typeof msg;
       } catch {
@@ -445,11 +445,16 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       const barBook = validBook(msg.bar.bid, msg.bar.ask);
       if (barBook) latestBook.set(msg.symbol, { ...barBook, atMs: Date.now() });
       const book = barBook ?? freshBook(msg.symbol);
+      // TradingView server time of the last price (ms), carried on the bar
+      // message — the countdown runs on this clock, not the laptop's.
+      // Invalid or absent stays undefined; downstream falls back to local.
+      const serverTime =
+        typeof msg.serverTime === "number" && Number.isFinite(msg.serverTime) && msg.serverTime > 0 ? msg.serverTime : undefined;
       feedStatus.tick(TV_RELAY_PROVIDER_ID, `streaming ${msg.symbol}`);
       if (book) {
-        emitTick?.({ symbol: msg.symbol, bid: book.bid, ask: book.ask, timestamp: Date.now(), priceBasis: "bid-ask" });
+        emitTick?.({ symbol: msg.symbol, bid: book.bid, ask: book.ask, timestamp: Date.now(), priceBasis: "bid-ask", serverTime });
       } else {
-        emitTick?.({ symbol: msg.symbol, bid: close, ask: close, timestamp: Date.now(), priceBasis: "last" });
+        emitTick?.({ symbol: msg.symbol, bid: close, ask: close, timestamp: Date.now(), priceBasis: "last", serverTime });
       }
     };
     socket.onclose = () => {

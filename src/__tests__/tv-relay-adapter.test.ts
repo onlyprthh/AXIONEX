@@ -275,6 +275,49 @@ describe("tvRelay live stream", () => {
     p.dispose?.();
   });
 
+  it("carries the relay's TradingView server time on ticks", async () => {
+    // The bar countdown runs on TV's clock, not the laptop's (4 Dec 2026:
+    // a 1–2 s fast laptop clock read the countdown 1–2 s short vs TV).
+    // The relay attaches the quote session's lp_time as `serverTime` on
+    // each bar message; the adapter must surface it on the tick, and drop
+    // it — never trust it — when it is absent or invalid.
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; }
+    }
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    const ticks: Array<{ symbol: string; serverTime?: number }> = [];
+    p.setInterest(["FX:EURUSD"], (t) => ticks.push(t));
+    sockets[0]!.onopen?.();
+    const serverTime = Date.now() - 400;
+    const bar = (close: number, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ type: "bar", symbol: "FX:EURUSD", timeframe: "15m", bar: { time: 1796021100, open: 1, high: 2, low: 1, close }, ...extra });
+    sockets[0]!.onmessage?.({ data: bar(1.0812, { serverTime }) });
+    expect(ticks).toHaveLength(1);
+    expect(ticks[0]!.serverTime).toBe(serverTime);
+    // No serverTime on the message → undefined; the countdown falls back to the laptop.
+    sockets[0]!.onmessage?.({ data: bar(1.0813) });
+    expect(ticks).toHaveLength(2);
+    expect(ticks[1]!.serverTime).toBeUndefined();
+    // An invalid serverTime is dropped, never trusted.
+    sockets[0]!.onmessage?.({ data: bar(1.0814, { serverTime: -5 }) });
+    expect(ticks).toHaveLength(3);
+    expect(ticks[2]!.serverTime).toBeUndefined();
+    p.dispose?.();
+  });
+
   it("revives after dispose: the composite disposes on every disconnect (StrictMode remount included)", async () => {
     const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; readyState: number; close: () => void }> = [];
     class FakeSocket {

@@ -25,7 +25,9 @@ describe("market event integrity", () => {
         wsClient.emit("market-data", {...base, occurredAt:1760000000000});
       });
       expect(updateTick).toHaveBeenCalledTimes(1);
-      expect(updateTick).toHaveBeenCalledWith("FX:EURUSD",1,1,1760000000000,undefined,undefined);
+      // 7th arg is the relay's TradingView server time (undefined here:
+      // the event carries none, and the countdown falls back to the laptop).
+      expect(updateTick).toHaveBeenCalledWith("FX:EURUSD",1,1,1760000000000,undefined,undefined,undefined);
     } finally { view.unmount(); client.clear(); useTradingStore.setState({updateTick:previous}); }
   });
   it("rejects malformed and out-of-order candles while allowing updates within a bar", () => {

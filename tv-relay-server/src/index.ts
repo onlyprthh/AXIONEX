@@ -30,7 +30,12 @@
  *   quote session for every subscribed symbol and attaches its latest
  *   bid/ask to each bar message, so ticks carry the real spread instead
  *   of bid=ask=bar close. The book is the live quote at broadcast time,
- *   not the bar's own tick.
+ *   not the bar's own tick. Each bar also carries `serverTime` — the
+ *   quote session's `lp_time` (TradingView server time of the last price,
+ *   ms) — so the app's bar countdown can run on TV's clock instead of
+ *   the laptop's: a laptop clock 1–2 s fast reads the countdown 1–2 s
+ *   short vs tradingview.com. Omitted when the book has no `lp_time`;
+ *   the app then falls back to its local clock.
  *
  * Timeframes accept the app's form ("1m", "15m", "1h", "4h", "1d", "1w",
  * "1M") and TradingView's bare-minute form ("15", "60").
@@ -274,7 +279,7 @@ const feeds = new Map<string, Feed>();
 // (several timeframes of one symbol share one quote subscription).
 let quoteSession: QuoteSession | null = null;
 let quoteClient: TradingViewClient | null = null;
-const quoteBooks = new Map<string, { bid: number; ask: number }>();
+const quoteBooks = new Map<string, { bid: number; ask: number; lpTime?: number }>();
 const quoteSubs = new Map<string, QuoteSubscription>();
 const quoteRefCounts = new Map<string, number>();
 
@@ -322,7 +327,11 @@ function subscribeQuote(symbol: string): void {
       (quote.bid as number) > 0 &&
       (quote.ask as number) >= (quote.bid as number)
     ) {
-      quoteBooks.set(symbol, { bid: quote.bid as number, ask: quote.ask as number });
+      // lp_time is TradingView server time of the last price (Unix
+      // seconds); carried on bar messages as `serverTime` so the app's
+      // bar countdown runs on TV's clock, not the laptop's.
+      const lpTime = Number.isFinite(quote.lp_time) && (quote.lp_time as number) > 0 ? (quote.lp_time as number) : undefined;
+      quoteBooks.set(symbol, { bid: quote.bid as number, ask: quote.ask as number, lpTime });
     }
   });
   sub.on("error", (err) => warn(`[relay] quote ${symbol} error:`, (err as Error)?.message ?? err));
@@ -355,7 +364,17 @@ function barMessage(feed: Feed, bar: RelayBar): string {
     book && Number.isFinite(book.bid) && Number.isFinite(book.ask) && book.bid > 0 && book.ask >= book.bid
       ? { ...bar, bid: book.bid, ask: book.ask }
       : bar;
-  return JSON.stringify({ type: "bar", symbol: feed.symbol, timeframe: feed.timeframe, bar: full });
+  // TradingView server time of the last price (ms), from the quote book's
+  // lp_time — the app's bar countdown extrapolates "now" from this stamp
+  // instead of the laptop clock. Omitted when the book has no lp_time.
+  const serverTime = book?.lpTime != null && Number.isFinite(book.lpTime) && book.lpTime > 0 ? book.lpTime * 1000 : undefined;
+  return JSON.stringify({
+    type: "bar",
+    symbol: feed.symbol,
+    timeframe: feed.timeframe,
+    bar: full,
+    ...(serverTime != null ? { serverTime } : {}),
+  });
 }
 
 function feedKey(symbol: string, timeframe: string): string {
