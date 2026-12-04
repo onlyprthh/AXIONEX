@@ -1,8 +1,11 @@
-import { useEffect,useState } from "react";
+import { useEffect,useMemo,useState } from "react";
 import { Modal } from "./ui.tsx";
 import { alertsCollection,withAlertWriteLock,SYNC_REMOTE_EVENT,type AlertRow } from "../../services/persistence.ts";
+import { useSymbols } from "../../services/queries.ts";
 import { useTradingStore } from "../../services/store.tsx";
 import { uid } from "../../lib/uid.ts";
+import { priceDigitsFor } from "../../lib/price-digits.ts";
+import { fmtPrice } from "./detailFormat.ts";
 import { alreadyPastLevel, findDuplicateAlert, quoteIsFresh, PRICE_ALERT_TYPES,PRICE_ALERT_NAMES,type PriceAlertType } from "../../lib/price-alerts.ts";
 import { enableAlertAudio,playPriceAlert } from "../../lib/alert-sound.ts";
 import { displayTicker } from "../../market/symbols.ts";
@@ -15,6 +18,22 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
   const [busy,setBusy]=useState(false);
   // Live ticks, so an armed alert whose level is already past can say so (G6).
   const ticks=useTradingStore((s)=>s.ticks);
+  // Tick sizes for the saved rows (one cached query, never a resolve per
+  // row): each row formats at its own symbol's digit precision.
+  const { data: knownSymbols = [] } = useSymbols();
+  const tickSizeByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of knownSymbols) {
+      if (s.id) map.set(s.id, s.tickSize);
+      if (s.name) map.set(s.name, s.tickSize);
+    }
+    return map;
+  }, [knownSymbols]);
+  // The stored price stays raw (full float32 value); only the rendering is
+  // rounded, at the row symbol's own digit precision — a tainted value like
+  // 1.083050012588501 must never leak into the UI.
+  const fmtAlertPrice = (rowSymbol: string, price: number) =>
+    fmtPrice(price, priceDigitsFor({ tickSize: tickSizeByKey.get(rowSymbol), symbol: rowSymbol }, price));
   const refresh=()=>setRows(readPriceAlerts());
   useEffect(()=>{
     const read=()=>setRows(readPriceAlerts());
@@ -25,7 +44,7 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
     const n=Number(level);if(!Number.isFinite(n)||n<=0||busy)return;
     // G8: an identical armed alert already exists — refuse the duplicate
     // instead of silently stacking two alerts that fire together.
-    if(findDuplicateAlert(readPriceAlerts(),symbol,kind,n)){setMessage(`An identical armed alert already exists — ${displayTicker(symbol)} · ${PRICE_ALERT_NAMES[kind]} ${n}.`);return;}
+    if(findDuplicateAlert(readPriceAlerts(),symbol,kind,n)){setMessage(`An identical armed alert already exists — ${displayTicker(symbol)} · ${PRICE_ALERT_NAMES[kind]} ${fmtPrice(n, digits)}.`);return;}
     setBusy(true);setMessage("");
     const audio=await enableAlertAudio();
     const at=new Date().toISOString();
@@ -40,7 +59,7 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
         refresh();window.dispatchEvent(new Event(ALERTS_CHANGED));
         return p;
       });
-      if(!pending){setMessage(`An identical armed alert already exists — ${displayTicker(symbol)} · ${PRICE_ALERT_NAMES[kind]} ${n}.`);return;}
+      if(!pending){setMessage(`An identical armed alert already exists — ${displayTicker(symbol)} · ${PRICE_ALERT_NAMES[kind]} ${fmtPrice(n, digits)}.`);return;}
       const ok=await pending;
       // G6: say so at creation when the price is already past the level —
       // the alert waits for a round trip instead of firing immediately.
@@ -64,7 +83,7 @@ export function CreateAlertPanel({open,onClose,symbol,price,digits}:{open:boolea
       {message&&<p role="status" className="my-2 text-xs">{message}</p>}
       <div className="border-t border-border pt-3 font-semibold">Saved alerts ({rows.length})</div>
       {rows.length===0&&<p className="py-3 text-xs text-muted-foreground">No price alerts yet.</p>}
-      {rows.map(row=>{const q=ticks[row.symbol];const past=row.enabled&&!!q&&quoteIsFresh(q)&&alreadyPastLevel(row.condition.kind as PriceAlertType,Number(row.condition.price),q);return <div key={row.id} className="flex items-center gap-2 border-b border-border py-3"><div className="min-w-0 flex-1"><div className="truncate">{displayTicker(row.symbol)} · {PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} {String(row.condition.price)}</div><div className="text-xs text-muted-foreground">{past?"Already past level — waits for a round trip":row.enabled?"Armed":"Triggered"}</div></div>{!row.enabled&&<button type="button" onClick={()=>{void rearm(row);}} className="rounded px-2 py-1 hover:bg-secondary">Rearm</button>}<button type="button" onClick={()=>{void remove(row);}} className="rounded px-2 py-1 hover:bg-secondary">Remove</button></div>;})}
+      {rows.map(row=>{const q=ticks[row.symbol];const past=row.enabled&&!!q&&quoteIsFresh(q)&&alreadyPastLevel(row.condition.kind as PriceAlertType,Number(row.condition.price),q);return <div key={row.id} className="flex items-center gap-2 border-b border-border py-3"><div className="min-w-0 flex-1"><div className="truncate">{displayTicker(row.symbol)} · {PRICE_ALERT_NAMES[row.condition.kind as PriceAlertType]} {fmtAlertPrice(row.symbol, Number(row.condition.price))}</div><div className="text-xs text-muted-foreground">{past?"Already past level — waits for a round trip":row.enabled?"Armed":"Triggered"}</div></div>{!row.enabled&&<button type="button" onClick={()=>{void rearm(row);}} className="rounded px-2 py-1 hover:bg-secondary">Rearm</button>}<button type="button" onClick={()=>{void remove(row);}} className="rounded px-2 py-1 hover:bg-secondary">Remove</button></div>;})}
     </div>
   </Modal>;
 }
