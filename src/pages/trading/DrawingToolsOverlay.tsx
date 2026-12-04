@@ -330,7 +330,7 @@ function FibLevelsRow({ drawing, patch }: DrawingEditorProps) {
               <span>Thickness</span><WidthButtons current={style?.width ?? drawing.fibLevelsWidth ?? DEFAULT_DRAWING_STROKE} onPick={width => setLevelStyle(level,{width})}/>
               <span>Line style</span><LineStyleButtons current={style?.lineStyle ?? drawing.fibLevelsLineStyle ?? "solid"} onPick={lineStyle => setLevelStyle(level,{lineStyle})}/>
               <input aria-label={`Text level ${level}`} type="text" placeholder="Level text" value={drawing.fibLevelTexts?.[String(level)] ?? ""} onChange={e => patch({fibLevelTexts:{...drawing.fibLevelTexts,[String(level)]:e.target.value}})} className="fib-control"/>
-              {isCustom && <button type="button" aria-label={`Remove level ${level}`} onClick={() => { close(); removeLevel(level); }} className="text-[#f23645]">Remove custom level</button>}
+              {isCustom && <button type="button" aria-label={`Remove level ${level}`} onClick={() => { close(); removeLevel(level); }} className="text-destructive">Remove custom level</button>}
             </div>
           </>}</FibPopup>
         </div>;
@@ -458,7 +458,7 @@ function PositionPriceRow({
           className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right"
         />
       </SettingsRow>
-      {error && <p role="alert" className="pt-1 text-right text-[11px] text-[#f23645]">{error}</p>}
+      {error && <p role="alert" className="pt-1 text-right text-[11px] text-destructive">{error}</p>}
     </div>
   );
 }
@@ -537,7 +537,7 @@ function PositionTicksRow({
           className="bg-secondary text-xs rounded px-1.5 py-1 border border-border w-28 text-right"
         />
       </SettingsRow>
-      {error && <p role="alert" className="pt-1 text-right text-[11px] text-[#f23645]">{error}</p>}
+      {error && <p role="alert" className="pt-1 text-right text-[11px] text-destructive">{error}</p>}
     </div>
   );
 }
@@ -1766,7 +1766,7 @@ export function DrawingSettingsDialog({
                 onRemove();
                 closeDialog();
               }}
-              className="flex items-center gap-1.5 px-2 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+              className="flex items-center gap-1.5 px-2 py-1 rounded text-xs text-destructive hover:bg-[#f23645]/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             >
               <Trash2 className="h-3 w-3" />
               Delete
@@ -1819,7 +1819,7 @@ export function DrawingSettingsDialog({
                   setTemplates((ts) => ts.filter((t) => t.name !== selectedTemplate));
                   setSelectedTemplate("");
                 }}
-                className="px-1.5 py-1 rounded text-xs text-[#f23645] hover:bg-[#f23645]/10"
+                className="px-1.5 py-1 rounded text-xs text-destructive hover:bg-[#f23645]/10"
               >
                 Delete
               </button>
@@ -2168,10 +2168,10 @@ export function MultiDrawingSettingsDialog({
                 Use special math signs to displace selected drawings: +, -, /, * for price and +, - for bar index.
               </p>
               {priceExpr && !parsedPrice && (
-                <p className="text-xs text-[#f23645]">Price displacement is not valid — use +, -, * or / followed by a number (e.g. /2).</p>
+                <p className="text-xs text-destructive">Price displacement is not valid — use +, -, * or / followed by a number (e.g. /2).</p>
               )}
               {barExpr && !parsedBar && (
-                <p className="text-xs text-[#f23645]">Bar displacement is not valid — use + or - followed by a whole number (e.g. +1).</p>
+                <p className="text-xs text-destructive">Bar displacement is not valid — use + or - followed by a whole number (e.g. +1).</p>
               )}
               {(parsedPrice || parsedBar) && (
                 <p className="text-xs text-muted-foreground">
@@ -2257,7 +2257,7 @@ function MenuItem({
       onClick={onClick}
       className={cn(
         "flex w-full items-center gap-2 px-3 py-1.5 text-xs hover:bg-secondary text-left",
-        danger ? "text-[#f23645]" : "text-foreground",
+        danger ? "text-destructive" : "text-foreground",
         disabled && "cursor-not-allowed opacity-40 hover:bg-transparent",
       )}
     >

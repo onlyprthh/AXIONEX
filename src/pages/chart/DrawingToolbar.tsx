@@ -232,7 +232,7 @@ export function DrawingToolbar({
       // position wins over the anchor. Positioned by left / top,
       // not a transform: a transformed toolbar would be the frame its
       // fixed-position popups (the colour pickers) are placed in.
-      className="absolute z-20 flex h-[38px] select-none items-center rounded-md border border-border bg-popover px-[3px] text-foreground shadow-[0_2px_8px_rgba(0,0,0,0.15)]"
+      className="absolute z-20 flex h-[38px] select-none items-center rounded-md border border-border bg-popover px-[3px] text-foreground shadow-[var(--shadow-floating)]"
       style={pos ? { left: pos.left, top: pos.top } : { right: 16, top: 11 }}
     >
       {/* A-038: drag grip — grab here to move the bar anywhere in the

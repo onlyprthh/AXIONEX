@@ -114,7 +114,7 @@ export function WatchlistPanel({
             "px-2 py-0.5 rounded whitespace-nowrap flex items-center gap-0.5",
             selectedCat === "★"
               ? "bg-primary text-primary-foreground"
-              : "hover:bg-secondary text-yellow-400",
+              : "hover:bg-secondary text-warning",
           )}
         >
           <Star className="h-2.5 w-2.5" fill="currentColor" />
@@ -176,7 +176,7 @@ export function WatchlistPanel({
                 }}
                 className={cn(
                   "shrink-0 mr-1",
-                  isFav ? "text-yellow-400" : "text-muted-foreground/20 hover:text-yellow-400/60",
+                  isFav ? "text-warning" : "text-muted-foreground/20 hover:text-warning/60",
                 )}
               >
                 <Star className="h-3 w-3" fill={isFav ? "currentColor" : "none"} />

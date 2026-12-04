@@ -54,12 +54,12 @@ const STATE_LABEL: Record<TableDiagnostic["state"], string> = {
 };
 
 const STATE_DOT: Record<TableDiagnostic["state"], string> = {
-  synced: "bg-emerald-500",
-  saving: "bg-amber-400",
-  offline: "bg-amber-400",
-  retrying: "bg-amber-400",
-  attention: "bg-red-500",
-  local: "bg-zinc-400",
+  synced: "bg-success",
+  saving: "bg-warning",
+  offline: "bg-warning",
+  retrying: "bg-warning",
+  attention: "bg-destructive",
+  local: "bg-muted-foreground",
 };
 
 export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: () => void;symbol?:string;drawings?:DrawingLine[] }) {
@@ -281,7 +281,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
         <div className="mt-3 grid grid-cols-3 gap-2">
           {[["Waiting to save",diag.pendingTotal],["Preserved for review",preservedActive.length],["Need attention",diag.attentionTotal]].map(([label,value])=><div key={label} className="rounded-md border border-border bg-card p-2"><div className="text-lg font-semibold tabular-nums">{value}</div><div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div></div>)}
         </div>
-        <p className="mt-3 border-t border-border pt-2">Other devices: <span className={diag.realtime.status==="connected"?"text-emerald-400":"text-muted-foreground"}>{diag.realtime.status==="connected"?"Live sync connected":diag.realtime.status==="polling"?"Periodic updates":diag.realtime.status==="connecting"?"Connecting…":"Live sync not confirmed"}</span></p>
+        <p className="mt-3 border-t border-border pt-2">Other devices: <span className={diag.realtime.status==="connected"?"text-success":"text-muted-foreground"}>{diag.realtime.status==="connected"?"Live sync connected":diag.realtime.status==="polling"?"Periodic updates":diag.realtime.status==="connecting"?"Connecting…":"Live sync not confirmed"}</span></p>
       </section>}
       {symbol&&<section className="mt-3 rounded-md border border-border p-2 space-y-2" aria-label="Drawing verification">
         <div className="flex items-center justify-between"><p className="text-sm font-semibold">Your drawings</p><span className="text-muted-foreground">{symbol}</span></div>
@@ -305,19 +305,19 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
         </div>}
         {verification&&!stillVerified&&<p>Chart changed since last check. Verify again.</p>}
       </section>}
-      {verifyError&&<p role="alert" className="mt-2 text-red-400">{verifyError}</p>}
+      {verifyError&&<p role="alert" className="mt-2 text-destructive">{verifyError}</p>}
       {!diag ? (
         <p className="mt-2 text-muted-foreground">Loading…</p>
       ) : (
         <div className="mt-2 space-y-3">
           {/* Preserved for review — collapsed by default (see state above). */}
           {preservedActive.length > 0 && (
-            <div className="rounded-lg border border-amber-500/40 p-3">
+            <div className="rounded-lg border border-warning/40 p-3">
               <button
                 type="button"
                 aria-expanded={showPreserved}
                 onClick={() => setShowPreserved((v) => !v)}
-                className="flex w-full cursor-pointer items-center gap-1 text-left font-medium text-amber-400"
+                className="flex w-full cursor-pointer items-center gap-1 text-left font-medium text-warning"
               >
                 <span aria-hidden="true">{showPreserved ? "▾" : "▸"}</span>
                 Preserved for review <span className="ml-1 font-normal text-muted-foreground">({preservedActive.length})</span>
@@ -327,10 +327,10 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                   <p className="mt-2 text-muted-foreground">Two edits diverged, so the merge kept one version live and preserved the other here. Restoring brings it back as a copy — nothing is overwritten, nothing is deleted by dismissing.</p>
                   <button type="button" disabled={rechecking || preservedBusy !== null} onClick={()=>void recheck()} className="mt-2 rounded border border-border px-2 py-1">{rechecking?"Checking database…":"Recheck preserved copies against database"}</button>
                   {recheckResult && <p role="status" className="mt-1 text-muted-foreground">{recheckResult}</p>}
-                  {resolutionError && <p role="alert" className="mt-1 text-red-400">{resolutionError}</p>}
+                  {resolutionError && <p role="alert" className="mt-1 text-destructive">{resolutionError}</p>}
                   <div className="mt-1 space-y-1.5">
                     {preservedActive.map((e) => (
-                  <div key={e.id} className="rounded border border-amber-500/40 px-2 py-1.5">
+                  <div key={e.id} className="rounded border border-warning/40 px-2 py-1.5">
                     <p>
                       {e.table} · {e.row_key}{e.field_key ? ` · key “${e.field_key}”` : ""} — {e.reason} · {new Date(e.created_at).toLocaleString()}.
                     </p>
@@ -433,7 +433,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                 <button
                   type="button"
                   onClick={quarantine}
-                  className="rounded-full border border-red-500/50 px-2.5 py-1 text-[11px] text-red-400 hover:bg-red-500/10"
+                  className="rounded-full border border-destructive/50 px-2.5 py-1 text-[11px] text-destructive hover:bg-destructive/10"
                 >
                   Clear the corrupt queue (keeps a backup)
                 </button>
@@ -478,7 +478,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                             type="button"
                             onClick={() => void discardQueued(op)}
                             disabled={preservedBusy === `discard:${op.id}`}
-                            className="rounded-full border border-red-500/50 px-2.5 py-1 text-[11px] text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                            className="rounded-full border border-destructive/50 px-2.5 py-1 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
                           >
                             Discard this queued write
                           </button>

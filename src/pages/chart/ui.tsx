@@ -338,7 +338,7 @@ export function SymbolFlags({ symbol, size = 18 }: { symbol: string; size?: numb
   if (!urls || failedFor === symbol) return null;
   if (urls.length === 1) {
     return (
-      <span aria-hidden="true" className="shrink-0 overflow-hidden rounded-full ring-1 ring-black/40" style={{ width: size, height: size }}>
+      <span aria-hidden="true" className="shrink-0 overflow-hidden rounded-full ring-1 ring-border" style={{ width: size, height: size }}>
         <img src={urls[0]} alt="" draggable={false} onError={() => setFailedFor(symbol)} className="h-full w-full object-cover" />
       </span>
     );
@@ -346,10 +346,10 @@ export function SymbolFlags({ symbol, size = 18 }: { symbol: string; size?: numb
   const [base, quote] = urls;
   return (
     <span aria-hidden="true" className="relative shrink-0" style={{ width: Math.round(size * 1.55), height: size }}>
-      <span className="absolute top-0 right-0 overflow-hidden rounded-full ring-1 ring-black/40" style={{ width: size, height: size }}>
+      <span className="absolute top-0 right-0 overflow-hidden rounded-full ring-1 ring-border" style={{ width: size, height: size }}>
         <img src={quote} alt="" draggable={false} onError={() => setFailedFor(symbol)} className="h-full w-full object-cover" />
       </span>
-      <span className="absolute top-0 left-0 overflow-hidden rounded-full ring-1 ring-black/40" style={{ width: size, height: size }}>
+      <span className="absolute top-0 left-0 overflow-hidden rounded-full ring-1 ring-border" style={{ width: size, height: size }}>
         <img src={base} alt="" draggable={false} onError={() => setFailedFor(symbol)} className="h-full w-full object-cover" />
       </span>
     </span>

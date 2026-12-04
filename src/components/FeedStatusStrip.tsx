@@ -125,9 +125,9 @@ export function FeedStatusStrip({
           </button>
         }>
           <MenuTitle>Market data sources</MenuTitle>
-          {feedMode === "backup" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">{activation.phase === "activating" ? "Turning on the backup servers…" : "Active feed: Backup servers — TV Relay disconnected"}</div>}
-          {feedMode === "relay" && relayActivation.phase === "activating" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">Turning on the TV Relay…</div>}
-          {feedMode === "relay" && relayActivation.phase === "partial" && <div className="px-3 py-1.5 text-[11px] font-medium text-amber-400">TV Relay check failed — {relayFailedChecks.map((c) => c.label).join(", ")}</div>}
+          {feedMode === "backup" && <div className="px-3 py-1.5 text-[11px] font-medium text-warning">{activation.phase === "activating" ? "Turning on the backup servers…" : "Active feed: Backup servers — TV Relay disconnected"}</div>}
+          {feedMode === "relay" && relayActivation.phase === "activating" && <div className="px-3 py-1.5 text-[11px] font-medium text-warning">Turning on the TV Relay…</div>}
+          {feedMode === "relay" && relayActivation.phase === "partial" && <div className="px-3 py-1.5 text-[11px] font-medium text-warning">TV Relay check failed — {relayFailedChecks.map((c) => c.label).join(", ")}</div>}
           {sources.map(sourceButton)}
           <MenuDivider />
           <MenuItem icon={<Activity size={15} />} onClick={() => { setSourcesOpen(false); setMonitor(true); }}>
@@ -146,9 +146,9 @@ export function FeedStatusStrip({
       aria-label="Market data source status"
     >
       <button type="button" title="Infrastructure: live traffic and cloud health" aria-label="Market infrastructure monitor" onClick={() => setMonitor(true)} className="nexus-infrastructure-button flex shrink-0 items-center gap-1 rounded p-1 text-muted-foreground hover:bg-secondary"><Activity size={14} /><span>Infrastructure</span></button>
-      {feedMode === "backup" && <span title={activation.phase === "activating" ? "Turning on the backup servers — providers are coming online one by one" : "Backup servers are serving prices — the TV Relay is disconnected"} className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">{activation.phase === "activating" ? "Turning on backup…" : "Backup servers"}</span>}
-      {feedMode === "relay" && relayActivation.phase === "activating" && <span title="Turning on the TV Relay — connection checks are running one by one" className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">Turning on TV Relay…</span>}
-      {feedMode === "relay" && relayActivation.phase === "partial" && <span title={`TV Relay check failed — ${relayFailedChecks.map((c) => `${c.label}: ${c.msg ?? "check failed"}`).join("; ")}`} className="flex shrink-0 items-center rounded bg-amber-400/10 px-1.5 text-[11px] font-medium text-amber-400">TV Relay — check failed</span>}
+      {feedMode === "backup" && <span title={activation.phase === "activating" ? "Turning on the backup servers — providers are coming online one by one" : "Backup servers are serving prices — the TV Relay is disconnected"} className="flex shrink-0 items-center rounded bg-warning/10 px-1.5 text-[11px] font-medium text-warning">{activation.phase === "activating" ? "Turning on backup…" : "Backup servers"}</span>}
+      {feedMode === "relay" && relayActivation.phase === "activating" && <span title="Turning on the TV Relay — connection checks are running one by one" className="flex shrink-0 items-center rounded bg-warning/10 px-1.5 text-[11px] font-medium text-warning">Turning on TV Relay…</span>}
+      {feedMode === "relay" && relayActivation.phase === "partial" && <span title={`TV Relay check failed — ${relayFailedChecks.map((c) => `${c.label}: ${c.msg ?? "check failed"}`).join("; ")}`} className="flex shrink-0 items-center rounded bg-warning/10 px-1.5 text-[11px] font-medium text-warning">TV Relay — check failed</span>}
       {monitor && <PanelBoundary fallback={null}><MarketMonitor currentSource={currentSource} onClose={() => setMonitor(false)} /></PanelBoundary>}
       {sources.map(sourceButton)}
     </div>

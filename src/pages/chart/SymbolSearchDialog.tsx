@@ -251,7 +251,7 @@ function SearchBody({
           aria-label={multiAdd ? "Add symbols" : title ?? "Symbol Search"}
           aria-modal="true"
           onKeyDown={(e) => { if (multiAdd && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }}
-          className="tv-plate flex h-[min(680px,calc(100vh-90px))] w-full max-w-[840px] flex-col overflow-hidden rounded-[20px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]"
+          className="tv-plate flex h-[min(680px,calc(100vh-90px))] w-full max-w-[840px] flex-col overflow-hidden rounded-[20px] text-foreground shadow-[var(--shadow-popover)]"
         >
           <div className="flex h-[52px] shrink-0 items-center justify-between px-5 pb-0 pt-1">
             <span className="text-[17px] font-semibold">{multiAdd ? "Add symbols" : title ?? "Symbol Search"}</span>

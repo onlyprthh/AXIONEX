@@ -144,7 +144,7 @@ export function ObjectTreePage(props: {
               onClick={() => setTab(t)}
               className={cn(
                 "flex-1 rounded-[6px]",
-                tab === t ? "bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.1)]" : "text-[#464646] dark:text-muted-foreground",
+                tab === t ? "bg-card text-foreground shadow-[var(--shadow-subtle)]" : "text-muted-foreground",
               )}
             >
               {t === "tree" ? "Object tree" : "Data window"}

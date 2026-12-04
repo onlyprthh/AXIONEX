@@ -343,7 +343,7 @@ export function WatchlistPage({
           cached from the previous successful poll — clearly labelled, and
           cleared the moment fresh stats arrive. Never presented as live. */}
       {statsLastKnown && (
-        <div role="status" className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-1 text-[11px] text-amber-400">
+        <div role="status" className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-1 text-[11px] text-warning">
           last known — updating…
         </div>
       )}
@@ -473,7 +473,7 @@ function WatchlistColumnsMenu({
         aria-label={label}
         checked={display.columns[key]}
         onChange={(e) => setColumn(key, e.target.checked)}
-        className="h-4 w-4 shrink-0 accent-white"
+        className="h-4 w-4 shrink-0 accent-primary"
       />
       {label}
     </label>
@@ -516,7 +516,7 @@ function WatchlistColumnsMenu({
           aria-label="Logo"
           checked={display.showLogo}
           onChange={(e) => set({ showLogo: e.target.checked })}
-          className="h-4 w-4 shrink-0 accent-white"
+          className="h-4 w-4 shrink-0 accent-primary"
         />
         Logo
       </label>
@@ -527,7 +527,7 @@ function WatchlistColumnsMenu({
           aria-label="Symbol"
           checked={display.symbolMode === "symbol"}
           onChange={() => set({ symbolMode: "symbol" })}
-          className="h-4 w-4 shrink-0 accent-white"
+          className="h-4 w-4 shrink-0 accent-primary"
         />
         Symbol
       </label>
@@ -538,7 +538,7 @@ function WatchlistColumnsMenu({
           aria-label="Name"
           checked={display.symbolMode === "name"}
           onChange={() => set({ symbolMode: "name" })}
-          className="h-4 w-4 shrink-0 accent-white"
+          className="h-4 w-4 shrink-0 accent-primary"
         />
         Name
       </label>
@@ -640,7 +640,7 @@ function WatchlistsDialog({
             }}
             className={cn(
               "flex h-[28px] shrink-0 items-center justify-center rounded px-2 text-[12px]",
-              confirming ? "bg-destructive font-medium text-white" : "text-muted-foreground opacity-0 hover:bg-secondary hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100",
+              confirming ? "bg-destructive font-medium text-destructive-foreground" : "text-muted-foreground opacity-0 hover:bg-secondary hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100",
             )}
           >
             {confirming ? "Delete?" : <Trash2 className="h-4 w-4" />}
@@ -1783,7 +1783,7 @@ export function SymbolDetails({
         </div>
         {/* Last-known prices are labelled, never presented as live. */}
         {lastKnown && stat && (
-          <div role="status" className="pt-1 text-[11px] text-amber-400">
+          <div role="status" className="pt-1 text-[11px] text-warning">
             last known — updating…
           </div>
         )}

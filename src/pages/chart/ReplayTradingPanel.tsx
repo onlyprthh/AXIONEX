@@ -148,7 +148,7 @@ function OrderTicket({ replay, digits }: { replay: ReplayController; digits: num
           type="button"
           disabled={!running}
           onClick={() => send("SELL")}
-          className="h-9 rounded bg-[var(--market-bear)] text-[var(--text-on-accent)] hover:brightness-110 disabled:opacity-40"
+          className="h-9 rounded bg-[var(--market-bear)] text-[var(--text-on-market)] hover:brightness-110 disabled:opacity-40"
         >
           Sell
         </button>
