@@ -925,7 +925,10 @@ function ToolCell({
         <span
           className={cn(
             "flex h-[34px] w-[34px] items-center justify-center rounded transition-colors",
-            active ? "bg-secondary" : "group-hover/tool:bg-secondary",
+            // The armed tint lives in src/styles/app.css
+            // (.nexus-drawing-dock [aria-pressed="true"] > span), which
+            // outranks this utility — do not re-add an active class here.
+            active ? "" : "group-hover/tool:bg-secondary",
           )}
         >
           <Icon className="h-[28px] w-[28px]" />

@@ -38,7 +38,7 @@ const ChartTemplatesMenu = lazy(() => import("../trading/ChartTemplatesMenu.tsx"
 import { FeedStatusStrip } from "../../components/FeedStatusStrip.tsx";
 import { OwnerProfile } from "../../owner/OwnerProfile.tsx";
 import { notAvailable } from "./notAvailable.ts";
-import { type DateRange, intervalLong, intervalShort, useCustomIntervals, useFavorites } from "./shared.ts";
+import { intervalLong, intervalShort, useCustomIntervals, useFavorites } from "./shared.ts";
 import { FavoriteButton, HeaderButton, MenuDivider, MenuItem, MenuTitle, Popover, ToolbarSeparator } from "./ui.tsx";
 
 const INTERVAL_SECTIONS: { title: string; items: { label: string; tf?: Timeframe; unavailable?: string; custom?: boolean }[] }[] = [
@@ -170,7 +170,14 @@ export interface TopToolbarProps {
   onTimeframe: (tf: Timeframe) => void;
   pinnedIntervals: Timeframe[];
   onTogglePinnedInterval: (tf: Timeframe) => void;
-  onRange: (range: DateRange) => void;
+  /** Live last price for the header price block (the same value as the
+      tab title, so the two can never disagree); absent while no quote
+      is in, and then the block renders nothing. */
+  lastPrice?: number;
+  /** Day change in percent for the header price block. */
+  changePct?: number;
+  /** Price decimals for the header price block (pip digits). */
+  digits?: number;
   onOpenSymbolSearch: () => void;
   onOpenIndicators: () => void;
   activeIndicators: IndicatorType[];
@@ -258,6 +265,12 @@ export function TopToolbar(p: TopToolbarProps) {
 
   return (
     <div role="toolbar" aria-label="Chart toolbar" className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
+      {/* Layout (redesign/layout-brain): three zones, in the order a
+          trader thinks — Market (what, and at what price), Chart (what
+          the chart shows), Session (layout, settings, capture). The
+          feed strip between Chart and Session is the flexible filler
+          that pins Session to the right end. */}
+      <div role="group" aria-label="Market" className="flex shrink-0 items-center">
       {p.showProfile !== false && <OwnerProfile onSettings={p.onOpenSettings} />}
       <button
         id="header-toolbar-symbol-search"
@@ -271,9 +284,29 @@ export function TopToolbar(p: TopToolbarProps) {
           <ChartCandlestick className="h-[16px] w-[16px]" strokeWidth={1.25} />
         </span>
       </button>
+      {/* The live price belongs in the header, next to the symbol: it is
+          the first thing a trader looks at, and it is what makes the
+          bar feel alive — it ticks. Same value as the tab title. */}
+      {p.lastPrice != null && (
+        <span className="ml-1 flex shrink-0 items-center gap-1.5 tabular-nums" aria-label="Last price">
+          <span aria-hidden="true" className="ax-live-dot inline-block h-[7px] w-[7px] rounded-full bg-[var(--feed-online)]" />
+          <span className="text-[14px] font-semibold leading-none text-foreground">
+            {p.lastPrice.toLocaleString("en-US", { minimumFractionDigits: p.digits ?? 2, maximumFractionDigits: p.digits ?? 2 })}
+          </span>
+          {p.changePct != null && Number.isFinite(p.changePct) && (
+            <span className={cn("text-[12px] font-medium leading-none", p.changePct >= 0 ? "text-[var(--market-bull)]" : "text-[var(--market-bear)]")}>
+              {p.changePct >= 0 ? "+" : "−"}
+              {Math.abs(p.changePct).toFixed(2)}%
+            </span>
+          )}
+        </span>
+      )}
+      </div>
 
       <ToolbarSeparator />
 
+      {/* Zone 2 — Chart: interval, style, indicators, actions on the chart. */}
+      <div role="group" aria-label="Chart" className="flex shrink-0 items-center">
       {p.pinnedIntervals.length > 0 && (
         <div role="group" aria-label="Starred intervals" className="flex shrink-0 items-center gap-1">
           {[...p.pinnedIntervals].sort((a, b) => timeframeMs(a) - timeframeMs(b)).map((interval) => (
@@ -476,10 +509,14 @@ export function TopToolbar(p: TopToolbarProps) {
       <HeaderButton title="Redo (Ctrl + Shift + Z / Ctrl + Y)" onClick={p.onRedo} disabled={p.canRedo === false}>
         <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
+      </div>
 
       {p.showFeedStatus !== false && <div className="flex min-w-0 flex-1 items-center overflow-hidden">
         <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
       </div>}
+
+      {/* Zone 3 — Session: layout, templates, settings, capture. */}
+      <div role="group" aria-label="Session" className="flex shrink-0 items-center">
 
       {p.onPaneLayout ? <Popover open={menu==="panes"} onClose={close} trigger={
         <HeaderButton title="Chart layouts" active={menu==="panes"} onClick={()=>setMenu(menu==="panes"?null:"panes")} disabled={p.replayOn}>
@@ -560,6 +597,7 @@ export function TopToolbar(p: TopToolbarProps) {
           Post image
         </MenuItem>
       </Popover>
+      </div>
 
     </div>
   );

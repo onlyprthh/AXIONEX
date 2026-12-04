@@ -872,7 +872,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           onTimeframe={t.setTimeframe}
           pinnedIntervals={pinnedIntervals.intervals}
           onTogglePinnedInterval={pinnedIntervals.toggle}
-          onRange={onRange}
+          lastPrice={titlePrice}
+          changePct={currentStats?.changePct}
+          digits={t.pipDigits}
           onOpenSymbolSearch={() => setSearch({ open: true, query: "", mode: "change" })}
           onOpenIndicators={() => setIndicatorsOpen(true)}
           activeIndicators={t.activeIndicators}
@@ -997,7 +999,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 }}
               />
             )}
-            <ChartControlsBar onGoTo={goTo} canNavigate={chartApi !== null} onNavigate={navigateChart} navigationButtons={t.chartPrefs.navigationButtons} paneButtons={t.chartPrefs.paneButtons} />
+            <ChartControlsBar onGoTo={goTo} canNavigate={chartApi !== null} onNavigate={navigateChart} navigationButtons={t.chartPrefs.navigationButtons} paneButtons={t.chartPrefs.paneButtons} onRange={onRange} timeframe={t.timeframe} />
           </div>
 
           <PanelMotion hosted={hosted} open={showBottom || collapsedBar} axis="y" size={showBottom ? bottomHeight : 40} className="axionex-bottom-motion">
@@ -1092,6 +1094,21 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                       <button type="button" aria-label="Close inspector" onClick={() => setMobileInspectorOpen(false)}><X size={17} /></button>
                     </div>
                   </>
+                )}
+                {/* Layout (redesign/layout-brain): the dock gets an identity.
+                    Until now the only sign of which page was open was the
+                    far-right rail's active state; the panel now names itself
+                    (Markets / Objects) and can be closed from here. Hidden
+                    on mobile, where the sheet bar already does this job. */}
+                {visibleSidePage && (
+                  <div className="ax-inspector-header hidden h-9 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-3 md:flex">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-secondary)]">
+                      {visibleSidePage === "watchlist" ? "Markets" : "Objects"}
+                    </span>
+                    <button type="button" aria-label="Close panel" title="Close panel" onClick={() => setSidePage(null)} className="flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]">
+                      <X size={15} />
+                    </button>
+                  </div>
                 )}
                 <div className="axionex-panel-page min-h-0 flex-1 overflow-hidden" key={visibleSidePage}>{sidePageBody}</div>
               </div>
