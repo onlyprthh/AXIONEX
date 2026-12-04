@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { DrawingToolbar } from "../pages/chart/DrawingToolbar.tsx";
 import { anchorToolbarWithin, type DrawingScreenBounds } from "../pages/chart/drawingToolbarAnchor.ts";
 import { DrawingContextMenu, DrawingSettingsDialog } from "../pages/trading/DrawingToolsOverlay.tsx";
@@ -42,6 +42,11 @@ const trend: DrawingLine = {
 } as DrawingLine;
 
 afterEach(() => {
+  // Unmount FIRST: Popover menus portal into document.body, so wiping the
+  // body before React unmounts leaves it trying to remove nodes that are
+  // already gone (NotFoundError). Cleanup removes the portals properly;
+  // the body wipe then only clears anything non-React left behind.
+  cleanup();
   document.body.innerHTML = "";
   vi.restoreAllMocks();
 });
