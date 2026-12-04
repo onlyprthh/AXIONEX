@@ -558,7 +558,7 @@ export const FOCUS_CHART_EVENT = "tvclone:focus-chart";
 
 function getForexSessionColor(utcHour: number): string {
   if (utcHour >= 22 || utcHour < 8) return withAlpha(getThemeToken("--session-asia", "#ffd479"), 0.04);
-  if (utcHour >= 8 && utcHour < 16) return withAlpha(getThemeToken("--session-london", "#8ec9ff"), 0.04);
+  if (utcHour >= 8 && utcHour < 16) return withAlpha(getThemeToken("--session-london", "#D4D4D4"), 0.04);
   if (utcHour >= 13) return withAlpha(getThemeToken("--session-newyork", "#ff9aa5"), 0.04);
   return "transparent";
 }
@@ -569,7 +569,7 @@ const forexSessionHighlighter = (date: Time): string =>
 const PLUGIN_FACTORIES: Record<string, (ctx: PluginBuildCtx) => ISeriesPrimitive<Time> | null> = {
   crosshair: ({ isDark }) =>
     new CrosshairHighlightPrimitive({
-      color: getThemeToken("--chart-crosshair-highlight", isDark ? "rgba(176, 196, 240, 0.05)" : "rgba(90, 110, 160, 0.05)"),
+      color: getThemeToken("--chart-crosshair-highlight", isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(0, 0, 0, 0.05)"),
     }),
   session: () => new SessionHighlighting(forexSessionHighlighter),
   "session-breaks": buildSessionBreaks,
@@ -2260,7 +2260,7 @@ export function ChartPanel({
   // still sit close to the Ask label when the spread rounds to the same
   // displayed price — that is the screenshot's default, kept as-is.
   const symbolLabelMode = chartPrefs.symbolPriceLabelMode;
-  const symbolLabelColor = chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#4a5a7d" : "#5a6a8c");
+  const symbolLabelColor = chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#A3A3A3" : "#646464");
   useEffect(() => {
     candleSeriesRef.current?.applyOptions({
       lastValueVisible: false,
@@ -2978,14 +2978,14 @@ export function ChartPanel({
           // width/style come from Settings > Canvas and are applied live by
           // the theme effect below (they used to be hardcoded LargeDashed).
           style: LineStyle.Solid,
-          labelBackgroundColor: getThemeToken("--chart-crosshair-label", isDark ? "#3d4d6e" : "#5a6a8c"),
+          labelBackgroundColor: getThemeToken("--chart-crosshair-label", isDark ? "#424242" : "#646464"),
           labelVisible: true,
         },
         horzLine: {
           color: colors.crosshair,
           width: 1,
           style: LineStyle.Solid,
-          labelBackgroundColor: getThemeToken("--chart-crosshair-label", isDark ? "#3d4d6e" : "#5a6a8c"),
+          labelBackgroundColor: getThemeToken("--chart-crosshair-label", isDark ? "#424242" : "#646464"),
           labelVisible: true,
         },
       },
@@ -3083,7 +3083,7 @@ export function ChartPanel({
       lastValueVisible: false,
       priceLineVisible: false,
       priceLineWidth: 1,
-      priceLineColor: chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#4a5a7d" : "#5a6a8c"),
+      priceLineColor: chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#A3A3A3" : "#646464"),
       priceLineStyle: LineStyle.Dotted,
     });
     registerChartClock(candleSeries,clockRef.current);
@@ -3094,7 +3094,7 @@ export function ChartPanel({
       fontFamily: CHART_FONT,
       upColor: colors.up,
       downColor: colors.down,
-      labelColor: chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#4a5a7d" : "#5a6a8c"),
+      labelColor: chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#A3A3A3" : "#646464"),
       background: colors.background,
     });
     candleSeries.attachPrimitive(countdownLabel);
@@ -3139,16 +3139,16 @@ export function ChartPanel({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      color: getThemeToken("--accent-primary", "#6a93f0"),
+      color: getThemeToken("--accent-primary", "#E5E5E5"),
       lineWidth: 1,
     });
     volumeMaAreaSeriesRef.current = chart.addAreaSeries({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      topColor: getThemeToken("--accent-primary", "#6a93f0"),
-      bottomColor: withAlpha(getThemeToken("--accent-primary", "#6a93f0"), 0),
-      lineColor: getThemeToken("--accent-primary", "#6a93f0"),
+      topColor: getThemeToken("--accent-primary", "#E5E5E5"),
+      bottomColor: withAlpha(getThemeToken("--accent-primary", "#E5E5E5"), 0),
+      lineColor: getThemeToken("--accent-primary", "#E5E5E5"),
       lineWidth: 1,
     });
     // Volume gets the same current / last-visible labels as TradingView's.
@@ -3656,7 +3656,7 @@ export function ChartPanel({
     themeRef.current = { colors, isDark };
     const chart = chartRef.current;
     if (!chart) return;
-    const label = getThemeToken("--chart-crosshair-label", isDark ? "#3d4d6e" : "#5a6a8c");
+    const label = getThemeToken("--chart-crosshair-label", isDark ? "#424242" : "#646464");
     chart.applyOptions({
       layout: {
         background: chartPrefs.backgroundStyle === "Gradient"

@@ -53,9 +53,9 @@ describe("theme tokens", () => {
       expect(css, `missing token ${token}`).toContain(token);
     }
     // One permanent theme: the dark defaults carry the live values.
-    expect(css).toContain("--market-bull: #6fc7b4");
-    expect(css).toContain("--market-bear: #f2a3ae");
-    expect(css).toContain("--accent-primary: #6a93f0");
+    expect(css).toContain("--market-bull: #86D09A");
+    expect(css).toContain("--market-bear: #F4A0A8");
+    expect(css).toContain("--accent-primary: #E5E5E5");
   });
 
   it("Settings colour controls are 22px pastel chips, never large squares", () => {
@@ -70,10 +70,10 @@ describe("theme tokens", () => {
     const appCss = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
     // Settings-hardcoded-colours pass (4 Dec 2026): app.css no longer
     // hardcodes the Apply colour — it maps onto the accent token, whose
-    // live value stays #6a93f0 in tokens.css.
+    // live value stays #E5E5E5 in tokens.css.
     expect(appCss).toContain("--settings-action:var(--accent-primary)");
     const tokensCss = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
-    expect(tokensCss).toContain("--accent-primary: #6a93f0");
+    expect(tokensCss).toContain("--accent-primary: #E5E5E5");
     expect(appCss).not.toContain("#1c8465");
   });
 
@@ -93,12 +93,12 @@ describe("theme tokens", () => {
     expect(getThemeToken("--market-bull", "#089981")).toBe("#089981");
     expect(getThemeToken("--accent-primary", "#2962ff")).toBe("#2962ff");
     const dark = resolveChartColors(true);
-    expect(dark.background).toBe("#161d2b");
-    expect(dark.up).toBe("#6fc7b4");
-    expect(dark.down).toBe("#f2a3ae");
-    expect(dark.orderLine).toBe("#6a93f0");
+    expect(dark.background).toBe("#171717");
+    expect(dark.up).toBe("#86D09A");
+    expect(dark.down).toBe("#F4A0A8");
+    expect(dark.orderLine).toBe("#E5E5E5");
     const light = resolveChartColors(false);
-    expect(light.background).toBe("#dfe4f0");
+    expect(light.background).toBe("#F5F5F5");
   });
 
   it("fallback snapshot stays identical to CHART_COLORS", () => {

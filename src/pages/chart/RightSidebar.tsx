@@ -1056,7 +1056,7 @@ function RangeBar({
   );
 }
 
-const SEASONAL_COLORS = ["#2962ff", "#ff9800", "#4caf50"];
+const SEASONAL_COLORS = ["var(--accent-primary)", "var(--market-warn)", "var(--market-bull)"];
 
 /** TradingView's Technicals gauge: a semicircular dial whose needle points
     at the summary rating (Strong sell → Strong buy). */
@@ -1071,12 +1071,12 @@ function TechnicalsGauge({ rating }: { rating: "Strong buy" | "Buy" | "Neutral" 
   const r = 55;
   const nx = cx + r * Math.sin(rad);
   const ny = cy - r * Math.cos(rad);
-  const color = idx <= 1 ? "#f23645" : idx === 2 ? "#787b86" : "#089981";
+  const color = idx <= 1 ? "var(--market-bear)" : idx === 2 ? "var(--text-muted)" : "var(--market-bull)";
   return (
     <div className="flex flex-col items-center">
       <svg viewBox="0 0 200 92" className="w-[200px]" role="img" aria-label={`Technicals summary: ${rating}`}>
-        <path d="M 30 80 A 70 70 0 0 1 100 10" fill="none" stroke="#f23645" strokeWidth="10" strokeLinecap="round" opacity="0.85" />
-        <path d="M 100 10 A 70 70 0 0 1 170 80" fill="none" stroke="#089981" strokeWidth="10" strokeLinecap="round" opacity="0.85" />
+        <path d="M 30 80 A 70 70 0 0 1 100 10" fill="none" stroke="var(--market-bear)" strokeWidth="10" strokeLinecap="round" opacity="0.85" />
+        <path d="M 100 10 A 70 70 0 0 1 170 80" fill="none" stroke="var(--market-bull)" strokeWidth="10" strokeLinecap="round" opacity="0.85" />
         <line x1={cx} y1={cy} x2={nx} y2={ny} stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
         <circle cx={cx} cy={cy} r="5" fill="currentColor" />
       </svg>
@@ -1707,7 +1707,7 @@ export function SymbolDetails({
                   type="checkbox"
                   checked={on(s.id)}
                   onChange={() => toggleSection(s.id)}
-                  className="h-[14px] w-[14px] shrink-0 accent-[#2962ff]"
+                  className="h-[14px] w-[14px] shrink-0 accent-[var(--accent-primary)]"
                 />
                 <span className="truncate">{s.label}</span>
               </label>
@@ -1841,7 +1841,7 @@ function MarketStatus({ symbol, stat }: { symbol: string; stat?: QuoteStats }) {
     <div className="mt-1 flex items-center gap-1.5 text-[13px] text-muted-foreground">
       {statusLabel && (
         <>
-          <span className={`h-[7px] w-[7px] rounded-full ${open ? "bg-[#089981]" : "bg-[#f23645]"}`} />
+          <span className={`h-[7px] w-[7px] rounded-full ${open ? "bg-[var(--market-bull)]" : "bg-[var(--market-bear)]"}`} />
           <span>{statusLabel}</span>
         </>
       )}

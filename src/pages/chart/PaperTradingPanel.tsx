@@ -199,8 +199,8 @@ function Empty({ onBuy, onSell }: { onBuy?: () => void; onSell?: () => void }) {
       <div className="mt-1 text-[14px] text-muted-foreground">Buy or sell — choose your pill.</div>
       {onBuy && onSell && (
         <div className="mt-3 flex gap-2">
-          <button type="button" onClick={onSell} className="h-8 rounded-full bg-[#f23645] px-4 text-[14px] text-white hover:brightness-110">Sell</button>
-          <button type="button" onClick={onBuy} className="h-8 rounded-full bg-[#2962ff] px-4 text-[14px] text-white hover:brightness-110">Buy</button>
+          <button type="button" onClick={onSell} className="h-8 rounded-full bg-[var(--market-bear)] px-4 text-[14px] text-[var(--text-on-accent)] hover:brightness-110">Sell</button>
+          <button type="button" onClick={onBuy} className="h-8 rounded-full bg-[var(--accent-primary)] px-4 text-[14px] text-[var(--text-on-accent)] hover:brightness-110">Buy</button>
         </div>
       )}
     </div>
@@ -209,7 +209,7 @@ function Empty({ onBuy, onSell }: { onBuy?: () => void; onSell?: () => void }) {
 
 function SideCell({ side }: { side: string }) {
   const buy = side === "BUY" || side === "LONG";
-  return <Cell className={buy ? "text-[#2962ff]" : "text-[var(--market-bear)]"}>{buy ? "Buy" : "Sell"}</Cell>;
+  return <Cell className={buy ? "text-[var(--accent-primary)]" : "text-[var(--market-bear)]"}>{buy ? "Buy" : "Sell"}</Cell>;
 }
 
 function PositionsTable({

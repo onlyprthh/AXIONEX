@@ -1,319 +1,263 @@
-/**
- * tokens.css — the ONE permanent colour + feel system for Axionex.
- *
- * Every colour in the app is a semantic CSS custom property defined here
- * (or a user-saved chart preset, which overrides these at runtime via
- * mergeChartColors — a saved preset is user DATA, never a hardcoded
- * component colour). Components use var(--…) classes; canvas code reads
- * the same values through src/lib/theme-tokens.ts. No hex / rgb() / hsl()
- * literal belongs in any other stylesheet or component.
- *
- * Dark is the permanent TradingView-inspired default: deep, high-contrast,
- * layered surfaces, saturated bull/bear/accent. Light is the same token
- * set with light values. PostCSS scopes every rule under `.opencharts`
- * (postcss.config.js), so the tokens land on the provider root; the
- * .dark/.light class (and data-theme attribute) on <html> is what selects
- * them. Canvas code must read them off `.opencharts`, never <html> —
- * see src/lib/theme-tokens.ts.
- *
- * This file also carries the Feel layer: layered depth, 150ms ease motion,
- * live price-flash + live-dot pulse, tabular numerals, and the
- * prefers-reduced-motion guard. Feel is part of the permanent theme, not
- * an option — there is one Axionex, and it feels alive.
- */
+/** AXIONEX semantic neutral theme. User-saved chart and drawing colors remain independent. */
 
-/* ── Semantic tokens ─────────────────────────────────────────────── */
 :root,
 [data-theme="dark"],
 .dark {
-  /* Surfaces: cool pastel slate — the chart sits a touch lighter than the
-     shell, panels lift. Creamy, easy on the eye, never muddy. */
-  --surface-canvas: #161d2b;
-  --surface-panel: #171e2e;
-  --surface-elevated: #1e2739;
-  --surface-hover: #253049;
-  --surface-active: #2c3a57;
-
-  /* Borders & grid — cool blue-tinted hairlines, not grey. */
-  --border-hairline: rgba(165, 190, 255, 0.13);
-  --chart-grid-line: rgba(148, 168, 214, 0.16);
-  --chart-crosshair: rgba(176, 196, 240, 0.55);
-  --chart-crosshair-label: #3d4d6e;
-  --chart-crosshair-highlight: rgba(176, 196, 240, 0.05);
-  --chart-price-line: #4a5a7d;
-  --chart-watermark: rgba(190, 205, 240, 0.04);
-
-  /* Typography — cool pastel white, not cold grey. */
-  --text-primary: #e9edf6;
-  --text-secondary: rgba(214, 224, 245, 0.85);
-  --text-muted: #93a1bd;
-  --text-active: #c3cde3;
-  --text-on-accent: #ffffff;
-
-  /* Semantics & market states — soft pastels: mint-teal bull, rose bear,
-     pastel sky-blue accent. */
-  --accent-primary: #6a93f0;
-  --market-bull: #6fc7b4;
-  --market-bear: #f2a3ae;
-  --market-warn: #f7c873;
-  --market-volume-bull: rgba(111, 199, 180, 0.55);
-  --market-volume-bear: rgba(242, 163, 174, 0.55);
-  --market-volume-line: #6fc7b4;
-  --market-volume-falling: #f2a3ae;
-  --market-volume-ma: #6a93f0;
-
-  /* Chart candles (dark) — bull/bear pastels, lighter pastel wicks. */
-  --chart-candle-up: #6fc7b4;
-  --chart-candle-down: #f2a3ae;
-  --chart-candle-up-border: #6fc7b4;
-  --chart-candle-down-border: #f2a3ae;
-  --chart-candle-up-wick: #a8dccf;
-  --chart-candle-down-wick: #f6c3cb;
-
-  /* Sessions (base colour; alpha applied by the renderer). */
-  --session-asia: #ffd479;
-  --session-london: #8ec9ff;
-  --session-newyork: #ff9aa5;
-
-  /* Replay markers. */
-  --replay-buy: #7aa2f7;
-  --replay-sell: #f7c873;
-  --replay-rule: #ff8fa0;
-
-  /* Indicators — tokenized registry colours (A-031: the Indicators dialog
-     still lists Session Breaks + Volume only; these tokens drive whatever
-     indicator series the app paints, they do not re-list anything). */
-  --indicator-ma-fast: #f7c873;
-  --indicator-ma-slow: #e5a9d6;
-  --indicator-bb-band: #6fc7b4;
-  --indicator-bb-fill: rgba(111, 199, 180, 0.12);
-  --indicator-rsi: #a9a8f0;
-  --indicator-macd-line: #7aa2f7;
-  --indicator-macd-signal: #f2a3ae;
-  --indicator-atr: #f7a88f;
-  --indicator-stoch: #c9a8f0;
-  --indicator-vwap: #8ec9ff;
-
-  /* Feed dots. */
-  --feed-idle: #6b7690;
-  --feed-online: #6fc7b4;
-  --feed-cached: #7aa2f7;
-
-  /* Settings dialog — cool pastel slate panel, soft blue-tinted border. */
-  --surface-dialog: #181f31;
-  --border-dialog: rgba(165, 190, 255, 0.15);
-
-  /* Settings structure — ONE radius, ONE row height, ONE gap, ONE hover,
-     ONE checker pair for transparency. Every Settings surface reads these. */
+  --surface-canvas: #171717;
+  --surface-panel: #1E1E1E;
+  --surface-elevated: #282828;
+  --surface-hover: #303030;
+  --surface-active: #383838;
+  --surface-sunken: #111111;
+  --surface-dialog: #242424;
+  --border-hairline: #424242;
+  --border-dialog: #555555;
+  --border-control: #929292;
+  --chart-grid-line: rgba(255, 255, 255, 0.09);
+  --chart-crosshair: #A3A3A3;
+  --chart-crosshair-label: #424242;
+  --chart-crosshair-highlight: rgba(255, 255, 255, 0.05);
+  --chart-price-line: #A3A3A3;
+  --chart-watermark: rgba(255, 255, 255, 0.04);
+  --text-primary: #F5F5F5;
+  --text-secondary: #D4D4D4;
+  --text-muted: #B3B3B3;
+  --text-active: #E5E5E5;
+  --text-strong: #FFFFFF;
+  --text-on-accent: #171717;
+  --accent-primary: #E5E5E5;
+  --accent-hover: #F5F5F5;
+  --focus-ring: #E5E5E5;
+  --market-bull: #86D09A;
+  --market-bear: #F4A0A8;
+  --market-warn: #F4CB78;
+  --market-volume-bull: rgba(134, 208, 154, 0.55);
+  --market-volume-bear: rgba(244, 160, 168, 0.55);
+  --market-volume-line: var(--market-bull);
+  --market-volume-falling: var(--market-bear);
+  --market-volume-ma: var(--accent-primary);
+  --chart-candle-up: var(--market-bull);
+  --chart-candle-down: var(--market-bear);
+  --chart-candle-up-border: var(--market-bull);
+  --chart-candle-down-border: var(--market-bear);
+  --chart-candle-up-wick: var(--market-bull);
+  --chart-candle-down-wick: var(--market-bear);
+  --session-asia: #F4CB78;
+  --session-london: #D4D4D4;
+  --session-newyork: #F4A0A8;
+  --replay-buy: var(--market-bull);
+  --replay-sell: var(--market-bear);
+  --replay-rule: var(--market-warn);
+  --indicator-ma-fast: #F4CB78;
+  --indicator-ma-slow: #E8B6CC;
+  --indicator-bb-band: #86D09A;
+  --indicator-bb-fill: rgba(134, 208, 154, 0.12);
+  --indicator-rsi: #D4D4D4;
+  --indicator-macd-line: #E5E5E5;
+  --indicator-macd-signal: #F4A0A8;
+  --indicator-atr: #E7AF8A;
+  --indicator-stoch: #D3B69E;
+  --indicator-vwap: #A5C99A;
+  --feed-idle: var(--text-muted);
+  --feed-online: var(--market-bull);
+  --feed-cached: var(--market-warn);
+  --settings-row-hover: var(--surface-hover);
+  --settings-checker-a: #383838;
+  --settings-checker-b: #1E1E1E;
+  --settings-checker-c: #111111;
+  --settings-checker-d: #282828;
+  --tint-accent: rgba(229, 229, 229, 0.15);
+  --tint-bear: rgba(244, 160, 168, 0.15);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.32), 0 4px 16px rgba(0, 0, 0, 0.24);
+  --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.45);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.40);
+  --shadow-chip: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.30);
+  --flash-up: rgba(134, 208, 154, 0.25);
+  --flash-down: rgba(244, 160, 168, 0.25);
   --settings-radius: 6px;
   --settings-row-height: 44px;
   --settings-gap: 12px;
-  --settings-row-hover: rgba(165, 190, 255, 0.06);
-  --settings-checker-a: #2a3348;
-  --settings-checker-b: #141a29;
-  --settings-checker-c: #0e1424;
-  --settings-checker-d: #1c2536;
-
-  /* Professional hierarchy: a sunken surface for the shell status bar and
-     secondary zones; strong ink for primary labels; soft tints for the
-     buy/sell toggle states (accent/bear at 15%, never a solid block). */
-  --surface-sunken: #121826;
-  --text-strong: #f2f5fb;
-  --tint-accent: rgba(106, 147, 240, 0.15);
-  --tint-bear: rgba(242, 163, 174, 0.15);
-
-  /* Settings structure — ONE radius, ONE row height, ONE gap, ONE hover,
-     ONE checker pair for transparency. Every Settings surface reads these. */
-  --settings-radius: 6px;
-  --settings-row-height: 44px;
-  --settings-gap: 12px;
-  --settings-row-hover: rgba(165, 190, 255, 0.06);
-  --settings-checker-a: #2a3348;
-  --settings-checker-b: #141a29;
-  --settings-checker-c: #0e1424;
-  --settings-checker-d: #1c2536;
-
-  /* Professional hierarchy: a sunken surface for the shell status bar and
-     secondary zones; strong ink for primary labels; soft tints for the
-     buy/sell toggle states (accent/bear at 15%, never a solid block). */
-  --surface-sunken: #121826;
-  --text-strong: #f2f5fb;
-  --tint-accent: rgba(106, 147, 240, 0.15);
-  --tint-bear: rgba(242, 163, 174, 0.15);
-
-  /* Cream motion — butter-smooth, never snappy. ease-cream is the only
-     easing in the app for interactive motion; hover is 150ms, panel and
-     dialog entrances 260ms. */
   --ease-cream: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-hover: 150ms;
   --duration-panel: 260ms;
-
-  /* Feel: shadows + price-flash tints. */
-  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 16px rgba(0, 0, 0, 0.25);
-  --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.45);
-  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
-  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
-  --flash-up: rgba(111, 199, 180, 0.25);
-  --flash-down: rgba(242, 163, 174, 0.25);
+  --duration-press: 200ms;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --font-ui: Inter, "SF Pro Text", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-size-xs: 11px;
+  --font-size-sm: 12px;
+  --font-size-base: 14px;
+  --font-size-heading: 18px;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --tone-background: 0.00 0.00% 6.67%;
+  --tone-foreground: 0.00 0.00% 96.08%;
+  --tone-card: 0.00 0.00% 11.76%;
+  --tone-card-foreground: 0.00 0.00% 96.08%;
+  --tone-popover: 0.00 0.00% 14.12%;
+  --tone-popover-foreground: 0.00 0.00% 96.08%;
+  --tone-primary: 0.00 0.00% 89.80%;
+  --tone-primary-foreground: 0.00 0.00% 9.02%;
+  --tone-secondary: 0.00 0.00% 18.82%;
+  --tone-secondary-foreground: 0.00 0.00% 96.08%;
+  --tone-muted: 0.00 0.00% 15.69%;
+  --tone-muted-foreground: 0.00 0.00% 70.20%;
+  --tone-accent: 0.00 0.00% 89.80%;
+  --tone-accent-foreground: 0.00 0.00% 9.02%;
+  --tone-destructive: 354.29 79.25% 79.22%;
+  --tone-destructive-foreground: 0.00 0.00% 9.02%;
+  --tone-border: 0.00 0.00% 57.25%;
+  --tone-input: 0.00 0.00% 11.76%;
+  --tone-ring: 0.00 0.00% 89.80%;
+  --tone-success: 136.22 44.05% 67.06%;
+  --tone-warning: 40.16 84.93% 71.37%;
+  --tone-buy: 136.22 44.05% 67.06%;
+  --tone-sell: 354.29 79.25% 79.22%;
+  --tone-panel-header: 0.00 0.00% 11.76%;
+  --tone-glow: 0.00 0.00% 89.80%;
+  --tone-pill: 0.00 0.00% 18.82%;
+  --tone-tv-active: 0.00 0.00% 89.80%;
+  --tone-tv-active-foreground: 0.00 0.00% 9.02%;
 }
 
 [data-theme="light"],
 .light {
-  --surface-canvas: #dfe4f0;
-  --surface-panel: #f6f7fb;
-  --surface-elevated: #eef0f7;
-  --surface-hover: rgba(90, 110, 160, 0.08);
-  --surface-active: #dbe1f0;
-
-  --border-hairline: rgba(70, 90, 140, 0.16);
-  --chart-grid-line: rgba(70, 90, 140, 0.18);
-  --chart-crosshair: rgba(90, 110, 160, 0.55);
-  --chart-crosshair-label: #5a6a8c;
-  --chart-crosshair-highlight: rgba(90, 110, 160, 0.05);
-  --chart-price-line: #5a6a8c;
-  --chart-watermark: rgba(40, 55, 90, 0.04);
-
-  --text-primary: #1c2333;
-  --text-secondary: #4a5470;
-  --text-muted: #7a86a3;
-  --text-active: #3a4560;
-  --text-on-accent: #ffffff;
-
-  --accent-primary: #5a86e8;
-  --market-bull: #3d9a89;
-  --market-bear: #dd7d8c;
-  --market-warn: #d99a2b;
-  --market-volume-bull: rgba(61, 154, 137, 0.5);
-  --market-volume-bear: rgba(221, 125, 140, 0.5);
-  --market-volume-line: #3d9a89;
-  --market-volume-falling: #dd7d8c;
-  --market-volume-ma: #5a86e8;
-
-  --chart-candle-up: #6fc7b4;
-  --chart-candle-down: #e89aa6;
-  --chart-candle-up-border: #2e3a52;
-  --chart-candle-down-border: #2e3a52;
-  --chart-candle-up-wick: #2e3a52;
-  --chart-candle-down-wick: #2e3a52;
-
-  --session-asia: #d99a2b;
-  --session-london: #5a9bd8;
-  --session-newyork: #dd7d8c;
-
-  --replay-buy: #5a86e8;
-  --replay-sell: #d99a2b;
-  --replay-rule: #dd5a6e;
-
-  --indicator-ma-fast: #d99a2b;
-  --indicator-ma-slow: #c77bb0;
-  --indicator-bb-band: #3d9a89;
-  --indicator-bb-fill: rgba(61, 154, 137, 0.12);
-  --indicator-rsi: #7d7cd0;
-  --indicator-macd-line: #5a86e8;
-  --indicator-macd-signal: #dd7d8c;
-  --indicator-atr: #d97a5a;
-  --indicator-stoch: #9a7bd0;
-  --indicator-vwap: #5a9bd8;
-
-  --feed-idle: #7a86a3;
-  --feed-online: #3d9a89;
-  --feed-cached: #5a86e8;
-
-  --shadow-panel: 0 1px 2px rgba(40, 55, 90, 0.12), 0 4px 16px rgba(40, 55, 90, 0.1);
-  --shadow-popover: 0 8px 32px rgba(40, 55, 90, 0.22);
-  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
-  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
-  --flash-up: rgba(61, 154, 137, 0.22);
-  --flash-down: rgba(221, 125, 140, 0.22);
-
-  --surface-dialog: #f6f7fb;
-  --border-dialog: rgba(70, 90, 140, 0.16);
-
-  --settings-radius: 6px;
-  --settings-row-height: 44px;
-  --settings-gap: 12px;
-  --settings-row-hover: rgba(70, 90, 140, 0.07);
-  --settings-checker-a: #d8dce6;
-  --settings-checker-b: #f4f6fb;
-  --settings-checker-c: #c9d0e2;
-  --settings-checker-d: #eef1f8;
-
-  --surface-sunken: #e8ebf3;
-  --text-strong: #141a26;
-  --tint-accent: rgba(90, 134, 232, 0.12);
-  --tint-bear: rgba(221, 125, 140, 0.12);
-
-  --settings-radius: 6px;
-  --settings-row-height: 44px;
-  --settings-gap: 12px;
-  --settings-row-hover: rgba(70, 90, 140, 0.07);
-  --settings-checker-a: #d8dce6;
-  --settings-checker-b: #f4f6fb;
-  --settings-checker-c: #c9d0e2;
-  --settings-checker-d: #eef1f8;
-
-  --surface-sunken: #e8ebf3;
-  --text-strong: #141a26;
-  --tint-accent: rgba(90, 134, 232, 0.12);
-  --tint-bear: rgba(221, 125, 140, 0.12);
-
-  --ease-cream: cubic-bezier(0.22, 1, 0.36, 1);
-  --duration-hover: 150ms;
-  --duration-panel: 260ms;
+  --surface-canvas: #F5F5F5;
+  --surface-panel: #FFFFFF;
+  --surface-elevated: #FAFAFA;
+  --surface-hover: #EEEEEE;
+  --surface-active: #E5E5E5;
+  --surface-sunken: #EBEBEB;
+  --surface-dialog: #FFFFFF;
+  --border-hairline: #D4D4D4;
+  --border-dialog: #BDBDBD;
+  --border-control: #757575;
+  --chart-grid-line: rgba(0, 0, 0, 0.10);
+  --chart-crosshair: #646464;
+  --chart-crosshair-label: #414141;
+  --chart-crosshair-highlight: rgba(0, 0, 0, 0.05);
+  --chart-price-line: #646464;
+  --chart-watermark: rgba(0, 0, 0, 0.04);
+  --text-primary: #202020;
+  --text-secondary: #424242;
+  --text-muted: #565656;
+  --text-active: #303030;
+  --text-strong: #111111;
+  --text-on-accent: #FFFFFF;
+  --accent-primary: #303030;
+  --accent-hover: #202020;
+  --focus-ring: #303030;
+  --market-bull: #24643A;
+  --market-bear: #A52C3A;
+  --market-warn: #80520C;
+  --market-volume-bull: rgba(36, 100, 58, 0.50);
+  --market-volume-bear: rgba(165, 44, 58, 0.50);
+  --market-volume-line: var(--market-bull);
+  --market-volume-falling: var(--market-bear);
+  --market-volume-ma: var(--accent-primary);
+  --chart-candle-up: var(--market-bull);
+  --chart-candle-down: var(--market-bear);
+  --chart-candle-up-border: var(--market-bull);
+  --chart-candle-down-border: var(--market-bear);
+  --chart-candle-up-wick: var(--market-bull);
+  --chart-candle-down-wick: var(--market-bear);
+  --session-asia: #80520C;
+  --session-london: #646464;
+  --session-newyork: #A52C3A;
+  --replay-buy: var(--market-bull);
+  --replay-sell: var(--market-bear);
+  --replay-rule: var(--market-warn);
+  --indicator-ma-fast: #80520C;
+  --indicator-ma-slow: #8A4764;
+  --indicator-bb-band: #24643A;
+  --indicator-bb-fill: rgba(36, 100, 58, 0.12);
+  --indicator-rsi: #525252;
+  --indicator-macd-line: #303030;
+  --indicator-macd-signal: #A52C3A;
+  --indicator-atr: #96502C;
+  --indicator-stoch: #79573A;
+  --indicator-vwap: #4D6A35;
+  --feed-idle: var(--text-muted);
+  --feed-online: var(--market-bull);
+  --feed-cached: var(--market-warn);
+  --settings-row-hover: var(--surface-hover);
+  --settings-checker-a: #D4D4D4;
+  --settings-checker-b: #FFFFFF;
+  --settings-checker-c: #BDBDBD;
+  --settings-checker-d: #EEEEEE;
+  --tint-accent: rgba(48, 48, 48, 0.12);
+  --tint-bear: rgba(165, 44, 58, 0.12);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.10), 0 4px 16px rgba(0, 0, 0, 0.08);
+  --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.18);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.18);
+  --shadow-chip: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.12);
+  --flash-up: rgba(36, 100, 58, 0.18);
+  --flash-down: rgba(165, 44, 58, 0.18);
+  --tone-background: 0.00 0.00% 92.16%;
+  --tone-foreground: 0.00 0.00% 12.55%;
+  --tone-card: 0.00 0.00% 100.00%;
+  --tone-card-foreground: 0.00 0.00% 12.55%;
+  --tone-popover: 0.00 0.00% 100.00%;
+  --tone-popover-foreground: 0.00 0.00% 12.55%;
+  --tone-primary: 0.00 0.00% 18.82%;
+  --tone-primary-foreground: 0.00 0.00% 100.00%;
+  --tone-secondary: 0.00 0.00% 93.33%;
+  --tone-secondary-foreground: 0.00 0.00% 12.55%;
+  --tone-muted: 0.00 0.00% 98.04%;
+  --tone-muted-foreground: 0.00 0.00% 33.73%;
+  --tone-accent: 0.00 0.00% 18.82%;
+  --tone-accent-foreground: 0.00 0.00% 100.00%;
+  --tone-destructive: 353.06 57.89% 40.98%;
+  --tone-destructive-foreground: 0.00 0.00% 100.00%;
+  --tone-border: 0.00 0.00% 45.88%;
+  --tone-input: 0.00 0.00% 100.00%;
+  --tone-ring: 0.00 0.00% 18.82%;
+  --tone-success: 140.63 47.06% 26.67%;
+  --tone-warning: 36.21 82.86% 27.45%;
+  --tone-buy: 140.63 47.06% 26.67%;
+  --tone-sell: 353.06 57.89% 40.98%;
+  --tone-panel-header: 0.00 0.00% 100.00%;
+  --tone-glow: 0.00 0.00% 18.82%;
+  --tone-pill: 0.00 0.00% 93.33%;
+  --tone-tv-active: 0.00 0.00% 18.82%;
+  --tone-tv-active-foreground: 0.00 0.00% 100.00%;
 }
 
-/* ── Feel layer ──────────────────────────────────────────────────── */
-/* Dense, crisp, institutional. No padded bubbly cards, no wasted space. */
-
-/* Tabular numerals on every price, OHLC value, percentage and axis label,
-   so live ticks never jitter the layout sideways. */
+/* Workstation feel and shared UI roles. */
 .ax-numeric,
 .nexus-chart-toolbar,
 .ax-legend,
-[data-numeric] {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Top bar: a subtle vertical gradient + hairline, so the shell reads as a
-   surface above the chart instead of one flat plane. */
+[data-numeric] { font-variant-numeric: tabular-nums; }
 .ax-topbar {
   background: var(--surface-panel);
   border-bottom: 1px solid var(--border-hairline);
   letter-spacing: -0.01em;
 }
-
-/* Chart surface: distinct from the shell, with a hairline frame. */
 .ax-chart-surface {
   background: var(--surface-canvas);
   box-shadow: inset 0 0 0 1px var(--border-hairline);
 }
-
-/* Elevated panels (dialogs, popovers, right dock sections). */
 .ax-elevated {
   background: var(--surface-elevated);
   box-shadow: var(--shadow-panel);
   border: 1px solid var(--border-hairline);
 }
-
-/* Pastel colour chip — ONE size, ONE style for every colour control in the
-   app (Settings swatches, picker palette, recent colours): a 22px circle
-   with a cool hairline ring and a soft shadow. No large square swatch
-   anywhere — a colour control is always a chip. */
 .ax-chip {
   width: 22px;
   height: 22px;
   border-radius: 9999px;
   flex-shrink: 0;
   border: 1px solid var(--border-hairline);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 1px 3px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-chip);
 }
-
-/* Cream motion on every interactive surface — hover, press, focus.
-   No snappy jumps anywhere in the workstation: 150ms for hover colour,
-   200ms cream for transform, and a soft press scale so buttons feel
-   tactile instead of stiff. */
 .ax-motion,
 button,
 [role="button"],
@@ -323,57 +267,30 @@ a {
     color var(--duration-hover) var(--ease-cream),
     border-color var(--duration-hover) var(--ease-cream),
     opacity var(--duration-hover) var(--ease-cream),
-    transform 200ms var(--ease-cream),
-    box-shadow 200ms var(--ease-cream),
-    filter 200ms var(--ease-cream);
+    transform var(--duration-press) var(--ease-cream),
+    box-shadow var(--duration-press) var(--ease-cream),
+    filter var(--duration-press) var(--ease-cream);
 }
-button:active {
-  transform: scale(0.97);
-}
-
-/* One motion system: every Tailwind transition utility in the app runs
-   on the cream curve, so no element snaps while another glides.
-   Durations stay as authored (150-260ms); only the easing is unified. */
+button:active { transform: scale(0.97); }
 .transition,
 .transition-all,
 .transition-colors,
 .transition-opacity,
 .transition-transform,
 .transition-shadow,
-.transition-\[left\] {
-  transition-timing-function: var(--ease-cream);
-}
-
-/* One motion system: every Tailwind transition utility in the app runs
-   on the cream curve, so no element snaps while another glides.
-   Durations stay as authored (150-260ms); only the easing is unified. */
-.transition,
-.transition-all,
-.transition-colors,
-.transition-opacity,
-.transition-transform,
-.transition-shadow,
-.transition-\[left\] {
-  transition-timing-function: var(--ease-cream);
-}
-
-/* Quote-box (BUY/SELL) colours, token-driven. */
+.transition-\[left\] { transition-timing-function: var(--ease-cream); }
 .ax-quote-solid-buy {
   border-color: var(--accent-primary);
   background: var(--accent-primary);
   color: var(--text-on-accent);
 }
-.ax-quote-solid-buy:hover {
-  filter: brightness(1.1);
-}
+.ax-quote-solid-buy:hover { background: var(--accent-hover); }
 .ax-quote-solid-sell {
   border-color: var(--market-bear);
   background: var(--market-bear);
   color: var(--text-on-accent);
 }
-.ax-quote-solid-sell:hover {
-  filter: brightness(1.1);
-}
+.ax-quote-solid-sell:hover { box-shadow: inset 0 0 0 1px var(--text-on-accent); }
 .ax-quote-outline-buy {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
@@ -390,64 +307,25 @@ button:active {
   background: var(--market-bear);
   color: var(--text-on-accent);
 }
-
-/* Live feedback: the connection dot breathes; the legend's close value
-   flashes a tint on each tick and fades, so the chart feels alive without
-   flashing the whole screen. */
 @keyframes ax-live-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--market-bull) 45%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--market-bull) 0%, transparent);
-  }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--market-bull) 45%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--market-bull) 0%, transparent); }
 }
-.ax-live-dot {
-  animation: ax-live-pulse 2s ease-in-out infinite;
-}
-
+.ax-live-dot { animation: ax-live-pulse 2s ease-in-out infinite; }
 @keyframes ax-flash-up {
-  from {
-    background-color: var(--flash-up);
-  }
-  to {
-    background-color: transparent;
-  }
+  from { background-color: var(--flash-up); }
+  to { background-color: transparent; }
 }
 @keyframes ax-flash-down {
-  from {
-    background-color: var(--flash-down);
-  }
-  to {
-    background-color: transparent;
-  }
+  from { background-color: var(--flash-down); }
+  to { background-color: transparent; }
 }
-.ax-flash-up {
-  animation: ax-flash-up 600ms ease-out;
-  border-radius: 3px;
-}
-.ax-flash-down {
-  animation: ax-flash-down 600ms ease-out;
-  border-radius: 3px;
-}
-
-/* Legend typography: tighter, TradingView-like. */
-.ax-legend {
-  letter-spacing: -0.01em;
-  font-weight: 500;
-}
-
+.ax-flash-up { animation: ax-flash-up 600ms ease-out; border-radius: var(--radius-sm); }
+.ax-flash-down { animation: ax-flash-down 600ms ease-out; border-radius: var(--radius-sm); }
+.ax-legend { letter-spacing: -0.01em; font-weight: var(--font-weight-medium); }
 @media (prefers-reduced-motion: reduce) {
-  .ax-motion,
-  button,
-  [role="button"],
-  a,
-  .ax-live-dot,
-  .ax-flash-up,
-  .ax-flash-down,
-  .tv-plate,
-  [data-tv-popup] {
+  .ax-motion, button, [role="button"], a,
+  .ax-live-dot, .ax-flash-up, .ax-flash-down, .tv-plate, [data-tv-popup] {
     transition: none !important;
     animation: none !important;
   }

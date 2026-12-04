@@ -944,9 +944,9 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             {/* Layout v2 — the drawing tools float over the chart in a
                 collapsible card instead of a fixed dock column, so the
                 chart spans the full body width. */}
-            <div className="ax-floating-tools absolute left-2 top-[88px] z-20 hidden md:block">
+            <div className={`ax-floating-tools absolute left-2 top-[88px] z-20 hidden md:block${toolsOpen ? " bottom-2 pointer-events-none" : ""}`}>
               {toolsOpen ? (
-                <div className="flex h-[min(600px,calc(100%-104px))] w-[52px] flex-col overflow-hidden rounded-[var(--settings-radius)] border border-[var(--border-hairline)] bg-[var(--surface-panel)] shadow-[var(--shadow-popover)]">
+                <div className="flex h-full max-h-[600px] w-[52px] pointer-events-auto flex-col overflow-hidden rounded-[var(--settings-radius)] border border-[var(--border-hairline)] bg-[var(--surface-panel)] shadow-[var(--shadow-popover)]">
                   <button type="button" title="Collapse drawing tools" aria-label="Collapse drawing tools" onClick={() => setToolsOpen(false)} className="flex h-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"><ChevronUp className="h-4 w-4" strokeWidth={1.5} /></button>
                   <div className="min-h-0 flex-1">
                     <LeftToolbar

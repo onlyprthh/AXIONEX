@@ -1,7 +1,8 @@
 /* Hosted app only. Keep the chart canvas and embeddable library unfiltered. */
 html,body,#root{height:100%;width:100%;margin:0;overflow:hidden}
-body{background:#e8ebf3}html.dark body{background:#0e1320}
-.nexus-atmosphere{color:#eceef0;background:radial-gradient(ellipse at 18% 20%,#3a4a6b66,transparent 52%),radial-gradient(ellipse at 90% 80%,#33415e44,transparent 48%),#0e1320;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-sizing:border-box;isolation:isolate}
+body{background:var(--host-surface)}
+:root{--host-surface:#EBEBEB}html.dark{--host-surface:#111111}
+.nexus-atmosphere{color:#eceef0;background:radial-gradient(ellipse at 18% 20%,#33333366,transparent 52%),radial-gradient(ellipse at 90% 80%,#33333344,transparent 48%),#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-sizing:border-box;isolation:isolate}
 .nexus-atmosphere::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(#ffffff07 1px,transparent 1px),linear-gradient(90deg,#ffffff07 1px,transparent 1px);background-size:64px 64px;mask-image:radial-gradient(ellipse at 25% 50%,black,transparent 76%)}
 .nexus-login{position:relative;display:flex;flex-direction:column;height:100dvh;overflow:auto;padding:clamp(22px,4.4vw,64px)}
 .nexus-login-header,.nexus-footer{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -24,7 +25,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 @keyframes nexus-arrive{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 /* Hosted chrome and detached portals share the same surface roles. */
 .opencharts.nexus-hosted,.opencharts.nexus-settings-portal{
-  --nexus-surface:#f6f7fb;--nexus-edge:#d5dae8;--nexus-sheen:#fff;--nexus-ink:#1c2333;
+  --nexus-surface:var(--surface-panel);--nexus-edge:var(--border-hairline);--nexus-sheen:var(--surface-elevated);--nexus-ink:var(--text-primary);
   --settings-surface:var(--surface-dialog);--settings-sheen:var(--surface-dialog);
   --settings-edge:var(--border-dialog);--settings-ink:var(--text-primary);
   --settings-field:var(--surface-elevated);--settings-field-hover:var(--surface-hover);--settings-muted:var(--text-muted);
@@ -39,17 +40,17 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark,
 .opencharts.nexus-settings-portal[data-theme="dark"]{
   color-scheme:dark;
-  --background:222 28% 7%; --foreground:222 18% 92%;
-  --card:222 26% 10%; --card-foreground:222 18% 92%;
-  --popover:222 26% 13%; --popover-foreground:222 18% 92%;
-  --primary:220 80% 62%; --primary-foreground:0 0% 100%;
-  --secondary:222 22% 16%; --secondary-foreground:222 18% 92%;
-  --muted:222 20% 13%; --muted-foreground:222 12% 62%;
-  --accent:220 80% 62%; --accent-foreground:0 0% 100%;
-  --border:222 22% 18%; --input:222 26% 12%; --ring:220 80% 68%;
-  --panel-header:222 26% 10%; --pill:222 22% 15%;
-  --tv-active:222 18% 88%; --tv-active-foreground:222 30% 12%;
-  --nexus-surface:#151b29; --nexus-sheen:#1e2739; --nexus-edge:#2a3550; --nexus-ink:#e9edf6;
+  --background:var(--tone-background); --foreground:var(--tone-foreground);
+  --card:var(--tone-card); --card-foreground:var(--tone-card-foreground);
+  --popover:var(--tone-popover); --popover-foreground:var(--tone-popover-foreground);
+  --primary:var(--tone-primary); --primary-foreground:var(--tone-primary-foreground);
+  --secondary:var(--tone-secondary); --secondary-foreground:var(--tone-secondary-foreground);
+  --muted:var(--tone-muted); --muted-foreground:var(--tone-muted-foreground);
+  --accent:var(--tone-accent); --accent-foreground:var(--tone-accent-foreground);
+  --border:var(--tone-border); --input:var(--tone-input); --ring:var(--tone-ring);
+  --panel-header:var(--tone-panel-header); --pill:var(--tone-pill);
+  --tv-active:var(--tone-tv-active); --tv-active-foreground:var(--tone-tv-active-foreground);
+  --nexus-surface:var(--surface-panel); --nexus-sheen:var(--surface-elevated); --nexus-edge:var(--border-hairline); --nexus-ink:var(--text-primary);
   --nexus-glass-deep:var(--surface-panel);
   --nexus-glass-shell:var(--surface-panel);
   --nexus-glass-raised:var(--surface-elevated);
@@ -108,7 +109,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 /* Keep the plot free of cloud status overlays; the header exposes diagnostics. */
 .nexus-shell .nexus-chart-sync-overlay{display:none}
 .nexus-sync-chip{display:flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid var(--nexus-edge);border-radius:7px;padding:5px 7px;font-size:10px;color:hsl(var(--muted-foreground));flex-shrink:0}
-.nexus-sync-chip:hover{background:hsl(var(--secondary))}.nexus-sync-chip i{width:6px;height:6px;border-radius:50%;background:#85878b}.nexus-sync-chip i[data-state="supabase"]{background:#72ba9f}.nexus-sync-chip i[data-state="saving"]{background:#d9bd7c}.nexus-sync-chip i[data-state="offline"],.nexus-sync-chip i[data-state="stuck"],.nexus-sync-chip i[data-state="conflict"]{background:#d97179}
+.nexus-sync-chip:hover{background:hsl(var(--secondary))}.nexus-sync-chip i{width:6px;height:6px;border-radius:50%;background:var(--feed-idle)}.nexus-sync-chip i[data-state="supabase"]{background:var(--market-bull)}.nexus-sync-chip i[data-state="saving"]{background:var(--market-warn)}.nexus-sync-chip i[data-state="offline"],.nexus-sync-chip i[data-state="stuck"],.nexus-sync-chip i[data-state="conflict"]{background:var(--market-bear)}
 .nexus-shell .nexus-drawing-dock{width:46px}.nexus-shell .nexus-drawing-dock>div,.nexus-shell .nexus-drawing-dock button[class~="group/tool"]{width:46px}.nexus-shell .nexus-drawing-dock .group{max-width:46px}
 @media(max-width:980px){.nexus-sync-chip{padding:4px 5px}}
 
@@ -125,7 +126,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .nexus-starred-drawings{background:var(--nexus-surface,hsl(var(--popover)));border-color:var(--nexus-edge,hsl(var(--border)));box-shadow:0 4px 14px #0003;isolation:isolate}
 .nexus-starred-tool{color:hsl(var(--foreground));background:transparent;transition:background-color .12s ease,color .12s ease}
 .nexus-starred-tool:hover:not([aria-pressed="true"]){background:hsl(var(--secondary));color:hsl(var(--foreground))}
-.nexus-starred-tool[aria-pressed="true"]{background:transparent;color:#2962ff;box-shadow:none;border-color:transparent;transition:none}
+.nexus-starred-tool[aria-pressed="true"]{background:transparent;color:var(--accent-primary);box-shadow:none;border-color:transparent;transition:none}
 .nexus-starred-tool[aria-pressed="true"] svg{color:inherit}
 .nexus-starred-tool svg{display:block;flex:none}
 .nexus-starred-grip{border-right:1px solid var(--nexus-edge,hsl(var(--border)));border-radius:0;padding-right:3px;opacity:.8}
@@ -213,7 +214,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .nexus-starred-drawings{touch-action:none;user-select:none;cursor:grab}
 .nexus-starred-tool{cursor:pointer}
 .nexus-starred-moving,.nexus-starred-moving *{cursor:grabbing!important}
-.nexus-starred-tool[data-reordering="true"],.nexus-starred-tool[data-reordering="true"]:hover{opacity:1;cursor:grabbing;background:transparent;color:#2962ff;outline:none;box-shadow:none}
+.nexus-starred-tool[data-reordering="true"],.nexus-starred-tool[data-reordering="true"]:hover{opacity:1;cursor:grabbing;background:transparent;color:var(--accent-primary);outline:none;box-shadow:none}
 .nexus-starred-tool[data-reorder-target="true"]{outline:none;background:transparent}
 
 .nexus-shell .nexus-command{min-height:44px;gap:9px;padding:0 9px;border-radius:9px;background:linear-gradient(116deg,var(--nexus-sheen),var(--nexus-surface) 66%);box-shadow:inset 0 1px #ffffff0c}
@@ -260,11 +261,11 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .nexus-command-launch:hover{color:hsl(var(--foreground));background:hsl(var(--secondary))}
 .nexus-command-launch kbd,.nexus-command-palette kbd{font:inherit;font-size:10px;color:var(--settings-muted,hsl(var(--muted-foreground)));border:1px solid var(--settings-edge,var(--nexus-edge));border-radius:4px;padding:2px 4px;white-space:nowrap}
 .nexus-quote-health{display:flex;align-items:center;flex-shrink:0;padding:3px}
-.nexus-quote-health i{height:6px;width:6px;border-radius:50%;background:#85878b}
-.nexus-quote-health[data-health="recent"] i{background:#6eae9b}
-.nexus-quote-health[data-health="cached"] i{background:#849bb7}
-.nexus-quote-health:is([data-health="delayed"],[data-health="aging"],[data-health="reconnecting"]) i{background:#c5a36e}
-.nexus-quote-health[data-health="offline"] i{background:#d27d86}
+.nexus-quote-health i{height:6px;width:6px;border-radius:50%;background:var(--feed-idle)}
+.nexus-quote-health[data-health="recent"] i{background:var(--market-bull)}
+.nexus-quote-health[data-health="cached"] i{background:var(--feed-cached)}
+.nexus-quote-health:is([data-health="delayed"],[data-health="aging"],[data-health="reconnecting"]) i{background:var(--market-warn)}
+.nexus-quote-health[data-health="offline"] i{background:var(--market-bear)}
 .nexus-command-palette{padding:12px 14px 10px;display:flex;flex-direction:column;min-height:0;gap:10px}
 .nexus-palette-search{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--settings-edge);border-radius:7px;background:var(--settings-field);color:var(--settings-muted)}
 .nexus-palette-search input{border:0;background:transparent!important;outline:none;width:100%;font-size:14px}
@@ -285,7 +286,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 
 
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell{
-  background:#090909;
+  background:var(--surface-sunken);
 }
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-command,.nexus-chart-toolbar,.nexus-drawing-dock,.nexus-inspector-panel,.nexus-bottom-panel,.nexus-order-surface,.nexus-utility-rail){
   background:var(--nexus-glass-deep);
@@ -293,7 +294,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
   box-shadow:var(--nexus-glass-rim),0 2px 7px #0003;
 }
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-watchlist-heading,.nexus-symbol-details,[data-testid="watchlist-header"]){
-  background:linear-gradient(130deg,var(--nexus-sheen),var(--nexus-surface) 74%);
+  background:var(--surface-panel);
   border-color:var(--nexus-edge);
 }
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-workspace-nav button[aria-pressed="true"]){
@@ -338,7 +339,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 }
 @media(prefers-reduced-transparency:reduce){
   :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark,.opencharts.nexus-settings-portal[data-theme="dark"]){
-    --nexus-glass-shell:linear-gradient(150deg,#222222,#111111 70%);
+    --nexus-glass-shell:linear-gradient(150deg,var(--surface-elevated),var(--surface-sunken) 70%);
   }
   .opencharts.nexus-settings-portal[data-theme="dark"] [data-tv-popup]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
@@ -420,7 +421,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 @media(prefers-reduced-motion:reduce){.nexus-shell button{transition:none!important}}
 @media(prefers-reduced-transparency:reduce){
   :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell,
-  .opencharts.nexus-settings-portal[data-theme="dark"]{--nexus-glass-shell:#1f1f1f;--nexus-glass-deep:#1b1b1b;--settings-shell:#1f1f1f}
+  .opencharts.nexus-settings-portal[data-theme="dark"]{--nexus-glass-shell:var(--surface-dialog);--nexus-glass-deep:var(--surface-panel);--settings-shell:var(--surface-dialog)}
 }
 
 /* Keep chart decisions on the first row and diagnostics one disclosure away. */
@@ -516,10 +517,10 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .nexus-shell .nexus-inspector[data-empty="true"]{display:none}
 .nexus-shell .axionex-order-motion{align-self:stretch}
 .nexus-shell .nexus-utility-rail button[aria-pressed="true"]{transition:background-color 140ms ease,border-color 140ms ease,box-shadow 140ms ease}
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel){background:linear-gradient(143deg,#ffffff08,transparent 37%),linear-gradient(174deg,#1c1c1c,#111111 45%,#0c0c0c 100%);box-shadow:inset 0 1px #ffffff15,inset 0 0 0 1px #ffffff09}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel){background:var(--surface-panel);box-shadow:none}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-order-surface,.nexus-bottom-panel) .bg-card{background:transparent}
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell .nexus-bottom-panel .bg-background{background:#151b29}
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel) .bg-pill{background:#222222}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell .nexus-bottom-panel .bg-background{background:var(--surface-panel)}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel) .bg-pill{background:var(--surface-elevated)}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel) button[aria-pressed="true"]{background:var(--nexus-glass-raised);color:var(--nexus-ink);box-shadow:inset 0 1px #ffffff13}
 .opencharts.nexus-settings-portal .nexus-shared-dialog{animation:axionex-content-in 160ms ease-out}
 @media(max-width:767px){
@@ -585,7 +586,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
   .nexus-shell .axionex-panel-inner,.nexus-shell .axionex-panel-page,.opencharts.nexus-settings-portal .nexus-shared-dialog{animation:none!important}
 }
 @media(prefers-reduced-transparency:reduce){
-  :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel){background:#171717}
+  :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel){background:var(--surface-panel)}
 }
 
 /* Fibonacci inspector: compact two-column matrix and reference-style selectors. */
@@ -596,12 +597,12 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .opencharts .fib-settings [role=tab][aria-selected=true]{border-bottom:3px solid var(--settings-ink,hsl(var(--foreground)))}
 .opencharts .fib-style-form{display:flex;flex-direction:column;gap:14px;padding:8px 0}
 .opencharts .fib-style-form label,.opencharts .fib-style-form>div>span{font-size:13px}
-.opencharts .fib-style-form input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:var(--settings-action,#eee)}
+.opencharts .fib-style-form input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:var(--settings-action,var(--text-primary))}
 .opencharts .fib-form-row{display:grid;grid-template-columns:116px minmax(0,1fr);align-items:center;gap:12px;min-height:34px}
 .opencharts .fib-control,.opencharts .fib-settings select,.opencharts .fib-coordinate-row input{border:1px solid var(--settings-edge,hsl(var(--border)));border-radius:7px;min-height:34px;padding:6px 9px;background:var(--settings-field,hsl(var(--background)));color:inherit}
 .opencharts .fib-popup-trigger{display:flex;align-items:center;justify-content:center;gap:7px;min-width:34px;padding:5px}
-.opencharts .fib-popup-trigger[aria-expanded=true],.opencharts .fib-control:focus-visible{outline:1px solid #2962ff;outline-offset:1px}
-.opencharts .fib-swatch{display:block;width:28px;height:28px;border-radius:4px;box-shadow:inset 0 0 0 1px #8884;background:repeating-conic-gradient(#2a3348 0% 25%,#141a29 0% 50%) 0 0/12px 12px;overflow:hidden}
+.opencharts .fib-popup-trigger[aria-expanded=true],.opencharts .fib-control:focus-visible{outline:1px solid var(--accent-primary);outline-offset:1px}
+.opencharts .fib-swatch{display:block;width:28px;height:28px;border-radius:4px;box-shadow:inset 0 0 0 1px #8884;background:repeating-conic-gradient(var(--settings-checker-a) 0% 25%,var(--settings-checker-b) 0% 50%) 0 0/12px 12px;overflow:hidden}
 .opencharts .fib-swatch>span{display:block;width:100%;height:100%}
 .opencharts .fib-level-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 20px}
 .opencharts .fib-level-cell{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0}
@@ -623,15 +624,15 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .opencharts .fib-visibility{display:grid;gap:18px;padding:18px 0 24px}
 .opencharts .fib-visibility-row{display:grid;grid-template-columns:92px minmax(0,1fr) minmax(72px,1fr) minmax(0,1fr);align-items:center;gap:10px}
 .opencharts .fib-visibility-row input[type=number]{width:100%;min-width:0;border:1px solid var(--settings-edge,hsl(var(--border)));border-radius:7px;padding:7px;font-size:13px}
-.opencharts .fib-visibility input[type=checkbox]{width:17px;height:17px;accent-color:var(--settings-action,#eee)}
+.opencharts .fib-visibility input[type=checkbox]{width:17px;height:17px;accent-color:var(--settings-action,var(--text-primary))}
 .opencharts .fib-range-track{position:relative;height:24px;min-width:0}
 .opencharts .fib-range-track[data-disabled=true]{opacity:.35}
 .opencharts .fib-range-rail,.opencharts .fib-range-fill{position:absolute;top:9px;height:6px;border-radius:8px}
-.opencharts .fib-range-rail{left:0;right:0;background:#80808045}
-.opencharts .fib-range-fill{background:var(--settings-muted,#ddd)}
+.opencharts .fib-range-rail{left:0;right:0;background:var(--border-hairline)}
+.opencharts .fib-range-fill{background:var(--settings-muted,var(--text-muted))}
 .opencharts .fib-range-track input[type=range]{position:absolute;inset:0;width:100%;height:24px;margin:0;appearance:none;background:transparent;pointer-events:none}
-.opencharts .fib-range-track input[type=range]::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border:2px solid var(--settings-ink,#eee);border-radius:50%;background:var(--settings-shell,#151515);pointer-events:auto;cursor:ew-resize}
-.opencharts .fib-range-track input[type=range]::-moz-range-thumb{width:10px;height:10px;border:2px solid var(--settings-ink,#eee);border-radius:50%;background:var(--settings-shell,#151515);pointer-events:auto;cursor:ew-resize}
+.opencharts .fib-range-track input[type=range]::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border:2px solid var(--settings-ink,var(--text-primary));border-radius:50%;background:var(--settings-shell,var(--surface-panel));pointer-events:auto;cursor:ew-resize}
+.opencharts .fib-range-track input[type=range]::-moz-range-thumb{width:10px;height:10px;border:2px solid var(--settings-ink,var(--text-primary));border-radius:50%;background:var(--settings-shell,var(--surface-panel));pointer-events:auto;cursor:ew-resize}
 @media(max-width:500px){.opencharts .fib-visibility-row{grid-template-columns:76px minmax(0,1fr) minmax(48px,1fr) minmax(0,1fr);gap:5px}}
 
 /* Trendline inspector: use the existing hosted theme and compact reference rows. */
@@ -671,7 +672,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .opencharts .position-settings .position-input-form{display:grid;gap:14px;padding:12px 0 22px}
 .opencharts .position-settings .position-input-form>*{margin-top:0}
 .opencharts .position-settings .position-input-form .flex.items-center.justify-between{display:grid;grid-template-columns:minmax(105px,1fr) minmax(0,2.2fr);gap:10px;align-items:center}
-.opencharts .position-settings .position-input-form input[type=number],.opencharts .position-settings .position-input-form select,.opencharts .position-settings .position-currency-note{width:112px;max-width:100%;min-height:36px;padding:7px 9px;border:1px solid var(--settings-edge);border-radius:8px;background:var(--settings-field,#151515);font-size:14px;text-align:left}
+.opencharts .position-settings .position-input-form input[type=number],.opencharts .position-settings .position-input-form select,.opencharts .position-settings .position-currency-note{width:112px;max-width:100%;min-height:36px;padding:7px 9px;border:1px solid var(--settings-edge);border-radius:8px;background:var(--settings-field,var(--surface-panel));font-size:14px;text-align:left}
 .opencharts .position-settings .position-currency-note{display:flex;align-items:center;color:var(--settings-muted)}
 .opencharts .position-settings .position-input-form .border-t{border:0;padding-top:15px}
 .opencharts .position-settings .position-input-form .border-t>div:first-child{margin-bottom:12px}
@@ -679,7 +680,7 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .opencharts .position-settings .position-style-form .fib-form-row{grid-template-columns:112px minmax(0,1fr)}
 .opencharts .position-settings .position-stats-summary{display:block;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .opencharts .position-stats-options{display:grid;gap:9px;max-height:min(55vh,420px);overflow:auto;padding:6px}
-.opencharts .position-color-checker{width:28px;height:28px;display:block;border-radius:4px;background:repeating-conic-gradient(#2a3348 0% 25%,#141a29 0% 50%) 0 0/12px 12px;overflow:hidden}
+.opencharts .position-color-checker{width:28px;height:28px;display:block;border-radius:4px;background:repeating-conic-gradient(var(--settings-checker-a) 0% 25%,var(--settings-checker-b) 0% 50%) 0 0/12px 12px;overflow:hidden}
 .opencharts .position-color-checker>span{display:block;width:100%;height:100%}
 @media(max-width:480px){.opencharts .position-settings .position-input-form input[type=number],.opencharts .position-settings .position-input-form select,.opencharts .position-settings .position-currency-note{width:85px}.opencharts .position-settings .position-style-form .fib-form-row{grid-template-columns:85px minmax(0,1fr)}}
 
@@ -693,3 +694,12 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .opencharts .rectangle-settings .rectangle-style-form{gap:18px;padding:14px 0 32px}
 .opencharts .rectangle-settings .rectangle-style-form .fib-form-row{grid-template-columns:minmax(118px,1fr) minmax(0,1.6fr)}
 .opencharts .rectangle-settings .rectangle-style-form select{max-width:220px}
+
+/* Desktop drawers occupy real layout columns: the chart's price axis must remain visible. */
+@media (min-width: 1024px) {
+  .nexus-shell .ax-drawer { position: relative; inset: auto; flex: 0 0 auto; }
+  .nexus-shell .ax-drawer-inspector { order: 1; }
+  .nexus-shell .ax-drawer-order { order: 2; }
+  .nexus-shell .ax-drawer-inspector.ax-drawer-offset { right: auto; }
+  .nexus-shell .ax-drawer > .axionex-panel-motion { position: relative; }
+}

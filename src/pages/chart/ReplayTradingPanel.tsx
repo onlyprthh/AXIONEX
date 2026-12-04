@@ -148,7 +148,7 @@ function OrderTicket({ replay, digits }: { replay: ReplayController; digits: num
           type="button"
           disabled={!running}
           onClick={() => send("SELL")}
-          className="h-9 rounded bg-[#f23645] text-white hover:brightness-110 disabled:opacity-40"
+          className="h-9 rounded bg-[var(--market-bear)] text-[var(--text-on-accent)] hover:brightness-110 disabled:opacity-40"
         >
           Sell
         </button>
@@ -156,7 +156,7 @@ function OrderTicket({ replay, digits }: { replay: ReplayController; digits: num
           type="button"
           disabled={!running}
           onClick={() => send("BUY")}
-          className="h-9 rounded bg-[#2962ff] text-white hover:brightness-110 disabled:opacity-40"
+          className="h-9 rounded bg-[var(--accent-primary)] text-[var(--text-on-accent)] hover:brightness-110 disabled:opacity-40"
         >
           Buy
         </button>
@@ -210,7 +210,7 @@ function PositionsTable({ replay, digits }: { replay: ReplayController; digits: 
       <tbody>
         {positions.map((p) => (
           <tr key={p.ticket} className="hover:bg-secondary">
-            <td className={p.side === "BUY" ? "text-[#2962ff]" : "text-[#f23645]"}>{p.side === "BUY" ? "Long" : "Short"}</td>
+            <td className={p.side === "BUY" ? "text-[var(--accent-primary)]" : "text-[var(--market-bear)]"}>{p.side === "BUY" ? "Long" : "Short"}</td>
             <td className="tabular-nums">{p.volume}</td>
             <td className="tabular-nums">{p.priceOpen.toFixed(digits)}</td>
             <td>
@@ -265,7 +265,7 @@ function HistoryTable({ trades, digits }: { trades: ClosedTrade[]; digits: numbe
         {[...trades].reverse().map((t) => (
           <tr key={`${t.ticket}-${t.exitTime}-${t.symbol}`} className="hover:bg-secondary">
             <td>{t.symbol.slice(t.symbol.indexOf(":") + 1)}</td>
-            <td className={t.side === "BUY" ? "text-[#2962ff]" : "text-[#f23645]"}>{t.side === "BUY" ? "Long" : "Short"}</td>
+            <td className={t.side === "BUY" ? "text-[var(--accent-primary)]" : "text-[var(--market-bear)]"}>{t.side === "BUY" ? "Long" : "Short"}</td>
             <td className="tabular-nums">{t.volume}</td>
             <td className="tabular-nums">{t.entryPrice.toFixed(digits)}</td>
             <td className="tabular-nums">{t.exitPrice.toFixed(digits)}</td>
