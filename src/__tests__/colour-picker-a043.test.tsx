@@ -302,7 +302,7 @@ describe("chart-settings colour picker (A-043)", () => {
     const swatch = screen.getByRole("button", { name: "Line color" });
     expect(swatch.style.outline).toBe("");
     fireEvent.click(swatch);
-    expect(swatch.style.outline).toBe("2px solid #2962ff");
+    expect(swatch.style.outline).toBe("2px solid var(--accent-primary)");
   });
 });
 

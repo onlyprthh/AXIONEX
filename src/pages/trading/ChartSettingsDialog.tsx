@@ -97,9 +97,9 @@ type BooleanPreference = { [K in keyof ChartPreferences]: ChartPreferences[K] ex
 type Patch = Partial<ChartPreferences>;
 type SettingsFields = { prefs: ChartPreferences; set: (patch: Patch) => void; setLocal: (patch: Patch) => void };
 
-const rowClass = "nexus-settings-row grid min-h-10 grid-cols-[minmax(150px,1fr)_minmax(0,1.1fr)] items-center gap-x-4 gap-y-2 px-2 py-1";
+const rowClass = "nexus-settings-row grid min-h-11 grid-cols-[minmax(150px,1fr)_minmax(0,1.1fr)] items-center gap-x-4 gap-y-2 px-2 py-1.5";
 const labelClass = "text-[14px] text-[var(--settings-ink)]";
-const fieldClass = "nexus-settings-field h-9 w-[240px] max-w-full truncate rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white disabled:opacity-50";
+const fieldClass = "nexus-settings-field h-9 w-[240px] max-w-full truncate rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-[var(--settings-ink)] disabled:opacity-50";
 
 // ── Option lists (TradingView's own lists, verified live) ──────────────────
 type Option = { value: string; label: string };
@@ -243,9 +243,9 @@ function hsvToHex(h: number, s: number, v: number): string {
   return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255);
 }
 
-const CHECKER = "conic-gradient(#28282a 25%, #0a0a0c 0 50%, #28282a 0 75%, #0a0a0c 0)";
+const CHECKER = "conic-gradient(#2a3348 25%, #141a29 0 50%, #2a3348 0 75%, #141a29 0)";
 /** Darker checker for the grid-line button: real TradingView's swatch squares are ~#050607 / #121419, so the 20%-opacity dark line reads as a checkerboard rather than an empty box. */
-const GRID_CHECKER = "conic-gradient(#050607 25%, #121419 0 50%, #050607 0 75%, #121419 0)";
+const GRID_CHECKER = "conic-gradient(#0e1424 25%, #1c2536 0 50%, #0e1424 0 75%, #1c2536 0)";
 
 const RECENT_COLORS_KEY = "opencharts_recent_colors";
 function readRecentColors(): string[] {
@@ -456,7 +456,7 @@ function Slider({ label, value, onChange, disabled, blue }: {
       disabled={disabled}
       onChange={(event) => onChange(Number(event.target.value))}
       className="tv-slider"
-      style={blue ? { background: `linear-gradient(to right, #aeb2b8 0%, #aeb2b8 ${value}%, #34373b ${value}%, #34373b 100%)` } : undefined}
+      style={blue ? { background: `linear-gradient(to right, var(--settings-accent) 0%, var(--settings-accent) ${value}%, var(--settings-field) ${value}%, var(--settings-field) 100%)` } : undefined}
     />
   );
 }
@@ -859,7 +859,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
               aria-label={`Pick color ${c}`}
               title={c}
               onClick={() => pickGrid(c)}
-              className="h-[18px] w-[18px] rounded-[3px] border border-black/30"
+              className="ax-chip h-[18px] w-[18px] rounded-full border border-black/30"
               style={{
                 backgroundColor: c,
                 outline: baseHex(c) === hex ? "2px solid #fff" : "none",
@@ -868,7 +868,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
             />
           ))}
         </div>
-        <div className="mx-2 my-2 h-px bg-[#2b2f3a]" />
+        <div className="mx-2 my-2 h-px bg-[var(--settings-edge)]" />
         <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2">
           {recent.map((c) => (
             <button
@@ -890,7 +890,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
                 e.preventDefault();
                 setRemoveMenu({ color: c, x: e.clientX, y: e.clientY });
               }}
-              className="h-[18px] w-[18px] rounded-[3px] border border-[var(--settings-edge)]"
+              className="ax-chip h-[18px] w-[18px] rounded-full border border-[var(--settings-edge)]"
               style={{ backgroundColor: c }}
             />
           ))}
@@ -903,7 +903,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
             aria-label="Open custom color editor"
             title="Open custom color editor"
             onClick={() => setCustomOpen((o) => !o)}
-            className="grid h-[18px] w-[18px] place-items-center rounded-[3px] border border-[var(--settings-edge)] text-[var(--settings-ink)] hover:bg-[var(--settings-field)]"
+            className="grid h-[18px] w-[18px] place-items-center rounded-full border border-[var(--settings-edge)] text-[var(--settings-ink)] hover:bg-[var(--settings-field)]"
           >
             <Plus aria-hidden="true" className="h-3 w-3" />
           </button>
@@ -932,12 +932,12 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
         {variant !== "background" && (
           <div className="px-3 pb-2">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[13px] text-[#8a8f9a]">Opacity</span>
+              <span className="text-[13px] text-[var(--settings-muted)]">Opacity</span>
               <input
                 aria-label="Opacity percent"
                 value={`${opacity}%`}
                 onChange={(e) => onOpacityText(e.target.value)}
-                className="h-7 w-16 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-right text-[13px] text-white"
+                className="h-7 w-16 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-right text-[13px] text-[var(--settings-ink)]"
               />
             </div>
             {/*
@@ -969,15 +969,15 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
           </div>
         )}
         <div className="px-3 pb-2">
-          <button type="button" onClick={() => setCustomOpen(true)} className="text-[13px] text-[#2962ff] hover:underline">
+          <button type="button" onClick={() => setCustomOpen(true)} className="text-[13px] text-[var(--accent-primary)] hover:underline">
             Add custom color
           </button>
         </div>
         {(variant === "line" || variant === "linethick" || variant === "gridline") && line && onLineChange && (
-          <div className="border-t border-[#2b2f3a] px-3 py-2">
+          <div className="border-t border-[var(--settings-edge)] px-3 py-2">
             {(variant === "line" || variant === "linethick") && (
               <>
-                <div className="mb-1 text-[13px] text-[#8a8f9a]">Thickness</div>
+                <div className="mb-1 text-[13px] text-[var(--settings-muted)]">Thickness</div>
                 <div className="mb-2 flex gap-1">
                   {LINE_WIDTH_OPTIONS.map((w) => (
                     <button
@@ -991,7 +991,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
                         line.width === w ? "bg-white" : "bg-[var(--settings-field)]",
                       )}
                     >
-                      <span className="w-6 rounded" style={{ height: `${w}px`, backgroundColor: line.width === w ? "#000" : "#d1d4dc" }} />
+                      <span className="w-6 rounded" style={{ height: `${w}px`, backgroundColor: line.width === w ? "var(--settings-ink)" : "var(--settings-muted)" }} />
                     </button>
                   ))}
                 </div>
@@ -999,7 +999,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
             )}
             {(variant === "line" || variant === "gridline") && (
               <>
-                <div className="mb-1 text-[13px] text-[#8a8f9a]">Line style</div>
+                <div className="mb-1 text-[13px] text-[var(--settings-muted)]">Line style</div>
                 <div className="flex gap-1">
                   {LINE_STYLE_OPTIONS.map((s) => (
                     <button
@@ -1013,7 +1013,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
                         line.style === s.value ? "bg-white" : "bg-[var(--settings-field)]",
                       )}
                     >
-                      <span className="w-6" style={{ borderTop: `2px ${s.value} ${line.style === s.value ? "#000" : "#d1d4dc"}` }} />
+                      <span className="w-6" style={{ borderTop: `2px ${s.value} ${line.style === s.value ? "var(--settings-ink)" : "var(--settings-muted)"}` }} />
                     </button>
                   ))}
                 </div>
@@ -1022,7 +1022,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
           </div>
         )}
         {customOpen && (
-          <div className="border-t border-[#2b2f3a] px-3 py-3">
+          <div className="border-t border-[var(--settings-edge)] px-3 py-3">
             <div className="mb-2 flex items-center gap-2">
               <span
                 className="h-8 w-8 shrink-0 rounded-md border border-[var(--settings-edge)]"
@@ -1034,7 +1034,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
                 value={hex}
                 onChange={(e) => onHexInput(e.target.value)}
                 onPaste={onHexPaste}
-                className="h-8 min-w-0 flex-1 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-[13px] text-white"
+                className="h-8 min-w-0 flex-1 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-[13px] text-[var(--settings-ink)]"
               />
               <button
                 type="button"
@@ -1042,7 +1042,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
                   apply(hex, opacity, true);
                   setCustomOpen(false);
                 }}
-                className="h-8 shrink-0 rounded-full bg-white px-4 text-[13px] font-medium text-black hover:bg-[#e6e6e6]"
+                className="h-8 shrink-0 rounded-full bg-[var(--settings-action)] px-4 text-[13px] font-medium text-[var(--settings-action-ink)] hover:brightness-110"
               >
                 Add
               </button>
@@ -1054,7 +1054,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
                 role="slider"
                 aria-label="Saturation and value"
                 aria-valuenow={Math.round(hsv.s)}
-                className="relative h-36 w-[160px] shrink-0 cursor-crosshair rounded-md outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
+                className="relative h-36 w-[160px] shrink-0 cursor-crosshair rounded-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
                 style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, ${hueColor})` }}
                 onPointerDown={(e) => {
                   e.currentTarget.focus();
@@ -1077,7 +1077,7 @@ export function ColorPicker({ id, anchorRef, color, fallback, variant, line, onP
                 role="slider"
                 aria-label="Hue"
                 aria-valuenow={Math.round(hsv.h)}
-                className="relative h-36 w-3 shrink-0 cursor-pointer rounded-md outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
+                className="relative h-36 w-3 shrink-0 cursor-pointer rounded-md outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
                 style={{ background: "linear-gradient(to bottom, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%)" }}
                 onPointerDown={(e) => {
                   e.currentTarget.focus();
@@ -1128,9 +1128,9 @@ export function Swatch({ label, color, fallback, variant, line, showLineSample, 
     <>
       {variant === "gridline" ? (
         /*
-         * Real TradingView grid button: ~70px wide, dark #27282A, left ~28px
-         * is the checkerboard swatch (the 20%-opacity dark line is invisible
-         * on the dark dialog, so there is deliberately NO line sample).
+         * Pastel chip: one 22px circle, no big square. The grid line is a
+         * faint 20%-opacity colour, so there is deliberately NO line sample
+         * — the chip alone carries it, like every other colour control.
          */
         <button
           ref={btnRef}
@@ -1139,11 +1139,11 @@ export function Swatch({ label, color, fallback, variant, line, showLineSample, 
           title={label}
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
-          className="flex h-9 w-[70px] shrink-0 items-center rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-1 disabled:opacity-50"
-          style={open ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
+          className="flex h-9 shrink-0 items-center rounded-full border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 disabled:opacity-50"
+          style={open ? { outline: "2px solid var(--accent-primary)", outlineOffset: 1 } : undefined}
         >
           <span
-            className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--settings-edge)]"
+            className="ax-chip"
             style={{ backgroundImage: `linear-gradient(${shown}, ${shown}), ${GRID_CHECKER}`, backgroundSize: "auto, 8px 8px" }}
           />
         </button>
@@ -1155,13 +1155,16 @@ export function Swatch({ label, color, fallback, variant, line, showLineSample, 
           title={label}
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
-          className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--settings-edge)] px-2 disabled:opacity-50"
-          style={open ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
+          className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-[var(--settings-edge)] px-2 disabled:opacity-50"
+          style={open ? { outline: "2px solid var(--accent-primary)", outlineOffset: 1 } : undefined}
         >
-          <span className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--settings-edge)]" style={swatchBg} />
+          <span className="ax-chip" style={swatchBg} />
           <LineSample color={shown} width={line.width} style={line.style} />
         </button>
       ) : (
+        // The plain colour control is the chip itself: one 22px pastel
+        // circle, not a 36px square. Same size and style as every other
+        // colour control in the dialog.
         <button
           ref={btnRef}
           type="button"
@@ -1169,14 +1172,9 @@ export function Swatch({ label, color, fallback, variant, line, showLineSample, 
           title={label}
           disabled={disabled}
           onClick={() => setOpen((o) => !o)}
-          className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-[var(--settings-edge)] disabled:opacity-50"
-          style={open ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
-        >
-          <span
-            className="absolute inset-0"
-            style={swatchBg}
-          />
-        </button>
+          className="ax-chip shrink-0 cursor-pointer disabled:opacity-50"
+          style={{ ...swatchBg, ...(open ? { outline: "2px solid var(--accent-primary)", outlineOffset: 1 } : undefined) }}
+        />
       )}
       {open && (
         <ColorPicker
@@ -1195,7 +1193,8 @@ export function Swatch({ label, color, fallback, variant, line, showLineSample, 
   );
 }
 
-/** One 44px swatch split diagonally (high colour top-left, low colour bottom-right). */
+/** Two pastel chips side by side (high colour, low colour) — the old
+ * diagonal-split 28px square is gone; every colour control is a chip. */
 function SplitSwatch({ up, down, fallbackUp, fallbackDown, onPickUp, onPickDown, line, onLineChange }: {
   up: string;
   down: string;
@@ -1214,31 +1213,26 @@ function SplitSwatch({ up, down, fallbackUp, fallbackDown, onPickUp, onPickDown,
   const upShown = up || fallbackUp;
   const downShown = down || fallbackDown;
   return (
-    <span className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--settings-edge)] px-2">
-      <span
-        className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[4px]"
-        style={{ background: `linear-gradient(135deg, ${upShown} 0 50%, ${downShown} 50% 100%)` }}
-      >
-        <button
-          ref={upRef}
-          type="button"
-          aria-label="High line color"
-          title="High line color"
-          onClick={() => setOpen((o) => (o === "up" ? null : "up"))}
-          className="absolute inset-y-0 left-0 w-1/2 cursor-pointer"
-          style={open === "up" ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
-        />
-        <button
-          ref={downRef}
-          type="button"
-          aria-label="Low line color"
-          title="Low line color"
-          onClick={() => setOpen((o) => (o === "down" ? null : "down"))}
-          className="absolute inset-y-0 right-0 w-1/2 cursor-pointer"
-          style={open === "down" ? { outline: "2px solid #2962ff", outlineOffset: 1 } : undefined}
-        />
-      </span>
-      <LineSample color="#787b86" width={line?.width} style={line?.style} />
+    <span className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-[var(--settings-edge)] px-2">
+      <button
+        ref={upRef}
+        type="button"
+        aria-label="High line color"
+        title="High line color"
+        onClick={() => setOpen((o) => (o === "up" ? null : "up"))}
+        className="ax-chip cursor-pointer"
+        style={{ background: upShown, ...(open === "up" ? { outline: "2px solid var(--accent-primary)", outlineOffset: 1 } : undefined) }}
+      />
+      <button
+        ref={downRef}
+        type="button"
+        aria-label="Low line color"
+        title="Low line color"
+        onClick={() => setOpen((o) => (o === "down" ? null : "down"))}
+        className="ax-chip cursor-pointer"
+        style={{ background: downShown, ...(open === "down" ? { outline: "2px solid var(--accent-primary)", outlineOffset: 1 } : undefined) }}
+      />
+      <LineSample color="var(--settings-muted)" width={line?.width} style={line?.style} />
       {open === "up" && (
         <ColorPicker id={upId} anchorRef={upRef} color={up} fallback={fallbackUp} variant="line" line={line} onPick={onPickUp} onLineChange={onLineChange} onClose={() => setOpen(null)} />
       )}
@@ -1284,9 +1278,9 @@ function Numeric({ label, pref, unit, placeholder, prefs, set, setLocal }: Setti
             if (/^-?\d+$/.test(value) && Number(value) >= min && Number(value) <= max) set({ [pref]: value });
             else setLocal({ [pref]: value });
           }}
-          className="h-9 w-24 rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-white"
+          className="h-9 w-24 rounded-lg border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2.5 text-[14px] text-[var(--settings-ink)]"
         />
-        {unit && <span className="w-8 text-[13px] text-[#8a8f9a]">{unit}</span>}
+        {unit && <span className="w-8 text-[13px] text-[var(--settings-muted)]">{unit}</span>}
       </span>
     </label>
   );
@@ -1386,7 +1380,7 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, onOpenNewsConf
               <div key={pref} className={rowClass}>
                 <div className={cn("flex flex-col gap-1", pref !== "showSymbolTitle" && "col-span-2")}>
                   <Check label={label} checked={prefs[pref]} onChange={(checked) => set(pref === "showQuoteButtons" ? { showQuoteButtons: checked, tradingBuySellButtons: checked } : { [pref]: checked })} />
-                  {description && <span className="text-[13px] text-[#8a8f9a]">{description}</span>}
+                  {description && <span className="text-[13px] text-[var(--settings-muted)]">{description}</span>}
                 </div>
                 {pref === "showSymbolTitle" && (
                   <DropdownField label="Title" value={prefs.titleMode} options={TITLE_MODE_OPTIONS} disabled={!prefs.showSymbolTitle} onChange={(value) => set({ titleMode: value })} />
@@ -1439,7 +1433,7 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, onOpenNewsConf
                 <Swatch
                   label="Previous day close color"
                   color={prefs.colorPrevDayClose}
-                  fallback="#787b86"
+                  fallback="#93a1bd"
                   variant="line"
                   line={{ width: prefs.prevDayCloseLineWidth, style: prefs.prevDayCloseLineStyle }}
                   onPick={(color) => set({ colorPrevDayClose: color })}
@@ -1459,8 +1453,8 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, onOpenNewsConf
                 <SplitSwatch
                   up={prefs.colorHighLowUp}
                   down={prefs.colorHighLowDown}
-                  fallbackUp="#089981"
-                  fallbackDown="#f23645"
+                  fallbackUp="#6fc7b4"
+                  fallbackDown="#f2a3ae"
                   onPickUp={(color) => set({ colorHighLowUp: color })}
                   onPickDown={(color) => set({ colorHighLowDown: color })}
                   line={{ width: prefs.highLowLineWidth, style: prefs.highLowLineStyle }}
@@ -1852,9 +1846,9 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
                   onKeyDown={(e) => {
                     if (e.key === "Enter") saveTemplate();
                   }}
-                  className="h-9 min-w-0 flex-1 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-[14px] text-white"
+                  className="h-9 min-w-0 flex-1 rounded-md border border-[var(--settings-edge)] bg-[var(--settings-field)] px-2 text-[14px] text-[var(--settings-ink)]"
                 />
-                <button type="button" onClick={saveTemplate} className="h-9 shrink-0 rounded-full bg-white px-3 text-[13px] font-medium text-black hover:bg-[#e6e6e6]">
+                <button type="button" onClick={saveTemplate} className="h-9 shrink-0 rounded-full bg-[var(--settings-action)] px-3 text-[13px] font-medium text-[var(--settings-action-ink)] hover:brightness-110">
                   Save
                 </button>
               </div>
@@ -1863,8 +1857,8 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
                 Save as…
               </button>
             )}
-            <div className="mx-2 my-1 h-px bg-[#2b2f3a]" />
-            {names.length === 0 && <p className="px-3 py-2 text-[13px] text-[#8a8f9a]">No saved templates</p>}
+            <div className="mx-2 my-1 h-px bg-[var(--settings-edge)]" />
+            {names.length === 0 && <p className="px-3 py-2 text-[13px] text-[var(--settings-muted)]">No saved templates</p>}
             {names.map((n) => (
               <div key={n} className="flex items-center rounded-md hover:bg-white/5">
                 <button
@@ -1881,7 +1875,7 @@ function TemplateMenu({ settings, set }: { settings: ChartPreferences; set: (pat
                   type="button"
                   aria-label={`Remove template ${n}`}
                   onClick={() => removeTemplate(n)}
-                  className="mr-1 grid h-7 w-7 shrink-0 place-items-center rounded-md text-[13px] text-[#8a8f9a] hover:bg-white/10 hover:text-white"
+                  className="mr-1 grid h-7 w-7 shrink-0 place-items-center rounded-md text-[13px] text-[var(--settings-muted)] hover:bg-white/10 hover:text-[var(--settings-ink)]"
                 >
                   ×
                 </button>
@@ -2023,7 +2017,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
               type="button"
               aria-label="Close settings"
               onClick={cancel}
-              className="grid h-8 w-8 place-items-center rounded-lg text-[var(--settings-muted)] hover:bg-white/5 hover:text-white focus:outline-none"
+              className="grid h-8 w-8 place-items-center rounded-lg text-[var(--settings-muted)] hover:bg-white/5 hover:text-[var(--settings-ink)] focus:outline-none"
             >
               <X aria-hidden="true" className="h-4 w-4" />
             </button>
@@ -2050,7 +2044,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
             <div key={section} className="tv-scroll nexus-settings-content min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-5 py-3">
               <h3 className="nexus-settings-section-heading text-[17px] font-semibold">{SECTIONS.find((item) => item.id === section)?.label}</h3>
               {error && (
-                <p role="alert" className="text-[14px] text-[#f23645]">
+                <p role="alert" className="text-[14px] text-[var(--market-bear)]">
                   {error}
                 </p>
               )}

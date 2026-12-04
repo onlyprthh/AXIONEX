@@ -179,9 +179,9 @@ export interface ChartPreferences {
   indicatorsPriceLabelMode: string;
   /** High and low lines: "Hidden" | "Value" | "Value, line" | "Line". */
   highLowMode: string;
-  /** High line colour (empty = #089981). */
+  /** High line colour (empty = #6fc7b4). */
   colorHighLowUp: string;
-  /** Low line colour (empty = #f23645). */
+  /** Low line colour (empty = #f2a3ae). */
   colorHighLowDown: string;
   /** Bid and ask lines + axis labels: the on/off switch (Settings → Scales
    * and lines). Off by default — the old Hidden/Line combobox is gone, so a
@@ -429,21 +429,21 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   showCandleBorders: true,
   showVolume: false,
   // Volume indicator (A-031): TradingView's fresh defaults from the live
-  // capture — Growing #26a69a 50%, Falling #ef5350 50%, MA #2962FF off,
+  // capture — Growing #6fc7b4 50%, Falling #f2a3ae 50%, MA #6a93f0 off,
   // pane height ~16% of the chart.
   volumeMaLength: "20",
   volumeColorPrevClose: false,
-  volumeGrowingColor: "#26a69a",
+  volumeGrowingColor: "#6fc7b4",
   volumeGrowingOpacity: "50",
   volumeGrowingWidth: "1",
   volumeGrowingStyle: "solid",
   volumePlotStyle: "Columns",
-  volumeFallingColor: "#ef5350",
+  volumeFallingColor: "#f2a3ae",
   volumeFallingOpacity: "50",
   volumeFallingWidth: "1",
   volumeFallingStyle: "solid",
   volumeMaEnabled: false,
-  volumeMaColor: "#2962FF",
+  volumeMaColor: "#6a93f0",
   volumeMaOpacity: "100",
   volumeMaWidth: "1",
   volumeMaStyle: "Line",

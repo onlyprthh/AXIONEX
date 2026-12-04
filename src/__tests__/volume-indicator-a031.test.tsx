@@ -115,9 +115,9 @@ describe("Volume settings dialog (A-031)", () => {
     renderVolumeDialog();
     const colors = screen.getAllByLabelText("Color");
     expect(colors).toHaveLength(3);
-    expect((colors[0] as HTMLInputElement).value).toBe("#26a69a");
-    expect((colors[1] as HTMLInputElement).value).toBe("#ef5350");
-    expect((colors[2] as HTMLInputElement).value).toBe("#2962ff");
+    expect((colors[0] as HTMLInputElement).value).toBe("#6fc7b4");
+    expect((colors[1] as HTMLInputElement).value).toBe("#f2a3ae");
+    expect((colors[2] as HTMLInputElement).value).toBe("#6a93f0");
     const opacities = screen.getAllByLabelText("Opacity");
     expect(opacities).toHaveLength(3);
     expect((opacities[0] as HTMLInputElement).value).toBe("0.5");
