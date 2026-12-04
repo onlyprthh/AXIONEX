@@ -22,7 +22,7 @@ import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
 import { notAvailable } from "./chart/notAvailable.ts";
 import { useTerminal } from "../terminal/use-terminal.ts";
-import { ChartControlsBar, ReplayToolbarRow, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
+import { ChartControlsBar, ReplayToolbarRow, useLocalClock, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
 import { RightRail, type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
@@ -857,7 +857,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   return (
     <div data-focus={hosted && focusMode} className={`flex h-full flex-col overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
       <ActivePriceAlarm />
-      <div className={`ax-topbar flex h-[38px] shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
+      <div className={`ax-topbar flex h-10 shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
         {mainMenu}
         {/* The mobile commands button is the mobile route to the
             watchlist/inspector (command palette → "Open watchlist"); it
@@ -923,8 +923,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       <HistoryShortfallBanner shortfall={t.historyShortfall} engineState={{ inFlight: t.historyLoading, cooldownMs: t.historyCooldownMs }} />
 
       {/* ── Body: toolbar · chart · widgets, 4px gutters ─────────────── */}
-      <div className={`mt-[4px] flex min-h-0 flex-1 gap-[4px]${hosted ? " nexus-workspace-body" : ""}`}>
-        <div className="nexus-drawing-dock hidden w-[52px] shrink-0 rounded-tr-[4px] bg-card md:block">
+      <div className={`flex min-h-0 flex-1${hosted ? " nexus-workspace-body" : ""}`}>
+        <div className="nexus-drawing-dock hidden w-[52px] shrink-0 bg-card md:block">
           <LeftToolbar
             drawingTool={t.drawingTool}
             onDrawingTool={t.setDrawingTool}
@@ -947,8 +947,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           />
         </div>
 
-        <div className="nexus-chart-stack flex min-w-0 flex-1 flex-col gap-[4px]">
-          <div className="nexus-chart-surface ax-chart-surface flex min-h-[200px] flex-1 flex-col overflow-hidden rounded-t-[4px] bg-card md:rounded-tl-[4px]">
+        <div className="nexus-chart-stack flex min-w-0 flex-1 flex-col">
+          <div className="nexus-chart-surface ax-chart-surface flex min-h-[200px] flex-1 flex-col overflow-hidden bg-card">
             <div className={overviewOn ? `grid min-h-0 flex-1 ${activeLayout.grid} gap-[4px] overflow-hidden bg-background` : "flex min-h-0 flex-1 flex-col"}>
             {displayedSlots.map(index=>{
               const active=index===activePane;
@@ -1001,7 +1001,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           </div>
 
           <PanelMotion hosted={hosted} open={showBottom || collapsedBar} axis="y" size={showBottom ? bottomHeight : 40} className="axionex-bottom-motion">
-            <div className="nexus-bottom-panel relative flex shrink-0 flex-col rounded-t-[4px] bg-card" style={{ height: collapsedBar ? 40 : bottomHeight }}>
+            <div className="nexus-bottom-panel relative flex shrink-0 flex-col bg-card" style={{ height: collapsedBar ? 40 : bottomHeight }}>
               {collapsedBar ? (replayOn ? <ReplayTradingBar onOpen={() => setReplayPanelOpen(true)} /> : <PaperTradingBar onOpen={() => setPaperCollapsed(false)} />) : <>
               <div
                 onPointerDown={startResize}
@@ -1035,7 +1035,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         </div>
 
         <PanelMotion hosted={hosted} open={showOrder} axis="x" size={318} className="axionex-order-motion hidden md:block">
-          <div className="nexus-order-surface h-full hidden shrink-0 overflow-hidden rounded-t-[4px] md:block">
+          <div className="nexus-order-surface h-full hidden shrink-0 overflow-hidden md:block">
             <PanelBoundary fallback={<PanelLoading />}><OrderTicketPanel
               key={t.selectedSymbol}
               draftExits={draftExits}
@@ -1072,7 +1072,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 onDoubleClick={() => { const next = clampSideWidth(300, window.innerWidth); lastWideSideWidthRef.current = next; setSideWidth(next); }}
                 onKeyDown={e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); const next = clampSideWidth(sideWidthRef.current + (e.key === "ArrowLeft" ? 16 : -16), window.innerWidth); lastWideSideWidthRef.current = next; setSideWidth(next); } }}
               />
-              <div className="nexus-inspector-panel flex flex-col overflow-hidden rounded-tl-[4px] bg-card" style={{ width: sideWidth }}>
+              <div className="nexus-inspector-panel flex flex-col overflow-hidden bg-card" style={{ width: sideWidth }}>
                 {mobileInspectorOpen && (
                   <>
                     {/* Mobile sheet drag handle: drag the top edge to resize
@@ -1119,6 +1119,13 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         )}
       </div>
 
+      <ShellStatusBar
+        provider={activeProvider}
+        quoteTimestamp={quote?.timestamp}
+        syncLabel={cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
       <PanelBoundary fallback={null}>
       {alertPanelOpen && <CreateAlertPanel key={`${t.selectedSymbol}:${alertDraft.request}`} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={(alertDraft.symbol===t.selectedSymbol?alertDraft.price:undefined) ?? titlePrice} digits={t.pipDigits} />}
       {search.open && <SymbolSearchDialog
@@ -1313,4 +1320,31 @@ function isDarkColor(color: string): boolean {
 function isTextInput(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+}
+
+/** Shell status bar (new layout): the live clock moves out of the chart
+ * footer to the bottom of the shell, with the feed source and sync state
+ * beside it — one 28px hairline-divided strip on the sunken surface, same
+ * pastel tokens and tabular numerals as the rest of the shell. */
+function ShellStatusBar({ provider, quoteTimestamp, syncLabel, theme, onToggleTheme }: {
+  provider: string | null;
+  quoteTimestamp?: number;
+  syncLabel: string;
+  theme: string;
+  onToggleTheme: () => void;
+}) {
+  const clock = useLocalClock();
+  return (
+    <div className="ax-statusbar flex h-[28px] shrink-0 items-center gap-4 border-t border-[var(--border-hairline)] bg-[var(--surface-sunken)] px-3 text-[12px] tabular-nums text-[var(--text-muted)]">
+      <span className="text-[var(--text-secondary)]">{clock}</span>
+      <span className="hidden items-center gap-1.5 sm:flex">
+        <span className="ax-live-dot inline-block h-[7px] w-[7px] rounded-full bg-[var(--feed-online)]" />
+        {provider} · {quoteTimestamp ? "Live" : "Awaiting quote"}
+      </span>
+      <span className="ml-auto text-[var(--text-secondary)]">{syncLabel}</span>
+      <button type="button" onClick={onToggleTheme} title="Switch appearance" className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+        {theme === "dark" ? "Light" : "Dark"}
+      </button>
+    </div>
+  );
 }

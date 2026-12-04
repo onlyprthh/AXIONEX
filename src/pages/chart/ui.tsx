@@ -172,9 +172,9 @@ export function Popover({
           }
           className={cn(
             // TradingView's menu: no border, 6px radius, 0 2px 4px shadow, 6px 0 padding.
-            // The shell is the Settings plate (rgba(39,39,42,0.82)) — only the
-            // colour and transparency, never the layout or content.
-            "tv-plate tv-scroll fixed z-[60] min-w-[180px] rounded-[6px] py-[6px] text-[14px] text-foreground shadow-[0_2px_4px_rgba(0,0,0,0.2)] dark:shadow-[0_2px_4px_rgba(0,0,0,0.4)]",
+            // The shell is the Settings plate token — only the colour and
+            // transparency, never the layout or content.
+            "tv-plate tv-scroll fixed z-[60] min-w-[180px] rounded-[6px] py-[6px] text-[14px] text-foreground shadow-[var(--shadow-popover)]",
             !pos && "invisible",
             className,
           )}
@@ -289,8 +289,8 @@ export function Modal({
   return createPortal(
     <div className="opencharts nexus-settings-portal" data-theme={document.documentElement.classList.contains("light") ? "light" : "dark"}>
       {/* Centred in the middle, like Settings — not near the top. The shell
-          is the Settings plate (rgba(39,39,42,0.82)): only the colour and
-          transparency, never the layout or content. */}
+          is the Settings plate token: only the colour and transparency,
+          never the layout or content. */}
       <div className={cn("fixed inset-0 z-[100] flex items-center justify-center px-4", modeless && !manageFocus && "pointer-events-none")}>
         <div
           ref={ref}
@@ -298,7 +298,7 @@ export function Modal({
           aria-modal={manageFocus || undefined}
           onKeyDown={trapTab}
           aria-label={typeof title === "string" ? title : undefined}
-          className={cn("tv-plate nexus-shared-dialog flex max-h-[calc(100vh-110px)] w-full flex-col overflow-hidden rounded-[16px] text-foreground shadow-[0_2px_24px_rgba(0,0,0,0.18)]", modeless && !manageFocus && "pointer-events-auto")}
+          className={cn("tv-plate nexus-shared-dialog flex max-h-[calc(100vh-110px)] w-full flex-col overflow-hidden rounded-[var(--settings-radius)] text-foreground shadow-[var(--shadow-popover)]", modeless && !manageFocus && "pointer-events-auto")}
           style={{ maxWidth: width, height, ...style }}
         >
           <div onPointerDown={onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) reset(); }} title="Drag to move; double-click to center" className="nexus-dialog-grip nexus-settings-header flex h-[66px] shrink-0 items-center justify-between pl-5 pr-4">

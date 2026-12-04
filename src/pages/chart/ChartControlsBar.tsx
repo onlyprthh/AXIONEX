@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- useLocalClock is shared with the shell status bar in TradingPage */
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,7 +26,7 @@ import { MenuItem, MenuTitle, Popover } from "./ui.tsx";
 
 
 /** The chart's clock in the viewer's timezone, as TradingView shows it: "06:32:10 (UTC+8)". */
-function useLocalClock(): string {
+export function useLocalClock(): string {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000);
@@ -72,7 +73,6 @@ export function ChartControlsBar({
   /** Canvas → Buttons → Pane. */
   paneButtons: string;
 }) {
-  const clock = useLocalClock();
   const [goToOpen, setGoToOpen] = useState(false);
   const [goTo, setGoTo] = useState("");
 
@@ -134,7 +134,6 @@ export function ChartControlsBar({
 
 
       <div className={cn("ml-auto flex items-center pr-1 text-[13px] tabular-nums", visibilityClass(paneButtons))}>
-        <span className="px-2" title={`Time zone: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`}>{clock}</span>
         <button type="button" title="Regular trading hours" onClick={() => notAvailable("Trading session settings")} className="h-[30px] rounded px-2 hover:bg-secondary">
           RTH
         </button>

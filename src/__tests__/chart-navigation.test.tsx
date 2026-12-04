@@ -57,12 +57,13 @@ describe("chart navigation", () => {
     const pinned = within(toolbar.getByRole("group", { name: "Starred intervals" }));
     expect(pinned.getAllByRole("button").map((button) => button.textContent)).toEqual(["3m", "5m", "15m"]);
     expect(pinned.getByRole("button", { name: "15 minutes" })).toHaveAttribute("aria-pressed", "true");
-    // Real TradingView intervals are 14px #B8B8B8; the active pill is #303030
-    // with #B8B8B8 text (not a white pill).
+    // Real TradingView intervals are 14px; the active pill is the accent
+    // token (not a white pill). Pastel redesign (4 Dec 2026) moved the
+    // active pill from hardcoded #303030/#B8B8B8 to the token colours.
     const active = pinned.getByRole("button", { name: "15 minutes" });
     expect(active.className).toContain("text-[14px]");
-    expect(active.className).toContain("bg-[#303030]");
-    expect(active.className).toContain("text-[#B8B8B8]");
+    expect(active.className).toContain("bg-[var(--accent-primary)]");
+    expect(active.className).toContain("text-[var(--text-on-accent)]");
     fireEvent.click(pinned.getByRole("button", { name: "3 minutes" }));
     expect(onTimeframe).toHaveBeenCalledWith("3m");
     // Real TradingView has no Range button in the top toolbar.

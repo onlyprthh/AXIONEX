@@ -97,7 +97,7 @@ export function OrderTicketPanel({
       </div>
 
       <div className="px-4">
-        <div className="flex h-[34px] rounded-[8px] bg-pill p-[3px]">
+        <div className="flex h-[34px] rounded-md bg-pill p-[3px]">
           {(["order", "dom"] as const).map((v) => (
             <button
               key={v}
@@ -119,12 +119,12 @@ export function OrderTicketPanel({
       ) : (
         <>
           <div className="axionex-panel-page tv-scroll min-h-0 flex-1 px-4 pb-3">
-            <div className="relative mt-4 flex h-[52px] overflow-hidden rounded-[8px] bg-pill">
-              <button type="button" onClick={() => setSide("SELL")} className={cn("flex flex-1 flex-col justify-center pl-2.5 text-left", !buy && "bg-[#f23645]/15 text-[#f23645]")}>
+            <div className="relative mt-4 flex h-[52px] overflow-hidden rounded-md bg-pill">
+              <button type="button" onClick={() => setSide("SELL")} className={cn("flex flex-1 flex-col justify-center pl-2.5 text-left", !buy && "bg-[var(--tint-bear)] text-[var(--market-bear)]")}>
                 <span className="text-[14px] font-semibold">Sell</span>
                 <span className="text-[16px] tabular-nums">{bid != null ? fmt(bid) : "—"}</span>
               </button>
-              <button type="button" onClick={() => setSide("BUY")} className={cn("flex flex-1 flex-col items-end justify-center pr-2.5", buy && "bg-[#2962ff]/20 text-[#2962ff]")}>
+              <button type="button" onClick={() => setSide("BUY")} className={cn("flex flex-1 flex-col items-end justify-center pr-2.5", buy && "bg-[var(--tint-accent)] text-[var(--accent-primary)]")}>
                 <span className="text-[14px] font-semibold">Buy</span>
                 <span className="text-[16px] tabular-nums">{ask != null ? fmt(ask) : "—"}</span>
               </button>
@@ -208,8 +208,8 @@ export function OrderTicketPanel({
               onClick={submit}
               disabled={!accountId || !(quantity > 0) || entry == null || !Number.isFinite(entry) || entry <= 0 || (tpOn && (!Number.isFinite(Number(tp)) || Number(tp) <= 0)) || (slOn && (!Number.isFinite(Number(sl)) || Number(sl) <= 0))}
               className={cn(
-                "flex h-[56px] w-full flex-col items-center justify-center rounded-[8px] text-white disabled:opacity-50",
-                buy ? "bg-[#2962ff] hover:bg-[#1e53e5]" : "bg-[#f23645] hover:bg-[#d9303e]",
+                "flex h-[56px] w-full flex-col items-center justify-center rounded-md text-white disabled:opacity-50",
+                buy ? "bg-[var(--accent-primary)] hover:brightness-110" : "bg-[var(--market-bear)] hover:brightness-110",
               )}
             >
               <span className="text-[16px] font-semibold">{buy ? "Buy" : "Sell"}</span>
@@ -243,7 +243,7 @@ function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
 
 function InputRow({ value, onChange, hint, disabled }: { value: string; onChange: (v: string) => void; hint?: string; disabled?: boolean }) {
   return (
-    <div className={cn("flex h-[34px] items-center rounded-[6px] border border-border px-2 focus-within:border-[#2962ff]", disabled && "opacity-50")}>
+    <div className={cn("flex h-[34px] items-center rounded-[6px] border border-border px-2 focus-within:border-[var(--accent-primary)]", disabled && "opacity-50")}>
       <input
         value={value}
         disabled={disabled}

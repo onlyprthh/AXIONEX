@@ -284,7 +284,7 @@ export function WatchlistPage({
         <button
           type="button"
           onClick={() => setWatchlistsOpen(true)}
-          className="mt-1 flex h-8 items-center rounded-[4px] bg-white px-3 text-[13px] font-medium text-black"
+          className="mt-1 flex h-8 items-center rounded-[4px] bg-[var(--accent-primary)] px-3 text-[13px] font-medium text-[var(--text-on-accent)]"
         >
           Create watchlist
         </button>
@@ -495,7 +495,7 @@ function WatchlistColumnsMenu({
           onClick={() => set({ groupBy: o.id })}
           className={cn(
             "mx-2 flex h-8 w-[calc(100%-16px)] items-center rounded-[4px] px-2 text-left text-[14px]",
-            display.groupBy === o.id ? "bg-white font-medium text-black" : "hover:bg-secondary",
+            display.groupBy === o.id ? "bg-[var(--settings-active,var(--surface-active))] font-medium text-[var(--settings-ink,var(--text-primary))]" : "hover:bg-secondary",
           )}
         >
           {o.label}
@@ -813,7 +813,7 @@ function WatchlistsDialog({
             }}
             className="h-9 min-w-0 flex-1 rounded border border-border bg-background px-3 text-[14px] outline-none focus:border-foreground"
           />
-          <button type="button" disabled={savingName} onClick={() => void saveEditing()} className="flex h-9 items-center rounded bg-white px-4 text-[14px] font-medium text-black">
+          <button type="button" disabled={savingName} onClick={() => void saveEditing()} className="flex h-9 items-center rounded bg-[var(--accent-primary)] px-4 text-[14px] font-medium text-[var(--text-on-accent)]">
             Save
           </button>
           <button type="button" disabled={savingName} onClick={() => setEditing(null)} className="flex h-9 items-center rounded px-3 text-[14px] hover:bg-secondary">
@@ -1315,9 +1315,9 @@ export function SymbolDetails({
       ? `${change > 0 ? "+" : ""}${fmtSigned(change, digits)} (${changePct > 0 ? "+" : ""}${fmtSignedPct(changePct)})`
       : null;
   const changeClass = isNegative
-    ? "text-[#f23645]"
+    ? "text-[var(--market-bear)]"
     : isPositive
-      ? "text-[#089981]"
+      ? "text-[var(--market-bull)]"
       : "text-muted-foreground";
 
   const perf = useMemo(() => performancePct(bars), [bars]);
@@ -1469,7 +1469,7 @@ export function SymbolDetails({
                       <div className="text-[11px] text-muted-foreground">{label}</div>
                       <div
                         className={`text-[13px] font-medium tabular-nums ${
-                          value == null ? "text-muted-foreground" : value < 0 ? "text-[#f23645]" : "text-[#089981]"
+                          value == null ? "text-muted-foreground" : value < 0 ? "text-[var(--market-bear)]" : "text-[var(--market-bull)]"
                         }`}
                       >
                         {value == null ? "—" : fmtSignedPct(value)}
@@ -1523,9 +1523,9 @@ export function SymbolDetails({
                           <span
                             className={
                               sig.signal === "buy"
-                                ? "text-[#089981]"
+                                ? "text-[var(--market-bull)]"
                                 : sig.signal === "sell"
-                                  ? "text-[#f23645]"
+                                  ? "text-[var(--market-bear)]"
                                   : "text-muted-foreground"
                             }
                           >
@@ -1756,7 +1756,7 @@ export function SymbolDetails({
             <button
               type="button"
               onClick={saveNote}
-              className="rounded bg-white px-3 py-1 text-[13px] font-medium text-black"
+              className="rounded bg-[var(--accent-primary)] px-3 py-1 text-[13px] font-medium text-[var(--text-on-accent)]"
             >
               {savedNote ? "Save" : "Add"}
             </button>
