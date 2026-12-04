@@ -4,7 +4,7 @@ import { useCandles } from "../../services/queries.ts";
 import { compareReturns } from "../../lib/comparison.ts";
 import { useActiveProvider } from "../../market/index.ts";
 
-const OPTIONS = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT"];
+const OPTIONS = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX_IDC:XAUUSD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT"];
 export function SymbolComparison({ symbol, timeframe, onClose }: { symbol: string; timeframe: string; onClose: () => void }) {
   const [other, setOther] = useState(() => OPTIONS.find((s) => s !== symbol) ?? "FX:EURUSD");
   const a = useCandles(symbol,timeframe,300);

@@ -59,12 +59,40 @@ export function toTradingViewSymbolId(id: string): string {
   return trimmed;
 }
 
+/**
+ * Legacy aggregate `FX:` spot metals -> TradingView's canonical spot listing.
+ *
+ * Verified live 4 Dec 2026 (local relay, the same @mathieuc/tradingview
+ * client the production relay uses): `FX:XAGUSD` (the FXCM aggregate feed)
+ * sits ~0.14 below TradingView's own `FX_IDC:XAGUSD` on every 15m bar, with
+ * ~1/4 the volume and a ~0.32-wide bid/ask book vs ~0.013 for FX_IDC: —
+ * while `FX_IDC:XAGUSD` agrees with OANDA/CAPITALCOM within 0.025 and
+ * TradingView's own search ranks `FX_IDC:XAGUSD` first for "XAGUSD".
+ * `FX:XAUUSD` tracks `FX_IDC:XAUUSD` within 0.5, but is canonicalised too,
+ * so the metals always serve the listing TradingView itself shows for the
+ * bare ticker (the user's own TradingView tab is `FX_IDC:XAGUSD`).
+ * This only selects which real TradingView listing serves the ticker —
+ * no price is ever adjusted, interpolated or fabricated. Explicitly
+ * chosen variants (OANDA:, CAPITALCOM:, …) pass through untouched, and
+ * symbol search still lists every variant independently.
+ */
+const CANONICAL_SPOT_METALS: Readonly<Record<string, string>> = {
+  "FX:XAUUSD": "FX_IDC:XAUUSD",
+  "FX:XAGUSD": "FX_IDC:XAGUSD",
+};
+
+/** The TradingView listing that serves a symbol id (legacy `FX:` spot metals -> `FX_IDC:`). */
+export function canonicalSymbolId(id: string): string {
+  const key = id.trim().toUpperCase();
+  return CANONICAL_SPOT_METALS[key] ?? id.trim();
+}
+
 /** Map a list of symbol ids to TradingView ids, dropping exact duplicates. */
 export function normalizeSymbolIds(ids: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const id of ids) {
-    const next = toTradingViewSymbolId(id);
+    const next = canonicalSymbolId(toTradingViewSymbolId(id));
     if (seen.has(next)) continue;
     seen.add(next);
     out.push(next);

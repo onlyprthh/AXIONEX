@@ -155,7 +155,8 @@ describe("empty-state pool", () => {
     expect(pool.length).toBeGreaterThanOrEqual(34);
     const ids = pool.map((g) => g.sources[0]!.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const id of ids) expect(id).toMatch(/^[A-Z]+:[A-Z0-9!.-]+$/);
+    // Real TradingView exchange ids include underscores (FX_IDC, CME_MINI).
+    for (const id of ids) expect(id).toMatch(/^[A-Z_]+:[A-Z0-9!.-]+$/);
     for (const key of ["EURUSD", "XAUUSD", "AAPL", "BTCUSD", "SPX"]) {
       expect(pool.some((g) => g.key === key)).toBe(true);
     }

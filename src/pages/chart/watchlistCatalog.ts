@@ -449,6 +449,8 @@ const DISPLAY_NAMES: Record<string, string> = {
   "FX:GBPUSD": "British Pound / U.S. Dollar",
   "FX:USDJPY": "U.S. Dollar / Japanese Yen",
   "FX:XAUUSD": "Gold / U.S. Dollar",
+  "FX_IDC:XAUUSD": "Gold / U.S. Dollar",
+  "FX_IDC:XAGUSD": "Silver / U.S. Dollar",
   "COMEX:GC1!": "Gold Futures",
   "NYMEX:CL1!": "Crude Oil Futures",
   "BINANCE:BTCUSDT": "Bitcoin / TetherUS",

@@ -1,4 +1,4 @@
-import { displayTicker } from "./market/symbols.ts";
+import { canonicalSymbolId, displayTicker } from "./market/symbols.ts";
 import { isTimeframe, parseTimeframe } from "./market/timeframes.ts";
 import type { Timeframe } from "./pages/trading/constants.ts";
 import { readSyncedPrefWithLegacy, writeSyncedPref } from "./lib/syncedPrefs.ts";
@@ -79,7 +79,11 @@ export interface ChartUrlState {
 /** The symbol and interval in the current URL, decoded. */
 export function readChartUrl(search = typeof window === "undefined" ? "" : window.location.search): ChartUrlState {
   const params = new URLSearchParams(search);
-  const symbol = params.get("symbol")?.trim().toUpperCase() || null;
+  const raw = params.get("symbol")?.trim().toUpperCase() || null;
+  // Legacy `FX:` spot metals resolve to TradingView's canonical listing
+  // (see canonicalSymbolId) — a shared `?symbol=FX:XAGUSD` link opens the
+  // same price TradingView shows, not the offset aggregate feed.
+  const symbol = raw ? canonicalSymbolId(raw) : null;
   return { symbol, timeframe: intervalToTimeframe(params.get("interval")) };
 }
 
@@ -122,7 +126,11 @@ export function readLastSymbol(): string | null {
   try {
     // The cloud row wins; the per-device key is the signed-out fallback
     // (and the one-time legacy source adopted on sign-in).
-    return readSyncedPrefWithLegacy("lastSymbol", LAST_SYMBOL_KEY) ?? null;
+    const saved = readSyncedPrefWithLegacy("lastSymbol", LAST_SYMBOL_KEY) ?? null;
+    // A saved legacy `FX:` metal id opens its canonical `FX_IDC:` listing
+    // (see canonicalSymbolId). The stored value is untouched — this only
+    // changes what the chart serves for it.
+    return saved ? canonicalSymbolId(saved) : null;
   } catch {
     return null;
   }

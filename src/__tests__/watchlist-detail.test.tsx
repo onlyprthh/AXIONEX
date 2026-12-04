@@ -22,6 +22,7 @@ const SEED = {
       kind: "flagged",
       sections: [
         { section: "MAJORS", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"] },
+        // Legacy FX: metal ids in the stored list canonicalise to FX_IDC: on load.
         { section: "METALS", symbols: ["FX:XAUUSD", "FX:XAGUSD"] },
       ],
     },
@@ -60,7 +61,7 @@ describe("useWatchlist reorder ops", () => {
     act(() => hook.result.current.moveSymbol("FX:GBPUSD", -1));
     expect(hook.result.current.sections[0]!.symbols).toEqual(["FX:GBPUSD", "FX:EURUSD", "FX:USDJPY"]);
     // The other section is untouched, and the symbol never crosses sections.
-    expect(hook.result.current.sections[1]!.symbols).toEqual(["FX:XAUUSD", "FX:XAGUSD"]);
+    expect(hook.result.current.sections[1]!.symbols).toEqual(["FX_IDC:XAUUSD", "FX_IDC:XAGUSD"]);
     act(() => hook.result.current.moveSymbol("FX:GBPUSD", 1));
     expect(hook.result.current.sections[0]!.symbols).toEqual(["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY"]);
   });
