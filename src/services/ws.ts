@@ -117,6 +117,7 @@ class AdapterWsClient {
             priceBasis: event.priceBasis,
             source: event.source,
             serverTime: event.serverTime,
+            last: event.last,
           });
           return;
         }

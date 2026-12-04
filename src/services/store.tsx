@@ -244,6 +244,13 @@ export type TickEntry = {
    * for ticks that carry no server clock.
    */
   serverTime?: number;
+  /**
+   * Last trade price, when the feed carries it (relay quote ticks and bar
+   * messages). The live candle's close tracks `last`, falling back to the
+   * bid/ask mid when absent. Absent for providers that carry no last
+   * price — their candles keep the mid, as before.
+   */
+  last?: number;
   /** Pre-formatted with symbol-correct decimal places — avoids toFixed() during renders */
   bidFmt: string;
   askFmt: string;
@@ -288,7 +295,7 @@ interface TradingState {
   loadPositions: () => Promise<void>;
   loadOrders: () => Promise<void>;
   loadSymbols: () => Promise<void>;
-  updateTick: (symbolName: string, bid: number, ask: number, timestamp: number, priceBasis?: Quote["priceBasis"], source?: Quote["source"], serverTime?: number) => void;
+  updateTick: (symbolName: string, bid: number, ask: number, timestamp: number, priceBasis?: Quote["priceBasis"], source?: Quote["source"], serverTime?: number, last?: number) => void;
   updateLiveTick: (symbolName: string, bid: number, ask: number, timestamp: number) => void;
   updateCandleFromWs: (symbol: string, timeframe: string, bar: CandleBar) => void;
   setSelectedSymbol: (symbol: string) => void;
@@ -358,14 +365,17 @@ export const useTradingStore = create<TradingState>((set, get) => ({
     set({ symbols });
   },
 
-  updateTick: (symbolName, bid, ask, timestamp, priceBasis, source, serverTime) => {
+  updateTick: (symbolName, bid, ask, timestamp, priceBasis, source, serverTime, last) => {
     if (![bid, ask, timestamp].every(Number.isFinite) || bid <= 0 || ask < bid || timestamp <= 0) return;
+    if (last !== undefined && (!Number.isFinite(last) || last <= 0)) last = undefined;
     const previous = _pendingTicks.get(symbolName) ?? get().ticks[symbolName];
     // A tick with a newer server stamp is new even at an identical price:
     // the countdown extrapolates "now" from that stamp, so dropping it
-    // would let the offset go stale by a tick.
+    // would let the offset go stale by a tick. Likewise a tick whose last
+    // price moved is new even when the book did not: the live candle's
+    // close tracks `last`, so dropping it would freeze the candle.
     if (previous && previous.source === source && (timestamp < previous.timestamp ||
-      (timestamp === previous.timestamp && bid === previous.bid && ask === previous.ask && priceBasis === previous.priceBasis && serverTime === previous.serverTime))) return;
+      (timestamp === previous.timestamp && bid === previous.bid && ask === previous.ask && priceBasis === previous.priceBasis && serverTime === previous.serverTime && last === previous.last))) return;
     if (!_symbolDecimals.has(symbolName)) {
       const sym = get().symbols.find((s) => s.name === symbolName);
       if (sym) _symbolDecimals.set(symbolName, _pipDecimals(sym.tickSize));
@@ -378,6 +388,7 @@ export const useTradingStore = create<TradingState>((set, get) => ({
       priceBasis,
       source,
       serverTime,
+      last,
       bidFmt: bid.toFixed(decimals),
       askFmt: ask.toFixed(decimals),
     });

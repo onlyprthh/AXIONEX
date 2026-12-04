@@ -35,7 +35,12 @@
  *   ms) — so the app's bar countdown can run on TV's clock instead of
  *   the laptop's: a laptop clock 1–2 s fast reads the countdown 1–2 s
  *   short vs tradingview.com. Omitted when the book has no `lp_time`;
- *   the app then falls back to its local clock.
+ *   the app then falls back to its local clock. Bars only broadcast when
+ *   the bar's OHLC changes, so the relay also broadcasts a lightweight
+ *   `tick` message whenever the quote book changes (fix/live-candle):
+ *   the quote's last price changes ~2x as often as the bid/ask mid, and
+ *   the live candle's close tracks the last price — a tick that repeats
+ *   the last price already sent (bar or tick) is never broadcast twice.
  *
  * Timeframes accept the app's form ("1m", "15m", "1h", "4h", "1d", "1w",
  * "1M") and TradingView's bare-minute form ("15", "60").
@@ -74,6 +79,7 @@ import {
   readRelayAuthConfig,
   relayAuthMode,
 } from "./relay-auth.js";
+import { sameTickTriple, tickMessage, validTickTriple, type TickTriple } from "./quote-tick.js";
 
 // ── config ───────────────────────────────────────────────────
 
@@ -279,9 +285,16 @@ const feeds = new Map<string, Feed>();
 // (several timeframes of one symbol share one quote subscription).
 let quoteSession: QuoteSession | null = null;
 let quoteClient: TradingViewClient | null = null;
-const quoteBooks = new Map<string, { bid: number; ask: number; lpTime?: number }>();
+const quoteBooks = new Map<string, { bid: number; ask: number; lp?: number; lpTime?: number }>();
 const quoteSubs = new Map<string, QuoteSubscription>();
 const quoteRefCounts = new Map<string, number>();
+/**
+ * Last price triple already sent to browsers for a symbol — via a bar
+ * message or a quote tick. A quote tick that repeats it is a duplicate
+ * and is never broadcast (fix/live-candle: the app must not apply the
+ * same price twice).
+ */
+const lastSentTick = new Map<string, TickTriple>();
 
 function getQuoteSession(): QuoteSession | null {
   const client = getClient();
@@ -331,7 +344,13 @@ function subscribeQuote(symbol: string): void {
       // seconds); carried on bar messages as `serverTime` so the app's
       // bar countdown runs on TV's clock, not the laptop's.
       const lpTime = Number.isFinite(quote.lp_time) && (quote.lp_time as number) > 0 ? (quote.lp_time as number) : undefined;
-      quoteBooks.set(symbol, { bid: quote.bid as number, ask: quote.ask as number, lpTime });
+      // lp is the last trade price. The live candle's close tracks lp
+      // (like tradingview.com), not the bid/ask mid — lp changes ~2x as
+      // often as the mid, so the candle only looks alive when the app
+      // sees the quote ticks, not just the bar messages.
+      const lp = Number.isFinite(quote.lp) && (quote.lp as number) > 0 ? (quote.lp as number) : undefined;
+      quoteBooks.set(symbol, { bid: quote.bid as number, ask: quote.ask as number, lp, lpTime });
+      broadcastTick(symbol);
     }
   });
   sub.on("error", (err) => warn(`[relay] quote ${symbol} error:`, (err as Error)?.message ?? err));
@@ -383,9 +402,49 @@ function feedKey(symbol: string, timeframe: string): string {
 
 function broadcast(feed: Feed, bar: RelayBar): void {
   const payload = barMessage(feed, bar);
+  // The bar message already conveys this price to the app: its close is
+  // the last price and it carries the live book — so a quote tick with
+  // the same triple right after it is a duplicate and must not be sent.
+  const book = quoteBooks.get(feed.symbol);
+  const triple: TickTriple = {
+    lp: bar.close,
+    bid: book && Number.isFinite(book.bid) && book.bid > 0 ? book.bid : bar.close,
+    ask: book && Number.isFinite(book.ask) && book.ask >= book.bid ? book.ask : bar.close,
+  };
+  if (validTickTriple(triple)) lastSentTick.set(feed.symbol, triple);
   for (const ws of [...feed.refs]) {
     if (ws.readyState === WebSocket.OPEN) ws.send(payload);
   }
+}
+
+/**
+ * Broadcast a lightweight quote tick for a symbol — the quote session's
+ * latest lp/bid/ask — to every browser watching that symbol, in any
+ * timeframe. A tick is per-symbol, not per-feed, so the same socket
+ * subscribed to 15m and 1m gets it exactly once. Skipped when the triple
+ * repeats the last price already sent (bar or tick): the app must not
+ * apply the same price twice. No-op when nobody is watching the symbol.
+ */
+function broadcastTick(symbol: string): void {
+  const book = quoteBooks.get(symbol);
+  const triple: TickTriple | null =
+    book && Number.isFinite(book.lp) && (book.lp as number) > 0
+      ? { lp: book.lp as number, bid: book.bid, ask: book.ask }
+      : null;
+  if (!validTickTriple(triple) || sameTickTriple(lastSentTick.get(symbol), triple)) return;
+  const targets = new Set<WebSocket>();
+  for (const feed of feeds.values()) {
+    if (feed.symbol !== symbol || feed.refs.size === 0) continue;
+    for (const ws of feed.refs) targets.add(ws);
+  }
+  if (targets.size === 0) return;
+  const serverTime =
+    book?.lpTime != null && Number.isFinite(book.lpTime) && book.lpTime > 0 ? book.lpTime * 1000 : undefined;
+  const payload = tickMessage(symbol, triple as TickTriple, serverTime);
+  for (const ws of targets) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(payload);
+  }
+  lastSentTick.set(symbol, triple as TickTriple);
 }
 
 function pushLast(feed: Feed): void {

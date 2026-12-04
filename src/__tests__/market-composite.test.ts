@@ -206,6 +206,32 @@ describe("composite market data", () => {
     // The last streamed price primes getQuote without a request.
     expect(await md.getQuote!("NASDAQ:AAPL")).toMatchObject({ bid: 1, ask: 2 });
   });
+
+  it("forwards a tick whose last price moved even when the book did not", async () => {
+    // fix/live-candle: the relay's quote session prints lp inside the
+    // spread without moving bid/ask, so two ticks can share a timestamp
+    // and a book and still be different prices. The composite's duplicate
+    // guard must compare `last` too, or the candle never sees the move.
+    const md = createCompositeMarketData([
+      fakeProvider("tradingview", {
+        handles: () => true,
+        setInterest: (ids, emit) => {
+          for (const s of ids) {
+            emit({ symbol: s, bid: 1, ask: 2, timestamp: 1000, last: 1.5 });
+            emit({ symbol: s, bid: 1, ask: 2, timestamp: 1000, last: 1.6 });
+            emit({ symbol: s, bid: 1, ask: 2, timestamp: 1000, last: 1.6 });
+          }
+        },
+      }),
+    ]);
+    const ticks: Array<{ last?: number }> = [];
+    md.subscribe((e) => {
+      if (e.type === "tick") ticks.push(e);
+    });
+    md.setSymbolInterest!(["FX:EURUSD"]);
+    expect(ticks).toHaveLength(2);
+    expect(ticks.map((t) => t.last)).toEqual([1.5, 1.6]);
+  });
 });
 
 describe("binance provider", () => {

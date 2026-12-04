@@ -382,7 +382,7 @@ export interface ChartPanelProps {
   orders: Order[];
   draftExits?: DraftExits;
   onDraftExitDrag?: (field: "takeProfit" | "stopLoss", value: number) => void;
-  tick?: { bid: number; ask: number; timestamp: number; source?: string; serverTime?: number };
+  tick?: { bid: number; ask: number; timestamp: number; source?: string; serverTime?: number; last?: number };
   liveCandle?: {
     open: number;
     high: number;
@@ -615,7 +615,7 @@ type LiveCandleData = {
   volume?: number;
   timestamp: number;
 };
-type TickData = { bid: number; ask: number; timestamp: number };
+type TickData = { bid: number; ask: number; timestamp: number; last?: number };
 
 interface RtCtx {
   series: ISeriesApi<"Candlestick">;
@@ -725,16 +725,16 @@ function buildTickBar(
   prev: CandlestickData<Time>,
   isContinuation: boolean,
   bucketTime: Time,
-  mid: number,
+  price: number,
   ctx: RtCtx,
 ): CandlestickData<Time> | null {
   if (isContinuation) {
     return {
       time: bucketTime,
       open: prev.open,
-      high: Math.max(prev.high, mid),
-      low: Math.min(prev.low, mid),
-      close: mid,
+      high: Math.max(prev.high, price),
+      low: Math.min(prev.low, price),
+      close: price,
     };
   }
   if ((bucketTime as number) <= (prev.time as number)) return null;
@@ -745,13 +745,13 @@ function buildTickBar(
     return null;
   }
   // First observed quote is the open of this provisional candle.
-  const seedOpen = mid;
+  const seedOpen = price;
   return {
     time: bucketTime,
     open: seedOpen,
-    high: Math.max(seedOpen, mid),
-    low: Math.min(seedOpen, mid),
-    close: mid,
+    high: Math.max(seedOpen, price),
+    low: Math.min(seedOpen, price),
+    close: price,
   };
 }
 
@@ -796,9 +796,16 @@ export function applyTick(tick: TickData, ctx: RtCtx): void {
   // A quote with no price (0 / 0, or not a number) is no trade: never paint it.
   if (!Number.isFinite(tick.bid) || !Number.isFinite(tick.ask) || tick.bid <= 0 || tick.ask < tick.bid) return;
   const mid = (tick.bid + tick.ask) / 2;
+  // The live bar's price is the last trade price when the feed carries
+  // it (fix/live-candle) — like tradingview.com, whose candle close is
+  // the last price, not the mid. The last price changes ~2x as often as
+  // the mid (it prints inside the spread), which is what makes the live
+  // candle look alive. Without `last` (other providers) the mid stands,
+  // as before. Bar OHLC from the server stays authoritative on gap-fill.
+  const price = Number.isFinite(tick.last) && (tick.last as number) > 0 ? (tick.last as number) : mid;
   const bucketTime = chartClockFor(ctx.series).to(liveBucket(Math.floor(tickMs / 1000), ctx.timeframe, ctx.sessionOffset.current, ctx.sessionOpenByDay?.current, ctx.sessionRule.current)) as Time;
   const isContinuation = prev.time === bucketTime;
-  const bar = buildTickBar(prev, isContinuation, bucketTime, mid, ctx);
+  const bar = buildTickBar(prev, isContinuation, bucketTime, price, ctx);
   if (!bar) return;
   const previousClose = ctx.previousClose.current;
   try {

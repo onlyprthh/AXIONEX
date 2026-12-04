@@ -423,7 +423,7 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
     };
     socket.onmessage = (event: MessageEvent) => {
       if (ws !== socket) return;
-      let msg: { type?: string; symbol?: string; timeframe?: string; bar?: RelayBar; serverTime?: number };
+      let msg: { type?: string; symbol?: string; timeframe?: string; bar?: RelayBar; serverTime?: number; lp?: number; bid?: number; ask?: number };
       try {
         msg = JSON.parse(String(event.data)) as typeof msg;
       } catch {
@@ -431,6 +431,26 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
       }
       if (msg.type === "pong") {
         lastPongAt = Date.now();
+        return;
+      }
+      // Quote tick (fix/live-candle): the relay broadcasts one whenever
+      // the quote session's lp/bid/ask changes — between bar messages.
+      // The live candle's close tracks `lp` (the last price), which
+      // changes ~2x as often as the bid/ask mid; the tick still carries
+      // the book, so the spread and paper fills are untouched.
+      if (msg.type === "tick") {
+        if (!msg.symbol) return;
+        const lp = msg.lp;
+        const bid = msg.bid;
+        const ask = msg.ask;
+        if (!Number.isFinite(lp) || (lp as number) <= 0) return;
+        if (!Number.isFinite(bid) || !Number.isFinite(ask) || (bid as number) <= 0 || (ask as number) < (bid as number)) return;
+        const book = { bid: bid as number, ask: ask as number };
+        latestBook.set(msg.symbol, { ...book, atMs: Date.now() });
+        const serverTime =
+          typeof msg.serverTime === "number" && Number.isFinite(msg.serverTime) && msg.serverTime > 0 ? msg.serverTime : undefined;
+        feedStatus.tick(TV_RELAY_PROVIDER_ID, `streaming ${msg.symbol}`);
+        emitTick?.({ symbol: msg.symbol, bid: book.bid, ask: book.ask, timestamp: Date.now(), priceBasis: "bid-ask", serverTime, last: lp as number });
         return;
       }
       if (msg.type !== "bar" || !msg.bar || !msg.symbol) return;
@@ -452,9 +472,9 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
         typeof msg.serverTime === "number" && Number.isFinite(msg.serverTime) && msg.serverTime > 0 ? msg.serverTime : undefined;
       feedStatus.tick(TV_RELAY_PROVIDER_ID, `streaming ${msg.symbol}`);
       if (book) {
-        emitTick?.({ symbol: msg.symbol, bid: book.bid, ask: book.ask, timestamp: Date.now(), priceBasis: "bid-ask", serverTime });
+        emitTick?.({ symbol: msg.symbol, bid: book.bid, ask: book.ask, timestamp: Date.now(), priceBasis: "bid-ask", serverTime, last: close });
       } else {
-        emitTick?.({ symbol: msg.symbol, bid: close, ask: close, timestamp: Date.now(), priceBasis: "last", serverTime });
+        emitTick?.({ symbol: msg.symbol, bid: close, ask: close, timestamp: Date.now(), priceBasis: "last", serverTime, last: close });
       }
     };
     socket.onclose = () => {
