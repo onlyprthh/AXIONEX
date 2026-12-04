@@ -12,8 +12,13 @@ import type { ActiveIndicator } from "../lib/indicators.ts";
  * <ChartLegendRows> element as children, so the count was always 1 and the
  * toggle always rendered, even with zero rows (the lone "^" in the owner's
  * screenshot, and the A-025 empty-legend state). The header now takes the
- * real row count as a hasIndicatorRows prop from ChartPanel, and the toggle
- * shows only when there is at least one indicator row.
+ * real row counts as hasLegendRows / hasIndicatorRows props from ChartPanel,
+ * and the toggle shows only when there is at least one indicator row.
+ *
+ * 4 Dec 2026 correction (owner report): Session breaks is a legend ROW,
+ * not an indicator — a Session-breaks-only legend has rows but no toggle.
+ * The A-040 test that asserted a toggle for Session breaks alone was
+ * reversed for exactly that case; Vol and library indicators still show it.
  */
 
 const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
@@ -29,12 +34,13 @@ function renderLegend(opts: {
 }) {
   const indicators = opts.indicators ?? [];
   const prefs = opts.prefs ?? DEFAULT_CHART_PREFS;
-  // Mirror the production wiring in ChartPanel: the real row count, not a
-  // Children count of the <ChartLegendRows> wrapper element.
-  const hasIndicatorRows =
+  // Mirror the production wiring in ChartPanel (legendRowVisibility):
+  // Session breaks is a row but not an indicator for the toggle.
+  const hasLegendRows =
     opts.showVolume ||
     opts.sessionBreaks ||
     indicators.length > 0;
+  const hasIndicatorRows = opts.showVolume || indicators.length > 0;
   return render(
     <QueryClientProvider client={client}>
       <ChartLegendHeader
@@ -45,6 +51,7 @@ function renderLegend(opts: {
         prefs={prefs}
         isReplaying={false}
         availableWidth={680}
+        hasLegendRows={hasLegendRows}
         hasIndicatorRows={hasIndicatorRows}
       >
         <ChartLegendRows
@@ -112,10 +119,61 @@ describe("A-040 legend toggle: hidden with no indicator rows", () => {
     unmount();
   });
 
-  it("renders the toggle for a Session Breaks-only legend", () => {
+  it("renders the Session breaks row with NO toggle for a Session Breaks-only legend", () => {
+    // 4 Dec 2026 (owner report): Session breaks is a session overlay, not
+    // an indicator — the lone "^" under a Session-breaks-only legend is
+    // the bug. The row itself still renders; only the toggle is gone.
     const { unmount } = renderLegend({ showVolume: false, sessionBreaks: true });
     expect(screen.getByText("Session breaks")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Hide legend" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /legend/ })).toBeNull();
+    unmount();
+  });
+
+  it("un-collapses when the last indicator is removed, so Session breaks cannot get stuck hidden", () => {
+    const { unmount, rerender } = renderLegend({ showVolume: true, sessionBreaks: true });
+    fireEvent.click(screen.getByRole("button", { name: "Hide legend" }));
+    expect(screen.queryByText("Session breaks")).toBeNull();
+    // Removing Vol leaves Session breaks alone: no toggle, and the row
+    // must come back instead of staying collapsed with no way to expand.
+    rerender(
+      <QueryClientProvider client={client}>
+        <ChartLegendHeader
+          selectedSymbol="FX:EURUSD"
+          timeframe="1h"
+          legend={LEGEND}
+          pipDigits={5}
+          prefs={DEFAULT_CHART_PREFS}
+          isReplaying={false}
+          availableWidth={680}
+          hasLegendRows
+          hasIndicatorRows={false}
+        >
+          <ChartLegendRows
+            chartPrefs={{
+              ...DEFAULT_CHART_PREFS,
+              showVolume: false,
+              sessionBreaks: true,
+              showIndicatorTitles: true,
+              showLegendVolume: true,
+              indicatorBackgroundOpacity: "0",
+            }}
+            legend={LEGEND}
+            volumeHidden={false}
+            sessionBreaksHidden={false}
+            indicators={[]}
+            onUpdateIndicator={vi.fn()}
+            onRemoveIndicator={vi.fn()}
+            setVolumeHidden={vi.fn()}
+            setSessionBreaksHidden={vi.fn()}
+            setIndicatorEditor={vi.fn()}
+            setSettingsInitialSection={vi.fn()}
+            setShowChartSettings={vi.fn()}
+          />
+        </ChartLegendHeader>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /legend/ })).toBeNull();
+    expect(screen.getByText("Session breaks")).toBeTruthy();
     unmount();
   });
 

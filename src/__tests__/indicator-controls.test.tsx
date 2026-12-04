@@ -22,6 +22,7 @@ describe("chart indicator controls", () => {
           prefs={DEFAULT_CHART_PREFS}
           isReplaying={false}
           availableWidth={680}
+          hasLegendRows={withIndicator}
           hasIndicatorRows={withIndicator}
         >
           {withIndicator && <span>Simple Moving Average</span>}
