@@ -45,8 +45,18 @@ let memoryTraderPrefs: { key: string; prefs: TraderPrefs } | null = null;
 
 /** The effective local prefs: the in-memory copy while a rejected write is unpersisted, else the stored blob. */
 export function getEffectiveTraderPrefs(userId?: string | null): TraderPrefs {
-  const key = getTraderPrefsStorageKey(userId);
-  return memoryTraderPrefs?.key === key ? memoryTraderPrefs.prefs : readTraderPrefs(userId);
+  // No explicit user: resolve the current session's user (the signed-out
+  // local session is "local-user"). Without this, the no-arg callers —
+  // getChartPreferencesFromStorage() and updateChartPreferences()'s
+  // baseline — read the unscoped "trader_prefs" key while every write
+  // lands in the user-scoped blob ("trader_prefs:local-user"), so a pref
+  // change was persisted yet never read back: removing Session Breaks
+  // wrote sessionBreaks:false to the blob and the legend row stayed on
+  // screen and on reload. An explicit null still means "no user" and
+  // keeps the unscoped key.
+  const id = userId === undefined ? useAuthStore.getState().user?.id : userId;
+  const key = getTraderPrefsStorageKey(id);
+  return memoryTraderPrefs?.key === key ? memoryTraderPrefs.prefs : readTraderPrefs(id);
 }
 
 /** Keep (or clear, with null) the in-memory copy for the current scope. */

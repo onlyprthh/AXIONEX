@@ -1417,6 +1417,28 @@ function QuoteBox({
   );
 }
 
+/**
+ * Which legend rows exist, and whether any of them is a real indicator.
+ * Session breaks is a legend ROW (it renders with eye / gear / trash like
+ * Vol) but it is not an indicator: the "^" collapse toggle is the
+ * indicators' toggle, so it shows only for Vol or a library indicator.
+ * Counting Session breaks as an indicator left a lone "^" under a
+ * Session-breaks-only legend (owner report, 4 Dec 2026) — the same lone
+ * arrow A-040 removed for the empty legend, one row up.
+ */
+export function legendRowVisibility(
+  chartPrefs: ChartPreferences,
+  indicators: ActiveIndicator[],
+): { hasLegendRows: boolean; hasIndicatorRows: boolean } {
+  const hasLibraryIndicator = indicators.some(({ type }) =>
+    INDICATOR_REGISTRY.some((config) => config.type === type),
+  );
+  return {
+    hasLegendRows: chartPrefs.showVolume || chartPrefs.sessionBreaks || hasLibraryIndicator,
+    hasIndicatorRows: chartPrefs.showVolume || hasLibraryIndicator,
+  };
+}
+
 // Symbol / interval / exchange and OHLC header in the chart's top-left corner,
 // laid out like TradingView's legend.
 export function ChartLegendHeader({
@@ -1435,6 +1457,7 @@ export function ChartLegendHeader({
   availableWidth,
   symbolCategory,
   children,
+  hasLegendRows,
   hasIndicatorRows,
 }: {
   /** The legend's available width (px), which picks its layout as TradingView's does. */
@@ -1457,16 +1480,27 @@ export function ChartLegendHeader({
   symbolCategory?: string;
   children?: React.ReactNode;
   /**
-   * Whether the legend has at least one indicator row (Vol, Session breaks,
-   * or a library indicator) — passed by the caller, which knows the real
-   * rows. A-040: this must NOT be derived from Children.toArray(children):
-   * production passes a single <ChartLegendRows> element, so that count was
-   * always 1 and the "^" toggle always rendered, even with zero rows. The
-   * toggle shows only when there is at least one indicator row.
+   * Whether the legend has at least one row at all (Vol, Session breaks,
+   * or a library indicator) — gates the rows container. Passed by the
+   * caller, which knows the real rows. A-040: this must NOT be derived
+   * from Children.toArray(children): production passes a single
+   * <ChartLegendRows> element, so that count was always 1 and the "^"
+   * toggle always rendered, even with zero rows.
+   */
+  hasLegendRows: boolean;
+  /**
+   * Whether the legend has at least one REAL indicator row (Vol or a
+   * library indicator) — gates the "^" collapse toggle only. Session
+   * breaks is a row, not an indicator, so a Session-breaks-only legend
+   * has rows but no toggle.
    */
   hasIndicatorRows: boolean;
 }) {
   const [collapsed, setCollapsed] = useState(false);
+  // With no indicator the toggle unmounts, so a legend collapsed while
+  // its last indicator was present must expand again — the rows show
+  // whenever there is no indicator to collapse, instead of staying
+  // hidden with no way to bring the Session breaks row back.
   // The market status pill needs the symbol's sessions (TradingView's symbol info).
   const sessions = useSymbolSessions(selectedSymbol);
   // Sessions are unavailable in cloud mode (TradingView/Yahoo disabled), so
@@ -1618,7 +1652,7 @@ export function ChartLegendHeader({
         </div>
       )}
 
-      {!collapsed && hasIndicatorRows && (
+      {(!collapsed || !hasIndicatorRows) && hasLegendRows && (
         <div className="pointer-events-auto flex max-h-[min(40vh,260px)] w-fit flex-col items-start gap-0.5 overflow-auto empty:hidden" style={{ maxWidth: availableWidth }}>
           {children}
         </div>
@@ -4483,11 +4517,7 @@ export function ChartPanel({
         prefs={chartPrefs}
         prevDayClose={dayLevels?.prevDayClose ?? null}
         availableWidth={legendWidth}
-        hasIndicatorRows={
-          chartPrefs.showVolume ||
-          chartPrefs.sessionBreaks ||
-          indicators.some(({ type }) => INDICATOR_REGISTRY.some((config) => config.type === type))
-        }
+        {...legendRowVisibility(chartPrefs, indicators)}
       >
         <ChartLegendRows
           chartPrefs={chartPrefs}
