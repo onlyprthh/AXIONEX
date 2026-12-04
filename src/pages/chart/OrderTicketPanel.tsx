@@ -104,7 +104,7 @@ export function OrderTicketPanel({
               type="button"
               aria-pressed={view === v}
               onClick={() => setView(v)}
-              className={cn("flex-1 rounded-[6px]", view === v ? "bg-card shadow-[0_1px_2px_rgba(0,0,0,0.1)]" : "text-muted-foreground")}
+              className={cn("flex-1 rounded-[6px]", view === v ? "bg-card shadow-[var(--shadow-subtle)]" : "text-muted-foreground")}
             >
               {v === "order" ? "Order" : "DOM"}
             </button>
@@ -124,7 +124,7 @@ export function OrderTicketPanel({
                 <span className="text-[14px] font-semibold">Sell</span>
                 <span className="text-[16px] tabular-nums">{bid != null ? fmt(bid) : "—"}</span>
               </button>
-              <button type="button" onClick={() => setSide("BUY")} className={cn("flex flex-1 flex-col items-end justify-center pr-2.5", buy && "bg-[var(--tint-accent)] text-[var(--accent-primary)]")}>
+              <button type="button" onClick={() => setSide("BUY")} className={cn("flex flex-1 flex-col items-end justify-center pr-2.5", buy && "bg-[var(--market-bull-surface)] text-[var(--market-bull)]")}>
                 <span className="text-[14px] font-semibold">Buy</span>
                 <span className="text-[16px] tabular-nums">{ask != null ? fmt(ask) : "—"}</span>
               </button>
@@ -208,8 +208,8 @@ export function OrderTicketPanel({
               onClick={submit}
               disabled={!accountId || !(quantity > 0) || entry == null || !Number.isFinite(entry) || entry <= 0 || (tpOn && (!Number.isFinite(Number(tp)) || Number(tp) <= 0)) || (slOn && (!Number.isFinite(Number(sl)) || Number(sl) <= 0))}
               className={cn(
-                "flex h-[56px] w-full flex-col items-center justify-center rounded-md text-white disabled:opacity-50",
-                buy ? "bg-[var(--accent-primary)] hover:brightness-110" : "bg-[var(--market-bear)] hover:brightness-110",
+                "flex h-[56px] w-full flex-col items-center justify-center rounded-md text-[var(--text-on-market)] disabled:opacity-50",
+                buy ? "bg-[var(--market-bull)] hover:brightness-110" : "bg-[var(--market-bear)] hover:brightness-110",
               )}
             >
               <span className="text-[16px] font-semibold">{buy ? "Buy" : "Sell"}</span>

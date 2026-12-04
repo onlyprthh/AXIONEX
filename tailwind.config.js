@@ -5,7 +5,8 @@ export default {
   theme: {
     extend: {
       colors: {
-        border: "hsl(var(--border))",
+        border: "hsl(var(--border) / <alpha-value>)",
+        "control-border": "var(--border-control)",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
         background: "hsl(var(--background))",
@@ -19,12 +20,12 @@ export default {
           foreground: "hsl(var(--secondary-foreground))",
         },
         destructive: {
-          DEFAULT: "hsl(var(--destructive))",
+          DEFAULT: "hsl(var(--destructive) / <alpha-value>)",
           foreground: "hsl(var(--destructive-foreground))",
         },
         muted: {
           DEFAULT: "hsl(var(--muted))",
-          foreground: "hsl(var(--muted-foreground))",
+          foreground: "hsl(var(--muted-foreground) / <alpha-value>)",
         },
         accent: {
           DEFAULT: "hsl(var(--accent))",
@@ -34,16 +35,16 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        success: "hsl(var(--success))",
-        warning: "hsl(var(--warning))",
-        buy: "hsl(var(--buy))",
+        success: "hsl(var(--success) / <alpha-value>)",
+        warning: "hsl(var(--warning) / <alpha-value>)",
+        buy: "hsl(var(--buy) / <alpha-value>)",
         pill: "hsl(var(--pill))",
         popover: "hsl(var(--popover))",
         "tv-active": {
           DEFAULT: "hsl(var(--tv-active))",
           foreground: "hsl(var(--tv-active-foreground))",
         },
-        sell: "hsl(var(--sell))",
+        sell: "hsl(var(--sell) / <alpha-value>)",
       },
       borderRadius: {
         lg: "var(--radius)",

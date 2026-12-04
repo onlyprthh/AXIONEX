@@ -3,6 +3,42 @@
 :root,
 [data-theme="dark"],
 .dark {
+  --bg-base: var(--surface-sunken);
+  --bg-panel: var(--surface-panel);
+  --bg-elevated: var(--surface-elevated);
+  --bg-overlay: var(--surface-dialog);
+  --text-disabled: var(--text-muted);
+  --icon-primary: var(--text-primary);
+  --icon-secondary: var(--text-secondary);
+  --icon-muted: var(--text-muted);
+  --market-neutral: var(--text-muted);
+  --market-bull-surface: color-mix(in srgb, var(--market-bull) 12%, var(--surface-panel));
+  --market-bear-surface: color-mix(in srgb, var(--market-bear) 12%, var(--surface-panel));
+  --market-warn-surface: color-mix(in srgb, var(--market-warn) 12%, var(--surface-panel));
+  --market-neutral-surface: var(--surface-elevated);
+  --market-bull-hover: color-mix(in srgb, var(--market-bull) 18%, var(--surface-panel));
+  --market-bear-hover: color-mix(in srgb, var(--market-bear) 18%, var(--surface-panel));
+  --market-warn-hover: color-mix(in srgb, var(--market-warn) 18%, var(--surface-panel));
+  --market-neutral-hover: var(--surface-hover);
+  --market-bull-active: color-mix(in srgb, var(--market-bull) 24%, var(--surface-panel));
+  --market-bear-active: color-mix(in srgb, var(--market-bear) 24%, var(--surface-panel));
+  --market-warn-active: color-mix(in srgb, var(--market-warn) 24%, var(--surface-panel));
+  --market-neutral-active: var(--surface-active);
+  --market-bull-border: var(--market-bull);
+  --market-bear-border: var(--market-bear);
+  --market-warn-border: var(--market-warn);
+  --market-neutral-border: var(--border-control);
+  --text-on-market: var(--text-on-accent);
+  --scrollbar-thumb: var(--border-control);
+  --scrollbar-track: transparent;
+  --scrollbar-hover: var(--text-muted);
+  --input-surface: var(--surface-panel);
+  --selection-surface: var(--surface-active);
+  --selection-ink: var(--text-primary);
+  --shadow-subtle: 0 1px 3px var(--shadow-ink);
+  --shadow-floating: 0 4px 16px var(--shadow-ink);
+  --shadow-ink: rgba(0, 0, 0, 0.22);
+  --highlight-rim: rgba(255, 255, 255, 0.06);
   --surface-canvas: #171717;
   --surface-panel: #1E1E1E;
   --surface-elevated: #282828;
@@ -116,7 +152,7 @@
   --tone-accent-foreground: 0.00 0.00% 9.02%;
   --tone-destructive: 354.29 79.25% 79.22%;
   --tone-destructive-foreground: 0.00 0.00% 9.02%;
-  --tone-border: 0.00 0.00% 57.25%;
+  --tone-border: 0.00 0.00% 25.88%;
   --tone-input: 0.00 0.00% 11.76%;
   --tone-ring: 0.00 0.00% 89.80%;
   --tone-success: 136.22 44.05% 67.06%;
@@ -132,6 +168,42 @@
 
 [data-theme="light"],
 .light {
+  --bg-base: var(--surface-sunken);
+  --bg-panel: var(--surface-panel);
+  --bg-elevated: var(--surface-elevated);
+  --bg-overlay: var(--surface-dialog);
+  --text-disabled: var(--text-muted);
+  --icon-primary: var(--text-primary);
+  --icon-secondary: var(--text-secondary);
+  --icon-muted: var(--text-muted);
+  --market-neutral: var(--text-muted);
+  --market-bull-surface: color-mix(in srgb, var(--market-bull) 12%, var(--surface-panel));
+  --market-bear-surface: color-mix(in srgb, var(--market-bear) 12%, var(--surface-panel));
+  --market-warn-surface: color-mix(in srgb, var(--market-warn) 12%, var(--surface-panel));
+  --market-neutral-surface: var(--surface-elevated);
+  --market-bull-hover: color-mix(in srgb, var(--market-bull) 18%, var(--surface-panel));
+  --market-bear-hover: color-mix(in srgb, var(--market-bear) 18%, var(--surface-panel));
+  --market-warn-hover: color-mix(in srgb, var(--market-warn) 18%, var(--surface-panel));
+  --market-neutral-hover: var(--surface-hover);
+  --market-bull-active: color-mix(in srgb, var(--market-bull) 24%, var(--surface-panel));
+  --market-bear-active: color-mix(in srgb, var(--market-bear) 24%, var(--surface-panel));
+  --market-warn-active: color-mix(in srgb, var(--market-warn) 24%, var(--surface-panel));
+  --market-neutral-active: var(--surface-active);
+  --market-bull-border: var(--market-bull);
+  --market-bear-border: var(--market-bear);
+  --market-warn-border: var(--market-warn);
+  --market-neutral-border: var(--border-control);
+  --text-on-market: var(--text-on-accent);
+  --scrollbar-thumb: var(--border-control);
+  --scrollbar-track: transparent;
+  --scrollbar-hover: var(--text-muted);
+  --input-surface: var(--surface-panel);
+  --selection-surface: var(--surface-active);
+  --selection-ink: var(--text-primary);
+  --shadow-subtle: 0 1px 3px var(--shadow-ink);
+  --shadow-floating: 0 4px 16px var(--shadow-ink);
+  --shadow-ink: rgba(0, 0, 0, 0.12);
+  --highlight-rim: rgba(255, 255, 255, 0.04);
   --surface-canvas: #F5F5F5;
   --surface-panel: #FFFFFF;
   --surface-elevated: #FAFAFA;
@@ -221,7 +293,7 @@
   --tone-accent-foreground: 0.00 0.00% 100.00%;
   --tone-destructive: 353.06 57.89% 40.98%;
   --tone-destructive-foreground: 0.00 0.00% 100.00%;
-  --tone-border: 0.00 0.00% 45.88%;
+  --tone-border: 0.00 0.00% 83.14%;
   --tone-input: 0.00 0.00% 100.00%;
   --tone-ring: 0.00 0.00% 18.82%;
   --tone-success: 140.63 47.06% 26.67%;
@@ -284,11 +356,11 @@ button:active { transform: scale(0.97); }
 .transition-shadow,
 .transition-\[left\] { transition-timing-function: var(--ease-cream); }
 .ax-quote-solid-buy {
-  border-color: var(--accent-primary);
-  background: var(--accent-primary);
+  border-color: var(--market-bull);
+  background: var(--market-bull);
   color: var(--text-on-accent);
 }
-.ax-quote-solid-buy:hover { background: var(--accent-hover); }
+.ax-quote-solid-buy:hover { box-shadow: inset 0 0 0 1px var(--text-on-market); }
 .ax-quote-solid-sell {
   border-color: var(--market-bear);
   background: var(--market-bear);
@@ -296,11 +368,11 @@ button:active { transform: scale(0.97); }
 }
 .ax-quote-solid-sell:hover { box-shadow: inset 0 0 0 1px var(--text-on-accent); }
 .ax-quote-outline-buy {
-  border-color: var(--accent-primary);
-  color: var(--accent-primary);
+  border-color: var(--market-bull);
+  color: var(--market-bull);
 }
 .ax-quote-outline-buy:hover {
-  background: var(--accent-primary);
+  background: var(--market-bull);
   color: var(--text-on-accent);
 }
 .ax-quote-outline-sell {

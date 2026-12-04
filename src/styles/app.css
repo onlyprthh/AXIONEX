@@ -1,27 +1,27 @@
 /* Hosted app only. Keep the chart canvas and embeddable library unfiltered. */
 html,body,#root{height:100%;width:100%;margin:0;overflow:hidden}
 body{background:var(--host-surface)}
-:root{--host-surface:#EBEBEB}html.dark{--host-surface:#111111}
-.nexus-atmosphere{color:#eceef0;background:radial-gradient(ellipse at 18% 20%,#33333366,transparent 52%),radial-gradient(ellipse at 90% 80%,#33333344,transparent 48%),#171717;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-sizing:border-box;isolation:isolate}
-.nexus-atmosphere::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(#ffffff07 1px,transparent 1px),linear-gradient(90deg,#ffffff07 1px,transparent 1px);background-size:64px 64px;mask-image:radial-gradient(ellipse at 25% 50%,black,transparent 76%)}
+:root{--host-surface:Canvas}
+.nexus-atmosphere{color:var(--text-primary);background:var(--bg-base);font-family:var(--font-ui);box-sizing:border-box;isolation:isolate}
+.nexus-atmosphere::before{display:none}
 .nexus-login{position:relative;display:flex;flex-direction:column;height:100dvh;overflow:auto;padding:clamp(22px,4.4vw,64px)}
 .nexus-login-header,.nexus-footer{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.nexus-eyebrow,.nexus-footer,.nexus-login-caption{font-size:10px;color:#a0a2a6;letter-spacing:.17em;font-weight:600}
+.nexus-eyebrow,.nexus-footer,.nexus-login-caption{font-size:10px;color:var(--text-muted);letter-spacing:.17em;font-weight:600}
 .nexus-login-grid{flex:1;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(290px,.75fr);gap:clamp(40px,8vw,125px);align-items:center;width:min(1100px,100%);margin:35px auto;animation:nexus-arrive .65s ease-out both}
 .nexus-login-hero h1{font-size:clamp(36px,5vw,70px);line-height:1.06;letter-spacing:-.055em;margin:22px 0;font-weight:550}
-.nexus-login-hero h1 span{color:#a6a8ac}
-.nexus-login-hero>p:not(.nexus-eyebrow),.nexus-login-card>p:not(.nexus-eyebrow):not(.nexus-login-error){color:#aeb0b5;font-size:14px;line-height:1.7;max-width:450px}
+.nexus-login-hero h1 span{color:var(--text-muted)}
+.nexus-login-hero>p:not(.nexus-eyebrow),.nexus-login-card>p:not(.nexus-eyebrow):not(.nexus-login-error){color:var(--text-secondary);font-size:14px;line-height:1.7;max-width:450px}
 .nexus-market-art{display:block;width:100%;height:auto;margin-top:36px;opacity:.85}
 .nexus-login-caption{margin-top:13px}
-.nexus-login-card{position:relative;overflow:hidden;padding:clamp(25px,4vw,42px);border:1px solid #ffffff27;border-radius:24px;background:linear-gradient(135deg,#ffffff13,#ffffff04 42%,#0004),#151618b8;box-shadow:inset 0 1px 0 #ffffff26,0 32px 90px #0008;backdrop-filter:blur(20px)}
+.nexus-login-card{position:relative;overflow:hidden;padding:clamp(25px,4vw,42px);border:1px solid var(--border-hairline);border-radius:24px;background:var(--bg-overlay);box-shadow:var(--shadow-popover);backdrop-filter:blur(20px)}
 .nexus-login-card h2{font-size:30px;letter-spacing:-.04em;margin:18px 0 8px;font-weight:550}
-.nexus-google{display:flex;width:100%;align-items:center;justify-content:center;gap:10px;margin-top:30px;min-height:46px;border:1px solid #fff6;border-radius:10px;background:#f2f2f2;color:#151618;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background .18s,box-shadow .18s}
-.nexus-google:hover{background:#fff;box-shadow:0 0 20px #ffffff20}
+.nexus-google{display:flex;width:100%;align-items:center;justify-content:center;gap:10px;margin-top:30px;min-height:46px;border:1px solid var(--border-control);border-radius:10px;background:var(--accent-primary);color:var(--text-on-accent);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background .18s,box-shadow .18s}
+.nexus-google:hover{background:var(--accent-hover);box-shadow:var(--shadow-subtle)}
 .nexus-google:disabled{opacity:.6;cursor:wait}
-.nexus-google:focus-visible{outline:2px solid #d1d3d7;outline-offset:4px}
-.nexus-login-security{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:25px;color:#aeb0b5;font-size:11px}
-.nexus-login-security span{width:6px;height:6px;background:#7bc9af;border-radius:50%}
-.nexus-login-error{margin-top:12px;font-size:13px;line-height:1.5;color:#f1bbad}
+.nexus-google:focus-visible{outline:2px solid var(--focus-ring);outline-offset:4px}
+.nexus-login-security{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:25px;color:var(--text-secondary);font-size:11px}
+.nexus-login-security span{width:6px;height:6px;background:var(--market-bull);border-radius:50%}
+.nexus-login-error{margin-top:12px;font-size:13px;line-height:1.5;color:var(--market-bear)}
 @keyframes nexus-arrive{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 /* Hosted chrome and detached portals share the same surface roles. */
 .opencharts.nexus-hosted,.opencharts.nexus-settings-portal{
@@ -62,8 +62,8 @@ body{background:var(--host-surface)}
   --settings-active:var(--surface-active); --settings-action:var(--accent-primary); --settings-action-ink:var(--text-on-accent);
   --settings-shell:var(--surface-dialog); --settings-shadow:var(--shadow-popover);
 }
-.nexus-shell{padding:0;gap:0;font-family:"Segoe UI",system-ui,sans-serif}
-.nexus-command{flex-shrink:0;display:flex;align-items:center;min-width:0;border:1px solid var(--nexus-edge);border-radius:11px;background:linear-gradient(125deg,var(--nexus-sheen),var(--nexus-surface) 60%);box-shadow:inset 0 1px 0 #ffffff10}
+.nexus-shell{padding:0;gap:0;font-family:var(--font-ui)}
+.nexus-command{flex-shrink:0;display:flex;align-items:center;min-width:0;border:1px solid var(--nexus-edge);border-radius:11px;background:var(--bg-panel);box-shadow:inset 0 1px 0 var(--highlight-rim)}
 .nexus-chart-toolbar{flex-shrink:0;display:flex;align-items:center;min-width:0;border:0;border-bottom:1px solid var(--nexus-edge);border-radius:0;background:var(--surface-panel)}
 .nexus-command{min-height:48px;gap:9px;padding:0 10px}
 .nexus-command-divider{height:24px;width:1px;background:var(--nexus-edge);flex-shrink:0}
@@ -119,11 +119,11 @@ body{background:var(--host-surface)}
 /* Watchlist header and body share a single horizontally scrollable grid. */
 .nexus-shell [data-testid="watchlist-header"]{letter-spacing:0}
 
-.nexus-active-alarm{display:flex;align-items:center;gap:12px;flex-shrink:0;border:1px solid #887447;border-radius:9px;padding:8px 12px;background:#28241b;color:#e7d9b8;font-size:12px;box-shadow:inset 0 1px 0 #fff1}.nexus-active-alarm button{display:flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid #887447;border-radius:6px;padding:6px 10px}.nexus-active-alarm button:hover{background:#423a29}.nexus-active-alarm .nexus-stop-alarm{background:#e1c790;color:#241e13;font-weight:650}.nexus-active-alarm .nexus-stop-alarm:hover{background:#f0d8a5}
+.nexus-active-alarm{display:flex;align-items:center;gap:12px;flex-shrink:0;border:1px solid var(--market-warn-border);border-radius:9px;padding:8px 12px;background:var(--market-warn-surface);color:var(--market-warn);font-size:12px;box-shadow:inset 0 1px 0 var(--highlight-rim)}.nexus-active-alarm button{display:flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid var(--market-warn-border);border-radius:6px;padding:6px 10px}.nexus-active-alarm button:hover{background:var(--market-warn-hover)}.nexus-active-alarm .nexus-stop-alarm{background:var(--market-warn);color:var(--text-on-market);font-weight:650}.nexus-active-alarm .nexus-stop-alarm:hover{background:var(--market-warn)}
 
 .nexus-shell .nexus-drawing-dock button:hover{background:hsl(var(--secondary));border-radius:6px}
 
-.nexus-starred-drawings{background:var(--nexus-surface,hsl(var(--popover)));border-color:var(--nexus-edge,hsl(var(--border)));box-shadow:0 4px 14px #0003;isolation:isolate}
+.nexus-starred-drawings{background:var(--nexus-surface,hsl(var(--popover)));border-color:var(--nexus-edge,hsl(var(--border)));box-shadow:var(--shadow-popover);isolation:isolate}
 .nexus-starred-tool{color:hsl(var(--foreground));background:transparent;transition:background-color .12s ease,color .12s ease}
 .nexus-starred-tool:hover:not([aria-pressed="true"]){background:hsl(var(--secondary));color:hsl(var(--foreground))}
 .nexus-starred-tool[aria-pressed="true"]{background:transparent;color:var(--accent-primary);box-shadow:none;border-color:transparent;transition:none}
@@ -217,7 +217,7 @@ body{background:var(--host-surface)}
 .nexus-starred-tool[data-reordering="true"],.nexus-starred-tool[data-reordering="true"]:hover{opacity:1;cursor:grabbing;background:transparent;color:var(--accent-primary);outline:none;box-shadow:none}
 .nexus-starred-tool[data-reorder-target="true"]{outline:none;background:transparent}
 
-.nexus-shell .nexus-command{min-height:44px;gap:9px;padding:0 9px;border-radius:9px;background:linear-gradient(116deg,var(--nexus-sheen),var(--nexus-surface) 66%);box-shadow:inset 0 1px #ffffff0c}
+.nexus-shell .nexus-command{min-height:44px;gap:9px;padding:0 9px;border-radius:9px;background:var(--bg-panel);box-shadow:inset 0 1px var(--highlight-rim)}
 .nexus-shell .nexus-instrument-summary{text-align:left;padding:3px 6px;border-radius:5px;flex-shrink:0}
 .nexus-shell .nexus-instrument-summary:hover{background:hsl(var(--secondary))}
 .nexus-shell .nexus-command-view>span{font-size:8px;letter-spacing:.095em}
@@ -246,7 +246,7 @@ body{background:var(--host-surface)}
 .nexus-shell [data-nexus-watch-row][aria-current="true"]{background:hsl(var(--secondary));box-shadow:inset 2px 0 hsl(var(--muted-foreground)/.7)}
 .nexus-shell [data-nexus-watch-row]:focus-visible{outline:1px solid hsl(var(--ring));outline-offset:-2px}
 .nexus-shell .nexus-symbol-details{background:linear-gradient(120deg,var(--nexus-sheen),var(--nexus-surface) 64%);border-top:1px solid var(--nexus-edge)}
-.nexus-shell .nexus-starred-drawings{background:linear-gradient(125deg,var(--nexus-sheen),var(--nexus-surface) 80%);border-radius:7px;box-shadow:inset 0 1px #ffffff0b,0 4px 14px #0004}
+.nexus-shell .nexus-starred-drawings{background:var(--bg-panel);border-radius:7px;box-shadow:var(--shadow-floating)}
 .nexus-shell :is(.nexus-sync-chip,.nexus-profile-trigger,.nexus-infrastructure-button){border-radius:5px}
 .nexus-shell :is(.nexus-command-view,.nexus-workspace-nav button,.nexus-drawing-dock button,.nexus-starred-tool,.nexus-profile-trigger,.nexus-sync-chip){transition:background-color .14s ease,color .14s ease,border-color .14s ease}
 .nexus-shell [role="menu"]{animation:nexus-menu-reveal 260ms var(--ease-cream, cubic-bezier(0.22, 1, 0.36, 1))}
@@ -291,7 +291,7 @@ body{background:var(--host-surface)}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-command,.nexus-chart-toolbar,.nexus-drawing-dock,.nexus-inspector-panel,.nexus-bottom-panel,.nexus-order-surface,.nexus-utility-rail){
   background:var(--nexus-glass-deep);
   border-color:var(--nexus-edge);
-  box-shadow:var(--nexus-glass-rim),0 2px 7px #0003;
+  box-shadow:var(--shadow-subtle);
 }
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-watchlist-heading,.nexus-symbol-details,[data-testid="watchlist-header"]){
   background:var(--surface-panel);
@@ -300,7 +300,7 @@ body{background:var(--host-surface)}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-workspace-nav button[aria-pressed="true"]){
   background:var(--nexus-glass-raised);
   color:var(--nexus-ink);border-color:var(--nexus-edge);
-  box-shadow:inset 0 1px 0 #ffffff0d;
+  box-shadow:inset 0 1px 0 var(--highlight-rim);
 }
 /* FreeChart: the active timeframe is a FILLED accent pill with white text.
    Split out of the rule above — the glass-raised pressed style would
@@ -344,11 +344,11 @@ body{background:var(--host-surface)}
   .opencharts.nexus-settings-portal[data-theme="dark"] [data-tv-popup]{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
 .nexus-atmosphere{
-  background:radial-gradient(ellipse at 18% 20%,#292b2e66,transparent 52%),radial-gradient(ellipse at 90% 80%,#292b2e44,transparent 48%),#090b0d;
+  background:var(--bg-base);
 }
 .nexus-login-card{
-  background:linear-gradient(135deg,#ffffff10,transparent 44%),linear-gradient(155deg,#202225ed,#101214f5 68%);
-  border-color:#ffffff19;box-shadow:inset 0 1px 0 #ffffff19,0 32px 90px #0008;
+  background:var(--bg-overlay);
+  border-color:var(--highlight-rim);box-shadow:var(--shadow-popover);
 }
 
 /* Single hosted chart toolbar; workspace navigation lives beside the inspector. */
@@ -447,7 +447,7 @@ body{background:var(--host-surface)}
      single source of truth for the dock's active state: it outranks the
      Tailwind utilities on the cell, so the tint must live here. */
   background: var(--tint-accent);
-  box-shadow: inset 2px 0 var(--settings-accent), inset 0 1px #ffffff12;
+  box-shadow: inset 2px 0 var(--settings-accent), inset 0 1px var(--highlight-rim);
   color: var(--accent-primary);
 }
 .nexus-shell .nexus-drawing-dock button[aria-pressed]:not(.menu-favorite-btn) svg { width: 25px; height: 25px; }
@@ -480,7 +480,7 @@ body{background:var(--host-surface)}
     display: flex; position: fixed; inset: auto 4px 4px; height: min(68dvh, 540px); z-index: 35;
   }
   .nexus-shell .nexus-inspector[data-mobile-open="true"] .nexus-inspector-panel {
-    width: 100% !important; border: 1px solid var(--nexus-edge); box-shadow: 0 -12px 40px #0005;
+    width: 100% !important; border: 1px solid var(--nexus-edge); box-shadow:var(--shadow-popover);
   }
   .nexus-shell .nexus-inspector .nexus-resize-x { display: none; }
   .axionex-inspector-bar {
@@ -521,7 +521,7 @@ body{background:var(--host-surface)}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-order-surface,.nexus-bottom-panel) .bg-card{background:transparent}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell .nexus-bottom-panel .bg-background{background:var(--surface-panel)}
 :is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel) .bg-pill{background:var(--surface-elevated)}
-:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel) button[aria-pressed="true"]{background:var(--nexus-glass-raised);color:var(--nexus-ink);box-shadow:inset 0 1px #ffffff13}
+:is(.dark .opencharts.nexus-hosted,.opencharts.nexus-hosted.dark) .nexus-shell :is(.nexus-inspector-panel,.nexus-order-surface,.nexus-bottom-panel) button[aria-pressed="true"]{background:var(--nexus-glass-raised);color:var(--nexus-ink);box-shadow:inset 0 1px var(--highlight-rim)}
 .opencharts.nexus-settings-portal .nexus-shared-dialog{animation:axionex-content-in 160ms ease-out}
 @media(max-width:767px){
   .nexus-shell .axionex-order-motion{display:none}
@@ -538,7 +538,7 @@ body{background:var(--host-surface)}
     display: flex; position: fixed; inset: auto 4px 4px; height: min(68dvh, 540px); z-index: 35;
   }
   .nexus-inspector[data-mobile-open="true"] .nexus-inspector-panel {
-    width: 100% !important; border: 1px solid var(--nexus-edge); box-shadow: 0 -12px 40px #0005;
+    width: 100% !important; border: 1px solid var(--nexus-edge); box-shadow:var(--shadow-popover);
   }
   .nexus-inspector .nexus-resize-x { display: none; }
   .nexus-inspector[data-mobile-open="true"] .axionex-inspector-motion{width:100%;height:100%}
@@ -557,7 +557,7 @@ body{background:var(--host-surface)}
   }
   .nexus-order-surface {
     position: fixed; top: 42px; right: 0; bottom: 0; z-index: 40; width: 318px; height: auto;
-    border-left: 1px solid var(--nexus-edge); box-shadow: -12px 0 40px #0005;
+    border-left: 1px solid var(--nexus-edge); box-shadow:var(--shadow-popover);
   }
 }
 /* Layout v2 (redesign/layout-structure-v2) — the inspector and order
@@ -602,7 +602,7 @@ body{background:var(--host-surface)}
 .opencharts .fib-control,.opencharts .fib-settings select,.opencharts .fib-coordinate-row input{border:1px solid var(--settings-edge,hsl(var(--border)));border-radius:7px;min-height:34px;padding:6px 9px;background:var(--settings-field,hsl(var(--background)));color:inherit}
 .opencharts .fib-popup-trigger{display:flex;align-items:center;justify-content:center;gap:7px;min-width:34px;padding:5px}
 .opencharts .fib-popup-trigger[aria-expanded=true],.opencharts .fib-control:focus-visible{outline:1px solid var(--accent-primary);outline-offset:1px}
-.opencharts .fib-swatch{display:block;width:28px;height:28px;border-radius:4px;box-shadow:inset 0 0 0 1px #8884;background:repeating-conic-gradient(var(--settings-checker-a) 0% 25%,var(--settings-checker-b) 0% 50%) 0 0/12px 12px;overflow:hidden}
+.opencharts .fib-swatch{display:block;width:28px;height:28px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--border-hairline);background:repeating-conic-gradient(var(--settings-checker-a) 0% 25%,var(--settings-checker-b) 0% 50%) 0 0/12px 12px;overflow:hidden}
 .opencharts .fib-swatch>span{display:block;width:100%;height:100%}
 .opencharts .fib-level-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 20px}
 .opencharts .fib-level-cell{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0}
@@ -619,7 +619,7 @@ body{background:var(--host-surface)}
 .opencharts .fib-coordinate-row input{width:100%;min-width:0;font-variant-numeric:tabular-nums}
 @media(max-width:500px){.opencharts .fib-settings{padding:12px}.opencharts .fib-level-grid{gap:6px 10px}.opencharts .fib-form-row{grid-template-columns:92px minmax(0,1fr)}.opencharts .fib-coordinate-row{grid-template-columns:80px minmax(0,1fr) minmax(0,1fr)}}
 
-.opencharts .fib-floating-menu{position:fixed;z-index:180;min-width:100px;overflow:auto;padding:5px;border-radius:8px;box-shadow:0 8px 30px #0005}
+.opencharts .fib-floating-menu{position:fixed;z-index:180;min-width:100px;overflow:auto;padding:5px;border-radius:8px;box-shadow:var(--shadow-popover)}
 .opencharts .fib-floating-menu .fib-picker-extra input[type=number]{width:72px}
 .opencharts .fib-visibility{display:grid;gap:18px;padding:18px 0 24px}
 .opencharts .fib-visibility-row{display:grid;grid-template-columns:92px minmax(0,1fr) minmax(72px,1fr) minmax(0,1fr);align-items:center;gap:10px}

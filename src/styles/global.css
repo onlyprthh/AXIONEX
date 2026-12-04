@@ -82,6 +82,7 @@
   select,
   textarea {
     @apply bg-input text-foreground border border-border rounded-md px-2.5 py-1.5 outline-none transition-colors duration-150;
+    border-color: var(--border-control);
     font: inherit;
   }
   input:focus,
@@ -111,10 +112,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-border/60 rounded-full;
+  background: var(--scrollbar-thumb);
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-muted-foreground/40;
+  background: var(--scrollbar-hover);
 }
 
 /* ─── Glow Effects ───────────────────────────────────────── */
@@ -180,10 +182,12 @@
   @apply opacity-90;
 }
 .btn-buy {
-  @apply bg-buy border-buy text-white;
+  @apply bg-buy border-buy;
+  color: var(--text-on-market);
 }
 .btn-sell {
-  @apply bg-sell border-sell text-white;
+  @apply bg-sell border-sell;
+  color: var(--text-on-market);
 }
 .btn-sm {
   @apply px-2 py-0.5 text-xs;
@@ -535,3 +539,6 @@
 @media (max-width: 768px) {
   .axionex-watch-table [data-nexus-watch-row] > button { min-width: 24px; min-height: 24px; }
 }
+
+:where(button, a, [role="button"], input, select, textarea):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+::selection { background: var(--selection-surface); color: var(--selection-ink); }
