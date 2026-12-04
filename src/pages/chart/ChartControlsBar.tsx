@@ -20,7 +20,7 @@ import { cn } from "../../lib/utils.ts";
 import { REPLAY_SPEEDS, type ReplayController } from "../../replay/useReplay.ts";
 import type { Timeframe } from "../trading/constants.ts";
 import { utcOffsetLabel } from "../../lib/chart-time.ts";
-import { intervalShort } from "./shared.ts";
+import { DATE_RANGES, intervalShort, type DateRange } from "./shared.ts";
 import { notAvailable } from "./notAvailable.ts";
 import { MenuItem, MenuTitle, Popover } from "./ui.tsx";
 
@@ -64,6 +64,8 @@ export function ChartControlsBar({
   onNavigate,
   navigationButtons,
   paneButtons,
+  onRange,
+  timeframe,
 }: {
   onGoTo: (timeSec: number) => void;
   canNavigate: boolean;
@@ -72,12 +74,20 @@ export function ChartControlsBar({
   navigationButtons: string;
   /** Canvas → Buttons → Pane. */
   paneButtons: string;
+  /** Date-range presets (1D…All). Absent when unset, and then the
+      footer renders exactly as before. */
+  onRange?: (range: DateRange) => void;
+  /** Current interval: a range reads as pressed only while the
+      interval it switched to is still current — picking an interval
+      pill elsewhere clears it by itself, no effect needed. */
+  timeframe?: Timeframe;
 }) {
   const [goToOpen, setGoToOpen] = useState(false);
   const [goTo, setGoTo] = useState("");
+  const [activeRange, setActiveRange] = useState<DateRange | null>(null);
 
   return (
-    <div className="group relative flex min-h-[39px] shrink-0 flex-wrap items-center gap-x-2 border-t border-background bg-card px-2 text-[14px]">
+    <div className="group relative flex min-h-[36px] shrink-0 flex-wrap items-center gap-x-2 border-t border-background bg-card px-2 text-[14px]">
       <div className={cn("flex items-center gap-2", visibilityClass(navigationButtons))}>
         <Popover
           open={goToOpen}
@@ -132,6 +142,41 @@ export function ChartControlsBar({
         </div>
       </div>
 
+      {/* Layout (redesign/layout-brain): the date ranges finally surface.
+          TradingView puts them in the chart footer next to "Go to date"
+          — a point in time and a window in time belong together — and
+          the range machinery (DATE_RANGES + onRange) was already built
+          and plumbed, just never shown anywhere. */}
+      {onRange && (
+        <div role="group" aria-label="Date ranges" className="flex shrink-0 items-center gap-0.5">
+          <span aria-hidden="true" className="mx-1 h-[22px] w-px shrink-0 bg-border" />
+          {DATE_RANGES.map((r) => {
+            // Derived, not stored: pressed while this range's interval is
+            // the current one. An interval pill elsewhere clears it.
+            const pressed = activeRange?.label === r.label && activeRange.timeframe === timeframe;
+            return (
+              <button
+                key={r.label}
+                type="button"
+                title={r.title}
+                aria-pressed={pressed}
+                onClick={() => {
+                  setActiveRange(r);
+                  onRange(r);
+                }}
+                className={cn(
+                  "h-[30px] rounded px-2 text-[13px] tabular-nums",
+                  pressed
+                    ? "bg-[var(--accent-primary)] font-medium text-[var(--text-on-accent)]"
+                    : "text-[var(--text-secondary)] hover:bg-secondary hover:text-foreground",
+                )}
+              >
+                {r.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className={cn("ml-auto flex items-center pr-1 text-[13px] tabular-nums", visibilityClass(paneButtons))}>
         <button type="button" title="Regular trading hours" onClick={() => notAvailable("Trading session settings")} className="h-[30px] rounded px-2 hover:bg-secondary">

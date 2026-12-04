@@ -437,9 +437,14 @@ body{background:#e8ebf3}html.dark body{background:#0e1320}
 .nexus-shell .nexus-chart-toolbar [role="toolbar"] > span[aria-hidden] { margin-inline: 3px; height: 17px; }
 .nexus-shell .nexus-drawing-dock [aria-pressed="true"] > span,
 .nexus-shell .nexus-workspace-rail button[aria-pressed="true"] {
-  background: var(--nexus-glass-raised, hsl(var(--secondary)));
+  /* Layout (redesign/layout-brain): the armed tool reads in the accent
+     tint, not grey-on-grey — you can tell at a glance which tool is live,
+     the way the active timeframe pill does. This unlayered rule is the
+     single source of truth for the dock's active state: it outranks the
+     Tailwind utilities on the cell, so the tint must live here. */
+  background: var(--tint-accent);
   box-shadow: inset 2px 0 var(--settings-accent), inset 0 1px #ffffff12;
-  color: var(--nexus-ink);
+  color: var(--accent-primary);
 }
 .nexus-shell .nexus-drawing-dock button[aria-pressed]:not(.menu-favorite-btn) svg { width: 25px; height: 25px; }
 .opencharts button.menu-favorite-btn {width:28px;height:28px;min-width:28px;padding:0;flex-shrink:0}

@@ -19,7 +19,6 @@ vi.setConfig({ testTimeout: 15000 });
 
 describe("chart navigation", () => {
   it("shows starred intervals in the top toolbar (no Range button, as on TradingView)", async () => {
-    const onRange = vi.fn();
     const onTimeframe = vi.fn();
     const onTogglePinnedInterval = vi.fn();
     const noop = () => {};
@@ -31,7 +30,6 @@ describe("chart navigation", () => {
           onTimeframe={onTimeframe}
           pinnedIntervals={["15m", "5m", "3m"]}
           onTogglePinnedInterval={onTogglePinnedInterval}
-          onRange={onRange}
           onOpenSymbolSearch={noop}
           onOpenIndicators={noop}
           activeIndicators={[]}
@@ -103,7 +101,6 @@ describe("chart navigation", () => {
       onTimeframe: noop,
       pinnedIntervals: ["15m"],
       onTogglePinnedInterval: noop,
-      onRange: noop,
       onOpenSymbolSearch: noop,
       onOpenIndicators: noop,
       activeIndicators: [],
@@ -235,19 +232,138 @@ describe("chart navigation", () => {
     }
   });
 
-  it("keeps Go to date in the footer", () => {
+  it("shows date ranges in the footer and wires them (layout-brain)", () => {
+    // Reversal (4 Dec 2026, layout-brain): the old test asserted the
+    // ranges were ABSENT from the footer — but the range machinery
+    // (DATE_RANGES + onRange) was already built and plumbed and shown
+    // nowhere. TradingView puts the ranges in the chart footer next to
+    // "Go to date", so that is where they surface now.
+    const onRange = vi.fn();
     const onGoTo = vi.fn();
-    render(<ChartControlsBar onGoTo={onGoTo} canNavigate={false} onNavigate={vi.fn()} navigationButtons="Always visible" paneButtons="Always visible" />);
+    const rendered = render(
+      <ChartControlsBar
+        onGoTo={onGoTo}
+        canNavigate={false}
+        onNavigate={vi.fn()}
+        navigationButtons="Always visible"
+        paneButtons="Always visible"
+        onRange={onRange}
+        timeframe="15m"
+      />,
+    );
     for (const range of DATE_RANGES) {
-      expect(screen.queryByRole("button", { name: range.label })).toBeNull();
+      expect(screen.getByRole("button", { name: range.label })).toBeVisible();
     }
     expect(screen.queryByRole("link", { name: /TradingView Lightweight Charts/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "5D" }));
+    expect(onRange).toHaveBeenCalledWith(DATE_RANGES[1]);
+    // The range stays pressed once the interval it switched to lands…
+    rendered.rerender(
+      <ChartControlsBar
+        onGoTo={onGoTo}
+        canNavigate={false}
+        onNavigate={vi.fn()}
+        navigationButtons="Always visible"
+        paneButtons="Always visible"
+        onRange={onRange}
+        timeframe="5m"
+      />,
+    );
+    expect(screen.getByRole("button", { name: "5D" })).toHaveAttribute("aria-pressed", "true");
+    // …and clears when an interval pill elsewhere takes over.
+    rendered.rerender(
+      <ChartControlsBar
+        onGoTo={onGoTo}
+        canNavigate={false}
+        onNavigate={vi.fn()}
+        navigationButtons="Always visible"
+        paneButtons="Always visible"
+        onRange={onRange}
+        timeframe="15m"
+      />,
+    );
+    expect(screen.getByRole("button", { name: "5D" })).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(screen.getByRole("button", { name: "Go to date" }));
     const menu = within(screen.getByRole("menu"));
     fireEvent.change(menu.getByLabelText("Go to date"), { target: { value: "2026-10-22" } });
     fireEvent.click(menu.getByRole("button", { name: "Go to" }));
     expect(onGoTo).toHaveBeenCalledWith(new Date(2026, 9, 22).getTime() / 1000);
+  });
+
+  it("shows the live price in the header next to the symbol (layout-brain)", async () => {
+    const noop = () => {};
+    await act(async () => {
+      render(
+        <TopToolbar
+          symbol="FX:EURUSD"
+          timeframe="15m"
+          onTimeframe={noop}
+          pinnedIntervals={["15m"]}
+          onTogglePinnedInterval={noop}
+          lastPrice={1.08085}
+          changePct={-0.08}
+          digits={5}
+          onOpenSymbolSearch={noop}
+          onOpenIndicators={noop}
+          activeIndicators={[]}
+          onSetIndicators={noop}
+          activePlugins={[]}
+          onTogglePlugin={noop}
+          onSetPlugins={noop}
+          onAddAlert={noop}
+          replayOn={false}
+          onToggleReplay={noop}
+          onUndo={noop}
+          onRedo={noop}
+          onOpenSettings={noop}
+          onFullscreen={noop}
+          onSnapshot={noop}
+          onDownloadChartData={noop}
+          tradeOpen={false}
+          onToggleTrade={noop}
+        />,
+      );
+    });
+    const toolbar = within(screen.getByRole("toolbar", { name: "Chart toolbar" }));
+    const price = toolbar.getByLabelText("Last price");
+    expect(price).toHaveTextContent("1.08085");
+    expect(price).toHaveTextContent("−0.08%");
+  });
+
+  it("shows no price block while there is no quote (layout-brain)", async () => {
+    const noop = () => {};
+    await act(async () => {
+      render(
+        <TopToolbar
+          symbol="FX:EURUSD"
+          timeframe="15m"
+          onTimeframe={noop}
+          pinnedIntervals={["15m"]}
+          onTogglePinnedInterval={noop}
+          onOpenSymbolSearch={noop}
+          onOpenIndicators={noop}
+          activeIndicators={[]}
+          onSetIndicators={noop}
+          activePlugins={[]}
+          onTogglePlugin={noop}
+          onSetPlugins={noop}
+          onAddAlert={noop}
+          replayOn={false}
+          onToggleReplay={noop}
+          onUndo={noop}
+          onRedo={noop}
+          onOpenSettings={noop}
+          onFullscreen={noop}
+          onSnapshot={noop}
+          onDownloadChartData={noop}
+          tradeOpen={false}
+          onToggleTrade={noop}
+        />,
+      );
+    });
+    expect(screen.queryByLabelText("Last price")).toBeNull();
   });
 });
 
