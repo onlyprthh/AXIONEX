@@ -2261,6 +2261,7 @@ export function ChartPanel({
   // displayed price — that is the screenshot's default, kept as-is.
   const symbolLabelMode = chartPrefs.symbolPriceLabelMode;
   const symbolLabelColor = chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#A3A3A3" : "#646464");
+  const symbolPillColor = chartPrefs.colorSymbolLabel || getThemeToken("--accent-primary", isDark ? "#E5E5E5" : "#303030");
   useEffect(() => {
     candleSeriesRef.current?.applyOptions({
       lastValueVisible: false,
@@ -2271,9 +2272,9 @@ export function ChartPanel({
       priceLineStyle: toGridLineStyle(chartPrefs.symbolLabelLineStyle),
       priceLineColor: symbolLabelColor,
     });
-    countdownRef.current?.setColors({ labelColor: symbolLabelColor });
+    countdownRef.current?.setColors({ labelColor: symbolPillColor });
     countdownRef.current?.setVisible(showSeriesLast);
-  }, [symbolLabelMode, symbolLabelColor, showSeriesLast, chartEpoch, chartPrefs.symbolLabelLineWidth, chartPrefs.symbolLabelLineStyle]);
+  }, [symbolLabelMode, symbolLabelColor, symbolPillColor, showSeriesLast, chartEpoch, chartPrefs.symbolLabelLineWidth, chartPrefs.symbolLabelLineStyle]);
   // Single selection drives the single-drawing toolbar / dialog; a
   // multi-selection drives the bulk toolbar / "Selected Drawings" dialog.
   const selectedDrawing = useMemo(
@@ -3094,7 +3095,7 @@ export function ChartPanel({
       fontFamily: CHART_FONT,
       upColor: colors.up,
       downColor: colors.down,
-      labelColor: chartPrefs.colorSymbolLabel || getThemeToken("--chart-price-line", isDark ? "#A3A3A3" : "#646464"),
+      labelColor: chartPrefs.colorSymbolLabel || getThemeToken("--accent-primary", isDark ? "#E5E5E5" : "#303030"),
       background: colors.background,
     });
     candleSeries.attachPrimitive(countdownLabel);

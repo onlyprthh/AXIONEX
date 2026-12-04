@@ -7,14 +7,16 @@ import {
   type SeriesType,
 } from "lightweight-charts";
 import { PluginBase } from "./plugin-base";
+import { baseHex } from "../../pages/chart/colors.ts";
+import { getThemeToken } from "../theme-tokens.ts";
 
 /**
  * TradingView's price-scale labels for a series, drawn in place of
  * lightweight-charts' own last-value label (that one follows the last
  * *visible* bar, so the current price vanished while viewing history):
  *
- * - the current value, in a black 58x31 pill at the scale's right edge and
- *   always shown, with the "Countdown to bar close" as a grey second line
+ * - the current value, in a theme-colored 58x31 pill at the scale's right edge and
+ *   always shown, with the "Countdown to bar close" as a high-contrast second line
  *   when there is one (a plain bar-coloured pill when no label colour is
  *   set, as the volume label needs);
  * - while the newest bar is off screen, the last visible bar's value too,
@@ -28,8 +30,25 @@ export interface CountdownLabelState {
 /** Real TradingView's last-price pill: 58 px wide, 31 px tall with countdown. */
 export const LAST_PRICE_PILL_WIDTH = 58;
 export const LAST_PRICE_PILL_HEIGHT = 31;
-/** The countdown's second line, grey on the black pill. */
-export const COUNTDOWN_TEXT_COLOR = "#A6A6A6";
+/** Pick the higher-contrast ink for the actual opaque label fill. */
+export function priceLabelInk(fill: string): "dark" | "light" {
+  const hex = baseHex(fill);
+  const match = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!match) return "light";
+  const value = Number.parseInt(match[1]!, 16);
+  const linear = (channel: number): number => {
+    const s = channel / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * linear((value >> 16) & 255) + 0.7152 * linear((value >> 8) & 255) + 0.0722 * linear(value & 255);
+  return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? "dark" : "light";
+}
+
+function labelInk(fill: string): string {
+  return priceLabelInk(fill) === "dark"
+    ? getThemeToken("--price-pill-ink-dark", "black")
+    : getThemeToken("--price-pill-ink-light", "white");
+}
 
 export interface SeriesLabelOptions {
   fontFamily: string;
@@ -110,10 +129,9 @@ interface Bar {
   color?: string;
 }
 
-/** Drop the alpha from "rgba(r, g, b, a)": TradingView's labels are solid. */
+/** Remove alpha from supported picker colors so the contrast is predictable. */
 function solid(color: string): string {
-  const m = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*[\d.]+\)$/.exec(color);
-  return m ? `rgb(${m[1]}, ${m[2]}, ${m[3]})` : color;
+  return baseHex(color);
 }
 
 interface LabelBox {
@@ -224,7 +242,7 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
             const textX = Math.round(pillLeft + TEXT_LEFT * h);
             ctx.fillStyle = fill;
             ctx.fillRect(pillLeft, Math.round(top * v), pillW, Math.round(LINE_BOX * v));
-            ctx.fillStyle = "#ffffff";
+            ctx.fillStyle = labelInk(fill);
             ctx.fillText(text, textX, Math.round((top + HALF_LINE) * v));
           });
         },
@@ -280,16 +298,18 @@ class SeriesLabelsView implements ISeriesPrimitivePaneView {
           const shift = lastBox.top - pillBox(yLast, !!countdown).top;
           const lastTop = lastBox.top;
           const lastH = lastBox.height;
-          // The filled pill: the Symbol-row label colour (black by default),
+          // The filled pill: the Symbol-row label colour (theme accent by default),
           // never the bar's up/down colour — a down bar must not paint the
           // pill, or the row around it, red.
           const labelColor = src.opts.labelColor;
-          ctx.fillStyle = labelColor ? solid(labelColor) : colorOf(last);
+          const fill = labelColor ? solid(labelColor) : colorOf(last);
+          ctx.fillStyle = fill;
           ctx.fillRect(pillLeft, Math.round(lastTop * v), pillW, Math.round(lastH * v));
-          ctx.fillStyle = "#ffffff";
+          // Canvas does not inherit CSS text colors. Use the actual fill, including
+          // user-selected colors, to keep both price and countdown readable.
+          ctx.fillStyle = labelInk(fill);
           ctx.fillText(format.format(value(last)), textX, Math.round(((lastBox.priceTextY ?? lastTop + HALF_LINE) + shift) * v));
           if (countdown) {
-            ctx.fillStyle = labelColor ? COUNTDOWN_TEXT_COLOR : "#ffffff";
             ctx.fillText(countdown, textX, Math.round(((lastBox.countdownTextY ?? lastTop + COUNTDOWN_DY) + shift) * v));
           }
         });
