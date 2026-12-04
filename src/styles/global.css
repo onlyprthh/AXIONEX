@@ -421,8 +421,8 @@
 .tv-settings-v4 :focus {
   outline: none;
 }
-/* White square with a black check when checked; dark square with a light
- * border when unchecked — exactly like TradingView. */
+/* One checkbox everywhere: accent fill when checked (same as the Settings
+ * Apply button), muted border when unchecked. */
 .tv-settings-v4 input[type="checkbox"].tv-check {
   appearance: none;
   -webkit-appearance: none;
@@ -433,19 +433,19 @@
   display: inline-grid;
   place-content: center;
   border-radius: 4px;
-  border: 1.5px solid #8a8f9a;
-  background: rgba(38, 41, 50, 0.9);
+  border: 1.5px solid var(--text-muted);
+  background: var(--settings-field, var(--surface-elevated));
   cursor: pointer;
 }
 .tv-settings-v4 input[type="checkbox"].tv-check:checked {
-  background: #ffffff;
-  border-color: #ffffff;
+  background: var(--settings-action, var(--accent-primary));
+  border-color: var(--settings-action, var(--accent-primary));
 }
 .tv-settings-v4 input[type="checkbox"].tv-check:checked::before {
   content: "";
   width: 11px;
   height: 11px;
-  background: #000000;
+  background: var(--settings-action-ink, var(--text-on-accent));
   clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
 }
 .tv-settings-v4 input[type="checkbox"].tv-check:disabled {
@@ -454,7 +454,7 @@
 }
 /* Dark checkerboard behind translucent colours (TradingView's "no colour"). */
 .tv-checker {
-  background-image: conic-gradient(#28282a 25%, #0a0a0c 0 50%, #28282a 0 75%, #0a0a0c 0);
+  background-image: conic-gradient(var(--settings-checker-a) 25%, var(--settings-checker-b) 0 50%, var(--settings-checker-a) 0 75%, var(--settings-checker-b) 0);
   background-size: 10px 10px;
 }
 /* Thin TradingView-style slider: 2px track, white-ring hollow thumb. */
@@ -464,7 +464,7 @@
   width: 120px;
   height: 2px;
   border-radius: 2px;
-  background: #787b86;
+  background: var(--text-muted);
   cursor: pointer;
   /* The global base rule pads every input (px-2.5 py-1.5); without this the
      thumb would travel inside a 10px-inset content box and stop short of
@@ -477,17 +477,17 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--text-primary);
   background: transparent;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-thumb);
 }
 .tv-settings-v4 input[type="range"].tv-slider::-moz-range-thumb {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--text-primary);
   background: transparent;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-thumb);
 }
 .tv-settings-v4 input[type="range"].tv-slider:disabled {
   opacity: 0.6;
@@ -521,17 +521,17 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--text-primary);
   background: transparent;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-thumb);
 }
 .tv-settings-v4 input[type="range"].tv-opacity-slider::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--text-primary);
   background: transparent;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-thumb);
 }
 .tv-settings-v4 input[type="range"].tv-opacity-slider:disabled {
   opacity: 0.6;

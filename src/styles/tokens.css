@@ -103,6 +103,44 @@
   --surface-dialog: #181f31;
   --border-dialog: rgba(165, 190, 255, 0.15);
 
+  /* Settings structure — ONE radius, ONE row height, ONE gap, ONE hover,
+     ONE checker pair for transparency. Every Settings surface reads these. */
+  --settings-radius: 6px;
+  --settings-row-height: 44px;
+  --settings-gap: 12px;
+  --settings-row-hover: rgba(165, 190, 255, 0.06);
+  --settings-checker-a: #2a3348;
+  --settings-checker-b: #141a29;
+  --settings-checker-c: #0e1424;
+  --settings-checker-d: #1c2536;
+
+  /* Professional hierarchy: a sunken surface for the shell status bar and
+     secondary zones; strong ink for primary labels; soft tints for the
+     buy/sell toggle states (accent/bear at 15%, never a solid block). */
+  --surface-sunken: #121826;
+  --text-strong: #f2f5fb;
+  --tint-accent: rgba(106, 147, 240, 0.15);
+  --tint-bear: rgba(242, 163, 174, 0.15);
+
+  /* Settings structure — ONE radius, ONE row height, ONE gap, ONE hover,
+     ONE checker pair for transparency. Every Settings surface reads these. */
+  --settings-radius: 6px;
+  --settings-row-height: 44px;
+  --settings-gap: 12px;
+  --settings-row-hover: rgba(165, 190, 255, 0.06);
+  --settings-checker-a: #2a3348;
+  --settings-checker-b: #141a29;
+  --settings-checker-c: #0e1424;
+  --settings-checker-d: #1c2536;
+
+  /* Professional hierarchy: a sunken surface for the shell status bar and
+     secondary zones; strong ink for primary labels; soft tints for the
+     buy/sell toggle states (accent/bear at 15%, never a solid block). */
+  --surface-sunken: #121826;
+  --text-strong: #f2f5fb;
+  --tint-accent: rgba(106, 147, 240, 0.15);
+  --tint-bear: rgba(242, 163, 174, 0.15);
+
   /* Cream motion — butter-smooth, never snappy. ease-cream is the only
      easing in the app for interactive motion; hover is 150ms, panel and
      dialog entrances 260ms. */
@@ -113,6 +151,8 @@
   /* Feel: shadows + price-flash tints. */
   --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.35), 0 4px 16px rgba(0, 0, 0, 0.25);
   --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.45);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
   --flash-up: rgba(111, 199, 180, 0.25);
   --flash-down: rgba(242, 163, 174, 0.25);
 }
@@ -181,11 +221,41 @@
 
   --shadow-panel: 0 1px 2px rgba(40, 55, 90, 0.12), 0 4px 16px rgba(40, 55, 90, 0.1);
   --shadow-popover: 0 8px 32px rgba(40, 55, 90, 0.22);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
+  --shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.5);
   --flash-up: rgba(61, 154, 137, 0.22);
   --flash-down: rgba(221, 125, 140, 0.22);
 
   --surface-dialog: #f6f7fb;
   --border-dialog: rgba(70, 90, 140, 0.16);
+
+  --settings-radius: 6px;
+  --settings-row-height: 44px;
+  --settings-gap: 12px;
+  --settings-row-hover: rgba(70, 90, 140, 0.07);
+  --settings-checker-a: #d8dce6;
+  --settings-checker-b: #f4f6fb;
+  --settings-checker-c: #c9d0e2;
+  --settings-checker-d: #eef1f8;
+
+  --surface-sunken: #e8ebf3;
+  --text-strong: #141a26;
+  --tint-accent: rgba(90, 134, 232, 0.12);
+  --tint-bear: rgba(221, 125, 140, 0.12);
+
+  --settings-radius: 6px;
+  --settings-row-height: 44px;
+  --settings-gap: 12px;
+  --settings-row-hover: rgba(70, 90, 140, 0.07);
+  --settings-checker-a: #d8dce6;
+  --settings-checker-b: #f4f6fb;
+  --settings-checker-c: #c9d0e2;
+  --settings-checker-d: #eef1f8;
+
+  --surface-sunken: #e8ebf3;
+  --text-strong: #141a26;
+  --tint-accent: rgba(90, 134, 232, 0.12);
+  --tint-bear: rgba(221, 125, 140, 0.12);
 
   --ease-cream: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-hover: 150ms;
@@ -207,7 +277,7 @@
 /* Top bar: a subtle vertical gradient + hairline, so the shell reads as a
    surface above the chart instead of one flat plane. */
 .ax-topbar {
-  background: linear-gradient(180deg, var(--surface-elevated), var(--surface-panel));
+  background: var(--surface-panel);
   border-bottom: 1px solid var(--border-hairline);
   letter-spacing: -0.01em;
 }
@@ -259,6 +329,32 @@ a {
 }
 button:active {
   transform: scale(0.97);
+}
+
+/* One motion system: every Tailwind transition utility in the app runs
+   on the cream curve, so no element snaps while another glides.
+   Durations stay as authored (150-260ms); only the easing is unified. */
+.transition,
+.transition-all,
+.transition-colors,
+.transition-opacity,
+.transition-transform,
+.transition-shadow,
+.transition-\[left\] {
+  transition-timing-function: var(--ease-cream);
+}
+
+/* One motion system: every Tailwind transition utility in the app runs
+   on the cream curve, so no element snaps while another glides.
+   Durations stay as authored (150-260ms); only the easing is unified. */
+.transition,
+.transition-all,
+.transition-colors,
+.transition-opacity,
+.transition-transform,
+.transition-shadow,
+.transition-\[left\] {
+  transition-timing-function: var(--ease-cream);
 }
 
 /* Quote-box (BUY/SELL) colours, token-driven. */
@@ -349,7 +445,9 @@ button:active {
   a,
   .ax-live-dot,
   .ax-flash-up,
-  .ax-flash-down {
+  .ax-flash-down,
+  .tv-plate,
+  [data-tv-popup] {
     transition: none !important;
     animation: none !important;
   }

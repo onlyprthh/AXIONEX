@@ -105,7 +105,10 @@ export function toWallClockSec(chartSec: number, subDaily: boolean): number {
 
 /** The viewer's offset as TradingView writes it: "UTC+8", "UTC−5:30", "UTC". */
 export function utcOffsetLabel(at = Date.now() / 1000): string {
-  const off = localOffsetSec(at) / 60;
+  // Round to whole minutes: callers pass millisecond-precision instants
+  // (Date.now() / 1000), and the zone path subtracts the fractional instant,
+  // which used to leak a fractional minute ("UTC+5:29.99…") into the label.
+  const off = Math.round(localOffsetSec(at) / 60);
   if (off === 0) return "UTC";
   const sign = off > 0 ? "+" : "−";
   const h = Math.floor(Math.abs(off) / 60);

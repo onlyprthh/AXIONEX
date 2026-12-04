@@ -364,7 +364,7 @@ function DataWindow({ symbol, intervalLabel, bar, intraday, subDaily, dayChange 
   // heuristic's 3.
   const d = priceDigitsFor(symbol, bar.close);
   const up = bar.close >= bar.open;
-  const tone = up ? "text-[#089981]" : "text-[#f23645]";
+  const tone = up ? "text-[var(--market-bull)]" : "text-[var(--market-bear)]";
   const f = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
   const vol = compactVolume;
   const ch = bar.prevClose != null ? bar.close - bar.prevClose : bar.close - bar.open;
@@ -386,17 +386,17 @@ function DataWindow({ symbol, intervalLabel, bar, intraday, subDaily, dayChange 
       <Line label="High" value={f(bar.high)} tone={tone} />
       <Line label="Low" value={f(bar.low)} tone={tone} />
       <Line label="Close" value={f(bar.close)} tone={tone} />
-      <Line label="Change" value={`${signed(ch)} (${signed(chPct, 2)}%)`} tone={ch >= 0 ? "text-[#089981]" : "text-[#f23645]"} />
+      <Line label="Change" value={`${signed(ch)} (${signed(chPct, 2)}%)`} tone={ch >= 0 ? "text-[var(--market-bull)]" : "text-[var(--market-bear)]"} />
       <Line label="Vol" value={vol(bar.volume)} tone={tone} />
       {dayChange && (
         <Line
           label="Last day change"
           value={`${signed(dayChange.change)} (${signed(dayChange.changePct, 2)}%)`}
-          tone={dayChange.change >= 0 ? "text-[#089981]" : "text-[#f23645]"}
+          tone={dayChange.change >= 0 ? "text-[var(--market-bull)]" : "text-[var(--market-bear)]"}
         />
       )}
       <div className="mt-4 mb-2 pl-9 font-semibold">Vol</div>
-      <Line label="Volume" value={vol(bar.volume)} tone={up ? "text-[#089981]" : "text-[#ef5350]"} />
+      <Line label="Volume" value={vol(bar.volume)} tone={up ? "text-[var(--market-bull)]" : "text-[var(--market-volume-falling)]"} />
     </div>
   );
 }

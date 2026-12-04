@@ -29,7 +29,7 @@ const STARTING_BALANCE = 100_000;
 
 const num = (v: number, d = 2) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 const signed = (v: number, d = 2) => `${v < 0 ? "−" : ""}${num(Math.abs(v), d)}`;
-const tone = (v: number) => (v > 0 ? "text-[#089981]" : v < 0 ? "text-[#f23645]" : "");
+const tone = (v: number) => (v > 0 ? "text-[var(--market-bull)]" : v < 0 ? "text-[var(--market-bear)]" : "");
 const ticker = displayTicker;
 const stamp = (iso: string | null) => (iso ? new Date(iso).toISOString().replace("T", " ").slice(0, 19) : "—");
 
@@ -209,7 +209,7 @@ function Empty({ onBuy, onSell }: { onBuy?: () => void; onSell?: () => void }) {
 
 function SideCell({ side }: { side: string }) {
   const buy = side === "BUY" || side === "LONG";
-  return <Cell className={buy ? "text-[#2962ff]" : "text-[#f23645]"}>{buy ? "Buy" : "Sell"}</Cell>;
+  return <Cell className={buy ? "text-[#2962ff]" : "text-[var(--market-bear)]"}>{buy ? "Buy" : "Sell"}</Cell>;
 }
 
 function PositionsTable({

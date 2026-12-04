@@ -468,10 +468,10 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
             {activeTemplate ? (
               <button
                 onClick={() => setOpen(false)}
-                className="mx-2 mb-1 block w-[calc(100%-16px)] rounded-md bg-white px-3 py-2 text-left text-black"
+                className="mx-2 mb-1 block w-[calc(100%-16px)] rounded-md bg-[var(--settings-active,var(--surface-active))] px-3 py-2 text-left text-[var(--settings-ink,var(--text-primary))]"
               >
                 <span className="block truncate text-sm">{activeTemplate.name}</span>
-                <span className="block text-[13px] text-black/70">
+                <span className="block text-[13px] text-[var(--settings-muted,var(--text-muted))]">
                   {ticker}, {intervalLabel}
                 </span>
               </button>

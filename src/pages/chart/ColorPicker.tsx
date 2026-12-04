@@ -199,10 +199,10 @@ function Swatch({
           "after:absolute after:-left-[5px] after:-top-[5px] after:box-content after:h-full after:w-full after:rounded-[6px] after:border-2 after:border-transparent after:p-[3px] after:transition-colors after:duration-[350ms] after:content-['']",
           selected ? "after:z-[1] after:border-white" : "hover:after:border-muted-foreground/60",
         )}
-        style={{ background: color, borderColor: white ? "#dbdbdb" : color }}
+        style={{ background: color, borderColor: white ? "var(--border-hairline)" : color }}
       />
       {menu && onRemove && (
-        <span ref={menuRef} className="absolute left-0 top-[24px] z-10 rounded-[6px] bg-popover py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]">
+        <span ref={menuRef} className="absolute left-0 top-[24px] z-10 rounded-[6px] bg-popover py-[6px] shadow-[var(--shadow-popover)]">
           <button
             type="button"
             onClick={() => {
@@ -271,9 +271,9 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
         aria-valuenow={Math.round(opacity * 100)}
         className="relative h-[10px] flex-1 rounded-[5px] outline-none"
         style={{
-          backgroundColor: "#ffffff",
+          backgroundColor: "var(--settings-checker-b)",
           backgroundImage:
-            "linear-gradient(45deg, #d1d4dc 25%, transparent 25%, transparent 75%, #d1d4dc 75%), linear-gradient(45deg, #d1d4dc 25%, transparent 25%, transparent 75%, #d1d4dc 75%)",
+            "linear-gradient(45deg, var(--settings-checker-a) 25%, transparent 25%, transparent 75%, var(--settings-checker-a) 75%), linear-gradient(45deg, var(--settings-checker-a) 25%, transparent 25%, transparent 75%, var(--settings-checker-a) 75%)",
           backgroundSize: "8px 8px",
           backgroundPosition: "1px 1px, 5px 5px",
         }}
@@ -303,7 +303,7 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
         }}
       >
         <div
-          className="h-full w-full rounded-[4px] border"
+          className="h-full w-full rounded-[var(--settings-radius)] border"
           style={{ color, borderColor: color, backgroundImage: `linear-gradient(90deg, transparent, ${color})` }}
         />
         <div className="absolute left-0 top-0 w-[calc(100%-12px)]">
@@ -325,7 +325,7 @@ function Opacity({ color, opacity, onChange }: { color: string; opacity: number;
             if (v.trim() && Number.isFinite(n) && n >= 0 && n <= 1) onChange(n);
           }}
           onBlur={() => setInput(null)}
-          className="ml-2 h-[26px] w-[47px] rounded-[4px] border border-border bg-transparent pl-[5px] pr-[14px] text-right text-[14px] leading-[24px] outline-none focus:border-[#2962ff]"
+          className="ml-2 h-[26px] w-[47px] rounded-[var(--settings-radius)] border border-border bg-transparent pl-[5px] pr-[14px] text-right text-[14px] leading-[24px] outline-none focus:border-[var(--accent-primary)]"
         />
         <span className="pointer-events-none absolute left-[40px] top-[5px] text-[14px]">%</span>
       </div>
@@ -423,8 +423,8 @@ function CustomEditor({
     >
       <div className="mb-3 flex">
         <div
-          className="h-[26px] w-[26px] rounded-[4px]"
-          style={{ background: current, border: current === "#ffffff" ? "1px solid #dbdbdb" : undefined }}
+          className="h-[26px] w-[26px] rounded-[var(--settings-radius)]"
+          style={{ background: current, border: current === "#ffffff" ? "1px solid var(--border-hairline)" : undefined }}
         />
         <div className="relative flex items-center">
           <span className="pointer-events-none absolute top-[5px] w-[21px] text-right text-[14px]">#</span>
@@ -441,13 +441,13 @@ function CustomEditor({
               e.preventDefault();
               stageHex(e.clipboardData.getData("text") || "");
             }}
-            className="ml-2 h-[26px] w-[68px] rounded-[4px] border border-border bg-transparent pl-3 pr-[5px] text-[14px] leading-[24px] outline-none focus:border-[#2962ff]"
+            className="ml-2 h-[26px] w-[68px] rounded-[var(--settings-radius)] border border-border bg-transparent pl-3 pr-[5px] text-[14px] leading-[24px] outline-none focus:border-[var(--accent-primary)]"
           />
         </div>
         <button
           type="button"
           onClick={() => onAdd(current)}
-          className="ml-auto h-[26px] rounded-[4px] bg-white px-3 text-[14px] font-semibold text-[#131722] hover:bg-[#e8e8e8]"
+          className="ml-auto h-[26px] rounded-[var(--settings-radius)] bg-[var(--settings-action)] px-3 text-[14px] font-semibold text-[var(--settings-action-ink)] hover:brightness-110"
         >
           Add
         </button>
@@ -458,7 +458,7 @@ function CustomEditor({
           role="slider"
           aria-label="Saturation and value"
           aria-valuetext={current}
-          className="relative mr-[7px] h-full w-[200px] overflow-hidden rounded-[2px] outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
+          className="relative mr-[7px] h-full w-[200px] overflow-hidden rounded-[2px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
           style={{ backgroundColor: `hsl(${360 * hsv.h}, 100%, 50%)` }}
           onMouseDown={(e) => {
             e.currentTarget.focus();
@@ -482,7 +482,7 @@ function CustomEditor({
             role="slider"
             aria-label="Hue"
             aria-valuetext={current}
-            className="relative my-[3px] w-full outline-none focus-visible:ring-1 focus-visible:ring-[#2962ff]"
+            className="relative my-[3px] w-full outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
             onMouseDown={(e) => {
               e.currentTarget.focus();
               dragFraction(e, (_fx, fy) => stageHsv({ ...hsv, h: fy }));

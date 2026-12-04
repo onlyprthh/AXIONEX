@@ -68,7 +68,12 @@ describe("theme tokens", () => {
     // The plain colour control IS the chip: a 22px circle button.
     expect(dialog).toContain('className="ax-chip shrink-0 cursor-pointer disabled:opacity-50"');
     const appCss = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
-    expect(appCss).toContain("--settings-action:#6a93f0");
+    // Settings-hardcoded-colours pass (4 Dec 2026): app.css no longer
+    // hardcodes the Apply colour — it maps onto the accent token, whose
+    // live value stays #6a93f0 in tokens.css.
+    expect(appCss).toContain("--settings-action:var(--accent-primary)");
+    const tokensCss = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
+    expect(tokensCss).toContain("--accent-primary: #6a93f0");
     expect(appCss).not.toContain("#1c8465");
   });
 
