@@ -557,9 +557,9 @@ export const FOCUS_CHART_EVENT = "tvclone:focus-chart";
 // ── Chart plugin overlays ─────────────────────────────────────────────────────
 
 function getForexSessionColor(utcHour: number): string {
-  if (utcHour >= 22 || utcHour < 8) return withAlpha(getThemeToken("--session-asia", "#ffd479"), 0.04);
+  if (utcHour >= 22 || utcHour < 8) return withAlpha(getThemeToken("--session-asia", "#F4CB78"), 0.04);
   if (utcHour >= 8 && utcHour < 16) return withAlpha(getThemeToken("--session-london", "#D4D4D4"), 0.04);
-  if (utcHour >= 13) return withAlpha(getThemeToken("--session-newyork", "#ff9aa5"), 0.04);
+  if (utcHour >= 13) return withAlpha(getThemeToken("--session-newyork", "#F4A0A8"), 0.04);
   return "transparent";
 }
 
@@ -1183,7 +1183,7 @@ function entryMarker(ev: ReplayTradeEvent, time: Time): SeriesMarker<Time> {
   return {
     time,
     position: isBuy ? "belowBar" : "aboveBar",
-    color: isBuy ? getThemeToken("--replay-buy", "#7aa2f7") : getThemeToken("--replay-sell", "#f7c873"),
+    color: isBuy ? getThemeToken("--replay-buy", "#86D09A") : getThemeToken("--replay-sell", "#F4A0A8"),
     shape: isBuy ? "arrowUp" : "arrowDown",
     text: isBuy ? "B" : "S",
   };
@@ -1195,7 +1195,7 @@ function exitMarker(ev: ReplayTradeEvent, time: Time): SeriesMarker<Time> {
   return {
     time,
     position: profit ? "aboveBar" : "belowBar",
-    color: profit ? getThemeToken("--market-bull", "#6fc7b4") : getThemeToken("--market-bear", "#f2a3ae"),
+    color: profit ? getThemeToken("--market-bull", "#86D09A") : getThemeToken("--market-bear", "#F4A0A8"),
     shape: "circle",
     text,
   };
@@ -1210,7 +1210,7 @@ function buildReplayMarker(ev: ReplayTradeEvent, timeframe: Timeframe, clock:Cha
   return {
     time,
     position: "aboveBar",
-    color: getThemeToken("--replay-rule", "#ff8fa0"),
+    color: getThemeToken("--replay-rule", "#F4CB78"),
     shape: "square",
     text: ev.ruleCode ?? "Rule",
   };
@@ -1344,7 +1344,7 @@ function snapshotLegendLines(
     ? [titleText, TF_LABEL[timeframe] ?? timeframe, exchange].filter(Boolean).join(" · ")
     : "";
   if (!legend) return text ? [{ text, values: [] }] : [];
-  const color = legend.c >= legend.o ? getThemeToken("--market-bull", "#6fc7b4") : getThemeToken("--market-bear", "#f2a3ae");
+  const color = legend.c >= legend.o ? getThemeToken("--market-bull", "#86D09A") : getThemeToken("--market-bear", "#F4A0A8");
   const change = legend.c - legend.o;
   const sign = (v: number) => (v >= 0 ? "+" : "−");
   const dayChange = prevDayClose != null ? legend.c - prevDayClose : null;
@@ -1364,7 +1364,7 @@ function snapshotLegendLines(
         }] : []),
         ...(prefs.showLastDayChange && dayChange != null && dayPct != null ? [{
           value: `${sign(dayChange)}${Math.abs(dayChange).toFixed(digits)} (${sign(dayPct)}${Math.abs(dayPct).toFixed(2)}%)`,
-          color: dayChange >= 0 ? getThemeToken("--market-bull", "#6fc7b4") : getThemeToken("--market-bear", "#f2a3ae"),
+          color: dayChange >= 0 ? getThemeToken("--market-bull", "#86D09A") : getThemeToken("--market-bear", "#F4A0A8"),
         }] : []),
       ],
     },
@@ -3126,16 +3126,16 @@ export function ChartPanel({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      color: getThemeToken("--market-volume-line", "#6fc7b4"),
+      color: getThemeToken("--market-volume-line", "#86D09A"),
       lineWidth: 1,
     });
     volumeAreaSeriesRef.current = chart.addAreaSeries({
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
-      topColor: withAlpha(getThemeToken("--market-volume-line", "#6fc7b4"), 0.5),
-      bottomColor: withAlpha(getThemeToken("--market-volume-line", "#6fc7b4"), 0),
-      lineColor: getThemeToken("--market-volume-line", "#6fc7b4"),
+      topColor: withAlpha(getThemeToken("--market-volume-line", "#86D09A"), 0.5),
+      bottomColor: withAlpha(getThemeToken("--market-volume-line", "#86D09A"), 0),
+      lineColor: getThemeToken("--market-volume-line", "#86D09A"),
       lineWidth: 1,
     });
     volumeMaLineSeriesRef.current = chart.addLineSeries({
@@ -4430,7 +4430,7 @@ export function ChartPanel({
     const pdc = chartPrefs.prevDayCloseMode;
     upsertPriceLine(prevDayCloseLineRef, series, pdc !== "Hidden" && dayLevels != null, {
       price: dayLevels?.prevDayClose ?? 0,
-      color: chartPrefs.colorPrevDayClose || getThemeToken("--text-muted", "#787b86"),
+      color: chartPrefs.colorPrevDayClose || getThemeToken("--text-muted", "#B3B3B3"),
       // Settings → Scales and lines → Previous day close: the line picker
       // (width/style) used to be ignored — the line was always 1px dashed.
       lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.prevDayCloseLineWidth) || 1)) as LineWidth,
@@ -4441,7 +4441,7 @@ export function ChartPanel({
     const hl = chartPrefs.highLowMode;
     upsertPriceLine(dayHighLineRef, series, hl !== "Hidden" && dayLevels != null, {
       price: dayLevels?.dayHigh ?? 0,
-      color: chartPrefs.colorHighLowUp || getThemeToken("--market-bull", "#6fc7b4"),
+      color: chartPrefs.colorHighLowUp || getThemeToken("--market-bull", "#86D09A"),
       // Settings → Scales and lines → High and low: same — wire the picker.
       lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.highLowLineWidth) || 1)) as LineWidth,
       lineStyle: toGridLineStyle(chartPrefs.highLowLineStyle),
@@ -4450,7 +4450,7 @@ export function ChartPanel({
     });
     upsertPriceLine(dayLowLineRef, series, hl !== "Hidden" && dayLevels != null, {
       price: dayLevels?.dayLow ?? 0,
-      color: chartPrefs.colorHighLowDown || getThemeToken("--market-bear", "#f2a3ae"),
+      color: chartPrefs.colorHighLowDown || getThemeToken("--market-bear", "#F4A0A8"),
       lineWidth: Math.max(1, Math.min(4, Number(chartPrefs.highLowLineWidth) || 1)) as LineWidth,
       lineStyle: toGridLineStyle(chartPrefs.highLowLineStyle),
       title: "L",

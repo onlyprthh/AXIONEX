@@ -75,6 +75,8 @@ describe("theme tokens", () => {
     const tokensCss = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
     expect(tokensCss).toContain("--accent-primary: #E5E5E5");
     expect(appCss).not.toContain("#1c8465");
+    expect(appCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(appCss).not.toMatch(/(?:rgba?|hsla?)\((?!var\(--)[^)]+\)/);
   });
 
   it("font stacks are Inter-first with no Trebuchet in the stack", () => {

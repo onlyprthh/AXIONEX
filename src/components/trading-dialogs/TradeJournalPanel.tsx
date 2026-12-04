@@ -231,7 +231,7 @@ export function TradeJournalPanel({
                   onClick={() => setRating(rating === r ? 0 : r)}
                   className={cn(
                     "text-sm",
-                    r <= rating ? "text-yellow-400" : "text-muted-foreground/30",
+                    r <= rating ? "text-warning" : "text-muted-foreground/30",
                   )}
                 >
                   <Star className="h-3.5 w-3.5" fill={r <= rating ? "currentColor" : "none"} />
@@ -309,7 +309,7 @@ export function TradeJournalPanel({
                       </span>
                     )}
                     {entry.rating != null && entry.rating > 0 && (
-                      <span className="text-yellow-400 text-[10px]">
+                      <span className="text-warning text-[10px]">
                         {"★".repeat(entry.rating)}
                       </span>
                     )}

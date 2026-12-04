@@ -23,7 +23,7 @@
  *   src/pages/trading/useIndicators.ts — canvas series defaults that the
  *   token resolver reads at runtime; their literals are the fallbacks.
  * - src/__tests__/**, *.test.* — fixtures, not shipped UI.
- * - src/vendor/**, src/styles/app.css — vendored / minified upstream CSS.
+ * - src/vendor/** — vendored / minified upstream CSS.
  *
  * Usage: node scripts/check-hardcoded-colours.mjs [--json]
  * Exit 0 when no live-path violations remain; exit 1 otherwise.
@@ -55,7 +55,6 @@ function isExcluded(rel) {
   if (EXCLUDED_FILES.has(rel)) return true;
   if (EXCLUDED_DIRS.some((d) => rel.split("/").includes(d))) return true;
   if (EXCLUDED_SUFFIXES.some((s) => rel.endsWith(s))) return true;
-  if (rel === "styles/app.css") return true;
   return false;
 }
 

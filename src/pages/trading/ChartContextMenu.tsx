@@ -187,7 +187,7 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
         ref={menuRef}
         style={{ left: pos.x, top: pos.y }}
         role="menu" aria-label="Chart actions"
-        className="tv-scroll nexus-chart-context-menu fixed z-50 min-w-[312px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[6px] py-[6px] shadow-[0_2px_4px_rgba(0,0,0,0.2)]"
+        className="tv-scroll nexus-chart-context-menu fixed z-50 min-w-[312px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[6px] py-[6px] shadow-[var(--shadow-subtle)]"
       >
         {onResetView && (
           <MenuItem
