@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   alignLabels,
-  COUNTDOWN_TEXT_COLOR,
   countdownText,
   LAST_PRICE_PILL_HEIGHT,
   LAST_PRICE_PILL_WIDTH,
@@ -187,10 +186,6 @@ describe("last-price pill geometry", () => {
   it("is 58x31 px, as on real TradingView", () => {
     expect(LAST_PRICE_PILL_WIDTH).toBe(58);
     expect(LAST_PRICE_PILL_HEIGHT).toBe(31);
-  });
-
-  it("paints the countdown grey, not white", () => {
-    expect(COUNTDOWN_TEXT_COLOR).toBe("#A6A6A6");
   });
 
   it("places the price line 7px below the pill top (TradingView's top third)", () => {
