@@ -98,13 +98,21 @@ export function RightRail({
   );
 }
 
-/** The watchlist's columns, in header order. Volume / Extended Hours show "—" where the app has no data. */
+/** The watchlist's columns, in header order. Volume / Extended Hours show "—" where the app has no data.
+ * Widths are the measured fit for the widest live values at the 332px panel
+ * minimum (DXY Last "104.91400" ≈ 73px, BTC Chg "−4,903.45" ≈ 69px,
+ * SOL Chg% "−10.73%" ≈ 62px, each incl. the 5px cell padding both sides)
+ * plus 1–3px headroom, so no default column truncates. The value cells'
+ * effective padding comes from the `.axionex-watch-table` rule in
+ * global.css (padding-inline 5px beats the Tailwind pr-* class), so the
+ * track widths above already include it. `shortLabel` is the header text;
+ * the full `label` stays as the hover tooltip and the columns-menu label. */
 const COLUMN_DEFS = [
-  { key: "last", label: "Last", width: 68 },
-  { key: "change", label: "Chg", width: 58 },
-  { key: "changePct", label: "Chg%", width: 60 },
-  { key: "volume", label: "Vol", width: 62 },
-  { key: "extendedHours", label: "Extended Hours", width: 76 },
+  { key: "last", label: "Last", shortLabel: "Last", width: 76 },
+  { key: "change", label: "Chg", shortLabel: "Chg", width: 70 },
+  { key: "changePct", label: "Chg%", shortLabel: "Chg%", width: 63 },
+  { key: "volume", label: "Vol", shortLabel: "Vol", width: 66 },
+  { key: "extendedHours", label: "Extended Hours", shortLabel: "Ext. Hours", width: 72 },
 ] as const;
 type ColumnKey = (typeof COLUMN_DEFS)[number]["key"];
 
@@ -250,9 +258,10 @@ export function WatchlistPage({
   const enabledColumns = COLUMN_DEFS.filter((c) => display.columns[c.key]);
   // The grid uses the declared COLUMN_DEFS widths (fixed px tracks), not
   // max-content tracks: max-content let the widest quote (or the
-  // "Extended Hours" header) inflate its track past the 202px panel
-  // floor and clip the price column off the edge.
-  const tracks = ["minmax(0, 1fr)", ...enabledColumns.map((c) => `${c.width}px`), "24px"].join(" ");
+  // "Extended Hours" header) inflate its track past the 332px panel
+  // minimum and clip the price column off the edge. The symbol track keeps
+  // a 52px floor so the ticker never collapses when extra columns are on.
+  const tracks = ["minmax(52px, 1fr)", ...enabledColumns.map((c) => `${c.width}px`), "24px"].join(" ");
   const totalSymbols = groups.reduce((n, g) => n + g.symbols.length, 0);
   // Tick sizes for the rows come from the already-resolved symbol list
   // (one cached query, no network) plus the selected symbol's own record
@@ -366,7 +375,7 @@ export function WatchlistPage({
         <div className="axionex-watch-table" style={{ gridTemplateColumns: tracks }}>
           <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground">
             <span className="min-w-0 pl-3">Symbol</span>
-            {enabledColumns.map(c=><span key={c.key} className="h-full truncate border-l border-border pr-2 text-right leading-[28px]" title={c.label}>{c.label}</span>)}
+            {enabledColumns.map(c=><span key={c.key} className="h-full truncate border-l border-border pr-2 text-right leading-[28px]" title={c.label}>{c.shortLabel}</span>)}
             <span className="h-full border-l border-border" aria-label="Row actions" />
           </div>
         {totalSymbols === 0 && (
@@ -1627,7 +1636,7 @@ export function SymbolDetails({
         <SymbolFlags symbol={symbol} size={32} />
         <div className="min-w-0">
           <div className="truncate text-[16px] font-semibold leading-tight">{ticker}</div>
-          <div className="truncate text-[13px] leading-snug text-muted-foreground">
+          <div className="line-clamp-2 text-[13px] leading-snug text-muted-foreground">
             {description}
             {exchange ? ` · ${exchange}` : ""}
           </div>
