@@ -118,6 +118,16 @@ export interface Quote {
   bid: number;
   ask: number;
   timestamp: number;
+  /**
+   * Last trade price, when the feed carries it (the relay's quote
+   * session `lp`, and the bar's close on bar messages). The live
+   * candle's close tracks `last` — like tradingview.com — falling back
+   * to the bid/ask mid when absent. `last` changes ~2x as often as the
+   * mid (the last price prints inside the spread), which is what makes
+   * the live candle look alive; bid/ask stay on the tick for the spread
+   * display and paper fills.
+   */
+  last?: number;
   /** Providers with a single price may repeat it in both legacy fields. */
   priceBasis?: PriceBasis;
   source?: string;

@@ -318,6 +318,52 @@ describe("tvRelay live stream", () => {
     p.dispose?.();
   });
 
+  it("turns relay quote ticks into ticks carrying the last price", async () => {
+    // fix/live-candle: the relay broadcasts a lightweight `tick` whenever
+    // the quote session's lp/bid/ask changes, between bar messages. The
+    // live candle's close tracks `last` (the last price), which changes
+    // ~2x as often as the bid/ask mid; the tick still carries the book,
+    // so the spread and paper fills are untouched. Malformed ticks are
+    // dropped, never trusted.
+    const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; onmessage: ((e: { data: string }) => void) | null; readyState: number; close: () => void }> = [];
+    class FakeSocket {
+      static OPEN = 1;
+      static CONNECTING = 0;
+      static CLOSED = 3;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      readyState = 1;
+      constructor(public readonly url: string) { sockets.push(this); }
+      send(data: string) { this.sent.push(data); }
+      close() { this.readyState = 3; }
+    }
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+
+    const p = createTvRelayProvider({ baseUrl: BASE });
+    const ticks: Array<{ symbol: string; bid: number; ask: number; last?: number; serverTime?: number }> = [];
+    p.setInterest(["FX_IDC:XAGUSD"], (t) => ticks.push(t));
+    sockets[0]!.onopen?.();
+    const tick = (over: Record<string, unknown> = {}) =>
+      JSON.stringify({ type: "tick", symbol: "FX_IDC:XAGUSD", lp: 43.5348, bid: 43.5268, ask: 43.5428, serverTime: 1796364943000, ...over });
+    sockets[0]!.onmessage?.({ data: tick() });
+    expect(ticks).toHaveLength(1);
+    expect(ticks[0]).toMatchObject({ symbol: "FX_IDC:XAGUSD", bid: 43.5268, ask: 43.5428, last: 43.5348, serverTime: 1796364943000 });
+    // A bar message also carries its close as `last`, so the candle never
+    // jumps between the mid and the last price across message types.
+    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "bar", symbol: "FX_IDC:XAGUSD", timeframe: "15m", bar: { time: 1796021100, open: 43.5, high: 43.6, low: 43.4, close: 43.535, bid: 43.527, ask: 43.543 } }) });
+    expect(ticks).toHaveLength(2);
+    expect(ticks[1]).toMatchObject({ bid: 43.527, ask: 43.543, last: 43.535 });
+    // Malformed ticks are dropped: no lp, non-positive lp, inverted book.
+    sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "tick", symbol: "FX_IDC:XAGUSD", bid: 43.5268, ask: 43.5428 }) });
+    sockets[0]!.onmessage?.({ data: tick({ lp: 0 }) });
+    sockets[0]!.onmessage?.({ data: tick({ lp: -1 }) });
+    sockets[0]!.onmessage?.({ data: tick({ bid: 43.55, ask: 43.54 }) });
+    expect(ticks).toHaveLength(2);
+    p.dispose?.();
+  });
+
   it("revives after dispose: the composite disposes on every disconnect (StrictMode remount included)", async () => {
     const sockets: Array<{ url: string; sent: string[]; onopen: (() => void) | null; readyState: number; close: () => void }> = [];
     class FakeSocket {

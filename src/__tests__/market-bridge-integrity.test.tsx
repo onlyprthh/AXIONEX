@@ -27,7 +27,26 @@ describe("market event integrity", () => {
       expect(updateTick).toHaveBeenCalledTimes(1);
       // 7th arg is the relay's TradingView server time (undefined here:
       // the event carries none, and the countdown falls back to the laptop).
-      expect(updateTick).toHaveBeenCalledWith("FX:EURUSD",1,1,1760000000000,undefined,undefined,undefined);
+      // 8th arg is the last trade price (undefined here: the event carries
+      // none, and the live candle falls back to the bid/ask mid).
+      expect(updateTick).toHaveBeenCalledWith("FX:EURUSD",1,1,1760000000000,undefined,undefined,undefined,undefined);
+    } finally { view.unmount(); client.clear(); useTradingStore.setState({updateTick:previous}); }
+  });
+  it("forwards the last trade price to the store as the 8th arg", () => {
+    // fix/live-candle: the live candle's close tracks `last`, so the
+    // bridge must pass it through — a MarketTick that carries one must
+    // reach updateTick with it intact.
+    const previous = useTradingStore.getState().updateTick;
+    const updateTick = vi.fn();
+    useTradingStore.setState({ updateTick });
+    const client = new QueryClient();
+    const view = render(<QueryClientProvider client={client}><MarketDataBridge /></QueryClientProvider>);
+    try {
+      act(() => {
+        wsClient.emit("market-data", {eventType:"MarketTick",symbol:"FX:EURUSD",bid:1,ask:1,occurredAt:1760000000000,last:1.0005});
+      });
+      expect(updateTick).toHaveBeenCalledTimes(1);
+      expect(updateTick).toHaveBeenCalledWith("FX:EURUSD",1,1,1760000000000,undefined,undefined,undefined,1.0005);
     } finally { view.unmount(); client.clear(); useTradingStore.setState({updateTick:previous}); }
   });
   it("rejects malformed and out-of-order candles while allowing updates within a bar", () => {

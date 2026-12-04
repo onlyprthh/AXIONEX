@@ -208,3 +208,69 @@ describe("applyTick (A-017)", () => {
     expect(ctx.lastCandle.current?.close).toBe(1.30196);
   });
 });
+
+describe("applyTick with last price (fix/live-candle)", () => {
+  it("tracks the last price for the close, not the mid, when the feed carries it", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls);
+    // Mid 1.30188, last price 1.30180 — inside the spread, below the bar's
+    // low. TradingView's candle close is the last price, not the mid.
+    applyTick({ bid: 1.30187, ask: 1.30189, last: 1.3018, timestamp: (BAR_OPEN_UTC + 300) * 1000 }, ctx);
+    expect(updates).toHaveLength(1);
+    const bar = updates[0] as { high: number; low: number; close: number };
+    expect(bar.low).toBeCloseTo(1.3018, 10);
+    expect(bar.close).toBeCloseTo(1.3018, 10);
+    expect(bar.high).toBe(1.30268);
+    expect(ctx.lastCandle.current?.close).toBeCloseTo(1.3018, 10);
+  });
+
+  it("falls back to the mid when the feed carries no last price", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls);
+    applyTick({ bid: 1.30187, ask: 1.30189, timestamp: (BAR_OPEN_UTC + 300) * 1000 }, ctx);
+    expect(updates).toHaveLength(1);
+    const bar = updates[0] as { close: number };
+    expect(bar.close).toBeCloseTo(1.30188, 10);
+  });
+
+  it("updates the bar when only the last price moves — same book, new last", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls);
+    // The quote session's lp prints inside the spread without moving the
+    // book (measured: lp and book changes never coincide on one event).
+    // The candle must still move: the close tracks `last`, and a tick
+    // whose last moved is new even when bid/ask did not.
+    applyTick({ bid: 1.30187, ask: 1.30189, last: 1.3018, timestamp: (BAR_OPEN_UTC + 300) * 1000 }, ctx);
+    applyTick({ bid: 1.30187, ask: 1.30189, last: 1.30182, timestamp: (BAR_OPEN_UTC + 301) * 1000 }, ctx);
+    expect(updates).toHaveLength(2);
+    expect((updates[1] as { close: number }).close).toBeCloseTo(1.30182, 10);
+    expect(ctx.lastCandle.current?.close).toBeCloseTo(1.30182, 10);
+  });
+
+  it("ignores an invalid last price and falls back to the mid", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls);
+    applyTick({ bid: 1.30187, ask: 1.30189, last: 0, timestamp: (BAR_OPEN_UTC + 300) * 1000 }, ctx);
+    applyTick({ bid: 1.30187, ask: 1.30189, last: Number.NaN, timestamp: (BAR_OPEN_UTC + 301) * 1000 }, ctx);
+    applyTick({ bid: 1.30187, ask: 1.30189, last: -1, timestamp: (BAR_OPEN_UTC + 302) * 1000 }, ctx);
+    expect(updates).toHaveLength(3);
+    for (const u of updates) expect((u as { close: number }).close).toBeCloseTo(1.30188, 10);
+  });
+
+  it("seeds a new bar's open from the last price", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls);
+    // 14:05 UTC — the next 1h bucket. Mid 1.30222, last 1.30218.
+    applyTick({ bid: 1.3022, ask: 1.30224, last: 1.30218, timestamp: (BAR_OPEN_UTC + 3900) * 1000 }, ctx);
+    expect(updates).toHaveLength(1);
+    const bar = updates[0] as { time: number; open: number; close: number };
+    expect(bar.time).toBe(BAR_TIME + 3600);
+    expect(bar.open).toBeCloseTo(1.30218, 10);
+    expect(bar.close).toBeCloseTo(1.30218, 10);
+  });
+});

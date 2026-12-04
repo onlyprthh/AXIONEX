@@ -350,7 +350,7 @@ export function createCompositeMarketData(providers: MarketProvider[], options: 
     // must never be fed a stale tick as if it just arrived.
     if (options.hybrid && Date.now() - tick.timestamp > 60_000) { reject("stale tick"); return; }
     const previous = lastQuote.get(tick.symbol);
-    if (previous && quoteSources.get(tick.symbol) === source && (tick.timestamp < previous.timestamp || (tick.timestamp === previous.timestamp && tick.bid === previous.bid && tick.ask === previous.ask))) { reject("duplicate or out-of-order tick"); return; }
+    if (previous && quoteSources.get(tick.symbol) === source && (tick.timestamp < previous.timestamp || (tick.timestamp === previous.timestamp && tick.bid === previous.bid && tick.ask === previous.ask && tick.last === previous.last))) { reject("duplicate or out-of-order tick"); return; }
     diagnostics.tick(source, tick.symbol, tick.timestamp, true);
     quoteSources.set(tick.symbol, source);
     lastQuote.set(tick.symbol, { ...tick, source });

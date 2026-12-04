@@ -21,7 +21,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/relay-auth.test.ts"
+    "test": "tsx --test src/relay-auth.test.ts src/quote-tick.test.ts"
   },
   "type": "module",
   "version": "1.0.0"
