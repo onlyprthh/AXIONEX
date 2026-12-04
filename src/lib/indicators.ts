@@ -340,7 +340,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "Simple Moving Average",
     pane: "overlay",
     defaultParams: { period: 20 },
-    color: "#f0b90b",
+    color: "#f7c873",
     colorToken: "--indicator-ma-fast",
   },
   {
@@ -348,7 +348,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "Exponential Moving Average",
     pane: "overlay",
     defaultParams: { period: 20 },
-    color: "#e377c2",
+    color: "#e5a9d6",
     colorToken: "--indicator-ma-slow",
   },
   {
@@ -356,7 +356,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "Relative Strength Index",
     pane: "below",
     defaultParams: { period: 14 },
-    color: "#8884d8",
+    color: "#a9a8f0",
     colorToken: "--indicator-rsi",
   },
   {
@@ -364,7 +364,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "MACD",
     pane: "below",
     defaultParams: { fast: 12, slow: 26, signal: 9 },
-    color: "#2196f3",
+    color: "#7aa2f7",
     colorToken: "--indicator-macd-line",
   },
   {
@@ -372,7 +372,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "Bollinger Bands",
     pane: "overlay",
     defaultParams: { period: 20, stdDev: 2 },
-    color: "#26a69a",
+    color: "#6fc7b4",
     colorToken: "--indicator-bb-band",
   },
   {
@@ -380,7 +380,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "Average True Range",
     pane: "below",
     defaultParams: { period: 14 },
-    color: "#ff7043",
+    color: "#f7a88f",
     colorToken: "--indicator-atr",
   },
   {
@@ -388,7 +388,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "Stochastic Oscillator",
     pane: "below",
     defaultParams: { kPeriod: 14, dPeriod: 3 },
-    color: "#ab47bc",
+    color: "#c9a8f0",
     colorToken: "--indicator-stoch",
   },
   {
@@ -396,7 +396,7 @@ export const INDICATOR_REGISTRY: IndicatorConfig[] = [
     label: "Volume Weighted Avg Price",
     pane: "overlay",
     defaultParams: { lineWidth: 2 },
-    color: "#42a5f5",
+    color: "#8ec9ff",
     colorToken: "--indicator-vwap",
   },
 ];

@@ -53,9 +53,23 @@ describe("theme tokens", () => {
       expect(css, `missing token ${token}`).toContain(token);
     }
     // One permanent theme: the dark defaults carry the live values.
-    expect(css).toContain("--market-bull: #089981");
-    expect(css).toContain("--market-bear: #f23645");
-    expect(css).toContain("--accent-primary: #2962ff");
+    expect(css).toContain("--market-bull: #6fc7b4");
+    expect(css).toContain("--market-bear: #f2a3ae");
+    expect(css).toContain("--accent-primary: #6a93f0");
+  });
+
+  it("Settings colour controls are 22px pastel chips, never large squares", () => {
+    // Pastel redesign (4 Dec 2026): every colour control in the Settings
+    // dialog is one .ax-chip circle — the big square swatches are gone.
+    const dialog = readFileSync(resolve(process.cwd(), "src/pages/trading/ChartSettingsDialog.tsx"), "utf8");
+    expect(dialog).toContain("ax-chip");
+    expect(dialog).not.toContain("h-9 w-9");
+    expect(dialog).not.toContain("rounded-[4px]");
+    // The plain colour control IS the chip: a 22px circle button.
+    expect(dialog).toContain('className="ax-chip shrink-0 cursor-pointer disabled:opacity-50"');
+    const appCss = readFileSync(resolve(process.cwd(), "src/styles/app.css"), "utf8");
+    expect(appCss).toContain("--settings-action:#6a93f0");
+    expect(appCss).not.toContain("#1c8465");
   });
 
   it("font stacks are Inter-first with no Trebuchet in the stack", () => {
@@ -74,12 +88,12 @@ describe("theme tokens", () => {
     expect(getThemeToken("--market-bull", "#089981")).toBe("#089981");
     expect(getThemeToken("--accent-primary", "#2962ff")).toBe("#2962ff");
     const dark = resolveChartColors(true);
-    expect(dark.background).toBe("#101113");
-    expect(dark.up).toBe("#089981");
-    expect(dark.down).toBe("#f23645");
-    expect(dark.orderLine).toBe("#2962ff");
+    expect(dark.background).toBe("#161d2b");
+    expect(dark.up).toBe("#6fc7b4");
+    expect(dark.down).toBe("#f2a3ae");
+    expect(dark.orderLine).toBe("#6a93f0");
     const light = resolveChartColors(false);
-    expect(light.background).toBe("#9d9fb6");
+    expect(light.background).toBe("#dfe4f0");
   });
 
   it("fallback snapshot stays identical to CHART_COLORS", () => {
