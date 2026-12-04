@@ -16,7 +16,13 @@ function GoogleMark() {
   );
 }
 
-export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
+export function OwnerProfile({ onSettings, compact }: {
+  onSettings: () => void;
+  // Compact (layout v2): the profile lives at the foot of the 43px app
+  // rail, so the trigger is an icon-only 36px button and its menu opens
+  // to the right of the rail instead of below the header.
+  compact?: boolean;
+}) {
   const auth = useOwnerProfile();
   const sync = useSyncStatus();
   const [open, setOpen] = useState(false);
@@ -49,11 +55,18 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
   // data); signing in restores the private workspace sync.
   if (!owner) {
     return (
-      <Popover open={open} onClose={() => { if (!signingIn) setOpen(false); }} align="right" className="w-[265px]" trigger={
-        <button type="button" aria-label="Sign in" aria-haspopup="menu" aria-expanded={open} title="Sign in" onClick={() => setOpen(!open)}
-          className="nexus-profile-trigger mx-1 flex h-8 shrink-0 items-center rounded px-2.5 text-sm font-medium text-foreground hover:bg-secondary">
-          Sign in
-        </button>
+      <Popover open={open} onClose={() => { if (!signingIn) setOpen(false); }} align="right" side={compact ? "right" : "bottom"} className="w-[265px]" trigger={
+        compact ? (
+          <button type="button" aria-label="Sign in" aria-haspopup="menu" aria-expanded={open} title="Sign in" onClick={() => setOpen(!open)}
+            className="nexus-profile-trigger flex h-[38px] w-[36px] shrink-0 items-center justify-center rounded text-foreground hover:bg-secondary">
+            <UserRound size={18} />
+          </button>
+        ) : (
+          <button type="button" aria-label="Sign in" aria-haspopup="menu" aria-expanded={open} title="Sign in" onClick={() => setOpen(!open)}
+            className="nexus-profile-trigger mx-1 flex h-8 shrink-0 items-center rounded px-2.5 text-sm font-medium text-foreground hover:bg-secondary">
+            Sign in
+          </button>
+        )
       }>
         <div className="px-3 py-2">
           <div className="text-sm font-semibold">Sign in</div>
@@ -85,16 +98,18 @@ export function OwnerProfile({ onSettings }: { onSettings: () => void }) {
   }
 
   return (
-    <Popover open={open} onClose={() => { if (!busy) setOpen(false); }} align="right" className="w-[265px]" trigger={
+    <Popover open={open} onClose={() => { if (!busy) setOpen(false); }} align="right" side={compact ? "right" : "bottom"} className="w-[265px]" trigger={
       <button type="button" aria-label="Account profile" aria-haspopup="menu" aria-expanded={open} title="Account profile" onClick={() => setOpen(!open)}
-        className="nexus-profile-trigger mx-1 flex h-8 shrink-0 items-center gap-1 rounded px-1.5 text-foreground hover:bg-secondary">
+        className={`nexus-profile-trigger flex h-8 shrink-0 items-center rounded text-foreground hover:bg-secondary${compact ? " w-[36px] justify-center px-0" : " mx-1 gap-1 px-1.5"}`}>
         <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full border border-border bg-secondary text-xs font-semibold">
           {owner.avatarStyle === "google" && owner.avatar && failedAvatar !== owner.avatar
             ? <img src={owner.avatar} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailedAvatar(owner.avatar ?? "")} />
             : owner.avatarStyle === "google" ? owner.name.slice(0, 1).toUpperCase() || <UserRound size={15} /> : <svg viewBox="0 0 32 32" className="h-full w-full" aria-hidden="true"><rect width="32" height="32" fill={owner.avatarStyle === "silver" ? "#d5d7da" : "#24272a"} /><path d="M5 16 16 7l11 9-11 9Z M5 21l11 8 11-8" fill="none" stroke={owner.avatarStyle === "silver" ? "#34383d" : "#d5d7da"} strokeWidth="1.5" strokeLinejoin="round"/></svg>}
         </span>
-        <span className="nexus-profile-name">{owner.name.split(" ")[0]}</span>
-        <ChevronDown size={12} aria-hidden="true" />
+        {!compact && (<>
+          <span className="nexus-profile-name">{owner.name.split(" ")[0]}</span>
+          <ChevronDown size={12} aria-hidden="true" />
+        </>)}
       </button>
     }>
       <div className="px-3 py-2">
