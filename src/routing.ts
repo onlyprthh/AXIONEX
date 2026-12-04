@@ -9,8 +9,10 @@ import { readSyncedPrefWithLegacy, writeSyncedPref } from "./lib/syncedPrefs.ts"
  * The app lives under `<base>chart/`; any other path is moved there (keeping
  * the query) on load. As on TradingView, `symbol` and `interval` are read once
  * at startup and the URL is only normalised (`NASDAQ:AAPL` → `NASDAQ%3AAAPL`);
- * changing the symbol or interval afterwards leaves the address bar alone and
- * updates the document title instead. A bare `/chart/` opens the last symbol.
+ * changing the symbol afterwards leaves the address bar alone and updates the
+ * document title instead, but changing the interval keeps `?interval=` in step
+ * (replaceState, no history entry) so a copied link reopens the same chart.
+ * A bare `/chart/` opens the last symbol.
  */
 
 /**
@@ -93,6 +95,21 @@ export function buildChartUrl(symbol: string, tf: Timeframe, search = ""): strin
   params.set("symbol", symbol);
   params.set("interval", timeframeToInterval(tf));
   return `${chartPath()}?${params.toString()}`;
+}
+
+/**
+ * Keep `?interval=` in step with the chart's timeframe (replaceState: the
+ * address bar reflects the chart without adding history entries). Other
+ * parameters — including `symbol` — are left untouched.
+ */
+export function writeChartInterval(tf: Timeframe): void {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search);
+  const next = timeframeToInterval(tf);
+  if (params.get("interval") === next) return;
+  params.set("interval", next);
+  const query = params.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
 }
 
 /**

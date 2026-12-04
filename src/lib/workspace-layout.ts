@@ -6,14 +6,17 @@ export interface WorkspaceLayout {
   sideWidth: number;
   bottomHeight: number;
 }
-export const DEFAULT_LAYOUT: WorkspaceLayout = { mode: "analysis", sideWidth: 300, bottomHeight: 260 };
+export const DEFAULT_LAYOUT: WorkspaceLayout = { mode: "analysis", sideWidth: 332, bottomHeight: 260 };
 
 function finite(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 /** The watchlist/details content minimum with default columns — below this,
- * prices clip and flag icons overlap. */
-export const MIN_SIDE_WIDTH = 300;
+ * prices clip and flag icons overlap. 332px is the measured fit minimum:
+ * default value tracks (76 + 70 + 63) + 24px row actions + a 99px symbol
+ * cell (12px indent + 28px dual-flag pair + 6px gap + the 53px "AUDUSD"
+ * ticker) + rounding. */
+export const MIN_SIDE_WIDTH = 332;
 export function clampSideWidth(value: unknown, viewportWidth: number): number {
   const max = Math.max(MIN_SIDE_WIDTH, finite(viewportWidth, 1200) - 600);
   return Math.round(Math.max(MIN_SIDE_WIDTH, Math.min(max, finite(value, DEFAULT_LAYOUT.sideWidth))));

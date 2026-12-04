@@ -55,20 +55,20 @@ describe("chart settings and indicator library", () => {
     }
   });
 
-  it("uses the pastel dark palette and applies candle overrides by direction", () => {
+  it("uses the neutral dark palette and applies candle overrides by direction", () => {
     const colors = mergeChartColors(CHART_COLORS.dark, { ...DEFAULT_CHART_PREFS, candleUpColor: "#123456" });
-    expect(colors.background).toBe("#161d2b");
-    // Pastel redesign (4 Dec 2026): cool pastel white.
-    expect(colors.text).toBe("#e9edf6");
+    expect(colors.background).toBe("#171717");
+    // Neutral token pass (4 Dec 2026 evening): near-white text on near-black.
+    expect(colors.text).toBe("#F5F5F5");
     expect(colors.candles).toEqual({
       upColor: "#123456",
-      borderUpColor: "#6fc7b4",
-      wickUpColor: "#a8dccf",
-      downColor: "#f2a3ae",
-      borderDownColor: "#f2a3ae",
-      wickDownColor: "#f6c3cb",
+      borderUpColor: "#86D09A",
+      wickUpColor: "#86D09A",
+      downColor: "#F4A0A8",
+      borderDownColor: "#F4A0A8",
+      wickDownColor: "#F4A0A8",
     });
-    expect(CHART_COLORS.light.candles.upColor).toBe("#6fc7b4");
+    expect(CHART_COLORS.light.candles.upColor).toBe("#24643A");
     expect(mergeChartColors(CHART_COLORS.dark, { ...DEFAULT_CHART_PREFS, colorBackground: "#9d9fb6", colorScaleText: "#000000" }).background).toBe("#9d9fb6");
   });
 
@@ -90,8 +90,9 @@ describe("chart settings and indicator library", () => {
     expect(colors.candles.borderUpColor).toBe("#000000");
     expect(colors.candles.wickUpColor).toBe("#000000");
     // The bearish colour stays the theme default (owner order, 2 Dec
-    // 2026: no need to recover it, do not invent a value).
-    expect(colors.candles.downColor).toBe("#f2a3ae");
+    // 2026: no need to recover it, do not invent a value). The default
+    // is the neutral token pass value (4 Dec 2026 evening).
+    expect(colors.candles.downColor).toBe("#F4A0A8");
   });
 
   it("preserves the legacy grid setting and live-applies new controls", () => {
@@ -242,7 +243,7 @@ describe("chart settings and indicator library", () => {
     fireEvent.click(screen.getByRole("button", { name: "Rising candle body" }));
     expect(screen.getAllByRole("button", { name: /Pick color #/ })).toHaveLength(80);
     expect(screen.getByLabelText("Opacity")).toBeInTheDocument();
-    // The pastel palette uses opaque candles for visibility on the dark canvas.
+    // The neutral palette uses opaque candles for visibility on the dark canvas.
     expect(screen.getByLabelText("Opacity percent")).toHaveValue("100%");
     fireEvent.click(screen.getByRole("button", { name: "Add custom color" }));
     expect(screen.getByLabelText("Hex color")).toBeInTheDocument();
@@ -251,30 +252,31 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
   });
 
-  it("reads rgba theme fallbacks as hex + alpha (grid 16%, crosshair 55%)", () => {
+  it("reads rgba theme fallbacks as hex + alpha (grid 9%, crosshair opaque)", () => {
     // The theme grid/crosshair fallbacks are rgba strings; the picker must
     // read their base colour and alpha instead of defaulting to 100%.
-    expect(baseHex(CHART_COLORS.dark.grid)).toBe("#94a8d6");
-    expect(hexAlpha(CHART_COLORS.dark.grid)).toBeCloseTo(0.16, 2);
-    expect(baseHex(CHART_COLORS.light.grid)).toBe("#465a8c");
-    expect(hexAlpha(CHART_COLORS.light.grid)).toBeCloseTo(0.18, 2);
-    expect(baseHex(CHART_COLORS.dark.crosshair)).toBe("#b0c4f0");
-    expect(hexAlpha(CHART_COLORS.dark.crosshair)).toBeCloseTo(0.55, 2);
+    // Values are the neutral token pass (4 Dec 2026 evening).
+    expect(baseHex(CHART_COLORS.dark.grid)).toBe("#ffffff");
+    expect(hexAlpha(CHART_COLORS.dark.grid)).toBeCloseTo(0.09, 2);
+    expect(baseHex(CHART_COLORS.light.grid)).toBe("#000000");
+    expect(hexAlpha(CHART_COLORS.light.grid)).toBeCloseTo(0.1, 2);
+    expect(baseHex(CHART_COLORS.dark.crosshair)).toBe("#a3a3a3");
+    expect(hexAlpha(CHART_COLORS.dark.crosshair)).toBeCloseTo(1, 2);
     expect(baseHex("#ff000080")).toBe("#ff0000");
     expect(hexAlpha("#ff000080")).toBeCloseTo(0.5, 2);
   });
 
-  it("opens the grid picker with 16% opacity and line style but no thickness, and applies picks live", () => {
+  it("opens the grid picker with 9% opacity and line style but no thickness, and applies picks live", () => {
     const noop = () => {};
     render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
     fireEvent.click(screen.getByRole("button", { name: "Canvas" }));
     fireEvent.click(screen.getByRole("button", { name: "Vertical grid lines color" }));
-    expect(screen.getByLabelText("Opacity percent")).toHaveValue("16%");
-    expect(screen.getByLabelText("Opacity")).toHaveValue("16");
+    expect(screen.getByLabelText("Opacity percent")).toHaveValue("9%");
+    expect(screen.getByLabelText("Opacity")).toHaveValue("9");
     expect(screen.getByText("Line style")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Line style Solid" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByText("Thickness")).toBeNull();
-    // Picking a colour keeps the 16% opacity; moving the slider changes it.
+    // Picking a colour keeps the 9% opacity; moving the slider changes it.
     fireEvent.click(screen.getByRole("button", { name: "Pick color #ff0000" }));
     expect(screen.getByRole("button", { name: "Vertical grid lines color" })).toBeInTheDocument();
     expect(getChartPreferencesFromStorage().colorGrid).toBe("");
@@ -291,12 +293,12 @@ describe("chart settings and indicator library", () => {
     expect(getChartPreferencesFromStorage()).toMatchObject({ colorGrid: "#ff000080", gridLineStyle: "dashed" });
   });
 
-  it("opens the crosshair picker at 55% with thickness, and the background picker with no opacity", () => {
+  it("opens the crosshair picker at 100% with thickness, and the background picker with no opacity", () => {
     const noop = () => {};
     render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
     fireEvent.click(screen.getByRole("button", { name: "Canvas" }));
     fireEvent.click(screen.getByRole("button", { name: "Crosshair color" }));
-    expect(screen.getByLabelText("Opacity percent")).toHaveValue("55%");
+    expect(screen.getByLabelText("Opacity percent")).toHaveValue("100%");
     expect(screen.getByText("Thickness")).toBeInTheDocument();
     expect(screen.getByText("Line style")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Crosshair color" }));

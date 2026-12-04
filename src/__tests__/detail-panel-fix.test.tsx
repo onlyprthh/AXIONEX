@@ -441,7 +441,11 @@ describe("SymbolDetails panel (fix/detail-panel-drag-sort)", () => {
       expect(checkbox.checked).toBe(false);
       fireEvent.click(checkbox);
       fireEvent.mouseDown(document.body);
-      expect(screen.getByText("Extended Hours")).toBeTruthy();
+      // The header abbreviates the column to "Ext. Hours" (F1) with the
+      // full name kept as a tooltip; the menu row still says it in full.
+      const header = screen.getByText("Ext. Hours");
+      expect(header).toBeTruthy();
+      expect(header.getAttribute("title")).toBe("Extended Hours");
     } finally {
       view.unmount();
     }

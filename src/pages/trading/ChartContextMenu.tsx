@@ -45,10 +45,10 @@ function MenuItem({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex h-8 w-full items-center pl-2 pr-[10px] text-left text-[14px] text-foreground enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-40"
+      className="flex min-h-8 h-auto w-full items-center py-1.5 pl-2 pr-[10px] text-left text-[14px] text-foreground enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-40"
     >
       <span className="mr-[6px] flex w-[28px] shrink-0 items-center justify-center">{icon}</span>
-      <span className="flex-1 truncate">{label}</span>
+      <span className="min-w-0 flex-1 whitespace-normal break-words leading-snug line-clamp-2">{label}</span>
       {hint && <span className="ml-[58px] mr-[5px] shrink-0 text-[12px] text-muted-foreground">{hint}</span>}
     </button>
   );
@@ -153,15 +153,28 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
   const removable = includeLocked ? drawingsCount : Math.max(0, drawingsCount - lockedDrawingsCount);
   const plural = (n:number, noun:string) => `${n} ${noun}${n===1 ? "" : "s"}`;
 
-  // Clamp into the viewport once the real menu size is known.
+  // Clamp into the viewport once the real menu size is known — and keep it
+  // clamped: the width can grow after mount (webfont arrival, wrapped
+  // labels settling), which would otherwise push the right edge flush with
+  // — or past — the viewport edge on narrow screens.
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    setPos({
-      x: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)),
-    });
+    const clamp = () => {
+      const rect = el.getBoundingClientRect();
+      setPos((prev) => ({
+        x: Math.max(8, Math.min(prev.x, window.innerWidth - rect.width - 8)),
+        y: Math.max(8, Math.min(prev.y, window.innerHeight - rect.height - 8)),
+      }));
+    };
+    // Start from the click point on every open, then clamp.
+    setPos({ x, y });
+    clamp();
+    // jsdom has no ResizeObserver; the one-shot clamp above still runs.
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(clamp);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [x, y, lockedDrawingsCount]);
 
   useEffect(() => {
@@ -187,7 +200,7 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
         ref={menuRef}
         style={{ left: pos.x, top: pos.y }}
         role="menu" aria-label="Chart actions"
-        className="tv-scroll nexus-chart-context-menu fixed z-50 min-w-[312px] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[6px] py-[6px] shadow-[var(--shadow-subtle)]"
+        className="tv-scroll nexus-chart-context-menu fixed z-50 min-w-[312px] max-w-[min(420px,calc(100vw-16px))] max-h-[calc(100vh-16px)] overflow-y-auto rounded-[6px] py-[6px] shadow-[var(--shadow-subtle)]"
       >
         {onResetView && (
           <MenuItem

@@ -1,7 +1,8 @@
 import { displayTicker } from "../../market/symbols.ts";
 import { ChevronDown, ChevronRight, Download, EyeOff, Eye, Maximize2, Minus, Pencil, X } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/utils.ts";
+import { SCROLL_FADE_MASK, useCanScrollRight } from "../../lib/use-scroll-fade.ts";
 import { useClosedPositions } from "../../services/queries.ts";
 import type { Account, ClosedPosition, Order, Position } from "../../services/schemas.ts";
 import { notAvailable } from "./notAvailable.ts";
@@ -74,6 +75,16 @@ export function PaperTradingPanel({
   const realized = balance - (account?.template?.startingBalance ?? STARTING_BALANCE);
   const show = (v: string) => (masked ? "•••" : v);
 
+  // F4: when drawers crowd the panel, the metrics strip scrolls sideways
+  // with no scrollbar and no affordance — the trailing fade signals that
+  // "Account margin" and the rest continue off-screen. Only while there
+  // is actually more to scroll to.
+  const metricsRef = useRef<HTMLDivElement>(null);
+  const canScrollMetricsRight = useCanScrollRight(
+    metricsRef,
+    `${account?.label}|${num(balance)}|${num(equity)}|${num(realized)}|${num(unrealized)}|${num(margin)}|${num(free)}|${more}`,
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-[40px] shrink-0 items-end bg-background">
@@ -90,7 +101,7 @@ export function PaperTradingPanel({
 
       <div className="flex min-h-0 flex-1 flex-col bg-card px-4 pt-3">
         <div className="flex h-[44px] shrink-0 items-center rounded-full border border-border px-4 text-[14px] tabular-nums">
-          <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-5 overflow-x-auto whitespace-nowrap">
+          <div ref={metricsRef} style={canScrollMetricsRight ? SCROLL_FADE_MASK : undefined} className="no-scrollbar flex min-w-0 flex-1 items-center gap-5 overflow-x-auto whitespace-nowrap">
           <button type="button" onClick={() => notAvailable("Switching paper accounts")} className="flex shrink-0 items-center gap-1.5">
             <span>{account?.label ?? "Paper account"}</span>
             <span className="font-semibold">{show(num(balance))}</span>

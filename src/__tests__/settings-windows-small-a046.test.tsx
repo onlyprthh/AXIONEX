@@ -41,10 +41,12 @@ describe("A-046 chart settings window", () => {
     const noop = () => {};
     render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
     const dialog = screen.getByRole("dialog", { name: "Settings" });
-    // Small: capped at 760px wide / 600px tall and sized to its content
+    // Small: capped at 760px wide / 840px tall and sized to its content
     // (no fixed 870x670 frame with a giant empty area below short sections).
+    // The 840px cap is the F7 fix: the old 600px cap cut the Status line
+    // and Canvas sections below the fold at 1080p.
     expect(dialog).toHaveClass("w-[min(760px,calc(100vw-32px))]");
-    expect(dialog).toHaveClass("max-h-[min(600px,calc(100dvh-32px))]");
+    expect(dialog).toHaveClass("max-h-[min(840px,calc(100dvh-48px))]");
     expect(dialog.className).not.toContain("h-[min(670px");
     expect(screen.queryByText("Live preview · Apply to save")).toBeNull();
     for (const section of ["Symbol", "Status line", "Scales and lines", "Canvas", "Trading", "Alerts", "Events", "Session breaks"]) {

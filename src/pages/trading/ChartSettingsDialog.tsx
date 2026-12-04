@@ -2002,7 +2002,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
           aria-label="Settings"
           ref={dialogRef}
           style={drag.style}
-          className="tv-plate tv-settings-v4 nexus-chart-settings pointer-events-auto flex max-h-[min(600px,calc(100dvh-32px))] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden"
+          className="tv-plate tv-settings-v4 nexus-chart-settings pointer-events-auto flex max-h-[min(840px,calc(100dvh-48px))] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden"
         >
           <header onPointerDown={drag.onPointerDown} onDoubleClick={(e) => { if (!(e.target as Element).closest("button")) drag.reset(); }} title="Drag to move; double-click to center" className="nexus-settings-header nexus-dialog-grip flex h-[44px] shrink-0 items-center justify-between px-4">
             <h2 className="text-[18px] font-semibold">Settings</h2>
