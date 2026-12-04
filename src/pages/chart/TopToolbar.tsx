@@ -26,7 +26,8 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { SCROLL_FADE_MASK, useCanScrollRight } from "../../lib/use-scroll-fade.ts";
 import { getAdapter, hasAdapter } from "../../adapter/registry.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
 import type { IndicatorType } from "../../lib/indicators.ts";
@@ -263,8 +264,15 @@ export function TopToolbar(p: TopToolbarProps) {
   };
   const ticker = displayTicker(p.symbol);
 
+  // N2: on narrow screens the timeframe pills run off the right edge with
+  // no scrollbar and no affordance — a trailing fade signals more content.
+  // The mask only applies while there is actually more to scroll to, so
+  // the desktop toolbar (which fits) is unchanged.
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const canScrollToolbarRight = useCanScrollRight(toolbarRef, p.symbol);
+
   return (
-    <div role="toolbar" aria-label="Chart toolbar" className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
+    <div role="toolbar" aria-label="Chart toolbar" ref={toolbarRef} style={canScrollToolbarRight ? SCROLL_FADE_MASK : undefined} className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
       {/* Layout (redesign/layout-brain): three zones, in the order a
           trader thinks — Market (what, and at what price), Chart (what
           the chart shows), Session (layout, settings, capture). The
