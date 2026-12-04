@@ -153,7 +153,7 @@ describe("watchlist rename", () => {  it("retains the local editor and selected 
   it("renames a section in place and preserves its symbols", () => {
     const catalog = defaultCatalog();
     const next = renameCatalogSection(catalog, "tradingview", "SECTION 1", "Majors")!;
-    expect(next.lists.find(l => l.id === "tradingview")?.sections[0]).toEqual({ section: "Majors", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:XAUUSD", "FX:AUDUSD", "FX:USDCAD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "SP:SPX", "NASDAQ:NDX", "FX:XAGUSD", "TVC:DXY"] });
+    expect(next.lists.find(l => l.id === "tradingview")?.sections[0]).toEqual({ section: "Majors", symbols: ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX_IDC:XAUUSD", "FX:AUDUSD", "FX:USDCAD", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "SP:SPX", "NASDAQ:NDX", "FX_IDC:XAGUSD", "TVC:DXY"] });
     expect(renameCatalogSection(catalog, "tradingview", "missing", "Majors")).toBeNull();
     expect(renameCatalogSection(catalog, "tradingview", "SECTION 1", "")).toBeNull();
   });
