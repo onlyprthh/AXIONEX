@@ -109,8 +109,12 @@ export function RightRail({
  * the full `label` stays as the hover tooltip and the columns-menu label. */
 const COLUMN_DEFS = [
   { key: "last", label: "Last", shortLabel: "Last", width: 76 },
-  { key: "change", label: "Chg", shortLabel: "Chg", width: 70 },
-  { key: "changePct", label: "Chg%", shortLabel: "Chg%", width: 63 },
+  // Chg keeps 74px: a 5-decimal negative change (SOLUSDT −11.65500) needs
+  // 73px; 70px clipped it by 3px on production. Chg% funds the 4px (its
+  // widest value, "−16.95%", needs ~53px), so the fixed total — and the
+  // 98px symbol cell that AUDUSD's 54px ticker needs — does not move.
+  { key: "change", label: "Chg", shortLabel: "Chg", width: 74 },
+  { key: "changePct", label: "Chg%", shortLabel: "Chg%", width: 59 },
   { key: "volume", label: "Vol", shortLabel: "Vol", width: 66 },
   { key: "extendedHours", label: "Extended Hours", shortLabel: "Ext. Hours", width: 72 },
 ] as const;
