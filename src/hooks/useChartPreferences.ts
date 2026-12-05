@@ -820,6 +820,12 @@ export const TEMPLATE_PREF_KEYS = [
   "showVolume",
   "volumeColorPrevClose",
   "volumeMaEnabled",
+  // Volume colours: a layout snapshot must carry every chart colour key,
+  // or a copy/load silently keeps the old volume colours instead of the
+  // source chart's.
+  "volumeGrowingColor",
+  "volumeFallingColor",
+  "volumeMaColor",
   "volumeLabelsOnPriceScale",
   "volumeInputsInStatusLine",
   "showGrid",
@@ -949,6 +955,8 @@ export const TEMPLATE_PREF_KEYS = [
   "colorGrid",
   "colorScaleText",
   "colorCrosshair",
+  // Line-chart colour — same rule as the volume colours above.
+  "lineColor",
   "colorToolActive",
   "themeColor",
   "colorBidLine",

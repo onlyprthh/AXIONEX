@@ -39,6 +39,10 @@ export interface ChartTemplatesMenuProps {
   symbol: string;
   timeframe: Timeframe;
   onDownloadChartData: () => void;
+  /** Record a layout copy/load as an undo step (Ctrl+Z reverts it) — the
+   * same recordPrefsChange the Settings dialog uses. Absent when the
+   * terminal has no undo stack, and then loads are not recorded. */
+  onRecordPrefsChange?: (before: Partial<ChartPreferences>, after: Partial<ChartPreferences>) => void;
 }
 
 function snapshotContent(
@@ -75,6 +79,27 @@ function contentToPrefsPatch(content: ChartTemplateContent): Partial<ChartPrefer
     patch.candleWickDownColor ??= content.prefs.candleDownColor;
   }
   return patch as Partial<ChartPreferences>;
+}
+
+// Record one layout copy/load as a single undo step: the values for the
+// keys the patch will change, before and after, so Ctrl+Z reverts the whole
+// load (colours + active layout) and Redo re-applies it. Keys the patch does
+// not touch are not in the step — a legacy layout with no colours recorded
+// leaves the current colours alone, never a default palette. A re-save
+// under the same name records nothing (before == after).
+function recordLoadPatch(
+  prefs: ChartPreferences,
+  patch: Partial<ChartPreferences>,
+  name: string,
+  record: ((before: Partial<ChartPreferences>, after: Partial<ChartPreferences>) => void) | undefined,
+) {
+  if (!record) return;
+  const before: Partial<ChartPreferences> = { activeChartTemplate: prefs.activeChartTemplate };
+  const after: Partial<ChartPreferences> = { ...patch, activeChartTemplate: name };
+  for (const k of Object.keys(patch) as (keyof ChartPreferences)[]) {
+    before[k] = prefs[k] as never;
+  }
+  record(before, after);
 }
 
 function useChartTemplates() {
@@ -234,7 +259,7 @@ function NameRow({
 }
 
 export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
-  const { activeIndicators, onSetIndicators, activePlugins, onSetPlugins, symbol, timeframe, onDownloadChartData } = props;
+  const { activeIndicators, onSetIndicators, activePlugins, onSetPlugins, symbol, timeframe, onDownloadChartData, onRecordPrefsChange } = props;
   const prefs = useChartPreferences();
   const { templates, save, remove } = useChartTemplates();
   const [open, setOpen] = useState(false);
@@ -252,21 +277,34 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
   // and autosave has no layout to write back to. Runs once, when the
   // list first loads; applying the adopted layout's snapshot is the
   // restore, not just its name.
+  //
+  // The decision is made exactly once, on first load — whether or not an
+  // adoption happens. (Before, the flag was only set when an adoption
+  // happened, so a later "dangling" active name re-adopted the default:
+  // "Make a copy…" sets the active name to the copy before its save has
+  // landed in the list, and the effect then adopted the default template
+  // and overwrote the chart colours with its saved snapshot. Deleting the
+  // active layout did the same. A copy must never change the chart the
+  // owner is looking at, and a delete must not adopt another layout's
+  // colours mid-session; the restore runs again on the next refresh.)
   const adoptedRef = useRef(false);
   useEffect(() => {
     if (adoptedRef.current || templates.length === 0) return;
+    adoptedRef.current = true;
     const adopted = pickAdoptedTemplate(templates, activeName);
     if (!adopted) return;
-    adoptedRef.current = true;
     const c = adopted.panels[0];
     if (c) {
-      updateChartPreferences({ ...contentToPrefsPatch(c), activeChartTemplate: adopted.name });
+      const patch = contentToPrefsPatch(c);
+      recordLoadPatch(prefs, patch, adopted.name, onRecordPrefsChange);
+      updateChartPreferences({ ...patch, activeChartTemplate: adopted.name });
       onSetIndicators((c.indicators ?? []) as IndicatorType[]);
       onSetPlugins(c.plugins ?? []);
     } else {
+      recordLoadPatch(prefs, {}, adopted.name, onRecordPrefsChange);
       updateChartPreferences({ activeChartTemplate: adopted.name });
     }
-  }, [templates, activeName, onSetIndicators, onSetPlugins]);
+  }, [templates, activeName, onSetIndicators, onSetPlugins, prefs, onRecordPrefsChange]);
   const ticker = symbol.includes(":") ? symbol.slice(symbol.indexOf(":") + 1) : symbol;
   // TradingView's layout card reads "EURUSD, 5" for a 5-minute chart.
   const intervalLabel = timeframe.endsWith("m") ? timeframe.slice(0, -1) : intervalShort(timeframe);
@@ -284,6 +322,11 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
     // there is always something for the next load to restore. Later
     // saves do not steal the default (and a re-save never clears it —
     // see chartTemplatesApi.save).
+    //
+    // A copy / a new layout is itself an undoable action: Ctrl+Z reverts
+    // the active layout to the one it replaced (and any colour change the
+    // save caused). A re-save under the same name records nothing.
+    recordLoadPatch(prefs, {}, name, onRecordPrefsChange);
     const isDefault = !templates.some((t) => t.isDefault);
     save.mutate({ name, content, isDefault });
     updateChartPreferences({ activeChartTemplate: name });
@@ -313,7 +356,9 @@ export function ChartTemplatesMenu(props: ChartTemplatesMenuProps) {
   const applyTemplate = (t: ChartTemplate) => {
     const c = t.panels[0];
     if (!c) return;
-    updateChartPreferences({ ...contentToPrefsPatch(c), activeChartTemplate: t.name });
+    const patch = contentToPrefsPatch(c);
+    recordLoadPatch(prefs, patch, t.name, onRecordPrefsChange);
+    updateChartPreferences({ ...patch, activeChartTemplate: t.name });
     onSetIndicators((c.indicators ?? []) as IndicatorType[]);
     onSetPlugins(c.plugins ?? []);
     setOpen(false);

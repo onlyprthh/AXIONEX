@@ -900,6 +900,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           onToggleReplay={toggleReplay}
           onUndo={t.undoDrawing}
           onRedo={t.redoDrawing}
+          onRecordPrefsChange={t.recordPrefsChange}
           onGoToDate={goTo}
           canUndo={t.canUndoDrawing}
           canRedo={t.canRedoDrawing}

@@ -32,7 +32,7 @@ import {
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { SCROLL_FADE_MASK, useCanScrollRight } from "../../lib/use-scroll-fade.ts";
 import { getAdapter, hasAdapter } from "../../adapter/registry.ts";
-import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
+import { updateChartPreferences, useChartPreferences, type ChartPreferences } from "../../hooks/useChartPreferences.ts";
 import type { IndicatorType } from "../../lib/indicators.ts";
 import { cn } from "../../lib/utils.ts";
 import { TIMEFRAMES, type Timeframe, timeframeMs } from "../trading/constants.ts";
@@ -216,6 +216,9 @@ export interface TopToolbarProps {
   onSnapshot: (action: "download" | "copy") => void;
   /** Layout menu: download the charted bars as a CSV file. */
   onDownloadChartData: () => void;
+  /** Layout menu: record a layout copy/load as an undo step, so Ctrl+Z
+   * reverts it (the same recordPrefsChange the Settings dialog uses). */
+  onRecordPrefsChange?: (before: Partial<ChartPreferences>, after: Partial<ChartPreferences>) => void;
   tradeOpen: boolean;
   onToggleTrade: () => void;
   /** Provider id serving the current symbol, for the feed-status lights. */
@@ -616,6 +619,7 @@ export function TopToolbar(p: TopToolbarProps) {
         symbol={p.symbol}
         timeframe={p.timeframe}
         onDownloadChartData={p.onDownloadChartData}
+        onRecordPrefsChange={p.onRecordPrefsChange}
       /></Suspense>
 
       <ToolbarSeparator />
