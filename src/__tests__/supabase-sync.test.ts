@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ATTENTION_PARK_AFTER,
   canSyncToSupabase,
   getSupabaseUserId,
   getWakeTimerDueMs,
@@ -14,6 +15,7 @@ import {
   supabasePrefs,
   supabaseRows,
 } from "../services/supabase.ts";
+import { listJournalOps, persistJournalOp } from "../services/sync/journal.ts";
 import { getTableAck, getSyncDiagnostics } from "../services/syncDiagnostics.ts";
 import { getBaselineRevision, prefsScope } from "../services/revisions.ts";
 import { listPreserved } from "../services/sync/preserved.ts";
@@ -480,6 +482,43 @@ describe("stale base merges (chart_preferences, sync v2)", () => {
     expect(pendingSupabaseWrites()).toBe(1);
     expect(getSyncDiagnostics().attentionTotal).toBe(1);
     expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    resetRetryState();
+  });
+
+  it("a deterministic 409 parks after N identical failures and stops retrying (bughunt #2)", async () => {
+    signIn();
+    const server = new FakeSyncServer();
+    server.fail(409);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabasePrefs.save("", { theme: "dark" })).toBe(false);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    // Drive identical 409s: the drain backs off, so force each retry
+    // time into the past to re-send deterministically.
+    const forceRetry = () => {
+      const op = listJournalOps("user-123")?.[0];
+      if (op) persistJournalOp("user-123", { ...op, next_retry_at_ms: 0 });
+    };
+    for (let i = 0; i < ATTENTION_PARK_AFTER; i++) {
+      forceRetry();
+      await retrySupabaseWrites();
+    }
+    const parked = listJournalOps("user-123")?.[0];
+    expect(parked?.parked).toBe(true);
+    expect(parked?.attentionCount).toBe(ATTENTION_PARK_AFTER);
+    // Still queued (never dead-lettered, never dropped) but silent:
+    // further drains send nothing for it.
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    const callsAfterPark = server.calls.length;
+    await retrySupabaseWrites();
+    await retrySupabaseWrites();
+    expect(server.calls.length).toBe(callsAfterPark);
+    // A newer edit to the same row still drains normally (the parked op
+    // never head-blocks the queue).
+    server.heal();
+    expect(supabasePrefs.saveSync("", { theme: "dark", timeframe: "1h" })).toBe(true);
+    await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(1));
+    expect(listJournalOps("user-123")?.[0]?.parked).toBe(true);
     resetRetryState();
   });
 

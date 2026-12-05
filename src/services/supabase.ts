@@ -718,6 +718,9 @@ function recordAckedOp(userId: string, op: SyncOp, result: RpcV2OpResult): boole
   return true;
 }
 
+/** Identical deterministic attention failures before an op is parked (bughunt #2, 6 Dec 2026). */
+export const ATTENTION_PARK_AFTER = 5;
+
 /** HTTP statuses the drain can see that mean "cannot be applied as written" (attention, never dead-lettered). */
 const ATTENTION_STATUSES = new Set([400, 401, 403, 404, 409, 413, 422, 42501]);
 
@@ -1001,6 +1004,10 @@ async function drainJournal(userId: string): Promise<boolean> {
     let groupStart = 0;
     for (let i = 0; i < ops.length; i++) {
       const candidate = ops[i]!;
+      // Bughunt #2 (6 Dec 2026): a parked op never re-sends — it failed
+      // deterministically N times as written. Skipped for ordering like
+      // any attention op, so it can never head-block the queue.
+      if (candidate.attention && candidate.parked) continue;
       if (candidate.attention && candidate.next_retry_at_ms && candidate.next_retry_at_ms > Date.now()) continue;
       // S2: a group the gate deferred earlier in this drain is skipped
       // for the rest of the call (a fresh drain re-checks the gate).
@@ -1123,12 +1130,28 @@ async function drainJournal(userId: string): Promise<boolean> {
         // keep retrying on a slower timer, do NOT head-block the queue.
         const sessionMarker = status === 401 || status === 403 ? `HTTP ${status} — session` : null;
         for (const op of group) {
+          // Bughunt #2 (6 Dec 2026): a deterministic (non-session)
+          // attention failure that repeats identically is a trap — the
+          // op as written will never apply, so retrying it forever on
+          // the 300 s backoff only burns the queue. After N identical
+          // failures, park it: it stays queued and visible (one-tap
+          // Discard in the sync panel), never re-sends, never
+          // head-blocks, and a newer edit to the same row still drains.
+          // Session 401/403s are never parked — they clear on the next
+          // drain with a live session (S3), so they are not op defects.
+          const sameStatus = op.attentionStatus === status;
+          const attentionCount = (sameStatus ? op.attentionCount ?? 0 : 0) + 1;
+          const park = !sessionMarker && attentionCount >= ATTENTION_PARK_AFTER;
           persistJournalOp(userId, {
             ...op,
             attempts: op.attempts + 1,
             attention: sessionMarker ?? `HTTP ${status} — cannot be applied as written`,
             last_error: sessionMarker ?? `HTTP ${status}`,
-            next_retry_at_ms: Date.now() + backoffDelayMs(op.attempts),
+            attentionStatus: status,
+            attentionCount,
+            ...(park
+              ? { parked: true, next_retry_at_ms: undefined }
+              : { next_retry_at_ms: Date.now() + backoffDelayMs(op.attempts) }),
           });
         }
         dispatchSyncStatus("attention", sessionMarker

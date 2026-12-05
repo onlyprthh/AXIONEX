@@ -584,12 +584,18 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                         Queued {new Date(op.enqueued_at).toLocaleString()} · {op.attempts} attempt{op.attempts === 1 ? "" : "s"}
                         {op.next_retry_at_ms ? ` · next retry ${new Date(op.next_retry_at_ms).toLocaleTimeString()}` : ""}
                         {op.attention ? ` · Attention: ${op.attention}` : ""}
+                        {op.parked ? " · Parked — will not retry (failed as written too many times)" : ""}
                         {op.last_error ? ` · Last error: ${op.last_error}` : ""}
                         {op.base_revision != null && getBaselineRevision(op.row_key) != null && getBaselineRevision(op.row_key)! - op.base_revision > 0
                           ? ` · base rev ${op.base_revision} vs server rev ${getBaselineRevision(op.row_key)}${getBaselineRevision(op.row_key)! - op.base_revision > 50 ? " (stale)" : ""}`
                           : ""}
                       </p>
-                      {op.attention && !stallActive && (
+                      {/* Bughunt #2 (6 Dec 2026): a parked op is discardable
+                          even while sync is stalled — it failed as written
+                          too many times to ever apply, so keeping it queued
+                          protects nothing. Discard only drops the sync
+                          copy; local data stays. */}
+                      {op.attention && (!stallActive || op.parked) && (
                         <div className="mt-1.5">
                           <button
                             type="button"
@@ -601,7 +607,7 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                           </button>
                         </div>
                       )}
-                      {op.attention && stallActive && (
+                      {op.attention && stallActive && !op.parked && (
                         <p className="mt-1.5 text-muted-foreground">Discard is paused while sync is stalled — the queued write is the only copy of your latest edit.</p>
                       )}
                     </div>

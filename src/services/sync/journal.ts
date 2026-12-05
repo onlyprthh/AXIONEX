@@ -54,6 +54,22 @@ export interface SyncOp {
   next_retry_at_ms?: number;
   /** Set when the server says the op cannot be applied as written (42501 / 22023 / op-id reuse). */
   attention?: string;
+  /** HTTP status of the last attention failure (for identical-failure counting). */
+  attentionStatus?: number;
+  /** Consecutive attention failures with the same HTTP status. */
+  attentionCount?: number;
+  /**
+   * Parked: a deterministically-failing op the drain no longer retries
+   * (bughunt #2, 6 Dec 2026). It stays queued and visible in the sync
+   * panel — one-tap Discard there; local data is untouched and a newer
+   * edit to the same row still drains normally. Never auto-deleted.
+   */
+  parked?: boolean;
+  /**
+   * Rebase generation (0 = original op; +1 per stale-base rebase).
+   * Capped — see REBASE_MAX_GENERATIONS in supabase.ts (bughunt #5).
+   */
+  rebaseGeneration?: number;
   /**
    * Envelope group: ops sharing a group_id are sent in ONE RPC call
    * (paper transactions). Single ops use their own id as the group.
@@ -280,7 +296,13 @@ export function discardJournalOp(userId: string, opId: string): { ok: boolean; r
   const op = ops.find((o) => o.id === opId);
   if (!op) return { ok: false, reason: "op not found" };
   const baseline = getBaseline(op.row_key);
-  if (!baseline || baseline.server_revision <= 0) {
+  // Bughunt #2 (6 Dec 2026): a parked op has failed deterministically N
+  // times as written — the server will never accept it, so there is no
+  // upload to protect. Discarding it only drops the sync copy; the local
+  // data stays (and a newer edit to the same row still drains normally).
+  // A non-parked op keeps the guard: without an acked cloud copy,
+  // discarding would lose the only upload.
+  if (!op.parked && (!baseline || baseline.server_revision <= 0)) {
     return { ok: false, reason: "row has no acked cloud copy — discarding would lose the only upload" };
   }
   if (!removeJournalOp(userId, op)) return { ok: false, reason: "journal could not be updated" };
