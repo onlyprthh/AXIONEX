@@ -19,6 +19,7 @@ import { hlcFromRow, hlcNow } from "../services/sync/hlc.ts";
 import { mergeDrawingFields, isStaleBase } from "../services/sync/merge.ts";
 import type { PreservedEntry } from "../services/sync/preserved.ts";
 import { uid } from "../lib/uid.ts";
+import { updateChartPreferences, type ChartPreferences } from "./useChartPreferences.ts";
 import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
 import { validateDrawing } from "../lib/chart-plugins/drawing-tools/validate.ts";
 import { toast } from "../services/toast.ts";
@@ -31,7 +32,12 @@ type HistoryOp =
   | { kind: "updateMany"; before: DrawingLine[]; after: DrawingLine[] }
   | { kind: "remove"; drawing: DrawingLine }
   | { kind: "removeMany"; drawings: DrawingLine[] }
-  | { kind: "clear"; drawings: DrawingLine[] };
+  | { kind: "clear"; drawings: DrawingLine[] }
+  // A Settings change (one dialog Ok): restores the previous values for
+  // the changed prefs keys, including "" = theme default. Prefs are
+  // global, but the op lives in the current symbol's stack like every
+  // other undo step — one chronological undo order per symbol.
+  | { kind: "prefs"; before: Partial<ChartPreferences>; after: Partial<ChartPreferences> };
 
 // Bound memory, not the number of drawings or undo actions. Retain at least the newest action.
 const HISTORY_BUDGET_BYTES = 8 * 1024 * 1024;
@@ -365,6 +371,9 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const invalidateHistoryForIds = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
     const strip = (op: HistoryOp): HistoryOp | null => {
+      // A prefs op is not tied to any drawing — a remote drawing merge
+      // never supersedes it, so it always survives.
+      if (op.kind === "prefs") return op;
       if (op.kind === "clear" || op.kind === "removeMany") {
         const kept = op.drawings.filter((d) => !ids.has(d.id));
         return kept.length === op.drawings.length ? op : kept.length === 0 ? null : { kind: op.kind, drawings: kept };
@@ -823,6 +832,29 @@ export function useChartDrawings(symbol: string, timeframe: string) {
     applyRemoveMany(cleared);
   }, [pushHistory, applyRemoveMany, symbol]);
 
+  /**
+   * Record one Settings change as an undo step (one dialog Ok = one step).
+   * The caller passes the values for the changed keys before and after the
+   * edit; undo writes `before` back, redo writes `after` back, both through
+   * updateChartPreferences (latest write wins, server autosave). A no-op
+   * (nothing changed) records nothing, like the drawing mutators' M3 rule.
+   */
+  const recordPrefsChange = useCallback(
+    (before: Partial<ChartPreferences>, after: Partial<ChartPreferences>) => {
+      const keys = Object.keys(after) as (keyof ChartPreferences)[];
+      const changed = keys.filter((k) => before[k] !== after[k]);
+      if (changed.length === 0) return;
+      const b: Partial<ChartPreferences> = {};
+      const a: Partial<ChartPreferences> = {};
+      // Indexed assignment into a Partial keyed by a union key: TS cannot
+      // narrow the value type per key, so the write needs the cast — it is
+      // safe because `k` is a real key and the value came from that key.
+      for (const k of changed) { b[k] = before[k] as never; a[k] = after[k] as never; }
+      pushHistory({ kind: "prefs", before: b, after: a });
+    },
+    [pushHistory],
+  );
+
   // ── Undo / redo ──
 
   const revertOp = useCallback(
@@ -832,6 +864,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       else if (op.kind === "updateMany") applyUpdateMany(op.before);
       else if (op.kind === "remove") applyAdd(op.drawing);
       else if (op.kind === "removeMany") applyAddMany(op.drawings);
+      else if (op.kind === "prefs") updateChartPreferences(op.before);
       else applyAddMany(op.drawings);
     },
     [applyAdd, applyAddMany, applyUpdate, applyUpdateMany, applyRemove],
@@ -844,6 +877,7 @@ export function useChartDrawings(symbol: string, timeframe: string) {
       else if (op.kind === "updateMany") applyUpdateMany(op.after);
       else if (op.kind === "remove") applyRemove(op.drawing.id);
       else if (op.kind === "removeMany") applyRemoveMany(op.drawings);
+      else if (op.kind === "prefs") updateChartPreferences(op.after);
       else applyRemoveMany(op.drawings);
     },
     [applyAdd, applyUpdate, applyUpdateMany, applyRemove,applyRemoveMany],
@@ -872,5 +906,5 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   // `canUndo`/`canRedo` are state (refreshed by `refreshHistoryState`
   // after every stack mutation), so toolbar buttons always see them
   // fresh without reading refs during render.
-  return { drawings, addDrawing, updateDrawing, updateDrawings, removeDrawing, removeDrawings, clearDrawings, undo, redo, canUndo, canRedo };
+  return { drawings, addDrawing, updateDrawing, updateDrawings, removeDrawing, removeDrawings, clearDrawings, recordPrefsChange, undo, redo, canUndo, canRedo };
 }

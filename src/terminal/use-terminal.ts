@@ -107,6 +107,9 @@ export interface TerminalContextValue {
   /** Whether the drawing undo/redo stacks are non-empty (toolbar state). */
   canUndoDrawing: boolean;
   canRedoDrawing: boolean;
+  /** Record one Settings change (one dialog Ok) as an undo step, so a
+   * colour / prefs change can be undone and redone like a drawing edit. */
+  recordPrefsChange: (before: Partial<ReturnType<typeof useChartPreferences>>, after: Partial<ReturnType<typeof useChartPreferences>>) => void;
 
   // Account and trading
   activeAccountId: string | null;

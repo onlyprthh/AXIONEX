@@ -9,6 +9,7 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProper
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
 import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
+import { resolveThemeColorPreset } from "../lib/theme-tokens.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { clampBottomHeight, clampSideWidth, nextSideWidthOnResize, normalizeWorkspaceLayout, WORKSPACE_LAYOUT_KEY, type WorkspaceMode } from "../lib/workspace-layout.ts";
@@ -824,8 +825,20 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "layout-reset", title: "Reset panel dimensions", group: "Layout", run: () => { const next = clampSideWidth(300, window.innerWidth); lastWideSideWidthRef.current = next; setSideWidth(next); setBottomHeight(clampBottomHeight(260, window.innerHeight)); } },
   ];
 
+  // Workstation theme colour (Settings → Canvas → Theme color): the
+  // preset's layered surface / token overrides, plus the selected-tool
+  // colour. Applied as CSS variables on the root so every surface reads
+  // them; an empty preset (theme default) sets nothing.
+  const rootStyle = useMemo<CSSProperties | undefined>(() => {
+    const style: Record<string, string> = {};
+    if (t.chartPrefs.colorToolActive) style["--tool-active"] = t.chartPrefs.colorToolActive;
+    const preset = resolveThemeColorPreset(t.chartPrefs.themeColor);
+    if (preset) Object.assign(style, preset.vars);
+    return Object.keys(style).length ? (style as CSSProperties) : undefined;
+  }, [t.chartPrefs.colorToolActive, t.chartPrefs.themeColor]);
+
   return (
-    <div data-focus={hosted && focusMode} className={`flex h-full overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`} style={t.chartPrefs.colorToolActive ? { "--tool-active": t.chartPrefs.colorToolActive } as CSSProperties : undefined}>
+    <div data-focus={hosted && focusMode} className={`flex h-full overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`} style={rootStyle}>
       <ActivePriceAlarm />
       {/* Layout v2 — the app rail (far left, full height): the menu, panel
           switches, trading actions and session live here. The top bar is
@@ -854,7 +867,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         </div>
       </nav>
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <div className={`ax-topbar flex h-10 shrink-0 items-center bg-card${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
+      <div className={`ax-topbar flex h-10 shrink-0 items-center${hosted ? " nexus-chart-toolbar nexus-unified-toolbar" : ""}`}>
         {/* The mobile commands button is the mobile route to the
             watchlist/inspector (command palette → "Open watchlist"); it
             renders in dev too, not only hosted. */}
@@ -920,7 +933,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       {/* ── Body: full-bleed chart with floating tools + overlay drawers ── */}
       <div className={`relative flex min-h-0 flex-1${hosted ? " nexus-workspace-body" : ""}`}>
         <div className="nexus-chart-stack flex min-w-0 flex-1 flex-col">
-          <div className="nexus-chart-surface ax-chart-surface relative flex min-h-[200px] flex-1 flex-col overflow-hidden bg-card">
+          <div className="nexus-chart-surface ax-chart-surface relative flex min-h-[200px] flex-1 flex-col overflow-hidden">
             {/* Layout v2 — the drawing tools float over the chart in a
                 collapsible card instead of a fixed dock column, so the
                 chart spans the full body width. */}
