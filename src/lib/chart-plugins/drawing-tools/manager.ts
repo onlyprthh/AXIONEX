@@ -26,7 +26,7 @@ import { marqueeSelect, normalizeMarqueeRect } from "./marquee";
 import { type ResolveCtx, timeToX, xToTime } from "./resolve";
 import type { DataPoint, DrawingCallbacks, Hit, ResolvedEntry } from "./types";
 import { uid } from "../../uid.ts";
-import { ANNOTATION_TOOLS, textBoxes, type AnnotationToolType } from "./annotationtools";
+import { textBoxes } from "./annotationtools";
 import { rememberTrendlineTextClick, trendlineTextClicks, rememberRectangleTextClick, rectangleTextClicks } from "./drawingtext";
 import { pointToolSpec } from "./point-tools";
 import { DemonstrationPrimitive } from "./demonstration";
@@ -35,10 +35,7 @@ import { regressionFit } from "./linetools";
 import { isVolumeProfile, profilePoints } from "./volume-profile";
 import type { TickProfileSnapshot } from "../../../market/tickVolume.ts";
 import type { LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
-import { firstPatternPrice, lastPatternPrice } from "./barspattern";
-import { generateGhostBars, ghostSegmentSizes } from "./ghostfeed";
 import { alignGannIndex, alignGannPrice } from "./gann";
-import { DEFAULT_ICON_SIZE, iconSelection, onIconAssetLoaded } from "./icontools";
 
 // The pane cursor for each cursor tool (TradingView's pane--cursor-* classes:
 // dot and eraser are .cur images, demonstration and arrow the default arrow).
@@ -161,27 +158,23 @@ function definedOnly<T extends object>(obj: T): Partial<T> {
 }
 
 /**
- * Tools whose text is edited in place on the chart (TradingView): the Text
- * tool itself, rectangles ("+ Add text"), arrows and horizontal rays, and
- * the text-editing annotations (note / pin / table / callout / comment /
- * signpost). Every other tool's text lives in the settings Text tab
- * only — the standing rule (owner decision 28 Nov 2026): NO inline text
- * editing for trendlines (nor horizontal / vertical lines, shapes,
- * channels, …). Their edit path is hover → floating toolbar → settings
- * (A-039), like TradingView. This mirrors the schema's `inlineText`
- * capability plus the Text tool, whose schema leaves it false even
- * though the tool is itself an inline text box.
+ * Tools whose text is edited in place on the chart (TradingView):
+ * rectangles ("+ Add text"), arrows and horizontal rays. Every other
+ * tool's text lives in the settings Text tab only — the standing rule
+ * (owner decision 28 Nov 2026): NO inline text editing for trendlines
+ * (nor horizontal / vertical lines, shapes, channels, …). Their edit
+ * path is hover → floating toolbar → settings (A-039), like
+ * TradingView. This mirrors the schema's `inlineText` capability.
  */
 const INLINE_TEXT_EDIT_TYPES: ReadonlySet<string> = new Set([
-  "text", "rectangle", "arrow", "horzray",
-  "textnote", "pin", "table", "callout", "comment", "signpost",
+  "rectangle", "arrow", "horzray",
 ]);
 
 /**
  * A-032: screen bbox of one resolved drawing in pane pixels, intersected
  * with the pane — the floating toolbar anchors to the drawing's visible
  * part. Every geometry field the resolver can fill is consumed: anchors,
- * drawn/hit segments, extended segments, brush/curve points, the profile
+ * drawn/hit segments, extended segments, curve points, the profile
  * box, fib level lines (which span the anchor x-range) and position
  * stop/target rows (same x-range). Null when the entry has no geometry
  * or lies entirely off-pane.
@@ -308,11 +301,8 @@ export class DrawingToolsManager {
   private tool: DrawingTool = "none";
   private cursorMode: CursorMode = "cross";
   private readonly demo = new DemonstrationPrimitive();
-  private offIconAsset: () => void = () => undefined;
   private drawings: DrawingLine[] = [];
   private placing: PlacingState | null = null;
-  /** Brush stroke in progress: its points and the last pixel sampled. */
-  private brush: { kind: "brush" | "highlighter"; pts: DataPoint[]; last: Pt } | null = null;
   /** Pattern / wave being placed click by click: the points fixed so far. */
   private multi: { tool: DrawingType; pts: DataPoint[] } | null = null;
   private drag: DragState | null = null;
@@ -420,7 +410,6 @@ export class DrawingToolsManager {
     this.series.attachPrimitive(this.primitive);
     this.series.attachPrimitive(this.demo);
     this.series.attachPrimitive(this.measure);
-    this.offIconAsset = onIconAssetLoaded(() => this.primitive.setDrawings(this.drawings));
     this.container.addEventListener("mouseleave", this.handleMouseLeave);
     this.container.addEventListener("mousedown", this.handleMouseDown, true);
     this.container.addEventListener("dblclick", this.handleDblClick);
@@ -474,7 +463,6 @@ export class DrawingToolsManager {
     this.endMarquee();
     this.releaseCtrlPanLock();
     this.container.removeEventListener("mouseleave", this.handleMouseLeave);
-    this.offIconAsset();
     try {
       this.series.detachPrimitive(this.demo);
       this.series.detachPrimitive(this.measure);
@@ -696,7 +684,7 @@ export class DrawingToolsManager {
       // A-022: the owner's drawings are black — a new line tool starts
       // in DEFAULT_DRAWING_COLOR, not TradingView's blue. A saved
       // per-type style default still wins (see makeNew). Arrow, shapes,
-      // position and brush keep their own deliberate colours below.
+      // position keep their own deliberate colours below.
       color: DEFAULT_DRAWING_COLOR,
       width: DEFAULT_DRAWING_STROKE,
       createdTf: this.timeframe,
@@ -720,14 +708,13 @@ export class DrawingToolsManager {
       // Offset line defaults parallel and mirrored below so it's visible/draggable.
       return { ...two, type: "channel", time3: p1.time, price3: 2 * p1.price - p2.price };
     }
-    if (tool === "text") return { ...two, type: "text", text: "Text" };
     // TradingView's Arrow starts in its teal (#07BCD4, sampled from TV's
     // own Arrow help screenshot, 28 Nov 2026) with the head on its right
     // end — that is what makes it an arrow, not a trendline.
     if (tool === "arrow") return { ...two, type: "arrow", color: "#07BCD4", arrowEnd: true };
     // Shapes start in TradingView's colours, filled at the single default
     // opacity (DEFAULT_FILL_OPACITY — creation, dialog and renderer agree).
-    const shapeColor: Partial<Record<DrawingTool, string>> = { rectangle: "#9c27b0", ellipse: "#f23645", triangle: "#089981" };
+    const shapeColor: Partial<Record<DrawingTool, string>> = { rectangle: "#9c27b0" };
     const sc = shapeColor[tool];
     if (sc) return { ...two, type: tool as DrawingType, color: sc, fillOpacity: DEFAULT_FILL_OPACITY };
     return { ...two, type: tool as DrawingType };
@@ -770,26 +757,6 @@ export class DrawingToolsManager {
     return normalizeDrawingStrokeWidths({ ...(def ? { ...d, ...definedOnly(def) } : d), id: uid() });
   }
 
-  // TradingView's defaults: the brush in colorSkyBlue500 at 2px, the
-  // highlighter in colorRipeRed500Alpha20 at 20px.
-  private makeBrush(points: DataPoint[], kind: "brush" | "highlighter"): DrawingLine {
-    const first = points[0]!;
-    const last = points[points.length - 1]!;
-    const d: DrawingLine = {
-      id: uid(),
-      type: kind,
-      color: kind === "highlighter" ? "rgba(242, 54, 69, 0.2)" : "#00bcd4",
-      width: kind === "highlighter" ? 20 : DEFAULT_DRAWING_STROKE,
-      createdTf: this.timeframe,
-      time: first.time,
-      price: first.price,
-      time2: last.time,
-      price2: last.price,
-      points: points.map((p) => ({ time: p.time, price: p.price })),
-    };
-    const def = this.styleDefaults[kind];
-    return normalizeDrawingStrokeWidths(def ? { ...d, ...definedOnly(def) } : d);
-  }
 
   // Position tool, placed with one click like TradingView's: the entry is the
   // clicked price; stop and target sit 20 % of the visible bars' price range
@@ -1116,7 +1083,7 @@ export class DrawingToolsManager {
   /** Secondary-click cancellation is separate from primary placement and
    * double-click editing. Never delete a committed drawing on cancellation. */
   cancelContextGesture(): boolean {
-    const armed = this.tool !== "none" || !!this.placing || !!this.multi || !!this.brush || !!this.measure.startPoint();
+    const armed = this.tool !== "none" || !!this.placing || !!this.multi || !!this.measure.startPoint();
     if (!armed && !this.selectedIds.length && !this.marquee && !this.marqueeDrag) return false;
     this.tool = "none";
     this.marqueeDrag = null;
@@ -1173,11 +1140,6 @@ export class DrawingToolsManager {
     e.preventDefault();
     e.stopPropagation();
     this.select([hit.id]);
-    const target = this.drawings.find((x) => x.id === hit.id);
-    if (target && ANNOTATION_TOOLS[target.type as AnnotationToolType]?.editsText) {
-      this.cb.onEditText?.(hit.id, target.type === "table" ? this.tableCellAt(target, pos) : undefined);
-      return;
-    }
     // Double-clicking a drawing opens its settings (TradingView) — even on
     // a rectangle's text area. Inline text editing is the single-click
     // interaction on that area; a double-click is a settings gesture.
@@ -1195,7 +1157,7 @@ export class DrawingToolsManager {
     // Clearing a mere selection is not one — fall through so the menu
     // still opens on this click instead of eating it (a selected
     // drawing used to need two right-clicks: the first only deselected).
-    const armed = this.tool !== "none" || !!this.placing || !!this.multi || !!this.brush || !!this.measure.startPoint() || !!this.marquee || !!this.marqueeDrag;
+    const armed = this.tool !== "none" || !!this.placing || !!this.multi || !!this.measure.startPoint() || !!this.marquee || !!this.marqueeDrag;
     if (this.cancelContextGesture()) {
       if (armed) {
         e.preventDefault();
@@ -1518,14 +1480,6 @@ export class DrawingToolsManager {
     // Take the event over so the chart doesn't pan while drawing.
     e.preventDefault();
     e.stopPropagation();
-    // Brush: press, drag the stroke, release (TradingView's freehand tool).
-    if (this.tool === "brush" || this.tool === "highlighter") {
-      const raw = this.toPoint(pos);
-      if (!raw) { this.gestureRect = null; return; }
-      this.brush = { kind: this.tool, pts: [raw], last: pos };
-      this.placing = { p1: raw, startX: pos.x, startY: pos.y };
-      return;
-    }
     // Patterns and waves: a click per point, the next one following the
     // cursor, done on the last (TradingView's pointsCount()).
     if (pointToolSpec(this.tool)) {
@@ -1545,11 +1499,10 @@ export class DrawingToolsManager {
       this.primitive.setPreview(this.makePoints(tool, [...pts, pt]));
       return;
     }
-    // One-click tools: lines through a point, text, and TradingView's position tools.
+    // One-click tools: lines through a point, and TradingView's position tools.
     if (
       this.tool === "horizontal" ||
       this.tool === "vertical" ||
-      this.tool === "text" ||
       this.tool === "long-position" ||
       this.tool === "short-position"
     ) {
@@ -1638,16 +1591,6 @@ export class DrawingToolsManager {
       }
       return;
     }
-    if (this.brush) {
-      // Sample every 2px of travel.
-      if (dist(pos, this.brush.last) < 2) return;
-      const raw = this.toPoint(pos);
-      if (!raw) return;
-      this.brush.pts.push(raw);
-      this.brush.last = pos;
-      this.primitive.setPreview(this.makeBrush(this.brush.pts, this.brush.kind));
-      return;
-    }
     const pt = this.pointFor(pos, shiftKey, this.placementAnchorPx());
     if (!pt || !this.placing) return;
     this.primitive.setPreview(this.makeNew(this.tool, this.placing.p1, pt));
@@ -1687,13 +1630,6 @@ export class DrawingToolsManager {
       }
       return; // placed by clicks, not drags
     }
-    if (this.brush) {
-      const { pts, kind } = this.brush;
-      this.brush = null;
-      if (pts.length >= 2) this.commitDrawing(this.makeBrush(pts, kind));
-      else this.cancelPlacement();
-      return;
-    }
     const placing = this.placing!;
     if (!pos || dist(pos, { x: placing.startX, y: placing.startY }) < DRAG_COMMIT_THRESHOLD_PX) {
       return;
@@ -1703,15 +1639,10 @@ export class DrawingToolsManager {
   }
 
   private commitDrawing(raw: DrawingLine): void {
-    let d = raw.type === "signpost" ? this.withSignpostPosition(raw) : raw;
+    let d = raw;
     if (d.type === "trendangle") d = this.withScreenAngle(d);
     if (d.type === "regression") d = this.withRegressionAnchors(d);
-    if (d.type === "anchoredvwap") d = this.withVwapAnchor(d);
-    if (d.type === "barspattern" && !d.pattern) d = this.withBarsPattern(d);
-    if (d.type === "ghostfeed" && !d.ghostBars) d = this.withGhostBars(d);
     if (d.type === "gannsquare" && d.scaleRatio === undefined) d = { ...d, scaleRatio: this.chartScaleRatio() ?? undefined };
-    if (d.type === "icon" && d.icon === undefined) d = { ...d, icon: iconSelection.icon, iconSize: DEFAULT_ICON_SIZE, angle: Math.PI / 2 };
-    if (d.type === "emoji" && d.emoji === undefined) d = { ...d, emoji: iconSelection.emoji, iconSize: DEFAULT_ICON_SIZE, angle: Math.PI / 2 };
     this.lastCommitAt = Date.now();
     this.placing = null;
     this.primitive.setPreview(null);
@@ -1719,12 +1650,6 @@ export class DrawingToolsManager {
     this.drawings = [...this.drawings, d];
     this.primitive.setDrawings(this.drawings);
     this.cb.onAdd({ ...d });
-    if (d.type === "image" && !d.imageUrl) this.cb.onPickImage?.(d.id);
-    // TradingView opens its text editor as soon as a text tool lands.
-    if (ANNOTATION_TOOLS[d.type as AnnotationToolType]?.editsText) {
-      this.select([d.id]);
-      this.cb.onEditText?.(d.id, d.type === "table" ? [0, 0] : undefined);
-    }
     // The new drawing is selected even when the tool stays armed (M7) —
     // stay-in-mode used to return before selecting it.
     this.select([d.id]);
@@ -1736,59 +1661,14 @@ export class DrawingToolsManager {
   }
 
   /** Ghost feed: generate its bars, the average high−low being the chart's mean bar range (in ticks). */
-  private withGhostBars(d: DrawingLine): DrawingLine {
-    const idx = (d.points ?? []).map((p) => this.barIndex(p.time));
-    if (idx.some((i) => i === null)) return d;
-    const tick = this.tickSize();
-    const ranges = this.series
-      .data()
-      .map((b) => asOhlc(b))
-      .filter((b): b is OhlcBar => b !== null)
-      .map((b) => b.high - b.low);
-    const mean = ranges.length ? ranges.reduce((s, r) => s + r, 0) / ranges.length : tick;
-    const averageHL = d.averageHL ?? Math.round(mean / tick);
-    const variance = d.variance ?? 50;
-    return { ...d, averageHL, variance, ghostBars: generateGhostBars(ghostSegmentSizes(idx as number[]), averageHL * tick, variance) };
-  }
 
   /**
    * Bars pattern (addPoint / _preparePoint): copy the bars between the points,
    * put the first point on the first bar's high (close outside Bars mode)
    * raised 5% of the pane, and the second where the copy ends at 1:1.
    */
-  private withBarsPattern(d: DrawingLine): DrawingLine {
-    const [p, q] = d.points ?? [];
-    if (!p || !q) return d;
-    const from = chartClockFor(this.chart).to(Math.min(p.time, q.time));
-    const to = chartClockFor(this.chart).to(Math.max(p.time, q.time));
-    const bars = this.series
-      .data()
-      .filter((b) => (b.time as number) >= from && (b.time as number) <= to)
-      .map((b) => ({ time: chartClockFor(this.chart).from(b.time as number), bar: asOhlc(b) }))
-      .filter((x): x is { time: number; bar: OhlcBar } => x.bar !== null);
-    if (bars.length === 0) return d;
-    const pattern = bars.map(({ bar }) => [bar.open, bar.high, bar.low, bar.close] as [number, number, number, number]);
-    const mode = d.barsMode ?? "bars";
-    const anchor = mode === "bars" ? bars[0]!.bar.high : bars[0]!.bar.close;
-    const ya = this.series.priceToCoordinate(anchor);
-    const lifted = ya === null ? null : this.series.coordinateToPrice(ya - 0.05 * this.chart.paneSize().height);
-    const p0 = { time: bars[0]!.time, price: lifted ?? anchor };
-    const diff = lastPatternPrice(pattern, mode, false) - firstPatternPrice(pattern, mode, false);
-    const p1 = { time: bars[bars.length - 1]!.time, price: p0.price + diff };
-    return { ...d, pattern, points: [p0, p1], time: p0.time, price: p0.price, time2: p1.time, price2: p1.price };
-  }
 
   /** Anchored VWAP: the anchor sits on the VWAP's first value (the anchor bar's hlc3). */
-  private withVwapAnchor(d: DrawingLine): DrawingLine {
-    const p = d.points?.[0];
-    if (!p) return d;
-    const time = chartClockFor(this.chart).to(p.time);
-    const bar = this.series.data().find((b) => (b.time as number) >= time);
-    const ohlc = bar ? asOhlc(bar) : null;
-    if (!ohlc) return d;
-    const price = (ohlc.high + ohlc.low + ohlc.close) / 3;
-    return { ...d, points: [{ time: chartClockFor(this.chart).from(bar!.time as number), price }], time: chartClockFor(this.chart).from(bar!.time as number), price };
-  }
 
   /** Regression trend (_updateAnchorsPrice): its anchors sit on the base line's ends. */
   private withRegressionAnchors(d: DrawingLine): DrawingLine {
@@ -1876,34 +1756,6 @@ export class DrawingToolsManager {
     return { time, price: alignGannPrice(pt.price, other.price) };
   }
 
-  /** The table cell under a pane point (120px columns, rows of 14 × 1.3 + 16). */
-  private tableCellAt(d: DrawingLine, pos: Pt): [number, number] {
-    const p = d.points?.[0];
-    const x0 = p ? timeToX(this.ctx(), p.time) : null;
-    const y0 = p ? this.series.priceToCoordinate(p.price) : null;
-    if (x0 === null || y0 === null) return [0, 0];
-    const rowH = Math.ceil((d.fontSize ?? 14) * 1.3) + 16;
-    const cells = d.cells ?? [["", "", ""], ["", "", ""], ["", "", ""]];
-    const r = Math.min(cells.length - 1, Math.max(0, Math.floor((pos.y - y0) / rowH)));
-    const c = Math.min((cells[0]?.length ?? 3) - 1, Math.max(0, Math.floor((pos.x - x0) / 120)));
-    return [r, c];
-  }
-
-  /** A signpost keeps where it was clicked as a percentage between its bar and the pane edge. */
-  private withSignpostPosition(d: DrawingLine): DrawingLine {
-    const p = d.points?.[0];
-    if (!p) return d;
-    const bar = this.candleAt(p.time);
-    const y = this.series.priceToCoordinate(p.price);
-    if (!bar || y === null) return { ...d, signpostPos: 50 };
-    const yHigh = this.series.priceToCoordinate(bar.high);
-    const yLow = this.series.priceToCoordinate(bar.low);
-    const H = this.chart.paneSize().height;
-    if (yHigh !== null && y <= yHigh) return { ...d, signpostPos: yHigh > 0 ? ((yHigh - y) / yHigh) * 100 : 0 };
-    if (yLow !== null && y >= yLow) return { ...d, signpostPos: H > yLow ? -((y - yLow) / (H - yLow)) * 100 : 0 };
-    return { ...d, signpostPos: 0 };
-  }
-
   /** Curves get their control points as real anchors once both ends are placed. */
   private curveControls(tool: string, pts: DataPoint[]): DataPoint[] {
     if (pts.length < 2) return [];
@@ -1931,7 +1783,6 @@ export class DrawingToolsManager {
 
   private cancelPlacement(): void {
     this.placing = null;
-    this.brush = null;
     this.multi = null;
     this.clearPendingMove();
     this.primitive.setPreview(null);
@@ -2051,43 +1902,6 @@ export class DrawingToolsManager {
   }
 
   private dragPoint(drag: DragState, pos: Pt, shiftKey: boolean): DrawingLine | null {
-    const region = drag.hit.region;
-    if (region.kind === "imageCorner") {
-      // LineToolImage.setPoint: the opposite corner stays; the size follows the
-      // pointer, keeping the picture's natural aspect.
-      const o = drag.origin;
-      const c = drag.originEntry.pts?.[0];
-      if (!c || !o.cssWidth || !o.cssHeight) return null;
-      const nw = o.naturalWidth ?? o.cssWidth;
-      const nh = o.naturalHeight ?? o.cssHeight;
-      const sx = region.index % 2 === 0 ? -1 : 1;
-      const sy = region.index < 2 ? -1 : 1;
-      const fixed = { x: c.x - (sx * o.cssWidth) / 2, y: c.y - (sy * o.cssHeight) / 2 };
-      const k = Math.max(Math.abs(fixed.x - pos.x) / nw, Math.abs(fixed.y - pos.y) / nh);
-      const cssWidth = Math.round(nw * k);
-      const cssHeight = Math.round(nh * k);
-      if (cssWidth < 1 || cssHeight < 1) return null;
-      const centre = this.toPoint({ x: fixed.x + (sx * cssWidth) / 2, y: fixed.y + (sy * cssHeight) / 2 });
-      if (!centre) return null;
-      return { ...o, cssWidth, cssHeight, points: [centre], time: centre.time, price: centre.price };
-    }
-    if (region.kind === "iconCorner" || region.kind === "iconRotate") {
-      // TradingView's LineToolSvgIconBase.setPoint, in pane pixels.
-      const c = drag.originEntry.pts?.[0];
-      if (!c) return null;
-      const start = { x: drag.startX, y: drag.startY };
-      const angle0 = drag.origin.angle ?? Math.PI / 2;
-      if (region.kind === "iconRotate") {
-        const turn = Math.atan2(pos.y - c.y, pos.x - c.x) - Math.atan2(start.y - c.y, start.x - c.x);
-        return { ...drag.origin, angle: angle0 + turn };
-      }
-      const len0 = Math.hypot(start.x - c.x, start.y - c.y) || 1;
-      const size0 = drag.origin.iconSize ?? DEFAULT_ICON_SIZE;
-      const iconSize = Math.max(20, (size0 * Math.hypot(pos.x - c.x, pos.y - c.y)) / len0);
-      // Dragged through the centre: the glyph turns over.
-      const flipped = start.y >= c.y !== pos.y >= c.y || start.x <= c.x !== pos.x <= c.x;
-      return { ...drag.origin, iconSize, angle: flipped ? angle0 + Math.PI : angle0 };
-    }
     if (drag.hit.region.kind === "controlPoint") {
       // C2: dragging a curve's control point bends the curve; the anchors
       // and the other control point stay put.
@@ -2126,17 +1940,6 @@ export class DrawingToolsManager {
         const i1 = this.barIndex(pts[1]!.time);
         const scaleRatio = i0 !== null && i1 !== null && i0 !== i1 ? Math.abs((pts[1]!.price - pts[0]!.price) / (i1 - i0)) : drag.origin.scaleRatio;
         return { ...drag.origin, scaleRatio, points: pts, time: pts[0]!.time, price: pts[0]!.price, time2: pts[1]!.time, price2: pts[1]!.price };
-      }
-      if (drag.origin.type === "barspattern" && pts.length === 2) {
-        // The second point stays right of the first (and vice versa) by a bar at least.
-        const other = pts[index === 0 ? 1 : 0]!;
-        const bar = this.intervalSec;
-        const time = index === 1 ? Math.max(raw.time, other.time + bar) : Math.min(raw.time, other.time - bar);
-        pts[index] = { time, price: raw.price };
-        return { ...drag.origin, points: pts, time: pts[0]!.time, price: pts[0]!.price, time2: pts[1]!.time, price2: pts[1]!.price };
-      }
-      if (drag.origin.type === "anchoredvwap") {
-        return this.withVwapAnchor({ ...drag.origin, points: [raw] });
       }
       if (drag.origin.type === "frvp" || drag.origin.type === "avp") {
         pts[index] = raw;
@@ -2237,7 +2040,7 @@ export class DrawingToolsManager {
     return { ...origin, time: p1.time, price: p1.price, time2: p2.time, price2: p2.price };
   }
 
-  // Body-drag a brush stroke: every point moves by the same pixels.
+  // Body-drag a multi-point drawing: every point moves by the same pixels.
   // The pixel positions come from the STORED points (H4), not entry.pts:
   // entry.pts are the resolved (possibly extended / derived) positions.
   private shiftBrush(origin: DrawingLine, entry: ResolvedEntry, dx: number, dy: number): DrawingLine | null {
@@ -2458,7 +2261,6 @@ export class DrawingToolsManager {
     // Point-list tools: snap from the RESOLVED points (L3), so derived
     // anchors snap to where they are actually drawn — the trend angle's
     // second point (re-derived from its stored angle/distance) and the
-    // sector's projected third point — not to the stale stored raw anchor.
     // The pixel is converted back to data space, so no index mapping
     // between resolved and stored points is needed.
     if (e.pts && e.pts.length > 0) {

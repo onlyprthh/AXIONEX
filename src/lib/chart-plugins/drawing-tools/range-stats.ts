@@ -1,4 +1,4 @@
-import { tvTimeSpan } from "./forecast";
+import { tvTimeSpan } from "../../chart-time.ts";
 import { tvVolume } from "./measure";
 
 /**

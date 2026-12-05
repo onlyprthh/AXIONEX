@@ -94,55 +94,6 @@ describe("M3 — hit-testing follows the drawn geometry", () => {
     expect(hitTest([e], { x: 700, y: 500 })).toBeNull();
   });
 
-  it("cyclic lines: every repeated vertical hits across the pane", () => {
-    const d: DrawingLine = {
-      id: "cy-1",
-      type: "cycliclines",
-      ...px(100, 100),
-      time2: px(200, 100).time,
-      price2: px(200, 100).price,
-      points: [px(100, 100), px(200, 100)],
-      color: "#80ccdb",
-    } as DrawingLine;
-    const e = entry(d);
-    expect(e.extendedSegs).toContainEqual({ x1: 500, y1: 0, x2: 500, y2: 600 });
-    expect(hitTest([e], { x: 500, y: 300 })?.region).toEqual({ kind: "body" });
-    expect(hitTest([e], { x: 550, y: 300 })).toBeNull();
-  });
-
-  it("time cycles: the repeated arcs hit across the pane", () => {
-    const d: DrawingLine = {
-      id: "tc-1",
-      type: "timecycles",
-      ...px(100, 200),
-      time2: px(200, 200).time,
-      price2: px(200, 200).price,
-      points: [px(100, 200), px(200, 200)],
-      color: "#159980",
-    } as DrawingLine;
-    const e = entry(d);
-    expect(e.extendedSegs!.length).toBeGreaterThan(0);
-    // Top of the arc centred at (451,200) with radius 50.
-    expect(hitTest([e], { x: 451, y: 150 })?.region).toEqual({ kind: "body" });
-    expect(hitTest([e], { x: 451, y: 250 })).toBeNull();
-  });
-
-  it("sine line: the wave hits across the pane", () => {
-    const d: DrawingLine = {
-      id: "sn-1",
-      type: "sineline",
-      ...px(100, 200),
-      time2: px(200, 100).time,
-      price2: px(200, 100).price,
-      points: [px(100, 200), px(200, 100)],
-      color: "#159980",
-    } as DrawingLine;
-    const e = entry(d);
-    expect(e.extendedSegs!.length).toBeGreaterThan(0);
-    // The wave peaks at (0,100) — outside the anchors' box.
-    expect(hitTest([e], { x: 0, y: 100 })?.region).toEqual({ kind: "body" });
-    expect(hitTest([e], { x: 0, y: 300 })).toBeNull();
-  });
 
   it("trend angle: the derived segment is resolved and hit", () => {
     const d: DrawingLine = {

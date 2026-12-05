@@ -198,10 +198,6 @@ export interface ChartPreferences {
   watermarkFontSize: string;
   /** Scale lines (axis border) colour (empty = theme default). */
   colorScaleLines: string;
-  /** Bottom-bar navigation buttons: "Always visible" | "Visible on mouse over" | "Hidden". */
-  navigationButtons: string;
-  /** Bottom-bar pane buttons: "Always visible" | "Visible on mouse over" | "Hidden". */
-  paneButtons: string;
   /** Cursor menu: show the values tooltip on a long press (touch). */
   showLongPressValuesTooltip: boolean;
   // ── Trading (TradingView Settings → Trading) ──
@@ -500,8 +496,6 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   watermarkMode: "Ticker, Interval",
   watermarkFontSize: "64",
   colorScaleLines: "",
-  navigationButtons: "Visible on mouse over",
-  paneButtons: "Visible on mouse over",
   showLongPressValuesTooltip: true,
   // Trading defaults match Prtha's TradingView screenshots (all unchecked
   // in General; Appearance rows as shown there).
@@ -753,8 +747,6 @@ const STRING_PREF_KEYS = [
   "watermarkMode",
   "watermarkFontSize",
   "colorScaleLines",
-  "navigationButtons",
-  "paneButtons",
   "executionSoundName",
   "executionSoundVolume",
   "tradingControlsVisibility",
@@ -885,8 +877,6 @@ export const TEMPLATE_PREF_KEYS = [
   "watermarkMode",
   "watermarkFontSize",
   "colorScaleLines",
-  "navigationButtons",
-  "paneButtons",
   "showLongPressValuesTooltip",
   "tradingBuySellButtons",
   "oneClickTrading",

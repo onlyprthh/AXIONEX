@@ -7,6 +7,7 @@ import {
   ChartBarIncreasing,
   ChartLine,
   ChartNoAxesColumn,
+  CalendarClock,
   Camera,
   Copy,
   Download,
@@ -196,6 +197,9 @@ export interface TopToolbarProps {
    * toolbar buttons' disabled state (dimmed, never hidden). */
   canUndo?: boolean;
   canRedo?: boolean;
+  /** "Go to date": jump the chart to a date. Moved here from the removed
+      bottom bar (owner order, 5 Dec 2026); absent when not provided. */
+  onGoToDate?: (timeSec: number) => void;
   onOpenSettings: () => void;
   onFullscreen: () => void;
   overviewOn?: boolean;
@@ -227,6 +231,8 @@ const SNAPSHOT_KEYS = IS_MAC
  */
 export function TopToolbar(p: TopToolbarProps) {
   const [menu, setMenu] = useState<"interval" | "type" | "layout" | "snapshot" | null>(null);
+  const [goToOpen, setGoToOpen] = useState(false);
+  const [goTo, setGoTo] = useState("");
   const [customOpen, setCustomOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [customInitial, setCustomInitial] = useState("");
@@ -519,6 +525,39 @@ export function TopToolbar(p: TopToolbarProps) {
       <HeaderButton title="Redo (Ctrl + Shift + Z / Ctrl + Y)" onClick={p.onRedo} disabled={p.canRedo === false}>
         <Redo2 className="h-[22px] w-[22px]" strokeWidth={1.25} />
       </HeaderButton>
+      {/* "Go to date" moved here from the removed bottom bar (owner order,
+          5 Dec 2026): chart navigation sits with Undo/Redo in the top row.
+          The popover opens below the toolbar (Popover's default side). */}
+      {p.onGoToDate && (
+        <Popover
+          open={goToOpen}
+          onClose={() => setGoToOpen(false)}
+          trigger={
+            <HeaderButton title="Go to date" active={goToOpen} onClick={() => setGoToOpen((v) => !v)} className="axionex-toolbar-label">
+              <CalendarClock className="h-[22px] w-[22px]" strokeWidth={1.25} />
+              <span className="axionex-action-text hidden lg:inline">Go to date</span>
+            </HeaderButton>
+          }
+        >
+          <form
+            className="flex items-end gap-2 px-3 py-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const ms = Date.parse(`${goTo}T00:00:00`);
+              if (Number.isFinite(ms)) p.onGoToDate!(ms / 1000);
+              setGoToOpen(false);
+            }}
+          >
+            <label className="flex flex-col gap-1 text-[13px] text-muted-foreground">
+              Go to date
+              <input type="date" value={goTo} onChange={(e) => setGoTo(e.target.value)} className="h-8 text-[14px]" autoFocus />
+            </label>
+            <button type="submit" className="h-8 rounded bg-tv-active px-3 text-tv-active-foreground">
+              Go to
+            </button>
+          </form>
+        </Popover>
+      )}
       </div>
 
       {p.showFeedStatus !== false && <div className="flex min-w-0 flex-1 items-center overflow-hidden">

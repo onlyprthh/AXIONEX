@@ -173,13 +173,6 @@ describe("A-039 makeNew: a new trendline starts with empty text", () => {
     expect(d.fontSize).toBe(20);
   });
 
-  it("the Text tool still gets its factory 'Text' placeholder", () => {
-    built = buildManager("text");
-    click(built, 100, 100);
-    click(built, 300, 200);
-    expect(built.onAdd).toHaveBeenCalledTimes(1);
-    expect(built.onAdd.mock.calls[0]![0].text).toBe("Text");
-  });
 });
 
 describe("A-039 hover: a near-hover surfaces the drawing, a click does not grab it", () => {

@@ -4,21 +4,15 @@ import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import type { ResolvedEntry } from "./types";
 
 /**
- * TradingView's geometric shapes beyond rectangle / ellipse / triangle /
- * arrow, ported from line-tool-arrow-marker, -arrow-mark, -rotated-rectangle,
- * -path, -circle, -poly-line, -arc, -bezier-quadro, -bezier-cubic and the
- * Highlighter in -brush. Anchors live in the point list.
+ * TradingView's geometric shapes beyond rectangle, ported from
+ * -rotated-rectangle, -path, -circle, -bezier-quadro and -bezier-cubic.
+ * Anchors live in the point list.
  */
 
 export type ShapeToolType =
-  | "arrowmarker"
-  | "arrowup"
-  | "arrowdown"
   | "rotatedrect"
   | "path"
   | "circle"
-  | "polyline"
-  | "arc"
   | "curve"
   | "doublecurve";
 
@@ -26,14 +20,9 @@ export type ShapeToolType =
 // colorIguanaGreen500, colorTvBlue500, colorTanOrange500, colorSkyBlue500,
 // colorBerryPink500, colorDeepBlue500.
 export const SHAPE_TOOLS: Record<ShapeToolType, { points: number; color: string; name: string }> = {
-  arrowmarker: { points: 2, color: "#1e53e5", name: "Arrow marker" },
-  arrowup: { points: 1, color: "#089981", name: "Arrow mark up" },
-  arrowdown: { points: 1, color: "#cc2f3c", name: "Arrow mark down" },
   rotatedrect: { points: 3, color: "#4caf50", name: "Rotated rectangle" },
   path: { points: 0, color: "#2962ff", name: "Path" },
   circle: { points: 2, color: "#ff9800", name: "Circle" },
-  polyline: { points: 0, color: "#00bcd4", name: "Polyline" },
-  arc: { points: 3, color: "#e91e63", name: "Arc" },
   // Two clicks; the control points are added on commit (see controlPoints).
   curve: { points: 2, color: "#2962ff", name: "Curve" },
   doublecurve: { points: 2, color: "#673ab7", name: "Double curve" },
@@ -49,12 +38,6 @@ const norm = (a: P): P => scale(a, 1 / (len(a) || 1));
 function rgba(hex: string, alpha: number): string {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:[0-9a-f]{2})?$/i.exec(hex);
   return m ? `rgba(${parseInt(m[1]!, 16)}, ${parseInt(m[2]!, 16)}, ${parseInt(m[3]!, 16)}, ${alpha})` : hex;
-}
-
-/** Arrow head length for a given arrow length (TradingView's G()). */
-function headSize(t: number): number {
-  if (t < 92) return 18;
-  return Math.min(Math.max(Math.min(0.25 * t, 106), 18), 0.9 * t);
 }
 
 /**
@@ -96,66 +79,6 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
   const [a, b, c] = pts;
 
   switch (type) {
-    case "arrowmarker": {
-      if (!b) break;
-      let start = a!;
-      let v = sub(b, start);
-      if (len(v) < 22) {
-        start = add(b, scale(norm(v), -22));
-        v = sub(b, start);
-      }
-      const t = len(v);
-      const g = headSize(t);
-      const inset = t >= 35 ? 0.1 : 0;
-      const geo: P[] = [{ x: 0, y: 0 }, { x: t - g + g * inset, y: (1.22 * g) / 4 }, { x: t - g, y: (1.22 * g) / 2 }, { x: t, y: 0 }];
-      const o = norm(v);
-      const n = norm({ x: v.y, y: -v.x });
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      for (const q of geo) {
-        const p = add(add(start, scale(o, q.x)), scale(n, q.y));
-        ctx.lineTo(p.x, p.y);
-      }
-      ctx.lineTo(b.x, b.y);
-      for (let k = geo.length - 1; k >= 0; k--) {
-        const q = geo[k]!;
-        const p = add(add(start, scale(o, q.x)), scale(n, -q.y));
-        ctx.lineTo(p.x, p.y);
-      }
-      ctx.closePath();
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-      ctx.lineWidth = Math.max(2, Math.min(5, Math.round(0.02 * t)));
-      ctx.fillStyle = d.color;
-      ctx.strokeStyle = d.color;
-      ctx.stroke();
-      ctx.fill();
-      break;
-    }
-    case "arrowup":
-    case "arrowdown": {
-      // The 19.5 × 22px glyph, its tip on the point.
-      const s = type === "arrowup" ? 1 : -1;
-      const p = a!;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + 9.75, p.y + s * 12);
-      ctx.lineTo(p.x + 5, p.y + s * 12);
-      ctx.lineTo(p.x + 5, p.y + s * 22);
-      ctx.lineTo(p.x - 5, p.y + s * 22);
-      ctx.lineTo(p.x - 5, p.y + s * 12);
-      ctx.lineTo(p.x - 9.75, p.y + s * 12);
-      ctx.closePath();
-      ctx.fillStyle = d.color;
-      ctx.fill();
-      if (d.text) {
-        ctx.font = `14px -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = s === 1 ? "top" : "bottom";
-        ctx.fillText(d.text, p.x, p.y + s * 26);
-      }
-      break;
-    }
     case "rotatedrect": {
       if (!b) break;
       if (!c) {
@@ -179,15 +102,9 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
       stroke();
       break;
     }
-    case "path":
-    case "polyline": {
+    case "path": {
       ctx.beginPath();
       pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      if (type === "polyline" && pts.length > 2) {
-        ctx.closePath();
-        ctx.fillStyle = fill(0.2);
-        ctx.fill();
-      }
       ctx.lineJoin = "round";
       stroke();
       // TradingView's Path ends in an arrow by default, and the arrow can
@@ -197,7 +114,7 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
       // arrowhead, like the curve's. arrowEnd defaults ON: a path without
       // the field (legacy drawings) renders the arrow, matching the old
       // behaviour and TV's default.
-      if (type === "path" && pts.length >= 2) {
+      if (pts.length >= 2) {
         if (d.arrowStart) arrowhead(ctx, pts[1]!, pts[0]!, d.color);
         if (d.arrowEnd !== false) arrowhead(ctx, pts[pts.length - 2]!, pts[pts.length - 1]!, d.color);
       }
@@ -210,31 +127,6 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
       ctx.arc(a!.x, a!.y, r, 0, 2 * Math.PI);
       ctx.fillStyle = fill(0.2);
       ctx.fill();
-      stroke();
-      break;
-    }
-    case "arc": {
-      if (!b) break;
-      if (!c || distToLine(c, a!, b) < 1) {
-        ctx.beginPath();
-        ctx.moveTo(a!.x, a!.y);
-        ctx.lineTo(b.x, b.y);
-        stroke();
-        break;
-      }
-      // Half an ellipse on the chord a–b, as deep as the third point is far from it.
-      const chord = sub(b, a!);
-      const mid = scale(add(a!, b), 0.5);
-      const depth = distToLine(c, a!, b);
-      const side = Math.sign(cross(chord, sub(c, a!))) || 1;
-      const ang = Math.atan2(chord.y, chord.x);
-      ctx.beginPath();
-      ctx.ellipse(mid.x, mid.y, len(chord) / 2, depth, ang, 0, Math.PI, side < 0);
-      ctx.closePath();
-      ctx.fillStyle = fill(0.2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(mid.x, mid.y, len(chord) / 2, depth, ang, 0, Math.PI, side < 0);
       stroke();
       break;
     }

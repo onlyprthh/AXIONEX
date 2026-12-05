@@ -172,8 +172,10 @@ describe("chart settings and indicator library", () => {
     expect(screen.getByRole("checkbox", { name: "Horizontal grid lines" })).toBeChecked();
     expect(screen.getByRole("combobox", { name: "Watermark" })).toHaveTextContent("Ticker, Interval");
     expect(screen.getByRole("combobox", { name: "Scale text size" })).toHaveTextContent("12");
-    expect(screen.getByRole("combobox", { name: "Navigation" })).toHaveTextContent("Visible on mouse over");
-    expect(screen.getByRole("combobox", { name: "Pane" })).toHaveTextContent("Visible on mouse over");
+    // Bottom bar removed (owner order, 5 Dec 2026): the Buttons group's
+    // Navigation / Pane dropdowns are gone with it.
+    expect(screen.queryByRole("combobox", { name: "Navigation" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Pane" })).toBeNull();
     // TradingView's scale margins, measured live 26 Nov 2026: 7% top,
     // 4% bottom (right margin stays 10%).
     expect(screen.getByRole("spinbutton", { name: "Top" })).toHaveValue(7);

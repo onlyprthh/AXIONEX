@@ -214,38 +214,13 @@ describe("H2 — touch eraser / measure", () => {
   });
 });
 
-describe("H3 — highlighter width survives load", () => {
-  it("validateDrawing keeps a 20px highlighter at 20px", () => {
+describe("H3 — width clamping survives load", () => {
+  it("validateDrawing clamps widths to each tool's maximum", () => {
     const base = { id: "h1", color: "rgba(242, 54, 69, 0.2)", createdTf: "1h" } as DrawingLine;
-    expect(validateDrawing({ ...base, type: "highlighter", width: 20 }).width).toBe(20);
-    expect(validateDrawing({ ...base, type: "highlighter", width: 31 }).width).toBe(30);
-    expect(validateDrawing({ ...base, type: "brush", width: 30 }).width).toBe(2);
     expect(validateDrawing({ ...base, type: "trendline", width: 20 }).width).toBe(2);
     expect(validateDrawing({ ...base, type: "trendline", width: 0 }).width).toBe(0.5);
     expect(validateDrawing({ ...base, type: "trendline", width: 2 }).width).toBe(2);
     expect(validateDrawing({ ...base, type: "fibonacci", fibLevelsWidth: 3, fibLevelStyles: { "0.618": { width: 4 } } })).toMatchObject({ fibLevelsWidth: 2, fibLevelStyles: { "0.618": { width: 2 } } });
-  });
-
-  it("a persisted 20px highlighter still drags at 20px after setDrawings", () => {
-    const built = buildManager();
-    const hl: DrawingLine = {
-      id: "hl-1",
-      type: "highlighter",
-      width: 20,
-      color: "rgba(242, 54, 69, 0.2)",
-      ...px(100, 100),
-      time2: px(200, 150).time,
-      price2: px(200, 150).price,
-      points: [px(100, 100), px(200, 150)],
-    } as DrawingLine;
-    built.manager.setDrawings([hl]);
-    mouse("mousedown", built.container, 150, 125);
-    mouse("mousemove", window, 160, 135);
-    mouse("mouseup", window, 160, 135);
-    expect(built.onUpdate).toHaveBeenCalledTimes(1);
-    expect(built.onUpdate.mock.calls[0]![0].width).toBe(20);
-    built.manager.destroy();
-    built.container.remove();
   });
 });
 

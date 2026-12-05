@@ -17,10 +17,9 @@ describe("drawing settings schemas", () => {
     // Owner order (2 Dec 2026): the range 0.75–2 covers the intermediate
     // steps 1 and 1.5 too, not just the endpoints. 0.5 stays (existing
     // drawings sit at 0.5); the default stroke is still 2.
-    for (const tool of ["trendline", "rectangle", "curve", "position", "fibonacci", "brush", "datepricerange"]) {
+    for (const tool of ["trendline", "rectangle", "curve", "position", "fibonacci", "arrow", "datepricerange"]) {
       expect(drawingWidthsFor(tool)).toEqual([0.5, 0.75, 1, 1.5, 2]);
     }
-    expect(drawingWidthsFor("highlighter")).toEqual([2, 5, 10, 20, 30]);
   });
   it("widths 1 and 1.5 survive a set -> save -> reload round-trip", () => {
     // Every layer a picked width passes through is a RANGE clamp [0.5, 2],
@@ -464,8 +463,7 @@ describe("per-tool defaults and templates", () => {
       "0.5": { width: "3", lineStyle: "wavy" },
       invalid: { width: 2 },
     } })).toEqual({ width: 2, fibLevelsWidth: 2, fibLevelStyles: { "0.618": { width: 2, lineStyle: "dotted" } } });
-    expect(validateStylePatch("brush", { width: 25 })).toEqual({ width: 2 });
-    expect(validateStylePatch("highlighter", { width: 25 })).toEqual({ width: 25 });
+    expect(validateStylePatch("arrow", { width: 25 })).toEqual({ width: 2 });
   });
 
   it("defaults validate on read: out-of-range widths are clamped", () => {

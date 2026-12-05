@@ -200,7 +200,6 @@ export function DrawingToolbar({
   const patch = (p: Partial<DrawingLine>) => applyPatch(() => p);
   const toggle = (p: Exclude<Popup, null>) => setPopup((cur) => (cur === p ? null : p));
   const close = () => setPopup(null);
-  const isText = drawing.type === "text";
   // Volume profiles have no line colour / width / style: the renderer
   // never reads color/width/lineStyle for them (dialog D4). Showing those
   // buttons would patch dead fields — hide them, as the dialog hides the
@@ -212,9 +211,9 @@ export function DrawingToolbar({
   const lineSource = targets.find(isLineCapable);
   const fillSource = targets.find(isFillCapable);
   const textSource = targets.find(isTextCapable);
-  const showLine = !multi ? !isText && !isProfileDrawing : lineSource !== undefined;
+  const showLine = !multi ? !isProfileDrawing : lineSource !== undefined;
   const showFill = !multi ? TOOLBAR_FILL(drawing.type) : fillSource !== undefined;
-  const showText = !multi ? isText || TEXT_COLORED.has(drawing.type) : textSource !== undefined;
+  const showText = !multi ? TEXT_COLORED.has(drawing.type) : textSource !== undefined;
   const width = sharpDrawingWidth(
     (multi ? lineSource?.width : drawing.width) ?? drawing.width,
     (multi ? lineSource?.type : drawing.type) ?? drawing.type,
@@ -338,12 +337,12 @@ export function DrawingToolbar({
           onPick={(c) => applyPatch((d) => {
             if (!isTextCapable(d)) return null;
             const a = hexAlpha(d.textColor ?? d.color);
-            return d.type === "text" ? { color: withOpacity(c, a) } : { textColor: withOpacity(c, a) };
+            return { textColor: withOpacity(c, a) };
           })}
           onOpacity={(o) => applyPatch((d) => {
             if (!isTextCapable(d)) return null;
             const c = withOpacity(d.textColor ?? d.color, o);
-            return d.type === "text" ? { color: c } : { textColor: c };
+            return { textColor: c };
           })}
         />
       )}

@@ -1,9 +1,18 @@
 import type { CandlestickData, IChartApi, ISeriesApi, Logical, Time } from "lightweight-charts";
-import { optimalCandlestickWidth } from "../../lib/chart-plugins/drawing-tools/ghostfeed.ts";
 import { priceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
 import type { CandleData } from "../../lib/indicators.ts";
 import { KNOWN_CURRENCIES } from "./constants.ts";
 import { priceDigitsFor } from "../../lib/price-digits.ts";
+
+/** Optimal candlestick body width for a bar spacing (TradingView's
+ * candle geometry: narrow bars get a fixed 3px body, wider bars scale
+ * with an atan falloff, clamped to the bar spacing). */
+export function optimalCandlestickWidth(barSpacing: number, pixelRatio: number): number {
+  if (barSpacing >= 2.5 && barSpacing <= 4) return Math.floor(3 * pixelRatio);
+  const coeff = 1 - (0.2 * Math.atan(Math.max(4, barSpacing) - 4)) / (0.5 * Math.PI);
+  const res = Math.floor(barSpacing * coeff * pixelRatio);
+  return Math.max(Math.floor(pixelRatio), Math.min(res, Math.floor(barSpacing * pixelRatio)));
+}
 
 /** Check the painted body or wick under a point in chart-pane coordinates. */
 export function hitsCandlestick(

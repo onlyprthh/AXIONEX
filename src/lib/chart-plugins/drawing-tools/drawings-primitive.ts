@@ -243,7 +243,7 @@ const AXIS_SELECTION_COLOR = DRAWING_SELECTION_ACCENT;
 
 /** The prices a selected drawing marks on the price scale. */
 function spanPrices(d: DrawingLine): number[] {
-  if (d.type === "vertical" || d.type === "text") return [];
+  if (d.type === "vertical") return [];
   // Curves: anchors only — a control point's price is not an anchor price
   // (C1: a selected curve used to show three pills, one for the control).
   if (d.type === "curve" || d.type === "doublecurve") {

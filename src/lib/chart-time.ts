@@ -126,3 +126,23 @@ export function createChartClock(intraday:boolean,zone:string|null):ChartClock{
 const clocks=new WeakMap<object,ChartClock>();
 export function registerChartClock(owner:object,clock:ChartClock):void{clocks.set(owner,clock);}
 export function chartClockFor(owner:object|null|undefined):ChartClock{return (owner?clocks.get(owner):undefined)??{to:toChartTime,from:fromChartTime};}
+
+/** TimeSpanFormatter: every non-zero unit, "1d 2h 5m 3s". */
+export function tvTimeSpan(seconds: number): string {
+  const neg = seconds < 0;
+  let e = Math.abs(seconds);
+  const d = Math.floor(e / 86400);
+  e -= 86400 * d;
+  const h = Math.floor(e / 3600);
+  e -= 3600 * h;
+  const m = Math.floor(e / 60);
+  e -= 60 * m;
+  let out = "";
+  if (d) out += `${d}d `;
+  if (h) out += `${h}h `;
+  if (m) out += `${m}m `;
+  if (e) out += `${Math.round(e)}s `;
+  if (!out) out = "0s ";
+  if (neg) out = `-${out}`;
+  return out.trim();
+}

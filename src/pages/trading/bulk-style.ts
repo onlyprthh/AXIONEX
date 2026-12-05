@@ -16,10 +16,10 @@ import {
 import type { DrawingLine } from "./constants.ts";
 
 /** Line colour / width / style: the renderer reads them for every tool
- *  except text drawings and volume profiles (same rule as the floating
- *  toolbar's `!isText && !isProfile`). */
+ *  except volume profiles (same rule as the floating toolbar's
+ *  `!isProfile`). */
 export function isLineCapable(d: DrawingLine): boolean {
-  return d.type !== "text" && d.type !== "frvp" && d.type !== "avp";
+  return d.type !== "frvp" && d.type !== "avp";
 }
 
 /** Background (fill) controls: fillable tools, plus the range/profile
@@ -29,10 +29,10 @@ export function isFillCapable(d: DrawingLine): boolean {
   return FILLABLE_TYPES.has(d.type) || capabilitiesFor(d.type).toolbarFill;
 }
 
-/** Text colour: text drawings (their `color`) and the TEXT_COLORED tools
- *  (their `textColor`) — same rule as the floating toolbar. */
+/** Text colour: the TEXT_COLORED tools (their `textColor`) — same rule
+ *  as the floating toolbar. */
 export function isTextCapable(d: DrawingLine): boolean {
-  return d.type === "text" || TEXT_COLORED_TYPES.has(d.type);
+  return TEXT_COLORED_TYPES.has(d.type);
 }
 
 /** Price-label toggle: only the tools whose renderer reads

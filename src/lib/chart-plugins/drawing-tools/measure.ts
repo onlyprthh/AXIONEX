@@ -11,8 +11,7 @@ import type {
   SeriesType,
   Time,
 } from "lightweight-charts";
-import { chartClockFor, type ChartClock } from "../../chart-time.ts";
-import { tvTimeSpan } from "./forecast";
+import { chartClockFor, tvTimeSpan, type ChartClock } from "../../chart-time.ts";
 import { formatAxisTime } from "./axis-time";
 
 /**

@@ -22,13 +22,13 @@ import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
 import { notAvailable } from "./chart/notAvailable.ts";
 import { useTerminal } from "../terminal/use-terminal.ts";
-import { ChartControlsBar, ReplayToolbarRow, useLocalClock, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
+import { ReplayToolbarRow, useLocalClock, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
 import { type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
 import { chartClockFor, utcOffsetLabel } from "../lib/chart-time.ts";
 import type { LegendLine } from "../lib/chart-snapshot.ts";
-import { type DateRange, intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
+import { intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
 import { ChangeIntervalBox } from "./chart/ChangeIntervalBox.tsx";
 import { TopToolbar } from "./chart/TopToolbar.tsx";
 import { OwnerProfile } from "../owner/OwnerProfile.tsx";
@@ -319,40 +319,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   useEffect(() => {
     document.title = chartTitle(t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits);
   }, [t.selectedSymbol, titlePrice, currentStats?.changePct, t.pipDigits]);
-
-  // ── Date ranges: switch interval, then show the span once its bars load
-  const pendingRange = useRef<DateRange | null>(null);
-  const onRange = (r: DateRange) => {
-    pendingRange.current = r;
-    if (r.timeframe !== t.timeframe) t.setTimeframe(r.timeframe);
-    else applyRange();
-  };
-  const applyRange = useCallback(() => {
-    const r = pendingRange.current;
-    const candles = t.replayCandles ?? t.candles ?? [];
-    if (!r || !chartApi || r.timeframe !== t.timeframe || candles.length === 0) return;
-    pendingRange.current = null;
-    const toSec = (c: { time: number }) => (c.time > 1e12 ? Math.floor(c.time / 1000) : c.time);
-    const last = toSec(candles[candles.length - 1]!);
-    const first = toSec(candles[0]!);
-    const ts = chartApi.timeScale();
-    if (r.seconds === "all") {
-      // Every real bar; fitContent would also fit the future time scale.
-      ts.setVisibleLogicalRange({ from: 0, to: candles.length - 1 + 6 });
-      return;
-    }
-    const from =
-      r.seconds === "ytd" ? Date.UTC(new Date(last * 1000).getUTCFullYear(), 0, 1) / 1000 : last - r.seconds;
-    // The visible range is chart time: convert with this (active) pane's
-    // own clock, not the last-active pane's global shift.
-    ts.setVisibleRange({ from: chartClockFor(chartApi).to(Math.max(from, first)) as Time, to: chartClockFor(chartApi).to(last) as Time });
-  }, [chartApi, t.candles, t.replayCandles, t.timeframe]);
-  useEffect(() => {
-    // Runs again whenever new bars land, until the requested span is shown.
-    if (!pendingRange.current) return;
-    const id = window.requestAnimationFrame(applyRange);
-    return () => window.cancelAnimationFrame(id);
-  }, [applyRange]);
 
   const goTo = (timeSec: number) => {
     if (!chartApi) return;
@@ -919,6 +885,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           onToggleReplay={toggleReplay}
           onUndo={t.undoDrawing}
           onRedo={t.redoDrawing}
+          onGoToDate={goTo}
           canUndo={t.canUndoDrawing}
           canRedo={t.canRedoDrawing}
           onOpenSettings={toggleSettings}
@@ -1036,7 +1003,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 }}
               />
             )}
-            <ChartControlsBar onGoTo={goTo} canNavigate={chartApi !== null} onNavigate={navigateChart} navigationButtons={t.chartPrefs.navigationButtons} paneButtons={t.chartPrefs.paneButtons} onRange={onRange} timeframe={t.timeframe} />
           </div>
 
           <PanelMotion hosted={hosted} open={showBottom || collapsedBar} axis="y" size={showBottom ? bottomHeight : 40} className="axionex-bottom-motion">

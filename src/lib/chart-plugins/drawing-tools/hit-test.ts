@@ -1,11 +1,9 @@
 import { dist, distToSegment, type Pt, pointInBox } from "./geometry";
-import { imageCorners, textBoxes } from "./annotationtools";
+import { textBoxes } from "./annotationtools";
 import { hitFibArcs, hitFibCircles, hitRayFan, hitSpeedFan, hitSpiral, pitchfanTargets } from "./fibtools";
 import { gannBox, hitGannSquare } from "./gann";
-import { hitIconTool } from "./icontools";
 import { curvePath, sampleCurve } from "./shapetools";
-import { hitSector, rangeLabelBoxes } from "./measuretools";
-import { hitForecast } from "./forecast";
+import { rangeLabelBoxes } from "./measuretools";
 import { RECT_HANDLE_MIN_EDGE } from "./renderers";
 import type { Hit, HitRegion, PriceKey, ResolvedEntry, TimeKey } from "./types";
 
@@ -92,11 +90,10 @@ export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1, hover = fals
 }
 
 /** A "point" hit that is the drawing's body grab, not a handle: a
- * horizontal or vertical line is grabbed anywhere along it, and a text
- * tool anywhere in its text area. Every other type's "point" hit sits
- * on an anchor and is a handle. */
+ * horizontal or vertical line is grabbed anywhere along it. Every other
+ * type's "point" hit sits on an anchor and is a handle. */
 function isBodyPoint(e: ResolvedEntry, hit: Hit): boolean {
-  return hit.region.kind === "point" && (e.d.type === "horizontal" || e.d.type === "vertical" || e.d.type === "text");
+  return hit.region.kind === "point" && (e.d.type === "horizontal" || e.d.type === "vertical");
 }
 
 function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
@@ -119,22 +116,9 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       return hitVertical(e, p, tol);
     case "channel":
       return hitChannel(e, p, tol);
-    case "ellipse":
-    case "triangle":
-      return hitBoxShape(e, p, tol);
-    case "text":
-      return hitText(e, p, tol);
-    case "brush":
-    case "highlighter":
-      return hitBrush(e, p, tol);
-    case "arrowmarker":
-    case "arrowup":
-    case "arrowdown":
     case "rotatedrect":
     case "path":
     case "circle":
-    case "polyline":
-    case "arc":
       return hitVertices(e, p, tol) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
     case "curve":
     case "doublecurve": {
@@ -171,18 +155,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       }
       return null;
     }
-    case "xabcd":
-    case "cypher":
-    case "abcd":
-    case "headshoulders":
-    case "trianglepattern":
-    case "threedrives":
-    case "elliottimpulse":
-    case "elliottcorrection":
-    case "elliotttriangle":
-    case "elliottdouble":
-    case "elliotttriple":
-      return hitVertices(e, p, tol) ?? hitBrush(e, p, tol);
     case "horzray": {
       const a = e.pts?.[0];
       if (!a) return null;
@@ -203,12 +175,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
     case "schiffpitchfork":
     case "modschiffpitchfork":
     case "insidepitchfork":
-    case "cycliclines":
-    case "timecycles":
-    case "sineline":
-    case "barspattern":
-    case "ghostfeed":
-    case "anchoredvwap":
     case "pricerange":
     case "daterange":
     case "datepricerange": {
@@ -217,32 +183,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
         return bodyHit(e);
       return hitVertices(e, p, tol) ?? hitTextBox(e, p) ?? hitSegs(e, p, tol) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
     }
-    case "textnote":
-    case "pricenote":
-    case "pin":
-    case "callout":
-    case "comment":
-    case "pricelabel":
-    case "signpost":
-    case "flagmark":
-      return hitVertices(e, p, tol) ?? hitTextBox(e, p) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
-    case "image": {
-      const c = e.pts?.[0];
-      const { cssWidth: w, cssHeight: h } = e.d;
-      if (!c || !w || !h) return null;
-      if (e.state === "selected") {
-        const corners = imageCorners(c, w, h);
-        const corner = nearest<Hit>(
-          corners.map((corner, i) => ({ dist: dist(p, corner), value: { id: e.d.id, region: { kind: "imageCorner", index: i } } as Hit })),
-          tol.handle,
-        );
-        if (corner) return corner;
-      }
-      const inside = p.x >= c.x - w / 2 && p.x <= c.x + w / 2 && p.y >= c.y - h / 2 && p.y <= c.y + h / 2;
-      return inside ? { id: e.d.id, region: { kind: "body" } } : null;
-    }
-    case "table":
-      return hitTextBox(e, p) ?? hitVertices(e, p, tol);
     case "gannbox": {
       // Its two points plus the other two corners; inside the box (filled) is the body.
       const [a, b] = e.pts ?? [];
@@ -289,12 +229,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       if (distToSegment(p, a, b) <= tol.line) return { id: e.d.id, region: { kind: "body" } };
       const on = e.d.type === "fibarcs" ? hitFibArcs(a, b, p, tol.curve) !== null : hitFibCircles(a, b, p, tol.curve);
       return on ? { id: e.d.id, region: { kind: "body" } } : null;
-    }
-    case "forecast": {
-      const v = hitVertices(e, p, tol);
-      const [a, b] = e.pts ?? [];
-      if (v || !a || !b) return v;
-      return hitForecast(e.d.id, { source: a, target: b }, p) ? { id: e.d.id, region: { kind: "body" } } : null;
     }
     case "frvp":
     case "avp": {
@@ -352,13 +286,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
         : Math.abs(p.x - label.x) <= 90 && Math.abs(p.y - label.y) <= 16;
       return inside ? { id: e.d.id, region: { kind: "body" } } : null;
     }
-    case "sector": {
-      const [a, b, c] = e.pts ?? [];
-      const v = hitVertices(e, p, tol);
-      if (v || !a || !b) return v;
-      const on = distToSegment(p, a, b) <= tol.line || (c !== undefined && (distToSegment(p, a, c) <= tol.line || hitSector(a, b, c, p)));
-      return on ? { id: e.d.id, region: { kind: "body" } } : null;
-    }
     case "fibspiral": {
       const [a, b] = e.pts ?? [];
       const v = hitVertices(e, p, tol);
@@ -369,9 +296,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       }
       return null;
     }
-    case "icon":
-    case "emoji":
-      return hitIconTool(e, p, tol.handle);
     case "fibextension3":
     case "fibchannel":
     case "fibtimezone":
@@ -388,7 +312,7 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
 function hitTextBox(e: ResolvedEntry, p: Pt): Hit | null {
   const r = textBoxes.get(e.d.id);
   if (!r) return null;
-  const pad = e.d.type === "table" ? 9 : 8;
+  const pad = 8;
   return p.x >= r.x - pad && p.x <= r.x + r.w + pad && p.y >= r.y - pad && p.y <= r.y + r.h + pad ? bodyHit(e) : null;
 }
 
@@ -454,30 +378,7 @@ function hitChannel(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   return onMain || onOff ? bodyHit(e) : null;
 }
 
-// Ellipse / triangle: corner anchors resize, body = inside the bounding box.
-function hitBoxShape(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
-  const corner = rectCornerHit(e, p, tol);
-  if (corner) return corner;
-  return pointInBox(p, e.x1, e.y1, e.x2, e.y2, tol.line) ? bodyHit(e) : null;
-}
 
-function hitText(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  if (e.x1 === null || e.y1 === null) return null;
-  const size = e.d.fontSize ?? 14;
-  const lines = (e.d.text ?? "Text").split("\n");
-  const longest = lines.reduce((m, l) => Math.max(m, l.length), 4);
-  const w = longest * size * 0.6;
-  const h = lines.length * size * 1.3;
-  const inside =
-    p.x >= e.x1 - tol.line &&
-    p.x <= e.x1 + w + tol.line &&
-    p.y >= e.y1 - tol.line &&
-    p.y <= e.y1 + h + tol.line;
-  return inside
-    ? { id: e.d.id, region: { kind: "point", timeKey: "time", priceKey: "price" } }
-    : null;
-}
 
 function pointHit(e: ResolvedEntry, timeKey: TimeKey | null, priceKey: PriceKey | null): Hit {
   return { id: e.d.id, region: { kind: "point", timeKey, priceKey } };
@@ -618,12 +519,6 @@ function rectEdgeCands(e: ResolvedEntry, p: Pt): { dist: number; value: Hit }[] 
       : []),
   ];
   return edges.map((edge) => ({ dist: dist(p, edge), value: { id: e.d.id, region: edge.region } }));
-}
-
-// Each corner maps to the time/price keys it controls, so dragging a derived
-// corner (e.g. x1,y2) resizes via time + price2 like TradingView.
-function rectCornerHit(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  return nearest<Hit>(rectCornerCands(e, p), tol.handle);
 }
 
 function rectCornerCands(e: ResolvedEntry, p: Pt): { dist: number; value: Hit }[] {

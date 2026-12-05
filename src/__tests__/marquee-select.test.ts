@@ -102,19 +102,6 @@ describe("marquee geometry", () => {
     expect(drawingIntersectsMarquee(e, R(300, 0, 400, 600), PANE)).toBe(false);
   });
 
-  it("selects a brush stroke along its polyline", () => {
-    const e = entry({
-      d: { id: "b", type: "brush" } as DrawingLine,
-      pts: [
-        { x: 100, y: 100 },
-        { x: 200, y: 0 },
-        { x: 300, y: 100 },
-      ],
-    });
-    expect(drawingIntersectsMarquee(e, R(150, 40, 250, 60), PANE)).toBe(true);
-    expect(drawingIntersectsMarquee(e, R(400, 400, 500, 500), PANE)).toBe(false);
-  });
-
   it("selects a curve along its sampled path, not its anchor line", () => {
     // Anchors (0,100)-(200,100) with control point (100,0): the curve
     // passes THROUGH the control point, apexing at (100,0) — so a
@@ -172,25 +159,6 @@ describe("marquee geometry", () => {
       } as never,
     });
     expect(drawingIntersectsMarquee(e, R(150, 100, 250, 200), PANE)).toBe(true);
-    expect(drawingIntersectsMarquee(e, R(300, 300, 400, 400), PANE)).toBe(false);
-  });
-
-  it("selects text by its estimated label box", () => {
-    const e = entry({
-      d: { id: "tx", type: "text", text: "Hello", fontSize: 14 } as DrawingLine,
-      x1: 100,
-      y1: 100,
-    });
-    expect(drawingIntersectsMarquee(e, R(130, 110, 200, 200), PANE)).toBe(true);
-    expect(drawingIntersectsMarquee(e, R(200, 200, 300, 300), PANE)).toBe(false);
-  });
-
-  it("selects an icon by its frame box", () => {
-    const e = entry({
-      d: { id: "i", type: "icon", iconSize: 72 } as DrawingLine,
-      pts: [{ x: 200, y: 200 }],
-    });
-    expect(drawingIntersectsMarquee(e, R(220, 220, 300, 300), PANE)).toBe(true);
     expect(drawingIntersectsMarquee(e, R(300, 300, 400, 400), PANE)).toBe(false);
   });
 

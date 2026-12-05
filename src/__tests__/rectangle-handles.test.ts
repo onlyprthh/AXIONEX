@@ -110,18 +110,6 @@ describe("rectangle handles", () => {
     expect(hitTest([rect()], { x: 50, y: 50 })).toBeNull();
     expect(hitTest([rect()], { x: 200, y: 50 })).toBeNull();
   });
-
-  it("does not give edge handles to an ellipse (unverified on live TV)", () => {
-    const ellipse = { ...rect(), d: { ...rect().d, type: "ellipse" as const } };
-    // Edge midpoints land on the ellipse body, never a single-key resize.
-    expect(hitTest([ellipse], { x: 200, y: 100 })?.region.kind).toBe("body");
-    expect(hitTest([ellipse], { x: 100, y: 150 })?.region.kind).toBe("body");
-    expect(hitTest([ellipse], { x: 100, y: 100 })?.region).toEqual({
-      kind: "point",
-      timeKey: "time",
-      priceKey: "price",
-    });
-  });
 });
 
 describe("rectangle resize cursors", () => {

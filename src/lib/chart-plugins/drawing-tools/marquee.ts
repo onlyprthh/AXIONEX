@@ -42,7 +42,6 @@
  */
 import { textBoxes } from "./annotationtools";
 import type { Pt } from "./geometry";
-import { DEFAULT_ICON_SIZE, iconCorners } from "./icontools";
 import { rangeLabelBoxes } from "./measuretools";
 import { curvePath, sampleCurve } from "./shapetools";
 import type { ResolvedEntry } from "./types";
@@ -142,33 +141,14 @@ function bboxOf(points: Pt[]): Box | null {
  * here: their drawn line is `seg` / `extendedSegs`, not the anchor list.
  */
 const POLYLINE_TYPES = new Set([
-  "brush",
-  "highlighter",
   "path",
-  "polyline",
-  "arc",
-  "arrowmarker",
-  "arrowup",
-  "arrowdown",
   "rotatedrect",
-  "xabcd",
-  "cypher",
-  "abcd",
-  "headshoulders",
-  "trianglepattern",
-  "threedrives",
-  "elliottimpulse",
-  "elliottcorrection",
-  "elliotttriangle",
-  "elliottdouble",
-  "elliotttriple",
 ]);
 
 /**
  * Tools the point hit test already grabs by their anchors' bounding box
  * (hitHull) or whose rendered shape is an area / curve that segment
- * tests cannot cover exactly: fans, arcs, circles, gann, spiral,
- * sector, forecast, and the annotation / pattern tools' area fallback.
+ * tests cannot cover exactly: fans, arcs, circles, gann, spiral.
  * Line tools are deliberately absent — their bounding box is mostly
  * empty space.
  */
@@ -182,23 +162,9 @@ const HULL_TYPES = new Set([
   "schiffpitchfork",
   "modschiffpitchfork",
   "insidepitchfork",
-  "cycliclines",
-  "timecycles",
-  "sineline",
-  "barspattern",
-  "ghostfeed",
-  "anchoredvwap",
   "pricerange",
   "daterange",
   "datepricerange",
-  "textnote",
-  "pricenote",
-  "pin",
-  "callout",
-  "comment",
-  "pricelabel",
-  "signpost",
-  "flagmark",
   "fibextension3",
   "fibchannel",
   "fibtimezone",
@@ -210,8 +176,6 @@ const HULL_TYPES = new Set([
   "pitchfan",
   "fibspeedfan",
   "fibspiral",
-  "sector",
-  "forecast",
   "gannfixed",
   "gannsquare",
   "circle",
@@ -314,41 +278,14 @@ export function drawingIntersectsMarquee(
     });
   }
   if (
-    (t === "rectangle" || t === "ellipse" || t === "triangle" || t === "gannbox") &&
+    (t === "rectangle" || t === "gannbox") &&
     e.x1 !== null && e.y1 !== null && e.x2 !== null && e.y2 !== null
   ) {
-    // Ellipse / triangle use their bounding box — an over-approximation
-    // at the corners, matching the point hit test (hitBoxShape).
     boxes.push({
       left: Math.min(e.x1, e.x2),
       right: Math.max(e.x1, e.x2),
       top: Math.min(e.y1, e.y2),
       bottom: Math.max(e.y1, e.y2),
-    });
-  }
-  if (t === "image") {
-    const c = pts[0];
-    const { cssWidth: w, cssHeight: h } = e.d;
-    if (c && w && h) {
-      boxes.push({ left: c.x - w / 2, right: c.x + w / 2, top: c.y - h / 2, bottom: c.y + h / 2 });
-    }
-  }
-  if ((t === "icon" || t === "emoji") && pts[0]) {
-    const size = e.d.iconSize ?? DEFAULT_ICON_SIZE;
-    const corners = iconCorners(pts[0], size, e.d.angle ?? Math.PI / 2);
-    const box = bboxOf(corners);
-    if (box) boxes.push(box);
-  }
-  if (t === "text" && e.x1 !== null && e.y1 !== null) {
-    // Same estimate as the point hit test (hitText).
-    const size = e.d.fontSize ?? 14;
-    const lines = (e.d.text ?? "Text").split("\n");
-    const longest = lines.reduce((m, l) => Math.max(m, l.length), 4);
-    boxes.push({
-      left: e.x1,
-      right: e.x1 + longest * size * 0.6,
-      top: e.y1,
-      bottom: e.y1 + lines.length * size * 1.3,
     });
   }
   const tb = textBoxes.get(e.d.id);
