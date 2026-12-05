@@ -10,6 +10,22 @@ import { SYNC_PRESERVED_EVENT, type PreservedEntry } from "../services/sync/pres
 import type { SyncOp } from "../services/sync/journal.ts";
 import type { SyncDiagnostics, TableDiagnostic } from "../services/syncDiagnostics.ts";
 import { summarizeSync, HEALTH_TEXT, HEALTH_DOT } from "../lib/diagnostics-presentation.ts";
+import { useOwnerProfile } from "../owner/profile-context.ts";
+import { getBaselineRevision } from "../services/revisions.ts";
+
+/** "Why isn't this syncing?" snapshot (step 4, 5 Dec 2026) — one plain-language answer per blocker. */
+interface SyncWhy {
+  email: string | null;
+  access: string;
+  tokenExpiresInMs: number | null;
+  lastRefresh: { at: string; ok: boolean } | null;
+  hydrated: boolean;
+  uncertainOps: number;
+  mismatch: { queued: number; liveUserId: string | null } | null;
+  retryAttempts: number;
+  retryLastError: string | null;
+  retryNextAtMs: number;
+}
 
 /**
  * Persistence diagnostics (Phase 4, brief §13).
@@ -77,6 +93,9 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
   const [recheckResult, setRecheckResult] = useState("");
   const [preservedBusy, setPreservedBusy] = useState<string | null>(null);
   const [ops, setOps] = useState<SyncOp[] | null>(null);
+  const [syncWhy, setSyncWhy] = useState<SyncWhy | null>(null);
+  const [copied, setCopied] = useState(false);
+  const ownerProfile = useOwnerProfile();
 
   const ackTimestamp=diag?.tables.find(t=>t.table==="drawings")?.lastAckAt;
   const ackCount=diag?.tables.find(t=>t.table==="drawings")?.acks;
@@ -126,6 +145,21 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
     const journal=await import("../services/sync/journal.ts");
     const owner=sb.getStoredSupabaseUserId();
     setOps(owner?journal.listJournalOps(owner):[]);
+    // "Why isn't this syncing?" snapshot — session, gate, drain.
+    const mismatch = sb.getMismatchedQueueOwner();
+    const expiry = sb.getSessionExpiryMs();
+    setSyncWhy({
+      email: ownerProfile?.profile?.email ?? null,
+      access: ownerProfile?.access ?? "unknown",
+      tokenExpiresInMs: expiry === null ? null : expiry - Date.now(),
+      lastRefresh: sb.getLastSessionRefresh(),
+      hydrated: sb.isPrefsHydrated(),
+      uncertainOps: sb.countBaseUncertainPrefsOps(),
+      mismatch: mismatch ? { queued: mismatch.queued, liveUserId: mismatch.liveUserId } : null,
+      retryAttempts: sb.getRetryState().attempts,
+      retryLastError: sb.getRetryState().lastError,
+      retryNextAtMs: sb.getRetryState().nextRetryAtMs,
+    });
     // Pull the server's preserved archive into the local mirror (a tab
     // that never drained the winning op only learns about displaced
     // versions this way). Throttled inside; safe to call every refresh.
@@ -184,6 +218,42 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
       void refresh();
     }
   };
+
+  const copyDiagnostics = async () => {
+    const blob = {
+      at: new Date().toISOString(),
+      why: syncWhy,
+      pendingTotal: diag?.pendingTotal ?? null,
+      attentionTotal: diag?.attentionTotal ?? null,
+      nextRetryAtMs: diag?.nextRetryAtMs ?? null,
+      ops: (ops ?? []).map((op) => ({
+        id: op.id,
+        table: op.table,
+        row_key: op.row_key,
+        kind: op.kind,
+        base_revision: op.base_revision,
+        server_revision: getBaselineRevision(op.row_key),
+        attempts: op.attempts,
+        attention: op.attention ?? null,
+        last_error: op.last_error ?? null,
+        next_retry_at_ms: op.next_retry_at_ms ?? null,
+      })),
+      tables: (diag?.tables ?? []).map((t) => ({ table: t.table, state: t.state, pending: t.pending, lastAckAt: t.lastAckAt, lastError: t.lastError })),
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(blob, null, 2));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  // S5 (5 Dec 2026): while a stall is active, Discard is hidden —
+  // discardJournalOp would succeed for the 291 (most have acked
+  // copies at rev 1453) and drop the owner's latest edits.
+  const stallActive = !!syncWhy && (!!syncWhy.mismatch || (!syncWhy.hydrated && syncWhy.uncertainOps > 0));
+  const whyOpen = !!diag && diag.pendingTotal > 0 && (!!syncWhy?.mismatch || (!!syncWhy && !syncWhy.hydrated));
 
   const quarantine = async () => {
     const { quarantineOutbox } = await import("../services/syncRecovery.ts");
@@ -375,6 +445,50 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
             </button>
             {showDetails && (
               <div className="mt-3 space-y-3">
+          {/* Why isn't this syncing? (step 4, 5 Dec 2026) — one
+              plain-language answer per blocker: session, gate, drain. */}
+          <details className="rounded-lg border border-border p-3" open={whyOpen ? true : undefined}>
+            <summary className="cursor-pointer font-medium">Why isn&apos;t this syncing?</summary>
+            {syncWhy ? (
+              <div className="mt-2 space-y-1.5">
+                <p>
+                  <span className="font-medium">Session: </span>
+                  {syncWhy.email ? `${syncWhy.email} (${syncWhy.access})` : `signed out (${syncWhy.access})`}
+                  {syncWhy.tokenExpiresInMs === null ? " · token expiry unknown" : syncWhy.tokenExpiresInMs <= 0 ? " · token expired" : ` · token expires in ${Math.round(syncWhy.tokenExpiresInMs / 1000)}s`}
+                  {syncWhy.lastRefresh ? ` · last refresh ${formatTime(syncWhy.lastRefresh.at)} ${syncWhy.lastRefresh.ok ? "succeeded" : "failed"}` : " · no refresh attempted yet"}
+                </p>
+                <p>
+                  <span className="font-medium">Preferences gate: </span>
+                  {syncWhy.hydrated ? "open — the cloud row has been seen" : "closed — waiting for the cloud preferences to load"}
+                  {!syncWhy.hydrated && syncWhy.uncertainOps > 0 ? ` · ${syncWhy.uncertainOps} queued write(s) have no observed base and are held` : ""}
+                </p>
+                <p>
+                  <span className="font-medium">Last drain: </span>
+                  {syncWhy.retryAttempts > 0
+                    ? `${syncWhy.retryAttempts} failed attempt(s)${syncWhy.retryLastError ? ` — ${syncWhy.retryLastError}` : ""}${syncWhy.retryNextAtMs ? ` · next retry ${new Date(syncWhy.retryNextAtMs).toLocaleTimeString()}` : ""}`
+                    : "no failed attempts recorded"}
+                </p>
+                {syncWhy.mismatch && (
+                  <p>
+                    <span className="font-medium">Queue owner: </span>
+                    {syncWhy.mismatch.liveUserId
+                      ? `${syncWhy.mismatch.queued} queued write(s) belong to a different session — sign in as the owner to drain them`
+                      : `${syncWhy.mismatch.queued} queued write(s) are waiting for sign-in`}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void copyDiagnostics()}
+                  className="mt-1 rounded-full border border-border px-2.5 py-1 text-[11px] hover:bg-muted"
+                >
+                  {copied ? "Copied" : "Copy diagnostics"}
+                </button>
+              </div>
+            ) : (
+              <p className="mt-2 text-muted-foreground">Loading…</p>
+            )}
+          </details>
+
           {/* Per-table state */}
           <details className="rounded-lg border border-border p-3" open={diag.tables.some(t=>t.state==="attention"||t.state==="offline"||t.state==="retrying") ? true : undefined}>
             <summary className="cursor-pointer font-medium">Saved data by category <span className="ml-1 font-normal text-muted-foreground">({diag.tables.filter(t=>t.state==="synced").length} with recorded saves)</span></summary>
@@ -471,8 +585,11 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                         {op.next_retry_at_ms ? ` · next retry ${new Date(op.next_retry_at_ms).toLocaleTimeString()}` : ""}
                         {op.attention ? ` · Attention: ${op.attention}` : ""}
                         {op.last_error ? ` · Last error: ${op.last_error}` : ""}
+                        {op.base_revision != null && getBaselineRevision(op.row_key) != null && getBaselineRevision(op.row_key)! - op.base_revision > 0
+                          ? ` · base rev ${op.base_revision} vs server rev ${getBaselineRevision(op.row_key)}${getBaselineRevision(op.row_key)! - op.base_revision > 50 ? " (stale)" : ""}`
+                          : ""}
                       </p>
-                      {op.attention && (
+                      {op.attention && !stallActive && (
                         <div className="mt-1.5">
                           <button
                             type="button"
@@ -483,6 +600,9 @@ export function SyncDiagnosticsPanel({ onClose,symbol,drawings=[] }: { onClose: 
                             Discard this queued write
                           </button>
                         </div>
+                      )}
+                      {op.attention && stallActive && (
+                        <p className="mt-1.5 text-muted-foreground">Discard is paused while sync is stalled — the queued write is the only copy of your latest edit.</p>
                       )}
                     </div>
                   ))}

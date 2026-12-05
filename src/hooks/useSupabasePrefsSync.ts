@@ -11,6 +11,7 @@ import {
 import {
   dispatchSyncStatus,
   getStoredSupabaseUserId,
+  isPrefsHydrated,
   markPrefsHydrated,
   pendingOpsForScope,
   queueAtomicMutationsSync,
@@ -213,10 +214,15 @@ export function useSupabasePrefsSync(enabled=true): void {
     // 10 s cap); it resets once an attempt proceeds past the
     // staleness check, i.e. a merge is about to land.
     let retryCount = 0;
-    const owner = workspaceScope();
     let inFlight = false;
     let again = false;
     const attempt = () => {
+      // S2 pull watchdog (5 Dec 2026): re-read the workspace scope
+      // inside attempt() on EVERY call — the owner captured at effect
+      // setup is stale when the page loaded signed out and the user
+      // signs in later (or the session restores). A stale null owner
+      // used to return early forever with no retry scheduled.
+      const owner = workspaceScope();
       // A-021: a staged local edit must never block the mount pull —
       // the pull is what opens the upload gate (markPrefsHydrated),
       // and a pre-pull edit used to deadlock the load (pending set →
@@ -407,6 +413,17 @@ export function useSupabasePrefsSync(enabled=true): void {
                 observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
               }
               if (confirmed) markPrefsHydrated();
+              else {
+                // S2 (5 Dec 2026): the patch apply is unconfirmed — a
+                // concurrent local edit raced the apply. Schedule a
+                // retry instead of leaving the gate closed with no
+                // later attempt (the old code set nothing and the pull
+                // only re-ran on a remote event).
+                if (retryTimer) clearTimeout(retryTimer);
+                const delay = Math.min(500 * 2 ** retryCount, 10000);
+                retryCount += 1;
+                retryTimer = setTimeout(() => attempt(), delay);
+              }
             } finally { applyingRemoteRef.current = false; }
             return;
           }
@@ -464,6 +481,16 @@ export function useSupabasePrefsSync(enabled=true): void {
           // the apply; the flag stays closed until a later attempt
           // lands the merge.)
           if (confirmed) markPrefsHydrated();
+          else {
+            // S2 (5 Dec 2026): schedule that later attempt — the old
+            // code left no retry scheduled on this path, so an
+            // unconfirmed apply stalled the gate until the next
+            // remote event (if any).
+            if (retryTimer) clearTimeout(retryTimer);
+            const delay = Math.min(500 * 2 ** retryCount, 10000);
+            retryCount += 1;
+            retryTimer = setTimeout(() => attempt(), delay);
+          }
         } finally { applyingRemoteRef.current = false; }
         migrateFavorites();
         migrateLegacySettings();
@@ -478,9 +505,26 @@ export function useSupabasePrefsSync(enabled=true): void {
     };
     window.addEventListener("nexus-sync-remote", onRemote);
     attempt();
+    // S2 pull watchdog (5 Dec 2026): re-run the pull on focus, online,
+    // and every 10 s until the gate opens. The stale-branch retry
+    // above covers failed lookups, but a pull that never ran (signed
+    // out at mount, or an unconfirmed apply with no remote event after
+    // it) had no trigger at all — the gate stayed closed and the 291
+    // queued writes never drained. The interval clears itself once
+    // the gate opens, so a healthy page pays nothing after mount.
+    const watchdog = () => { if (!isPrefsHydrated()) attempt(); };
+    const watchdogTimer = setInterval(() => {
+      if (isPrefsHydrated()) { clearInterval(watchdogTimer); return; }
+      attempt();
+    }, 10_000);
+    window.addEventListener("focus", watchdog);
+    window.addEventListener("online", watchdog);
     return () => {
       cancelled = true;
       window.removeEventListener("nexus-sync-remote", onRemote);
+      window.removeEventListener("focus", watchdog);
+      window.removeEventListener("online", watchdog);
+      clearInterval(watchdogTimer);
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [enabled]);

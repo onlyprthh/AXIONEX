@@ -1,18 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
+  getLastSessionRefresh,
+  markPrefsHydrated,
   pendingSupabaseWrites,
   pendingOpsForScope,
+  queueAtomicMutations,
+  registerPrefsSnapshotProvider,
+  registerSessionRefresher,
   resetPrefsHydratedForTests,
   resetRetryState,
   retrySupabaseWrites,
   supabaseDrawings,
 } from "../services/supabase.ts";
-import { drawingScope, getBaselineRevision, getWritten, recordBaseline, recordWritten } from "../services/revisions.ts";
+import { drawingScope, getBaselineRevision, getWritten, prefsScope, recordBaseline, recordWritten } from "../services/revisions.ts";
 import { resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
 import { listPreserved, listPreservedPending, recordPreserved, dismissPreserved, markPreservedRestored } from "../services/sync/preserved.ts";
 import { getSyncDiagnostics } from "../services/syncDiagnostics.ts";
 import { mergePreferenceSnapshots, preferenceEditBase, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
+import { deriveSyncStatus } from "../hooks/useSyncStatus.ts";
 import { legacyFavoritePatch, storedFavorites, hasStoredPreferenceDifference } from "../hooks/useChartPreferences.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
@@ -857,5 +863,170 @@ describe("stale-base rebase on quarantine receipt", () => {
     expect(getBaselineRevision(SCOPE)).toBe(1000);
     // The quarantined delete waits for the owner in the preserved list.
     expect(listPreservedPending().some((e) => e.reason === "stale-delete")).toBe(true);
+  });
+});
+
+// Drain/stall fixes (5 Dec 2026): S1 loud no-session exit, S2
+// skip-aware gate deferral + rebase-on-hydration, S3 401-as-session
+// failure + wake timer, S4 user-id mismatch, and the deriveSyncStatus
+// stalled-state fix.
+describe("drain stall fixes (S1–S4)", () => {
+  it("a gate-blocked head group no longer blocks later groups", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    // No hook mounts, so the gate stays closed. Stage a base-NULL
+    // prefs op first (the head group), then a drawings op behind it.
+    const original = getChartPreferencesFromStorage();
+    const stalePrefs = { ...original, cursorMode: "dot" };
+    expect(await queueAtomicMutations(crypto.randomUUID(), [{
+      table: "chart_preferences",
+      row: { user_id: "user-123", symbol: "", prefs: stalePrefs, deleted_at: null, updated_at: new Date().toISOString() },
+      expected_revision: 0,
+    }])).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(pendingOpsForScope(prefsScope(""))[0]!.base_content).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await supabaseDrawings.upsert("FX:EURUSD", "1h", d1);
+    // The drawings op drained past the gate-blocked prefs op; the
+    // prefs op is still queued, untouched, base still NULL.
+    expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(d1);
+    expect(server.getRow("drawings", SCOPE)?.revision).toBe(1);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(pendingOpsForScope(prefsScope(""))).toHaveLength(1);
+    expect(pendingOpsForScope(prefsScope(""))[0]!.base_content).toBeNull();
+    expect(server.rpcBodies.flatMap((b) => b.p_operations).filter((op) => op.table === "chart_preferences")).toHaveLength(0);
+  });
+
+  it("a base-NULL prefs op is rebased on hydration, not sent as-is", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    const original = getChartPreferencesFromStorage();
+    const presetPrefs = { ...original, colorBackground: "#9092aa", candleUpColor: "#90bff926", cursorMode: "dot" };
+    // The server already holds the preset at rev 7 (so the ack comes
+    // back at rev 8 — the baseline is forward-only and a rev-1 insert
+    // ack would be rejected by recordBaseline).
+    server.seed("chart_preferences", { user_id: "user-123", symbol: "", prefs: presetPrefs }, 7, { ms: 1000, counter: 0, node: "seed" });
+    // The local snapshot converges to the preset + the user's later
+    // edit (cursorMode "arrow"); the queued op still carries the
+    // stale enqueue-time snapshot ("dot").
+    act(() => updateChartPreferences({ ...presetPrefs, cursorMode: "arrow" }));
+    registerPrefsSnapshotProvider(() => JSON.parse(JSON.stringify(getChartPreferencesFromStorage())) as Record<string, unknown>);
+    try {
+      // Stage the op BEFORE the baseline exists, so it is genuinely
+      // base-NULL (an op staged after the baseline would carry it).
+      expect(await queueAtomicMutations(crypto.randomUUID(), [{
+        table: "chart_preferences",
+        row: { user_id: "user-123", symbol: "", prefs: { ...presetPrefs }, deleted_at: null, updated_at: new Date().toISOString() },
+        expected_revision: 0,
+      }])).toBe(false);
+      const staged = pendingOpsForScope(prefsScope(""))[0]!;
+      expect(staged.base_content).toBeNull();
+      // The mount pull lands afterwards and establishes the baseline.
+      recordBaseline(prefsScope(""), { server_revision: 7, hlc_ms: 1000, hlc_counter: 0, hlc_node: "seed", content: presetPrefs });
+      // Hydration lands: the op is rebased — base set to the fresh
+      // baseline AND content refreshed from the latest local snapshot.
+      markPrefsHydrated();
+      const rebased = pendingOpsForScope(prefsScope(""))[0]!;
+      expect(rebased.base_revision).toBe(7);
+      expect(rebased.base_content).toEqual(presetPrefs);
+      expect((rebased.new_content as Record<string, unknown>).cursorMode).toBe("arrow");
+      expect((rebased.new_content as Record<string, unknown>).colorBackground).toBe("#9092aa");
+      // And it drains with the rebased base, not the stale snapshot.
+      expect(await retrySupabaseWrites()).toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      const sent = server.rpcBodies[server.rpcBodies.length - 1]!.p_operations[0]!;
+      expect(sent.base_revision).toBe(7);
+      expect((sent.row.prefs as Record<string, unknown>).cursorMode).toBe("arrow");
+      expect((sent.row.prefs as Record<string, unknown>).colorBackground).toBe("#9092aa");
+    } finally {
+      registerPrefsSnapshotProvider(null);
+    }
+  });
+
+  it("a 401 refreshes the session once and retries the op instead of attentioning it", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    // The refresh heals the session (the 401 was an expired token);
+    // the op is retried once in the same drain and applies.
+    registerSessionRefresher(async () => { server.heal(); return true; });
+    try {
+      server.fail(401);
+      expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(d1);
+      expect(getLastSessionRefresh()).toMatchObject({ ok: true });
+      expect(listPreservedPending()).toHaveLength(0);
+    } finally {
+      registerSessionRefresher(null);
+    }
+  });
+
+  it("a 401 with a failed refresh attentions with the session marker, then clears and retries on a live session", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    registerSessionRefresher(async () => false);
+    try {
+      server.fail(401);
+      expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(false);
+      expect(pendingSupabaseWrites()).toBe(1);
+      const op = pendingOpsForScope(SCOPE)[0]!;
+      expect(op.attention).toBe("HTTP 401 — session");
+      expect(op.last_error).toBe("HTTP 401 — session");
+      expect(getLastSessionRefresh()).toMatchObject({ ok: false });
+      // The session is live again: the next drain clears the stale
+      // session-attention flag and retries the op normally.
+      server.heal();
+      registerSessionRefresher(async () => true);
+      expect(await retrySupabaseWrites()).toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(d1);
+    } finally {
+      registerSessionRefresher(null);
+    }
+  });
+
+  it("deriveSyncStatus reports the stalled state, not saving, for queued writes with zero attempts behind a closed gate", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    const original = getChartPreferencesFromStorage();
+    expect(await queueAtomicMutations(crypto.randomUUID(), [{
+      table: "chart_preferences",
+      row: { user_id: "user-123", symbol: "", prefs: { ...original, cursorMode: "dot" }, deleted_at: null, updated_at: new Date().toISOString() },
+      expected_revision: 0,
+    }])).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    const status = deriveSyncStatus({ state: "saving", detail: "Saving…" });
+    expect(status.state).toBe("retrying");
+    expect(status.detail).toContain("waiting for cloud preferences to load");
+  });
+
+  it("deriveSyncStatus reports signed-out, not saving, when the queue belongs to an expired session", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    server.fail(503);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    // The stored token expires: the queue owner is still stored, but
+    // there is no live session to drain under.
+    const expired = btoa(JSON.stringify({ sub: "user-123", exp: Math.floor(Date.now() / 1000) - 60 })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: `header.${expired}.signature` }));
+    const status = deriveSyncStatus({ state: "saving", detail: "Saving…" });
+    expect(status.state).toBe("offline");
+    expect(status.detail).toContain("Signed out");
+    expect(status.detail).toContain("1 queued write(s) waiting for sign-in");
+    // And the manual retry says the same thing loudly instead of a silent false.
+    expect(await retrySupabaseWrites()).toBe(false);
   });
 });
