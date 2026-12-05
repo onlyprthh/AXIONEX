@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { Coordinate, IChartApi, Logical, Time } from "lightweight-charts";
 import { cn, formatCurrency, formatNumber, pnlClass } from "@/lib/utils";
-import { hitsCandlestick } from "@/pages/trading/utils";
+import { hitsCandlestick, isTickHiddenByCrosshair } from "@/pages/trading/utils";
 
 describe("hitsCandlestick", () => {
   const chart = {
@@ -108,5 +108,25 @@ describe("pnlClass", () => {
 
   it("returns muted for zero", () => {
     expect(pnlClass(0)).toBe("text-muted-foreground");
+  });
+});
+
+describe("isTickHiddenByCrosshair (bughunt #7)", () => {
+  // 60 s/px: the 80 px half-width covers 4800 s around the crosshair.
+  const T = 1_000_000;
+  it("hides the tick at the crosshair and ticks inside the pill's half-width", () => {
+    expect(isTickHiddenByCrosshair(T, T, 60)).toBe(true);
+    expect(isTickHiddenByCrosshair(T + 3600, T, 60)).toBe(true);
+    expect(isTickHiddenByCrosshair(T - 3600, T, 60)).toBe(true);
+  });
+  it("shows ticks beyond the pill and at the exact boundary", () => {
+    expect(isTickHiddenByCrosshair(T + 7200, T, 60)).toBe(false);
+    expect(isTickHiddenByCrosshair(T - 7200, T, 60)).toBe(false);
+    expect(isTickHiddenByCrosshair(T + 4800, T, 60)).toBe(false);
+  });
+  it("shows everything with no crosshair or no usable scale", () => {
+    expect(isTickHiddenByCrosshair(T, null, 60)).toBe(false);
+    expect(isTickHiddenByCrosshair(T, T, 0)).toBe(false);
+    expect(isTickHiddenByCrosshair(T, T, -1)).toBe(false);
   });
 });

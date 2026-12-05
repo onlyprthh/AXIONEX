@@ -191,6 +191,7 @@ import {
   formatTimeAxisTick,
   getMinMove,
   hitsCandlestick,
+  isTickHiddenByCrosshair,
   replayFollowsAtEdge,
   toUnixMs,
   toUnixSeconds,
@@ -2999,6 +3000,22 @@ export function ChartPanel({
         // the 12-hour preference on every call, so a timeframe or format
         // switch re-labels without recreating the chart.
         tickMarkFormatter: (time: Time, tickMarkType: number) => {
+          // Bughunt #7 (6 Dec 2026): the crosshair time-axis pill sits
+          // on top of the tick label nearest the crosshair. Suppress
+          // that label while the crosshair is up; it returns when the
+          // mouse leaves (crosshairHoverTimeRef clears to null). The
+          // time scale repaints on crosshair move, so the formatter
+          // re-runs with the updated hovered time.
+          const hovered = crosshairHoverTimeRef.current;
+          if (hovered != null) {
+            const ts = chartRef.current?.timeScale();
+            const range = ts?.getVisibleRange();
+            const width = ts?.width() ?? 0;
+            if (range && width > 0) {
+              const secPerPx = (Number(range.to) - Number(range.from)) / width;
+              if (isTickHiddenByCrosshair(Number(time), hovered, secPerPx)) return "";
+            }
+          }
           const subDaily = (timeframeMs(timeframeRef.current) || 60_000) < 86_400_000;
           return formatTimeAxisTick(
             // Daily+ ticks carry raw UTC; the label must read in the chart
