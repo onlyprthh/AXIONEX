@@ -110,13 +110,17 @@ export function RightRail({
 const COLUMN_DEFS = [
   { key: "last", label: "Last", shortLabel: "Last", width: 76 },
   // Chg keeps 74px: a 5-decimal negative change (SOLUSDT −11.65500) needs
-  // 73px; 70px clipped it by 3px on production. Chg% funds the 4px (its
-  // widest value, "−16.95%", needs ~53px), so the fixed total — and the
-  // 98px symbol cell that AUDUSD's 54px ticker needs — does not move.
+  // 73px; 70px clipped it by 3px on production. Chg% is back at 63px:
+  // a 2-decimal negative percent (−10.99%) needs 62px and clipped by 3px
+  // in the 59px column the first rebalance gave it. Both are funded by
+  // Extended Hours, 72→68px — that cell is always "—" (the relay serves
+  // no extended-hours quote), so nothing real loses room, the symbol
+  // cell keeps the 99px AUDUSD's flag pair + ticker needs, and the
+  // fixed total is exactly the original 347px.
   { key: "change", label: "Chg", shortLabel: "Chg", width: 74 },
-  { key: "changePct", label: "Chg%", shortLabel: "Chg%", width: 59 },
+  { key: "changePct", label: "Chg%", shortLabel: "Chg%", width: 63 },
   { key: "volume", label: "Vol", shortLabel: "Vol", width: 66 },
-  { key: "extendedHours", label: "Extended Hours", shortLabel: "Ext. Hours", width: 72 },
+  { key: "extendedHours", label: "Extended Hours", shortLabel: "Ext. Hours", width: 68 },
 ] as const;
 type ColumnKey = (typeof COLUMN_DEFS)[number]["key"];
 
