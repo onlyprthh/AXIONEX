@@ -385,7 +385,7 @@ export function WatchlistPage({
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="axionex-watch-table" style={{ gridTemplateColumns: tracks }}>
           <div data-testid="watchlist-header" className="sticky top-0 z-10 grid h-[30px] items-center border-y border-border bg-card text-xs text-muted-foreground">
-            <span className="min-w-0 pl-2">Symbol</span>
+            <span className="min-w-0 pl-1">Symbol</span>
             {enabledColumns.map(c=><span key={c.key} className="h-full truncate border-l border-border pr-2 text-right leading-[28px]" title={c.label}>{c.shortLabel}</span>)}
             <span className="h-full border-l border-border" aria-label="Row actions" />
           </div>
@@ -966,7 +966,7 @@ function WatchRow({
         active ? "bg-secondary ring-1 ring-inset ring-border" : "hover:bg-secondary",
       )}
     >
-      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden pl-2">
+      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden pl-1">
         {display.showLogo && !narrow && <SymbolFlags symbol={symbol} size={18} />}
         <span className="nexus-watch-symbol truncate" title={label}>{label}</span>
       </span>
