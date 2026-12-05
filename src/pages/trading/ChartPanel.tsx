@@ -2188,7 +2188,10 @@ export function ChartPanel({
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
   // ── Chart-wide context menu + settings dialog ──
-  const [chartMenu, setChartMenu] = useState<{ x: number; y: number; price: number | null } | null>(
+  // canPaste is captured when the menu opens (event handler, not render):
+  // the clipboard cannot change while the menu is open — the drawing
+  // layer ignores copy/paste shortcuts while any menu is mounted.
+  const [chartMenu, setChartMenu] = useState<{ x: number; y: number; price: number | null; canPaste: boolean } | null>(
     null,
   );
   // The dialog is driven by the layout's open state, not a local flag:
@@ -2712,7 +2715,7 @@ export function ChartPanel({
     const rect = e.currentTarget.getBoundingClientRect();
     const raw = candleSeriesRef.current?.coordinateToPrice(e.clientY - rect.top);
     const price = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-    setChartMenu({ x: e.clientX, y: e.clientY, price });
+    setChartMenu({ x: e.clientX, y: e.clientY, price, canPaste: drawingManagerRef.current?.hasClipboard() ?? false });
   }, []);
 
   const handleCandleDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -4715,7 +4718,7 @@ export function ChartPanel({
           drawingsCount={drawings.length}
           lockedDrawingsCount={drawings.filter(d=>d.locked).length}
           indicatorsCount={indicators.length}
-          canPaste={drawingManagerRef.current?.hasClipboard() ?? false}
+          canPaste={chartMenu.canPaste}
           onPaste={() => drawingManagerRef.current?.paste()}
           onClose={() => setChartMenu(null)}
           onResetView={handleResetView}
