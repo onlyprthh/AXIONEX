@@ -919,7 +919,10 @@ function refreshDrawingOp(op: SyncOp): SyncOp {
  * never auto-retries), or a rebase whose content already equals the
  * live row (the intent is already live — nothing to write).
  */
-function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
+/** Max stale-base rebases built for one intent before it is parked (bughunt #5, 6 Dec 2026). */
+export const REBASE_MAX_GENERATIONS = 3;
+
+export function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
   if (op.kind !== "upsert" || PAPER_TABLES.has(op.table)) return null;
   const liveContent = receipt.content ?? null;
   const refreshed = op.table === "chart_preferences"
@@ -929,6 +932,7 @@ function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
       : op;
   const rebasedContent = rebaseContent(op.base_content, refreshed.new_content, liveContent);
   if (sameJson(rebasedContent, liveContent)) return null;
+  const generation = (op.rebaseGeneration ?? 0) + 1;
   const stamp = hlcNow();
   const row = op.table === "chart_preferences"
     ? { ...op.row, prefs: rebasedContent }
@@ -957,6 +961,19 @@ function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
     next_retry_at_ms: undefined,
     attention: undefined,
     rebasedFrom: op.id,
+    rebaseGeneration: generation,
+    // Bughunt #5 (6 Dec 2026): without a cap, another tab moving the
+    // live row on every drain would rebase this intent forever. Past
+    // the cap, persist the rebased intent PARKED instead (bughunt #2):
+    // it stays queued and visible, never re-sends, and the owner can
+    // discard it from the sync panel. Local data is untouched.
+    ...(generation > REBASE_MAX_GENERATIONS
+      ? {
+          parked: true,
+          attention: `stale-base rebase capped after ${REBASE_MAX_GENERATIONS} generations — the row keeps changing; review in the sync panel`,
+          last_error: "stale-base rebase cap",
+        }
+      : {}),
   };
 }
 
