@@ -23,6 +23,7 @@ import {
   Maximize,
   Redo2,
   Rewind,
+  Search,
   Settings,
   Square,
   Undo2,
@@ -164,6 +165,9 @@ const PLUGIN_ITEMS: { id: string; label: string }[] = [
 
 import { PANE_LAYOUTS, type PaneLayoutId, type PaneSyncOptions } from "../../lib/chart-panes.ts";
 
+/** Dispatched (e.g. from Super Search) to open the "Go to date" popover. */
+export const GO_TO_DATE_EVENT = "tvclone:go-to-date";
+
 export interface TopToolbarProps {
   hosted?: boolean;
   showProfile?: boolean;
@@ -218,6 +222,8 @@ export interface TopToolbarProps {
   feedCurrentSource?: string | null;
   /** Click a feed-status light → open Symbol Search filtered to it. */
   onFeedSourceClick?: (source: string) => void;
+  /** Open Super Search (Ctrl+K) — the search pill in the middle zone (hosted). */
+  onOpenSuperSearch?: () => void;
 }
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -277,6 +283,13 @@ export function TopToolbar(p: TopToolbarProps) {
   // the desktop toolbar (which fits) is unchanged.
   const toolbarRef = useRef<HTMLDivElement>(null);
   const canScrollToolbarRight = useCanScrollRight(toolbarRef, p.symbol);
+  // Super Search's "Go to date" command opens this popover from outside
+  // the toolbar (same window-event pattern as the reset-view event).
+  useEffect(() => {
+    const open = () => setGoToOpen(true);
+    window.addEventListener(GO_TO_DATE_EVENT, open);
+    return () => window.removeEventListener(GO_TO_DATE_EVENT, open);
+  }, []);
 
   return (
     <div role="toolbar" aria-label="Chart toolbar" ref={toolbarRef} style={canScrollToolbarRight ? SCROLL_FADE_MASK : undefined} className="flex h-[36px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden no-scrollbar">
@@ -560,9 +573,27 @@ export function TopToolbar(p: TopToolbarProps) {
       )}
       </div>
 
-      {p.showFeedStatus !== false && <div className="flex min-w-0 flex-1 items-center overflow-hidden">
-        <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
-      </div>}
+      {p.showFeedStatus !== false ? (
+        <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+          <FeedStatusStrip currentSource={p.feedCurrentSource} onSourceClick={p.onFeedSourceClick} />
+        </div>
+      ) : (
+        // Hosted: the middle zone is otherwise empty — the Super Search
+        // pill lives here, like openmarket's "Search or ask anything".
+        <div className="flex min-w-0 flex-1 items-center justify-center overflow-hidden px-2">
+          <button
+            type="button"
+            onClick={p.onOpenSuperSearch}
+            title="Search or ask anything (Ctrl+K)"
+            aria-label="Open super search"
+            className="flex h-[30px] w-full max-w-[340px] items-center gap-2 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-sunken)] px-3 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            <Search size={14} aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-left">Search or ask anything</span>
+            <kbd className="shrink-0 rounded border border-[var(--border-hairline)] px-1.5 py-0.5 text-[10px]">Ctrl K</kbd>
+          </button>
+        </div>
+      )}
 
       {/* Zone 3 — Session: layout, templates, settings, capture. */}
       <div role="group" aria-label="Session" className="flex shrink-0 items-center">

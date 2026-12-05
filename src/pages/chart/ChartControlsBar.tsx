@@ -29,6 +29,17 @@ export function useLocalClock(): string {
   return zone === "UTC" ? `${time} UTC` : `${time} (${zone})`;
 }
 
+/** The UTC clock for the bottom-right corner pill: "UTC 21:04:28", ticking every second. */
+export function useUtcClock(): string {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const time = [now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds()].map((v) => String(v).padStart(2, "0")).join(":");
+  return `UTC ${time}`;
+}
+
 function speedLabel(s: number): string {
   return s >= 1 ? `${s} upd per 1 sec` : `1 upd per ${Math.round(1 / s)} sec`;
 }
