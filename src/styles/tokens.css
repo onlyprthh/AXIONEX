@@ -66,6 +66,10 @@
   --price-pill-ink-light: #FFFFFF;
   --accent-primary: #E5E5E5;
   --accent-hover: #F5F5F5;
+  /* Selected drawing-tool blue (TradingView's #2962ff): the neutral token
+     pass pointed the active tool at --accent-primary (#E5E5E5), which is
+     invisible against the normal foreground — a selected tool must read blue. */
+  --tool-active: #2962ff;
   --focus-ring: #E5E5E5;
   --market-bull: #86D09A;
   --market-bear: #F4A0A8;
@@ -232,6 +236,8 @@
   --price-pill-ink-light: #FFFFFF;
   --accent-primary: #303030;
   --accent-hover: #202020;
+  /* Selected drawing-tool blue — see the dark-theme note above. */
+  --tool-active: #2962ff;
   --focus-ring: #303030;
   --market-bull: #24643A;
   --market-bear: #A52C3A;
