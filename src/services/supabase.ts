@@ -510,12 +510,20 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
  * both are cleared together by resetRetryState().
  */
 let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+/** Epoch ms the wake timer is armed for (null when no wake timer is armed). */
+let wakeAtMs: number | null = null;
 
 function clearWakeTimer(): void {
   if (wakeTimer) {
     clearTimeout(wakeTimer);
     wakeTimer = null;
   }
+  wakeAtMs = null;
+}
+
+/** When the armed wake timer will fire (null when none is armed). Test hook + diagnostics. */
+export function getWakeTimerDueMs(): number | null {
+  return wakeAtMs;
 }
 
 export function getRetryState(): RetryState {
@@ -528,7 +536,13 @@ function clearRetryTimer(): void {
     retryTimer = null;
   }
   nextRetryAtMs = 0;
-  clearWakeTimer();
+  // Bughunt #3 (6 Dec 2026): this used to clear the wake timer too, so
+  // arming a wake timer and then reporting the drain result in the same
+  // synchronous block (drainJournal's all-blocked branch) killed the
+  // wake timer before it could ever fire. The two timers are
+  // independent — the backoff timer re-kicks a failed drain, the wake
+  // timer re-kicks at a blocked op's retry time — so clearing one must
+  // not clear the other. resetRetryState() clears both (see below).
 }
 
 /** Reset the backoff (manual retry, new write, or the browser coming online). */
@@ -536,6 +550,7 @@ export function resetRetryState(): void {
   retryAttempts = 0;
   lastRetryError = null;
   clearRetryTimer();
+  clearWakeTimer();
 }
 
 function scheduleBackoffRetry(): void {
@@ -1204,8 +1219,10 @@ function armWakeTimer(userId: string, atMs: number): void {
   clearWakeTimer();
   const delay = atMs - Date.now();
   if (delay <= 0) return;
+  wakeAtMs = atMs;
   wakeTimer = setTimeout(() => {
     wakeTimer = null;
+    wakeAtMs = null;
     if (syncUserId() === userId) void scheduleWrite(userId);
   }, delay);
 }
@@ -1595,6 +1612,7 @@ export function startSyncRetryLoop(): () => void {
   return () => {
     stopped = true;
     clearRetryTimer();
+    clearWakeTimer();
     channel?.close();
     if (typeof window !== "undefined") {
       window.removeEventListener("online", onOnline);

@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canSyncToSupabase,
   getSupabaseUserId,
+  getWakeTimerDueMs,
   isSupabaseConfigured,
   markPrefsHydrated,
   outboxKeyFor,
   pendingSupabaseWrites,
   resetPrefsHydratedForTests,
+  resetRetryState,
   retrySupabaseWrites,
   supabaseDrawings,
   supabasePrefs,
@@ -478,6 +480,28 @@ describe("stale base merges (chart_preferences, sync v2)", () => {
     expect(pendingSupabaseWrites()).toBe(1);
     expect(getSyncDiagnostics().attentionTotal).toBe(1);
     expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    resetRetryState();
+  });
+
+  it("the S3 wake-at timer survives the drain result that armed it (bughunt #3)", async () => {
+    signIn();
+    const server = new FakeSyncServer();
+    server.fail(409);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabasePrefs.save("", { theme: "dark" })).toBe(false);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    // The op is attention-blocked until its retry time, so the next
+    // drain arms the wake timer for that time — and then reports the
+    // drain result in the same synchronous block. The wake timer must
+    // survive that report (it used to be cleared by it, so it never
+    // fired and the drain never re-kicked on its own).
+    await retrySupabaseWrites();
+    const due = getWakeTimerDueMs();
+    expect(due).not.toBeNull();
+    expect(due!).toBeGreaterThan(Date.now());
+    // Reset clears both timers.
+    resetRetryState();
+    expect(getWakeTimerDueMs()).toBeNull();
   });
 });
 
