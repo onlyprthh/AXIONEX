@@ -394,7 +394,10 @@ const CURSOR_TOOLS: { mode: CursorMode; icon: ToolMeta["icon"]; label: string }[
 
 const PICKER_TOOLS: ToolMeta[] = [
   { tool: "emoji", label: "Emoji", icon: SmileIcon },
-  { tool: "icon", label: "Icon", icon: SmileIcon },
+  // The "Icon" tool places the currently selected FontAwesome icon marker
+  // on the chart (icontools.ts) — named for what it inserts, not the
+  // vague "Icon".
+  { tool: "icon", label: "Icon marker", icon: SmileIcon },
 ];
 const MEASURE_TOOL: ToolMeta = { tool: "measure", label: "Measure", icon: RulerIcon };
 const FAVORITE_TOOLS = new Map<string, ToolMeta & { mode?: CursorMode }>([
@@ -745,7 +748,7 @@ export function LeftToolbar(p: LeftToolbarProps) {
           cell,
           <ToolCell
             key="icons"
-            title="Icon"
+            title="Icons"
             icon={Shown}
             active={open === "icons"}
             onClick={() => setOpen(open === "icons" ? null : "icons")}
@@ -942,7 +945,10 @@ function ToolCell({
           aria-expanded={menuOpen}
           onClick={onChevron}
           className={cn(
-            "absolute right-0 top-[2px] z-10 flex h-[34px] w-[11px] items-center justify-center rounded-sm text-muted-foreground transition-opacity",
+            // 20px hit target: the old 11px chevron was near-unclickable.
+            // It overlays the cell's right edge, so the 52px tool button
+            // itself does not move.
+            "absolute right-0 top-[2px] z-10 flex h-[34px] w-5 items-center justify-center rounded-sm text-muted-foreground transition-opacity",
             menuOpen ? "bg-secondary opacity-100" : "opacity-0 hover:bg-secondary group-hover:opacity-100 group-focus-within:opacity-100",
           )}
         >

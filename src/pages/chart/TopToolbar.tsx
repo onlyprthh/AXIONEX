@@ -14,6 +14,7 @@ import {
   Link2,
   ChartCandlestick,
   Plus,
+  Puzzle,
   ChevronUp,
   ChartNoAxesCombined,
   CirclePlus,
@@ -469,14 +470,15 @@ export function TopToolbar(p: TopToolbarProps) {
         open={menu === "layout"}
         onClose={close}
         trigger={
-          // TradingView's 24px chevron beside Indicators; ours also holds the
-          // chart plugins.
+          // A puzzle-piece icon beside the chevron, so the trigger reads as
+          // "plugins" before it is clicked — the bare 24px chevron said
+          // nothing about what it opens.
           <HeaderButton
-            className="!min-w-[24px] w-[24px] !px-0"
             title="Chart plugins"
             active={menu === "layout"}
             onClick={() => setMenu(menu === "layout" ? null : "layout")}
           >
+            <Puzzle className="h-[20px] w-[20px]" strokeWidth={1.25} />
             <ChevronDown className="h-4 w-4" strokeWidth={1.5} />
           </HeaderButton>
         }
