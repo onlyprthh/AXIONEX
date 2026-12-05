@@ -571,12 +571,19 @@ export function TopToolbar(p: TopToolbarProps) {
         }
       >
         {/* TradingView's snapshot menu. Link / new tab / post need its image
-            hosting, which this app does not offer. */}
+            hosting, which this app does not offer. The View section is NOT
+            hosted-only: TradingPage always wires onPaneLayout, so dev has no
+            other pane-layout switcher since the "Chart layouts" button was
+            removed — the View (and Sync) rows render wherever a layout
+            handler exists. Drawings/Fullscreen stay hosted-only because dev
+            already has those as top-bar buttons. */}
         {p.hosted && <>
           <MenuTitle>Drawings</MenuTitle>
           <MenuItem icon={<Undo2 size={16} />} disabled={p.canUndo === false} onClick={() => { close(); p.onUndo(); }}>Undo</MenuItem>
           <MenuItem icon={<Redo2 size={16} />} disabled={p.canRedo === false} onClick={() => { close(); p.onRedo(); }}>Redo</MenuItem>
           <MenuDivider />
+        </>}
+        {(p.hosted || p.onPaneLayout) && <>
           <MenuTitle>View</MenuTitle>
           {p.onPaneLayout ? PANE_LAYOUTS.map(layout=><MenuItem key={layout.id} icon={<Square size={16}/>} hint={p.paneLayout===layout.id?"Selected":undefined} onClick={()=>{close();p.onPaneLayout?.(layout.id);}}>{layout.label}</MenuItem>) : <MenuItem icon={<Square size={16} />} onClick={() => { close(); toggleOverview(); }}>{overviewLabel}</MenuItem>}
           {p.paneSync && p.onPaneSync && <>
@@ -587,6 +594,8 @@ export function TopToolbar(p: TopToolbarProps) {
             </label>)}
             <div className="px-3 pb-2 text-[11px] text-muted-foreground">Drawings sync automatically on identical symbols. Scrolling and zoom remain independent.</div>
           </>}
+        </>}
+        {p.hosted && <>
           <MenuItem icon={<Maximize size={16} />} onClick={() => { close(); p.onFullscreen(); }}>Fullscreen mode</MenuItem>
           <MenuDivider />
         </>}
