@@ -220,7 +220,7 @@ describe("empty-state pool", () => {
     // The second forex row comes before the second stock row.
     const forexIdx = ordered.map((g, i) => (g.category === "FOREX" ? i : -1)).filter((i) => i >= 0);
     const stockIdx = ordered.map((g, i) => (g.category === "STOCK" ? i : -1)).filter((i) => i >= 0);
-    expect(forexIdx[1]).toBeLessThan(stockIdx[1]);
+    expect(forexIdx[1]!).toBeLessThan(stockIdx[1]!);
     // A different random still deals every row exactly once, forex first.
     const reshuffled = orderEmptyStatePool(pool, () => 0.1);
     expect(reshuffled).toHaveLength(pool.length);
