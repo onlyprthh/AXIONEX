@@ -37,7 +37,7 @@ const DRAWING_NAMES: Record<string, string> = {
   signpost: "Signpost",
   flagmark: "Flag mark",
   image: "Image",
-  icon: "Icon",
+  icon: "Icon marker",
   emoji: "Emoji",
   highlighter: "Highlighter",
   arrowmarker: "Arrow marker",

@@ -16,6 +16,10 @@ export interface ChartContextMenuProps {
   drawingsCount: number;
   lockedDrawingsCount?: number;
   indicatorsCount: number;
+  /** Whether the drawing clipboard holds a copy (Paste is disabled without one). */
+  canPaste?: boolean;
+  /** Paste the drawing clipboard (same action as Ctrl+V). */
+  onPaste?: () => void;
   onClose: () => void;
   /** Reset the chart view (also Alt + R). */
   onResetView?: () => void;
@@ -139,6 +143,7 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
     drawingsCount,
     lockedDrawingsCount = 0,
     indicatorsCount,
+    canPaste = true,
     onClose,
     onResetView,
     onCopyPrice,
@@ -152,6 +157,15 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
   const [includeLocked, setIncludeLocked] = useState(false);
   const removable = includeLocked ? drawingsCount : Math.max(0, drawingsCount - lockedDrawingsCount);
   const plural = (n:number, noun:string) => `${n} ${noun}${n===1 ? "" : "s"}`;
+  // Zero-count remove rows are noise, not actions: hide them instead of
+  // showing a disabled "Remove 0 drawings". The combined row only makes
+  // sense when both kinds exist. The locked checkbox stays visible while
+  // there are locked drawings even when nothing is removable yet —
+  // checking it makes the drawings row appear.
+  const showDrawingsRow = !!onRemoveAllDrawings && removable > 0;
+  const showIndicatorsRow = !!onClearIndicators && indicatorsCount > 0;
+  const showBothRow = showDrawingsRow && showIndicatorsRow;
+  const showRemoveSection = showDrawingsRow || showIndicatorsRow || (!!onRemoveAllDrawings && lockedDrawingsCount > 0);
 
   // Clamp into the viewport once the real menu size is known — and keep it
   // clamped: the width can grow after mount (webfont arrival, wrapped
@@ -225,9 +239,15 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
         <MenuItem
           label="Paste"
           hint="Ctrl + V"
+          disabled={!canPaste}
           onClick={() => {
-            // The drawing layer owns the clipboard; hand it the same shortcut.
-            window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", ctrlKey: true }));
+            // Prefer the direct paste: a synthetic Ctrl+V dispatched while
+            // this menu is still mounted is swallowed by the drawing
+            // layer's guard (it ignores shortcuts while any menu is open).
+            // The synthetic event stays only as a fallback for standalone
+            // renders that do not pass onPaste.
+            if (props.onPaste) props.onPaste();
+            else window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", ctrlKey: true }));
             onClose();
           }}
         />
@@ -237,19 +257,18 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
             <TradeSection {...props} price={price} />
           </>
         )}
-        {(onRemoveAllDrawings || onClearIndicators) && <>
+        {showRemoveSection && <>
           <Separator />
           {lockedDrawingsCount > 0 && onRemoveAllDrawings && <label className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
             <input type="checkbox" checked={includeLocked} onChange={e=>setIncludeLocked(e.target.checked)} />
             Include locked drawings
           </label>}
-          <MenuItem label={`Remove ${plural(removable,"drawing")}`} disabled={!onRemoveAllDrawings || removable===0}
-            onClick={()=>{onRemoveAllDrawings?.(includeLocked);onClose();}} />
-          <MenuItem label={`Remove ${plural(indicatorsCount,"indicator")}`} disabled={!onClearIndicators || indicatorsCount===0}
-            onClick={()=>{onClearIndicators?.();onClose();}} />
-          <MenuItem label={`Remove ${plural(removable,"drawing")} & ${plural(indicatorsCount,"indicator")}`}
-            disabled={(!onRemoveAllDrawings && !onClearIndicators) || ((!onRemoveAllDrawings || removable===0) && (!onClearIndicators || indicatorsCount===0))}
-            onClick={()=>{if(removable)onRemoveAllDrawings?.(includeLocked);if(indicatorsCount)onClearIndicators?.();onClose();}} />
+          {showDrawingsRow && <MenuItem label={`Remove ${plural(removable,"drawing")}`}
+            onClick={()=>{onRemoveAllDrawings?.(includeLocked);onClose();}} />}
+          {showIndicatorsRow && <MenuItem label={`Remove ${plural(indicatorsCount,"indicator")}`}
+            onClick={()=>{onClearIndicators?.();onClose();}} />}
+          {showBothRow && <MenuItem label={`Remove ${plural(removable,"drawing")} & ${plural(indicatorsCount,"indicator")}`}
+            onClick={()=>{if(removable)onRemoveAllDrawings?.(includeLocked);if(indicatorsCount)onClearIndicators?.();onClose();}} />}
         </>}
         <Separator />
         <MenuItem

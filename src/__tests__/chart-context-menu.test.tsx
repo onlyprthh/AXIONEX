@@ -35,9 +35,15 @@ describe("chart context menu",()=>{
     expect(f.clear).toHaveBeenCalledWith(true);
     expect(f.indicators).not.toHaveBeenCalled();
   });
-  it("shows all three disabled actions when nothing can be removed",()=>{
+  it("hides the remove rows when nothing can be removed, instead of showing disabled zero-count rows",()=>{
     setup(0,0,0);
-    for(const label of ["Remove 0 drawings","Remove 0 indicators","Remove 0 drawings & 0 indicators"]) expect((screen.getByRole("button",{name:label}) as HTMLButtonElement).disabled).toBe(true);
+    for(const label of ["Remove 0 drawings","Remove 0 indicators","Remove 0 drawings & 0 indicators"]) expect(screen.queryByRole("button",{name:label})).toBeNull();
+  });
+  it("disables Paste when the drawing clipboard is empty and enables it when a copy exists",()=>{
+    const { rerender } = render(<ChartContextMenu x={100} y={100} price={1.12004} pipDigits={5} symbol="FX:EURUSD" drawingsCount={2} indicatorsCount={1} canPaste={false} onClose={vi.fn()} onCopyPrice={vi.fn()} onOpenSettings={vi.fn()} />);
+    expect((screen.getByRole("button",{name:"Paste Ctrl + V"}) as HTMLButtonElement).disabled).toBe(true);
+    rerender(<ChartContextMenu x={100} y={100} price={1.12004} pipDigits={5} symbol="FX:EURUSD" drawingsCount={2} indicatorsCount={1} canPaste onClose={vi.fn()} onCopyPrice={vi.fn()} onOpenSettings={vi.fn()} />);
+    expect((screen.getByRole("button",{name:"Paste Ctrl + V"}) as HTMLButtonElement).disabled).toBe(false);
   });
   it("shares the Settings panel's glass surface instead of the solid popover background (A-047)",()=>{
     setup();

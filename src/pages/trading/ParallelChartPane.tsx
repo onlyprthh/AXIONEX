@@ -17,7 +17,7 @@ const deepLimit=(tf:Timeframe)=>({"1m":3000,"5m":5000,"15m":12000,"30m":8000,"1h
 type Props={
  index:number;active:boolean;symbol:string;timeframe:Timeframe;dark:boolean;multi:boolean;
  terminal:ReturnType<typeof useTerminal>;registerApi:(index:number,api:IChartApi|null)=>void;
- settingsRequest:number;snapshotLegendRef:{current:(()=>LegendLine[])|null};
+ settingsOpen:boolean; onSettingsOpenChange:(open:boolean)=>void; snapshotLegendRef:{current:(()=>LegendLine[])|null};
  onAddAlert:ChartPanelProps["onAddAlert"];onMarketOrder:ChartPanelProps["onMarketOrder"];
  draftExits:ChartPanelProps["draftExits"];onDraftExitDrag:ChartPanelProps["onDraftExitDrag"];
  replayPicking:boolean;onReplayPick:ChartPanelProps["onReplayPick"];
@@ -60,7 +60,7 @@ export function ParallelChartPane(p:Props){
    onClearDrawings={active?t.clearDrawings:undefined} onClearIndicators={active?t.clearIndicators:undefined}
    replayPicking={active&&p.replayPicking} onReplayPick={active?p.onReplayPick:undefined}
    onMarketOrder={active?p.onMarketOrder:undefined} onChartApi={onChartApi}
-   snapshotLegendRef={active?p.snapshotLegendRef:undefined} settingsRequest={p.settingsRequest}
+   snapshotLegendRef={active?p.snapshotLegendRef:undefined} settingsOpen={p.settingsOpen} onSettingsOpenChange={p.onSettingsOpenChange}
    onCrosshairBar={active?p.onCrosshairBar:undefined} tradingConnected={active&&p.tradingConnected}
  />;
 }

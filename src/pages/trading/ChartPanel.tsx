@@ -451,8 +451,10 @@ export interface ChartPanelProps {
   onChartApi?: (chart: IChartApi | null) => void;
   /** Filled with a function giving the legend's lines, for chart snapshots. */
   snapshotLegendRef?: { current: (() => LegendLine[]) | null };
-  /** Bumped by the layout to open the chart settings dialog. */
-  settingsRequest?: number;
+  /** The layout's chart-settings open state (a real boolean, not a
+      counter: the gear toggles it; every close path clears it). */
+  settingsOpen?: boolean;
+  onSettingsOpenChange?: (open: boolean) => void;
   /** The bar under the crosshair (the last bar when it leaves), for the Data window. */
   onCrosshairBar?: (bar: CrosshairBar | null) => void;
   /** The chart menu's "Object tree" item: the layout opens its side panel. */
@@ -1851,7 +1853,7 @@ export interface ChartLegendRowsProps {
   setSessionBreaksHidden: Dispatch<SetStateAction<boolean>>;
   setIndicatorEditor: Dispatch<SetStateAction<{ kind: "indicator"; type: IndicatorType } | { kind: "volume" } | null>>;
   setSettingsInitialSection: Dispatch<SetStateAction<ChartSettingsSection | undefined>>;
-  setShowChartSettings: Dispatch<SetStateAction<boolean>>;
+  setShowChartSettings: (open: boolean) => void;
 }
 
 /**
@@ -2002,7 +2004,8 @@ export function ChartPanel({
   onMarketOrder,
   onChartApi,
   snapshotLegendRef,
-  settingsRequest = 0,
+  settingsOpen = false,
+  onSettingsOpenChange,
   onCrosshairBar,
   tradingConnected = false,
 }: ChartPanelProps) {
@@ -2185,10 +2188,20 @@ export function ChartPanel({
   const [contextMenu, setContextMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
   // ── Chart-wide context menu + settings dialog ──
-  const [chartMenu, setChartMenu] = useState<{ x: number; y: number; price: number | null } | null>(
+  // canPaste is captured when the menu opens (event handler, not render):
+  // the clipboard cannot change while the menu is open — the drawing
+  // layer ignores copy/paste shortcuts while any menu is mounted.
+  const [chartMenu, setChartMenu] = useState<{ x: number; y: number; price: number | null; canPaste: boolean } | null>(
     null,
   );
-  const [showChartSettings, setShowChartSettings] = useState(false);
+  // The dialog is driven by the layout's open state, not a local flag:
+  // the gear toggles it and every close path clears it. Derived, not
+  // stored, so the dialog can never disagree with the layout about
+  // being open — a second gear click closes instead of re-opening on
+  // the Symbol tab. Local openers (context menu, double-click, the
+  // time-scale gear, legend rows) go through the same state.
+  const showChartSettings = !!settingsOpen && paneActive;
+  const setShowChartSettings = useCallback((open: boolean) => { onSettingsOpenChange?.(open); }, [onSettingsOpenChange]);
   /** Section the settings dialog opens on; the time-scale gear sets "scales". */
   const [settingsInitialSection, setSettingsInitialSection] = useState<ChartSettingsSection | undefined>(undefined);
   const [legendWidth, setLegendWidth] = useState(1000);
@@ -2199,13 +2212,6 @@ export function ChartPanel({
     if(paneActive){drawingManagerRef.current?.focusForCommands();return;}
     drawingManagerRef.current?.cancelContextGesture();
   },[paneActive,chartEpoch]);
-
-  // The layout's settings button bumps `settingsRequest`; open on each bump.
-  const [seenSettingsRequest, setSeenSettingsRequest] = useState(settingsRequest);
-  if (settingsRequest !== seenSettingsRequest) {
-    setSeenSettingsRequest(settingsRequest);
-    if (settingsRequest > 0 && paneActive) setShowChartSettings(true);
-  }
 
   // ── Bar replay: choosing the start bar ──
   const [pickX, setPickX] = useState<PickLine | null>(null);
@@ -2709,7 +2715,7 @@ export function ChartPanel({
     const rect = e.currentTarget.getBoundingClientRect();
     const raw = candleSeriesRef.current?.coordinateToPrice(e.clientY - rect.top);
     const price = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-    setChartMenu({ x: e.clientX, y: e.clientY, price });
+    setChartMenu({ x: e.clientX, y: e.clientY, price, canPaste: drawingManagerRef.current?.hasClipboard() ?? false });
   }, []);
 
   const handleCandleDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -4712,6 +4718,8 @@ export function ChartPanel({
           drawingsCount={drawings.length}
           lockedDrawingsCount={drawings.filter(d=>d.locked).length}
           indicatorsCount={indicators.length}
+          canPaste={chartMenu.canPaste}
+          onPaste={() => drawingManagerRef.current?.paste()}
           onClose={() => setChartMenu(null)}
           onResetView={handleResetView}
           onCopyPrice={handleCopyPrice}
