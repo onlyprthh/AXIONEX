@@ -48,7 +48,7 @@ import { raceWithSignal } from "../market/abort.ts";
 // importers (drawing-sync-staging, realtime) keep working.
 import { getStoredSupabaseUserId, outboxKeyFor } from "./workspace-scope.ts";
 export { getStoredSupabaseUserId, outboxKeyFor };
-import { contentForTableRow, getBaseline, recordBaseline, scopeForTableRow } from "./revisions.ts";
+import { contentForTableRow, getBaseline, prefsScope, recordBaseline, scopeForTableRow } from "./revisions.ts";
 import {
   buildOp,
   discardJournalOp,
@@ -71,6 +71,7 @@ import {
   type RpcV2OpResult,
 } from "./sync/rpc-v2.ts";
 import { hlcNow } from "./sync/hlc.ts";
+import { rebaseContent, sameJson } from "./sync/merge.ts";
 import { recordPreserved, syncPreservedFromServer, type PreservedEntry } from "./sync/preserved.ts";
 
 /** Sync states. "conflict" and "stuck" were retired with sync v2 (see docs/sync-architecture.md). */
@@ -115,6 +116,44 @@ export function isSupabaseConfigured(): boolean {
 
 /** The Supabase Auth access token for the active session transport. */
 export const getSupabaseAccessToken = getOwnerAccessToken;
+
+/**
+ * Session refresh, owned by OwnerAccess (S1/S3, 5 Dec 2026). The single
+ * GoTrueClient / server-session singleton lives in OwnerAccess.tsx; it
+ * registers its one-call refresh here at module load so the drain can
+ * ask for exactly one refresh through the singleton when a 401/403
+ * lands — never a second client, never a raw /token fetch with a
+ * stored refresh token (that races rotation and revokes the family).
+ * Null when no session owner has registered (tests, or a page that
+ * never mounted OwnerAccess): a refresh is then unavailable and a
+ * 401/403 goes straight to attention with the session marker.
+ */
+let sessionRefresher: (() => Promise<boolean>) | null = null;
+export function registerSessionRefresher(fn: (() => Promise<boolean>) | null): void {
+  sessionRefresher = fn;
+}
+/** Outcome of the last session-refresh attempt (for diagnostics). */
+let lastSessionRefresh: { at: string; ok: boolean } | null = null;
+export function getLastSessionRefresh(): { at: string; ok: boolean } | null {
+  return lastSessionRefresh;
+}
+async function refreshSessionOnce(): Promise<boolean> {
+  if (!sessionRefresher) return false;
+  let ok = false;
+  try {
+    ok = await sessionRefresher();
+  } catch {
+    ok = false;
+  }
+  lastSessionRefresh = { at: nowIso(), ok };
+  return ok;
+}
+
+/** The access token's expiry (epoch ms from the JWT `exp`), or null when unknown. */
+export function getSessionExpiryMs(): number | null {
+  const claims = readSessionClaims();
+  return typeof claims?.exp === "number" ? claims.exp * 1000 : null;
+}
 
 /** True only when the browser can actually sync (configured + signed in). */
 export function canSyncToSupabase(): boolean {
@@ -463,6 +502,21 @@ let retryAttempts = 0;
 let nextRetryAtMs = 0;
 let lastRetryError: string | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * S3 "wake at" timer (5 Dec 2026): when every queued op is blocked
+ * until its own next_retry_at_ms, the drain arms one timer for the
+ * earliest wake time instead of relying on a focus/online event. It
+ * is separate from the backoff timer (which covers drain failures);
+ * both are cleared together by resetRetryState().
+ */
+let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearWakeTimer(): void {
+  if (wakeTimer) {
+    clearTimeout(wakeTimer);
+    wakeTimer = null;
+  }
+}
 
 export function getRetryState(): RetryState {
   return { attempts: retryAttempts, nextRetryAtMs, lastError: lastRetryError };
@@ -474,6 +528,7 @@ function clearRetryTimer(): void {
     retryTimer = null;
   }
   nextRetryAtMs = 0;
+  clearWakeTimer();
 }
 
 /** Reset the backoff (manual retry, new write, or the browser coming online). */
@@ -726,6 +781,47 @@ export function isPrefsHydrated(): boolean {
 /** Mark the prefs baseline established. Set once; never cleared (see above). */
 export function markPrefsHydrated(): void {
   prefsHydrated = true;
+  // S2 rebase-on-hydration (5 Dec 2026): the mount pull has just
+  // established the baseline, so queued base-NULL prefs ops can
+  // finally be given an observed base. Content refresh FIRST, never
+  // base-only: the op's snapshot is from enqueue time (possibly
+  // all-defaults), and setting the base to the fresh baseline while
+  // keeping that stale snapshot would make the server merge treat
+  // every default as a user change and blank the stored preset. The
+  // refresh runs from the latest local snapshot (which the pull just
+  // converged), then the base is set to the freshly established
+  // baseline. Synchronous, and it runs before any drain can see the
+  // open gate — the flag flip and the rebase are one atomic step.
+  rebaseUncertainPrefsOps();
+}
+
+/**
+ * Give queued base-NULL chart_preferences ops the freshly established
+ * baseline as their base, with content refreshed from the latest
+ * local snapshot first (see markPrefsHydrated). No-op when nothing is
+ * queued, the gate is closed, or there is no session. Ops whose base
+ * was already observed are untouched.
+ */
+export function rebaseUncertainPrefsOps(): void {
+  const userId = getStoredSupabaseUserId();
+  if (!userId || !prefsHydrated) return;
+  const ops = listJournalOps(userId);
+  if (!ops) return;
+  const baseline = getBaseline(prefsScope(""));
+  for (const op of ops) {
+    if (op.table !== "chart_preferences" || op.base_content != null) continue;
+    // Content refresh first (refreshPrefsOp reads the latest local
+    // snapshot — the pull just converged it — and refuses to refresh
+    // while the gate is closed, which cannot happen here: the flag
+    // was set by markPrefsHydrated immediately before this call).
+    const refreshed = refreshPrefsOp(op);
+    persistJournalOp(userId, {
+      ...refreshed,
+      base_revision: baseline?.server_revision ?? 0,
+      base_content: baseline?.content ?? refreshed.new_content,
+      base_uncertain: false,
+    });
+  }
 }
 /** Test support only: reset the page-lifetime hydration flag between scenarios. */
 export function resetPrefsHydratedForTests(): void {
@@ -760,7 +856,113 @@ function refreshPrefsOp(op: SyncOp): SyncOp {
   return { ...op, row: { ...op.row, prefs }, new_content: prefs };
 }
 
+/** A drawings snapshot provider, mirroring the prefs one above:
+ * the current local drawing for a scope (`drawing:<symbol>:<id>`),
+ * or null when the scope has no local drawing. Registered by
+ * useChartDrawings (the snapshot map is module-level, so the provider
+ * stays valid even after the hook unmounts). Used ONLY by the
+ * stale-base rebase below — the normal drain sends a drawings op's
+ * content as queued; refreshing it on every send would re-order
+ * per-scope edits. Null = no provider registered (the rebase falls
+ * back to the op's own content). */
+let drawingsSnapshotProvider: ((rowKey: string) => Record<string, unknown> | null) | null = null;
+export function registerDrawingsSnapshotProvider(fn: ((rowKey: string) => Record<string, unknown> | null) | null): void {
+  drawingsSnapshotProvider = fn;
+}
+
+/** Refresh a queued drawings op from the latest local drawing before
+ * a rebase (same shape as refreshPrefsOp). The op stays the same
+ * drawing — only the values refresh. No provider, or no local drawing
+ * for the scope (it was deleted locally after the op was queued):
+ * the op goes out as queued. */
+function refreshDrawingOp(op: SyncOp): SyncOp {
+  if (op.table !== "drawings" || op.kind !== "upsert" || !drawingsSnapshotProvider) return op;
+  const latest = drawingsSnapshotProvider(op.row_key);
+  if (!latest) return op;
+  const drawing = JSON.parse(JSON.stringify(latest)) as Record<string, unknown>;
+  return { ...op, row: { ...op.row, drawing }, new_content: drawing };
+}
+
+/**
+ * Rebase a quarantined op onto the live row after a 'stale-base'
+ * receipt (server migration 20261205125218). The receipt IS the pull:
+ * it carries the live revision + content, so no separate fetch is
+ * needed. The new op takes the live revision/content as its base and
+ * the user's intent rebased per key/field against the live row
+ * (rebaseContent: keys the user changed vs the old base keep the
+ * local value; everything else takes live), with the content
+ * refreshed from the latest local store first (refreshPrefsOp /
+ * refreshDrawingOp). It mints a NEW operation id — the old id's
+ * receipt is stored server-side, so reusing it would return the same
+ * archived-loser receipt. It keeps the old op's seq so per-scope
+ * drain order is preserved. Returns null when there is nothing to
+ * rebase: a tombstone (a quarantined delete waits for the owner —
+ * NEVER auto-rebased), a paper op (financial: a stale paper write
+ * never auto-retries), or a rebase whose content already equals the
+ * live row (the intent is already live — nothing to write).
+ */
+function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
+  if (op.kind !== "upsert" || PAPER_TABLES.has(op.table)) return null;
+  const liveContent = receipt.content ?? null;
+  const refreshed = op.table === "chart_preferences"
+    ? refreshPrefsOp(op)
+    : op.table === "drawings"
+      ? refreshDrawingOp(op)
+      : op;
+  const rebasedContent = rebaseContent(op.base_content, refreshed.new_content, liveContent);
+  if (sameJson(rebasedContent, liveContent)) return null;
+  const stamp = hlcNow();
+  const row = op.table === "chart_preferences"
+    ? { ...op.row, prefs: rebasedContent }
+    : op.table === "drawings"
+      ? { ...op.row, drawing: rebasedContent }
+      : {
+          ...op.row,
+          ...(typeof rebasedContent === "object" && rebasedContent !== null && !Array.isArray(rebasedContent)
+            ? (rebasedContent as Record<string, unknown>)
+            : {}),
+        };
+  return {
+    ...op,
+    id: globalThis.crypto?.randomUUID?.() ?? `op-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
+    base_revision: receipt.revision,
+    base_content: liveContent,
+    base_uncertain: false,
+    new_content: rebasedContent,
+    row,
+    hlc_ms: stamp.ms,
+    hlc_counter: stamp.counter,
+    hlc_node: stamp.node,
+    enqueued_at: Date.now(),
+    attempts: 0,
+    last_error: undefined,
+    next_retry_at_ms: undefined,
+    attention: undefined,
+    rebasedFrom: op.id,
+  };
+}
+
 async function drainJournal(userId: string): Promise<boolean> {
+  // S3 (5 Dec 2026): a 401/403 attention flag is a session casualty,
+  // not an op defect — the session is live again (this drain runs
+  // under it), so clear those flags and retry the ops normally instead
+  // of leaving them attention-blocked forever. Genuine 401/403s
+  // re-attention on the next failure (one refresh, then the marker).
+  const firstOps = listJournalOps(userId);
+  if (firstOps) {
+    for (const op of firstOps) {
+      if (op.attention && /^HTTP 40[13] — session/.test(op.last_error ?? "")) {
+        persistJournalOp(userId, { ...op, attention: undefined, last_error: undefined, next_retry_at_ms: undefined });
+      }
+    }
+  }
+  // S2 skip-aware deferral (5 Dec 2026): group ids the gate blocked
+  // in THIS drain — skipped for the rest of the call so later groups
+  // can drain; a fresh drain re-checks the gate for them.
+  const gateDeferred = new Set<string>();
+  let sawGateDeferred = false;
+  // S3: one session refresh per drain call, not per op.
+  let sessionRefreshTried = false;
   while (syncUserId() === userId) {
     const ops = listJournalOps(userId);
     if (ops === null) {
@@ -785,6 +987,9 @@ async function drainJournal(userId: string): Promise<boolean> {
     for (let i = 0; i < ops.length; i++) {
       const candidate = ops[i]!;
       if (candidate.attention && candidate.next_retry_at_ms && candidate.next_retry_at_ms > Date.now()) continue;
+      // S2: a group the gate deferred earlier in this drain is skipped
+      // for the rest of the call (a fresh drain re-checks the gate).
+      if (gateDeferred.has(candidate.group_id ?? candidate.id)) continue;
       groupStart = i;
       const groupId = candidate.group_id ?? candidate.id;
       group = [candidate];
@@ -795,9 +1000,31 @@ async function drainJournal(userId: string): Promise<boolean> {
       break;
     }
     if (!group.length) {
-      // Every op is attention-blocked until its next retry: report and
-      // let the slower attention timer re-kick the drain.
-      dispatchSyncStatus("attention", "1+ writes need attention — they cannot be applied as written; your data is safe locally");
+      // Every group is blocked right now (attention, or gate-deferred
+      // earlier in this drain): report it, and arm the S3 "wake at"
+      // timer for the earliest blocked retry time so the drain
+      // re-kicks without waiting for a focus/online event. When no
+      // op carries a future retry time (gate-deferred groups have
+      // none), the backoff timer is the re-kick instead.
+      const wakeAt = ops
+        .map((op) => op.next_retry_at_ms ?? 0)
+        .filter((at) => at > Date.now())
+        .sort((a, b) => a - b)[0];
+      if (wakeAt) {
+        armWakeTimer(userId, wakeAt);
+        if (sawGateDeferred) {
+          dispatchSyncStatus("retrying", "Waiting for cloud preferences to load — queued writes will send once loaded");
+        } else {
+          dispatchSyncStatus("attention", "1+ writes need attention — they cannot be applied as written; your data is safe locally");
+        }
+        notifyDrainResult(false, sawGateDeferred ? "waiting for cloud preferences to load" : "attention-blocked");
+      } else if (sawGateDeferred) {
+        dispatchSyncStatus("retrying", "Waiting for cloud preferences to load — queued writes will send once loaded");
+        notifyDrainResult(false, "waiting for cloud preferences to load");
+      } else {
+        dispatchSyncStatus("attention", "1+ writes need attention — they cannot be applied as written; your data is safe locally");
+        notifyDrainResult(false, "attention-blocked");
+      }
       return false;
     }
     const groupId = group[0]!.group_id ?? group[0]!.id;
@@ -822,9 +1049,16 @@ async function drainJournal(userId: string): Promise<boolean> {
       (op) => op.table === "chart_preferences" && op.base_content == null,
     );
     if (hasUncertainPrefsOp && !isPrefsHydrated()) {
-      notifyDrainResult(false, "waiting for cloud preferences to load");
-      dispatchSyncStatus("retrying", "Waiting for cloud preferences to load — queued writes will send once loaded");
-      return false;
+      // S2 skip-aware deferral (5 Dec 2026): the gate blocks THIS
+      // group only — defer it for the rest of this drain and let later
+      // groups drain (the old code returned false here and stalled
+      // the whole queue behind one base-uncertain prefs op). The
+      // group is re-checked on the next drain, and the pull watchdog
+      // re-runs the mount pull until the gate opens. The gate is
+      // bounded, never auto-opened on ignorance (A-021).
+      gateDeferred.add(groupId);
+      sawGateDeferred = true;
+      continue;
     }
     // A-018: a stuck queue drains stale snapshots — refresh any prefs
     // op from the latest local state before it is sent (see
@@ -859,19 +1093,32 @@ async function drainJournal(userId: string): Promise<boolean> {
         notifyDrainResult(false, status ? `HTTP ${status}` : "offline");
         return false;
       }
+      if ((status === 401 || status === 403) && !sessionRefreshTried) {
+        // S3 (5 Dec 2026): a 401/403 is a session failure, not an op
+        // failure. One refresh through the SDK singleton, then retry
+        // the op once — only if the refresh fails does the op go to
+        // attention, with the "HTTP 401 — session" marker (so a later
+        // drain with a live session can clear it and retry normally).
+        // Never a blind retry loop: one refresh per drain call.
+        sessionRefreshTried = true;
+        if (await refreshSessionOnce() && syncUserId() === userId) continue;
+      }
       if (ATTENTION_STATUSES.has(status)) {
         // Cannot be applied as written: mark attention, keep position,
         // keep retrying on a slower timer, do NOT head-block the queue.
+        const sessionMarker = status === 401 || status === 403 ? `HTTP ${status} — session` : null;
         for (const op of group) {
           persistJournalOp(userId, {
             ...op,
             attempts: op.attempts + 1,
-            attention: `HTTP ${status} — cannot be applied as written`,
-            last_error: `HTTP ${status}`,
+            attention: sessionMarker ?? `HTTP ${status} — cannot be applied as written`,
+            last_error: sessionMarker ?? `HTTP ${status}`,
             next_retry_at_ms: Date.now() + backoffDelayMs(op.attempts),
           });
         }
-        dispatchSyncStatus("attention", "1 write needs attention — it cannot be applied as written; your data is safe locally");
+        dispatchSyncStatus("attention", sessionMarker
+          ? `Signed out or session expired — ${group.length} write(s) waiting for sign-in; your data is safe locally`
+          : "1 write needs attention — it cannot be applied as written; your data is safe locally");
         broadcastSyncEvent("attention", { table: group[0]!.table });
         continue;
       }
@@ -890,6 +1137,7 @@ async function drainJournal(userId: string): Promise<boolean> {
     // Persist every ack BEFORE retiring the only durable copy of the op.
     // A quota failure must leave the op replayable (same op_id → the
     // server returns the stored `duplicate` receipt).
+    const rebased: SyncOp[] = [];
     for (let i = 0; i < group.length; i++) {
       const op = group[i]!;
       const receipt = receipts[i]!;
@@ -897,6 +1145,26 @@ async function drainJournal(userId: string): Promise<boolean> {
         notifyDrainResult(false, "database acknowledged the write, but its local acknowledgement could not be stored");
         dispatchSyncStatus("offline", "Database accepted a write; local confirmation could not be stored. Retry synchronization.");
         return false;
+      }
+      // Stale-base quarantine: the server kept the live row and
+      // archived the op whole. Rebase it onto the live revision (see
+      // buildRebasedOp) and retry it under a new operation id — the
+      // old id's receipt is stored, so reusing it would return the
+      // same archived-loser receipt. The rebased op stays queued and
+      // drains on the next loop pass. A quarantined delete or paper
+      // op builds no rebase (buildRebasedOp returns null) and is
+      // acked normally: the preserved entry waits for the owner.
+      if (receipt.result === "archived-loser" && receipt.archived_reason === "stale-base") {
+        const next = buildRebasedOp(op, receipt);
+        if (next) {
+          const already = listJournalOps(userId)?.some((o) => o.rebasedFrom === op.id);
+          if (!already && !persistJournalOp(userId, next)) {
+            notifyDrainResult(false, "database acknowledged the write, but the rebased retry could not be stored");
+            dispatchSyncStatus("offline", "Database accepted a write; the retry could not be stored. Retry synchronization.");
+            return false;
+          }
+          if (!already) rebased.push(next);
+        }
       }
     }
     for (const op of group) {
@@ -906,9 +1174,40 @@ async function drainJournal(userId: string): Promise<boolean> {
       }
     }
     for (const op of group) broadcastSyncEvent("ack", { table: op.table, scope: op.row_key });
+    for (const op of rebased) broadcastSyncEvent("rebase", { table: op.table, scope: op.row_key, from: op.rebasedFrom });
     void groupStart;
   }
+  // S1/S4 (5 Dec 2026): the loop only exits when the live session no
+  // longer matches the drain's user — say so loudly when writes
+  // remain, instead of the old silent false.
+  const remaining = listJournalOps(userId);
+  if (remaining && remaining.length > 0) {
+    const mismatch = getMismatchedQueueOwner();
+    if (mismatch) {
+      const detail = mismatch.liveUserId
+        ? `Signed in as a different account — ${mismatch.queued} queued write(s) belong to another session`
+        : `Signed out — ${mismatch.queued} queued write(s) waiting for sign-in`;
+      dispatchSyncStatus("offline", detail);
+      for (const table of Object.keys(pendingOpsByTable(mismatch.storedUserId))) {
+        updateLedger(mismatch.storedUserId, table as SyncTable, {
+          lastError: mismatch.liveUserId ? "user-id mismatch" : "no session",
+          lastErrorAt: nowIso(),
+        });
+      }
+    }
+  }
   return false;
+}
+
+/** Arm the S3 "wake at" timer: re-kick the drain at `atMs` (epoch ms). */
+function armWakeTimer(userId: string, atMs: number): void {
+  clearWakeTimer();
+  const delay = atMs - Date.now();
+  if (delay <= 0) return;
+  wakeTimer = setTimeout(() => {
+    wakeTimer = null;
+    if (syncUserId() === userId) void scheduleWrite(userId);
+  }, delay);
 }
 
 // ── Queue ─────────────────────────────────────────────────────────────────
@@ -1195,10 +1494,57 @@ export function pendingOpsForScope(scope: string): SyncOp[] {
 
 /** Manual retry: resets the backoff and drains immediately. */
 export function retrySupabaseWrites(): Promise<boolean> {
+  const mismatch = getMismatchedQueueOwner();
+  if (mismatch) {
+    // S1/S4 (5 Dec 2026): the queue belongs to a stored user id with
+    // no live session for it — the drain cannot run, so say so loudly
+    // instead of returning false silently (the 291 stall reported
+    // "saving" for days while the drain never attempted anything).
+    const detail = mismatch.liveUserId
+      ? `Signed in as a different account — ${mismatch.queued} queued write(s) belong to another session`
+      : `Signed out — ${mismatch.queued} queued write(s) waiting for sign-in`;
+    dispatchSyncStatus("offline", detail);
+    for (const table of Object.keys(pendingOpsByTable(mismatch.storedUserId))) {
+      updateLedger(mismatch.storedUserId, table as SyncTable, {
+        lastError: mismatch.liveUserId ? "user-id mismatch" : "no session",
+        lastErrorAt: nowIso(),
+      });
+    }
+    return Promise.resolve(false);
+  }
   const owner = syncUserId();
   if (!owner || !isSupabaseConfigured()) return Promise.resolve(false);
   resetRetryState();
   return scheduleWrite(owner);
+}
+
+/**
+ * S1/S4 (5 Dec 2026): the single function drain and display agree on.
+ * The journal is partitioned by the STORED user id (the enqueue
+ * partition), while the drain can only send under the LIVE session.
+ * When the stored id holds queued ops but the live session belongs to
+ * someone else — or to no one (expired token) — the queue cannot drain
+ * and must be surfaced, never silently skipped and never auto-deleted.
+ * Returns null when the queue owner matches the live session (or the
+ * queue is empty).
+ */
+export function getMismatchedQueueOwner(): { storedUserId: string; liveUserId: string | null; queued: number } | null {
+  const stored = getStoredSupabaseUserId();
+  if (!stored) return null;
+  const queued = pendingSupabaseWrites();
+  if (!queued) return null;
+  const live = syncUserId();
+  if (live === stored) return null;
+  return { storedUserId: stored, liveUserId: live, queued };
+}
+
+/** Queued chart_preferences ops that never observed the server row (the gate-blocked head ops). */
+export function countBaseUncertainPrefsOps(): number {
+  const owner = getStoredSupabaseUserId();
+  if (!owner) return 0;
+  const ops = listJournalOps(owner);
+  if (!ops) return 0;
+  return ops.filter((op) => op.table === "chart_preferences" && op.base_content == null).length;
 }
 
 /**

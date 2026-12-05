@@ -38,7 +38,7 @@ import { getBaselineRevision, prefsScope, recordBaseline } from "../services/rev
 import { attentionOps, buildOp, deadLetterPrefix, listJournalOps, persistJournalOp, readDeadLetterEntries } from "../services/sync/journal.ts";
 import { dismissPreserved, listPreserved, recordPreserved } from "../services/sync/preserved.ts";
 import { compareHlc, hlcNow } from "../services/sync/hlc.ts";
-import { mergePrefsKeys, mergePrefsKeysUncertainBase } from "../services/sync/merge.ts";
+import { isStaleBase, mergePrefsKeys, mergePrefsKeysUncertainBase, rebaseContent } from "../services/sync/merge.ts";
 import { CUTOVER_QUARANTINE_PREFIX, reconcileLivePrefsConflict, runSyncV2Cutover } from "../services/sync/cutover.ts";
 import { mergeRemoteDrawings } from "../hooks/useChartDrawings.ts";
 import { mergePreferenceSnapshots } from "../hooks/useSupabasePrefsSync.ts";
@@ -205,6 +205,40 @@ describe("sync v2 — brief scenarios", () => {
     expect(pull.needsUpload).toEqual([union]);
     // The baseline stays the server row (rev 3), not the union.
     expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(3);
+  });
+
+  it("(1c) stale pull-merge: a baseline 99 revisions behind takes the live row wholesale, local archived 'stale-base'", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+
+    // Tab A writes the drawing (rev 1, baseline 1).
+    const d1 = mkDrawing("d1");
+    expect(await supabaseDrawings.upsert(SYMBOL, "1h", d1 as never)).toBe(true);
+    // Another device advances the row to rev 100 (width changed).
+    const remoteDrawing = mkDrawing("d1", { width: 5 });
+    server.seed("drawings", drawingRow(remoteDrawing), 100, { ms: 100000, counter: 0, node: "seed" });
+    // A edits colour locally WITHOUT queueing an op (the signed-out edit
+    // case) — a different field, so an ordinary merge would union it.
+    const localA = mkDrawing("d1", { color: "#ff0000" });
+    const remote = await supabaseDrawings.list(SYMBOL);
+    const pull = mergeRemoteDrawings([localA] as never, remote as never, SYMBOL, "1h");
+    // The stale backstop (server guard 5 Dec 2026): the baseline is too
+    // far behind to trust a merge — the live row wins wholesale, the
+    // local colour edit is archived, nothing is queued for upload.
+    expect(pull.merged).toEqual([remoteDrawing]);
+    expect(pull.conflicts).toBe(1);
+    expect(pull.needsUpload).toEqual([]);
+    expect(getBaselineRevision(`drawing:${SYMBOL}:d1`)).toBe(100);
+    expect(listPreserved()).toHaveLength(1);
+    expect(listPreserved()[0]).toMatchObject({
+      table: "drawings",
+      row_key: `drawing:${SYMBOL}:d1`,
+      reason: "stale-base",
+      local_content: localA,
+      remote_content: remoteDrawing,
+    });
   });
 
   it("(2) two tabs, same drawing, same field → newer HLC live, loser archived, Restore-as-copy + Dismiss", async () => {
@@ -1091,5 +1125,39 @@ describe("uncertain-base prefs merge never overwrites an unseen stored value (A-
     );
     expect(outcome.merged).toEqual({ cursorMode: "arrow", colorBackground: "#9092aa" });
     expect(outcome.archived.map((a) => a.fieldKey)).toEqual(["colorBackground"]);
+  });
+});
+
+describe("stale-base predicate + rebase (server guard 5 Dec 2026)", () => {
+  it("isStaleBase uses window 25 for prefs, 50 for other tables; the boundary itself is not stale", () => {
+    // Prefs: gap 25 is inside the window, 26 is stale.
+    expect(isStaleBase("chart_preferences", 1428, 1453)).toBe(false);
+    expect(isStaleBase("chart_preferences", 1427, 1453)).toBe(true);
+    // Drawings: gap 50 is inside the window, 51 is stale.
+    expect(isStaleBase("drawings", 950, 1000)).toBe(false);
+    expect(isStaleBase("drawings", 949, 1000)).toBe(true);
+    // The A-030 zombie shape: base 916 vs live 1453.
+    expect(isStaleBase("chart_preferences", 916, 1453)).toBe(true);
+    expect(isStaleBase("drawings", 916, 1453)).toBe(true);
+    // A base-uncertain op is never stale by this rule (A-021/A-025 govern it).
+    expect(isStaleBase("chart_preferences", null, 1453)).toBe(false);
+    expect(isStaleBase("drawings", undefined, 1453)).toBe(false);
+    // A current base is never stale.
+    expect(isStaleBase("drawings", 1000, 1000)).toBe(false);
+  });
+
+  it("rebaseContent keeps keys the user changed vs the base and takes live for the rest", () => {
+    // User changed b; the server changed a. Both survive.
+    expect(
+      rebaseContent({ a: 1, b: 2, c: 3 }, { a: 1, b: 99, c: 3 }, { a: 7, b: 2, c: 3 }),
+    ).toEqual({ a: 7, b: 99, c: 3 });
+    // A key the user changed survives even when the server deleted it.
+    expect(rebaseContent({ a: 1, b: 2 }, { a: 9, b: 2 }, { b: 2 })).toEqual({ a: 9, b: 2 });
+    // A key the user never touched takes the live value — including a live deletion.
+    expect(rebaseContent({ a: 1, b: 2 }, { a: 1, b: 2 }, { b: 2 })).toEqual({ b: 2 });
+    // A null base treats every local key as changed.
+    expect(rebaseContent(null, { a: 1 }, { a: 2, b: 3 })).toEqual({ a: 1, b: 3 });
+    // Non-object content rebases wholesale to the local value.
+    expect(rebaseContent({ a: 1 }, "local", "remote")).toBe("local");
   });
 });

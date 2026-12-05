@@ -76,7 +76,7 @@ export interface RpcV2OpResult {
   archived?: boolean;
   /** The archived loser's content (echoed by the server so the client can show both sides). */
   archived_content?: unknown;
-  /** Why the loser was archived ('same-row-both-edited' | 'same-field-both-edited' | 'same-prefs-key-both-edited' | 'edit-vs-delete' | 'paper-diverged' | 'dead-letter-replay'). */
+  /** Why the loser was archived ('same-row-both-edited' | 'same-field-both-edited' | 'same-prefs-key-both-edited' | 'edit-vs-delete' | 'paper-diverged' | 'dead-letter-replay' | 'stale-base' | 'stale-delete'). */
   archived_reason?: string;
   /** Prefs only: the key that diverged. */
   archived_field_key?: string;

@@ -1,18 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
+  getLastSessionRefresh,
+  markPrefsHydrated,
   pendingSupabaseWrites,
   pendingOpsForScope,
+  queueAtomicMutations,
+  registerPrefsSnapshotProvider,
+  registerSessionRefresher,
   resetPrefsHydratedForTests,
   resetRetryState,
   retrySupabaseWrites,
   supabaseDrawings,
 } from "../services/supabase.ts";
-import { drawingScope, getBaselineRevision, getWritten, recordWritten } from "../services/revisions.ts";
+import { drawingScope, getBaselineRevision, getWritten, prefsScope, recordBaseline, recordWritten } from "../services/revisions.ts";
 import { resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
 import { listPreserved, listPreservedPending, recordPreserved, dismissPreserved, markPreservedRestored } from "../services/sync/preserved.ts";
 import { getSyncDiagnostics } from "../services/syncDiagnostics.ts";
 import { mergePreferenceSnapshots, preferenceEditBase, useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
+import { deriveSyncStatus } from "../hooks/useSyncStatus.ts";
 import { legacyFavoritePatch, storedFavorites, hasStoredPreferenceDifference } from "../hooks/useChartPreferences.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { installLocksMock } from "./locks-mock.ts";
@@ -724,5 +730,303 @@ describe("legacy favorites and fresh workspace hydration", () => {
     expect(hasStoredPreferenceDifference(fresh,{cursorMode:"dot"})).toBe(false);
     updateChartPreferences({cursorMode:"arrow"});
     expect(hasStoredPreferenceDifference(getChartPreferencesFromStorage(),{cursorMode:"dot"})).toBe(true);
+  });
+});
+
+// Stale-base rebase (server guard 5 Dec 2026): a queued op whose base is
+// far behind the live row comes back archived-loser / 'stale-base'. The
+// drain must NOT drop it and must NOT re-send it as-is — it rebases the
+// op onto the live revision (fresh base + content refreshed from the
+// latest local state, per key/field against the live row) under a NEW
+// operation id, and drains the rebased op. A quarantined delete
+// ('stale-delete') is NEVER auto-rebased: it waits for the owner in the
+// preserved list.
+describe("stale-base rebase on quarantine receipt", () => {
+  it("a stale-base receipt rebases the op onto the live revision with a new op id and drains it", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    const liveDrawing = { ...d1, color: "#00ff00" };
+    const userDrawing = { ...d1, price: 120 };
+    // Another tab moved the row to rev 1000 (colour changed); this
+    // browser's baseline is rev 7 (the drawing as it was then).
+    server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: liveDrawing }, 1000, { ms: 100000, counter: 0, node: "seed" });
+    recordBaseline(SCOPE, { server_revision: 7, hlc_ms: 1000, hlc_counter: 0, hlc_node: "seed", content: d1 });
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    // The user edits the price; the op queues with base 7 and stalls on the 503.
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", userDrawing)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    const originalId = pendingOpsForScope(SCOPE)[0]!.id;
+    // Heal, but answer the stale op itself with the server guard's
+    // quarantine receipt (as if live were guarding); later RPC calls
+    // go to the fake server normally.
+    server.heal();
+    vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/rpc/axionex_commit_mutations_v2") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { p_operations: Array<{ base_revision: number }> };
+        if (body.p_operations[0]?.base_revision === 7) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ([{
+              table: "drawings",
+              revision: 1000,
+              hlc_ms: 100000,
+              hlc_counter: 0,
+              result: "archived-loser",
+              content: liveDrawing,
+              archived: true,
+              archived_content: userDrawing,
+              archived_reason: "stale-base",
+              archived_id: "conflict-1",
+            }]),
+          };
+        }
+      }
+      return server.handle(u, init);
+    });
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    // Two RPC calls: the stale op (old id, base 7), then the rebased
+    // op (a NEW id, base 1000) — never a re-send of the old id.
+    expect(server.rpcBodies).toHaveLength(2);
+    expect(server.rpcBodies[0]!.p_operation_id).toBe(originalId);
+    expect(server.rpcBodies[0]!.p_operations[0]!.base_revision).toBe(7);
+    expect(server.rpcBodies[1]!.p_operation_id).not.toBe(originalId);
+    expect(server.rpcBodies[1]!.p_operations[0]!.base_revision).toBe(1000);
+    // The rebased content keeps the user's price change and takes the
+    // live colour (the user never touched it).
+    const rebased = { ...d1, price: 120, color: "#00ff00" };
+    expect(server.rpcBodies[1]!.p_operations[0]!.row.drawing).toEqual(rebased);
+    expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(rebased);
+    expect(server.getRow("drawings", SCOPE)?.revision).toBe(1001);
+    expect(getBaselineRevision(SCOPE)).toBe(1001);
+    expect(getWritten(SCOPE)).toMatchObject({ revision: 1001, hash: JSON.stringify(rebased) });
+    // The quarantined attempt is preserved for review.
+    expect(listPreservedPending().some((e) => e.reason === "stale-base")).toBe(true);
+  });
+
+  it("a stale-delete receipt never auto-rebases: the op is acked, the live row stays, the delete waits for the owner", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    const liveDrawing = { ...d1, color: "#00ff00" };
+    server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: liveDrawing }, 1000, { ms: 100000, counter: 0, node: "seed" });
+    recordBaseline(SCOPE, { server_revision: 7, hlc_ms: 1000, hlc_counter: 0, hlc_node: "seed", content: d1 });
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    // The user deletes the drawing; the tombstone queues with base 7 and stalls.
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d1, deleted: true }])).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(pendingOpsForScope(SCOPE)[0]!.kind).toBe("tombstone");
+    server.heal();
+    let tombstoneRpcs = 0;
+    vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/rpc/axionex_commit_mutations_v2") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { p_operations: Array<{ kind: string }> };
+        if (body.p_operations[0]?.kind === "tombstone") {
+          tombstoneRpcs += 1;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ([{
+              table: "drawings",
+              revision: 1000,
+              hlc_ms: 100000,
+              hlc_counter: 0,
+              result: "archived-loser",
+              content: liveDrawing,
+              archived: true,
+              archived_content: d1,
+              archived_reason: "stale-delete",
+              archived_id: "conflict-2",
+            }]),
+          };
+        }
+      }
+      return server.handle(u, init);
+    });
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    // Exactly one RPC call: the tombstone was sent once (counted in the
+    // wrapper — the canned receipt bypasses the fake server, so its
+    // rpcBodies stays empty) and never re-sent.
+    expect(tombstoneRpcs).toBe(1);
+    expect(server.rpcBodies).toHaveLength(0);
+    // The live row is untouched by the quarantined delete.
+    expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(liveDrawing);
+    expect(server.getRow("drawings", SCOPE)?.revision).toBe(1000);
+    expect(server.getRow("drawings", SCOPE)?.row.deleted_at).toBeFalsy();
+    expect(getBaselineRevision(SCOPE)).toBe(1000);
+    // The quarantined delete waits for the owner in the preserved list.
+    expect(listPreservedPending().some((e) => e.reason === "stale-delete")).toBe(true);
+  });
+});
+
+// Drain/stall fixes (5 Dec 2026): S1 loud no-session exit, S2
+// skip-aware gate deferral + rebase-on-hydration, S3 401-as-session
+// failure + wake timer, S4 user-id mismatch, and the deriveSyncStatus
+// stalled-state fix.
+describe("drain stall fixes (S1–S4)", () => {
+  it("a gate-blocked head group no longer blocks later groups", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    // No hook mounts, so the gate stays closed. Stage a base-NULL
+    // prefs op first (the head group), then a drawings op behind it.
+    const original = getChartPreferencesFromStorage();
+    const stalePrefs = { ...original, cursorMode: "dot" };
+    expect(await queueAtomicMutations(crypto.randomUUID(), [{
+      table: "chart_preferences",
+      row: { user_id: "user-123", symbol: "", prefs: stalePrefs, deleted_at: null, updated_at: new Date().toISOString() },
+      expected_revision: 0,
+    }])).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(pendingOpsForScope(prefsScope(""))[0]!.base_content).toBeNull();
+    await new Promise((r) => setTimeout(r, 5));
+    await supabaseDrawings.upsert("FX:EURUSD", "1h", d1);
+    // The drawings op drained past the gate-blocked prefs op; the
+    // prefs op is still queued, untouched, base still NULL.
+    expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(d1);
+    expect(server.getRow("drawings", SCOPE)?.revision).toBe(1);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(pendingOpsForScope(prefsScope(""))).toHaveLength(1);
+    expect(pendingOpsForScope(prefsScope(""))[0]!.base_content).toBeNull();
+    expect(server.rpcBodies.flatMap((b) => b.p_operations).filter((op) => op.table === "chart_preferences")).toHaveLength(0);
+  });
+
+  it("a base-NULL prefs op is rebased on hydration, not sent as-is", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    const original = getChartPreferencesFromStorage();
+    const presetPrefs = { ...original, colorBackground: "#9092aa", candleUpColor: "#90bff926", cursorMode: "dot" };
+    // The server already holds the preset at rev 7 (so the ack comes
+    // back at rev 8 — the baseline is forward-only and a rev-1 insert
+    // ack would be rejected by recordBaseline).
+    server.seed("chart_preferences", { user_id: "user-123", symbol: "", prefs: presetPrefs }, 7, { ms: 1000, counter: 0, node: "seed" });
+    // The local snapshot converges to the preset + the user's later
+    // edit (cursorMode "arrow"); the queued op still carries the
+    // stale enqueue-time snapshot ("dot").
+    act(() => updateChartPreferences({ ...presetPrefs, cursorMode: "arrow" }));
+    registerPrefsSnapshotProvider(() => JSON.parse(JSON.stringify(getChartPreferencesFromStorage())) as Record<string, unknown>);
+    try {
+      // Stage the op BEFORE the baseline exists, so it is genuinely
+      // base-NULL (an op staged after the baseline would carry it).
+      expect(await queueAtomicMutations(crypto.randomUUID(), [{
+        table: "chart_preferences",
+        row: { user_id: "user-123", symbol: "", prefs: { ...presetPrefs }, deleted_at: null, updated_at: new Date().toISOString() },
+        expected_revision: 0,
+      }])).toBe(false);
+      const staged = pendingOpsForScope(prefsScope(""))[0]!;
+      expect(staged.base_content).toBeNull();
+      // The mount pull lands afterwards and establishes the baseline.
+      recordBaseline(prefsScope(""), { server_revision: 7, hlc_ms: 1000, hlc_counter: 0, hlc_node: "seed", content: presetPrefs });
+      // Hydration lands: the op is rebased — base set to the fresh
+      // baseline AND content refreshed from the latest local snapshot.
+      markPrefsHydrated();
+      const rebased = pendingOpsForScope(prefsScope(""))[0]!;
+      expect(rebased.base_revision).toBe(7);
+      expect(rebased.base_content).toEqual(presetPrefs);
+      expect((rebased.new_content as Record<string, unknown>).cursorMode).toBe("arrow");
+      expect((rebased.new_content as Record<string, unknown>).colorBackground).toBe("#9092aa");
+      // And it drains with the rebased base, not the stale snapshot.
+      expect(await retrySupabaseWrites()).toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      const sent = server.rpcBodies[server.rpcBodies.length - 1]!.p_operations[0]!;
+      expect(sent.base_revision).toBe(7);
+      expect((sent.row.prefs as Record<string, unknown>).cursorMode).toBe("arrow");
+      expect((sent.row.prefs as Record<string, unknown>).colorBackground).toBe("#9092aa");
+    } finally {
+      registerPrefsSnapshotProvider(null);
+    }
+  });
+
+  it("a 401 refreshes the session once and retries the op instead of attentioning it", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    // The refresh heals the session (the 401 was an expired token);
+    // the op is retried once in the same drain and applies.
+    registerSessionRefresher(async () => { server.heal(); return true; });
+    try {
+      server.fail(401);
+      expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(d1);
+      expect(getLastSessionRefresh()).toMatchObject({ ok: true });
+      expect(listPreservedPending()).toHaveLength(0);
+    } finally {
+      registerSessionRefresher(null);
+    }
+  });
+
+  it("a 401 with a failed refresh attentions with the session marker, then clears and retries on a live session", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    registerSessionRefresher(async () => false);
+    try {
+      server.fail(401);
+      expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(false);
+      expect(pendingSupabaseWrites()).toBe(1);
+      const op = pendingOpsForScope(SCOPE)[0]!;
+      expect(op.attention).toBe("HTTP 401 — session");
+      expect(op.last_error).toBe("HTTP 401 — session");
+      expect(getLastSessionRefresh()).toMatchObject({ ok: false });
+      // The session is live again: the next drain clears the stale
+      // session-attention flag and retries the op normally.
+      server.heal();
+      registerSessionRefresher(async () => true);
+      expect(await retrySupabaseWrites()).toBe(true);
+      expect(pendingSupabaseWrites()).toBe(0);
+      expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(d1);
+    } finally {
+      registerSessionRefresher(null);
+    }
+  });
+
+  it("deriveSyncStatus reports the stalled state, not saving, for queued writes with zero attempts behind a closed gate", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    const original = getChartPreferencesFromStorage();
+    expect(await queueAtomicMutations(crypto.randomUUID(), [{
+      table: "chart_preferences",
+      row: { user_id: "user-123", symbol: "", prefs: { ...original, cursorMode: "dot" }, deleted_at: null, updated_at: new Date().toISOString() },
+      expected_revision: 0,
+    }])).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    const status = deriveSyncStatus({ state: "saving", detail: "Saving…" });
+    expect(status.state).toBe("retrying");
+    expect(status.detail).toContain("waiting for cloud preferences to load");
+  });
+
+  it("deriveSyncStatus reports signed-out, not saving, when the queue belongs to an expired session", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    vi.stubGlobal("fetch", server.handle);
+    server.fail(503);
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", d1)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    // The stored token expires: the queue owner is still stored, but
+    // there is no live session to drain under.
+    const expired = btoa(JSON.stringify({ sub: "user-123", exp: Math.floor(Date.now() / 1000) - 60 })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    localStorage.setItem(`sb-${REF}-auth-token`, JSON.stringify({ access_token: `header.${expired}.signature` }));
+    const status = deriveSyncStatus({ state: "saving", detail: "Saving…" });
+    expect(status.state).toBe("offline");
+    expect(status.detail).toContain("Signed out");
+    expect(status.detail).toContain("1 queued write(s) waiting for sign-in");
+    // And the manual retry says the same thing loudly instead of a silent false.
+    expect(await retrySupabaseWrites()).toBe(false);
   });
 });

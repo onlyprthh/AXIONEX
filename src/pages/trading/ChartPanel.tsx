@@ -643,6 +643,14 @@ interface RtCtx {
   volumeSettings: VolumeSettings;
   timeframe: Timeframe;
   symbol: string;
+  /**
+   * F5: the load key (`symbol:timeframe`) of the bars currently in the
+   * series — the merge functions refuse to paint when it doesn't match
+   * the requested load, so a tick or server candle for a new timeframe
+   * can't land in the old timeframe's bars while its history is in
+   * flight. Read from lastLoadKeyRef when the ctx is built.
+   */
+  displayedLoadKey: string;
   qc: ReturnType<typeof useQueryClient>;
   setLegend: Dispatch<SetStateAction<OhlcvLegend | null>>;
 }
@@ -695,6 +703,14 @@ function paintServerVolume(live: LiveCandleData, barTime: Time, ctx: RtCtx): voi
 // against the same fake series/ctx).
 // eslint-disable-next-line react-refresh/only-export-components -- exported for the A-017 tests
 export function applyServerCandle(live: LiveCandleData, ctx: RtCtx): void {
+  // F5: the series only holds the displayed load's bars. While a
+  // timeframe switch is in flight the series still shows the OLD
+  // timeframe's bars, and a server candle for the new resolution is
+  // NEWER than the old last bar — so the timestamp guard below would
+  // let it paint a new-resolution bar into the old series. The
+  // displayed-load gate blocks it; the data effect replays the buffered
+  // live candle once the new history lands.
+  if (ctx.displayedLoadKey !== `${ctx.symbol}:${ctx.timeframe}`) return;
   const ts = toUnixSeconds(live.timestamp);
   if (!Number.isFinite(ts) || ts <= 0 || !ctx.lastCandle.current) return;
   if (ts < chartClockFor(ctx.series).from(ctx.lastCandle.current.time as number)) return;
@@ -790,6 +806,12 @@ function paintTickVolume(
 // Exported for the A-017 live-candle tests.
 // eslint-disable-next-line react-refresh/only-export-components -- exported for the A-017 tests
 export function applyTick(tick: TickData, ctx: RtCtx): void {
+  // F5: same displayed-load gate as applyServerCandle — a tick is
+  // bucketed by the CURRENT timeframe, so without it a tick after a
+  // switch would seed a new-resolution bar into the old series (the
+  // bucket is newer than the old last bar whenever the old series ends
+  // before the new bucket starts).
+  if (ctx.displayedLoadKey !== `${ctx.symbol}:${ctx.timeframe}`) return;
   if (!Number.isFinite(tick.timestamp) || tick.timestamp <= 0) return;
   const tickMs = toUnixMs(tick.timestamp);
   if (ctx.liveCandleTs.current && tickMs <= ctx.liveCandleTs.current) return;
@@ -4043,6 +4065,11 @@ export function ChartPanel({
   // Last known volume — needed to keep the volume bar coloured during tick
   // smoothing without overwriting the value with 0.
   const legendVolRef = useRef<number | null>(null);
+  // F5: true while a timeframe switch's history is in flight — the old
+  // bars stay visible and a small spinner shows. Cleared when the new
+  // history lands (data effect) or after 35 s if the fetch fails.
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const historyLoadingTimerRef = useRef<number | undefined>(undefined);
 
   // Bundle the refs/config the real-time helpers need. Memoised so the live
   // effects can depend on `makeRtCtx` directly — it changes identity exactly when
@@ -4069,6 +4096,9 @@ export function ChartPanel({
       volumeSettings,
       timeframe,
       symbol: selectedSymbol,
+      // F5: snapshot at ctx-build time — the live effects build a fresh
+      // ctx on every tick/candle, so this is current when it matters.
+      displayedLoadKey: lastLoadKeyRef.current,
       qc: queryClient,
       setLegend: setLegendCoalesced,
     }),
@@ -4094,28 +4124,26 @@ export function ChartPanel({
     latestLiveCandleRef.current = liveCandle;
   }, [liveCandle]);
 
-  // A timeframe switch keeps the chart (a symbol switch rebuilds it): drop
-  // the old timeframe's bars so nothing shows, and no live price is merged
-  // into them, until the new history arrives. Declared before the data
-  // effect so already-cached bars still land in the same commit.
+  // F5: a timeframe switch keeps the chart (a symbol switch rebuilds it).
+  // TradingView never blanks on an interval change — the old timeframe's
+  // bars stay visible with a loading indicator until the new history
+  // lands. The old setData([]) clear doubled as the stale-merge guard:
+  // with the series emptied, lastCandleRef was null and no live price
+  // could merge into it. That guard now lives in the merge functions
+  // themselves (applyServerCandle / applyTick gate on the displayed load
+  // key), so the clear — and the ref nulling and legend reset — go away.
+  // Declared before the data effect so the indicator state is set before
+  // already-cached bars land in the same commit.
   const shownTimeframeRef = useRef(timeframe);
   useEffect(() => {
     if (shownTimeframeRef.current === timeframe) return;
     shownTimeframeRef.current = timeframe;
-    candleSeriesRef.current?.setData([]);
-    volumeSeriesRef.current?.setData([]);
-    volumeLineSeriesRef.current?.setData([]);
-    volumeAreaSeriesRef.current?.setData([]);
-    volumeMaLineSeriesRef.current?.setData([]);
-    volumeMaAreaSeriesRef.current?.setData([]);
-    // No bars on screen: the volume label reads N/A until new data lands.
-    volumeLabelRef.current?.setEmpty(true);
-    // Real-time bookkeeping refs, as in the data effect below.
+    setHistoryLoading(true);
+    // If the fetch fails the indicator must not stick: the relay gives
+    // up after HISTORY_TIMEOUT_MS (30 s), so clear just past it.
     // eslint-disable-next-line react-hooks/immutability
-    lastCandleRef.current = null;
-    // eslint-disable-next-line react-hooks/immutability
-    liveCandleTsRef.current = 0;
-    setLegend(null);
+    historyLoadingTimerRef.current = window.setTimeout(() => setHistoryLoading(false), 35_000);
+    return () => window.clearTimeout(historyLoadingTimerRef.current);
   }, [timeframe]);
 
   // Update candle data from server (historical fetch / periodic sync)
@@ -4191,6 +4219,9 @@ export function ChartPanel({
       // screen — re-anchored to the right edge on every tick and the user's
       // drag snapped straight back.
       if (replayAnchored) scrollToLatest(chartRef.current, chartData.length, rightMarginRef.current);
+      // F5: the replay-truncated series for the new timeframe landed.
+      window.clearTimeout(historyLoadingTimerRef.current);
+      setHistoryLoading(false);
       return;
     }
     if (!isNewSymbol) {
@@ -4220,6 +4251,9 @@ export function ChartPanel({
         // load (stale refetch) — that load must not re-fit the price scale.
         carriedTfRef.current = true;
         lastLoadKeyRef.current = loadKey;
+        // F5: the new timeframe's history landed — old bars are replaced.
+        window.clearTimeout(historyLoadingTimerRef.current);
+        setHistoryLoading(false);
         return scheduleStaleRefetch(chartData, ctx);
       }
       // Deep history landed after the first paint (400 bars -> the deep
@@ -4273,6 +4307,9 @@ export function ChartPanel({
     // eslint-disable-next-line react-hooks/immutability
     liveCandleTsRef.current = 0;
     replayBufferedLive(buffered, chartData, ctx);
+    // F5: a symbol switch also resolves any pending switch indicator.
+    window.clearTimeout(historyLoadingTimerRef.current);
+    setHistoryLoading(false);
     return scheduleStaleRefetch(chartData, ctx);
   }, [chartData, volumeData, lastVolume, selectedSymbol, timeframe, makeRtCtx, isReplaying, initialPaneRange, volumeSettings]);
 
@@ -4762,6 +4799,21 @@ export function ChartPanel({
         onContextMenu={handleChartContextMenu}
         onDoubleClick={handleCandleDoubleClick}
       />
+
+      {/* F5: a timeframe switch keeps the old bars visible — this small
+          spinner is the only sign the new history is on its way, like
+          TradingView's interval-change spinner. No overlay, no dim, and
+          pointer-events-none so it never blocks the chart. */}
+      {historyLoading && (
+        <div
+          role="status"
+          aria-label={`Loading ${timeframe} history`}
+          className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-dialog)] px-3 py-1 text-xs text-[var(--text-primary)] shadow-[var(--shadow-popover)]"
+        >
+          <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-[var(--text-muted)] border-t-transparent" />
+          Loading {timeframe}…
+        </div>
+      )}
 
       {/* TradingView's time-scale settings gear: a hexagon outline with a
           circular centre, at the far right of the time axis (15x13px,

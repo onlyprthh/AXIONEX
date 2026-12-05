@@ -1,7 +1,7 @@
 import { GoTrueClient, type User } from "@supabase/auth-js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { OwnerProfileProvider, type OwnerAuthValue, type OwnerAccessState, type OwnerProfileValue } from "./profile-context.ts";
-import { pendingSupabaseWritesChecked, retrySupabaseWrites } from "../services/supabase.ts";
+import { pendingSupabaseWritesChecked, registerSessionRefresher, retrySupabaseWrites } from "../services/supabase.ts";
 import { workspaceScope } from "../services/workspace-scope.ts";
 import { flushWorkspace } from "../lib/workspace-flush.ts";
 
@@ -58,6 +58,20 @@ function createOwnerAuth(): OwnerAuthClient | null {
 // Keep one refresh coordinator across StrictMode remounts.
 const auth = createOwnerAuth();
 
+// S1/S3 (5 Dec 2026): the drain's one session refresh goes through
+// this singleton only — auth.getSession() revalidates (and refreshes
+// an expired token) via the SDK / server session. Never a second
+// client, never a raw /token fetch with a stored refresh token.
+registerSessionRefresher(async () => {
+  if (!auth) return false;
+  try {
+    const { data } = await auth.getSession();
+    return !!data.session;
+  } catch {
+    return false;
+  }
+});
+
 export function OwnerAccess({ children }: { children: ReactNode }) {
   const [access, setAccess] = useState<OwnerAccessState>("checking");
   const [signingIn, setSigningIn] = useState(false);
@@ -110,7 +124,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
       setAccess("authorized");
       setMessage("");
     };
-    const verifySession = (session: Awaited<ReturnType<OwnerAuthClient["getSession"]>>["data"]["session"], refreshQueue = false) => {
+    const verifySession = (session: Awaited<ReturnType<OwnerAuthClient["getSession"]>>["data"]["session"]) => {
       if (!active) return;
       const seq = ++generation;
       if (scheduled !== undefined) { clearTimeout(scheduled); scheduled = undefined; }
@@ -148,7 +162,12 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
             }
             if (!data.user || data.user.id !== session.user.id || !isApprovedOwner(data.user)) { clearAccess("denied"); return; }
             applyUser(data.user);
-            if (refreshQueue && (pendingSupabaseWritesChecked() ?? 1) > 0) void retrySupabaseWrites();
+            // S1 (5 Dec 2026): re-kick the drain after EVERY verified
+            // session — TOKEN_REFRESHED, SIGNED_IN, and the initial
+            // restore alike. A fresh sign-in used to leave the queue
+            // sitting until the next write/focus event; the 291 queued
+            // writes are exactly that case.
+            if ((pendingSupabaseWritesChecked() ?? 1) > 0) void retrySupabaseWrites();
             const clean = new URL(window.location.href);
             if (clean.searchParams.has("code")) {
               clean.searchParams.delete("code");
@@ -168,7 +187,7 @@ export function OwnerAccess({ children }: { children: ReactNode }) {
         clearAccess("denied");
         return;
       }
-      verifySession(session, event === "TOKEN_REFRESHED");
+      verifySession(session);
     });
     // A-019: bound the restore — a hung getSession() used to leave the
     // loading page up indefinitely. On timeout the header sign-in offers a

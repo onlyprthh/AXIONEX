@@ -50,6 +50,7 @@ function makeCtx(
   series: unknown,
   lastCandle: Bar | null,
   legendCalls: unknown[],
+  displayedLoadKey = "FX:GBPUSD:1h",
 ): Ctx {
   return {
     series: series as Ctx["series"],
@@ -71,6 +72,7 @@ function makeCtx(
     volumeSettings: VOLUME_TV_DEFAULTS,
     timeframe: "1h" as Ctx["timeframe"],
     symbol: "FX:GBPUSD",
+    displayedLoadKey,
     qc: new QueryClient(),
     setLegend: ((v: unknown) => {
       legendCalls.push(v);
@@ -272,5 +274,60 @@ describe("applyTick with last price (fix/live-candle)", () => {
     expect(bar.time).toBe(BAR_TIME + 3600);
     expect(bar.open).toBeCloseTo(1.30218, 10);
     expect(bar.close).toBeCloseTo(1.30218, 10);
+  });
+});
+
+describe("displayed-load gate (F5)", () => {
+  it("does not paint a new-timeframe tick into the old series while its history is in flight", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    // The chart still shows the 15m bars; the user just switched to 1h.
+    // The tick is bucketed 1h — its bucket (13:00) is newer than the old
+    // series' last bar only when the old series ends before it, and the
+    // timestamp guard alone would let it through. The gate must stop it.
+    const ctx = makeCtx(series, histBar(), legendCalls, "FX:GBPUSD:15m");
+    applyTick({ bid: 1.3022, ask: 1.30224, timestamp: (BAR_OPEN_UTC + 3900) * 1000 }, ctx);
+    expect(updates).toHaveLength(0);
+    expect(ctx.lastCandle.current?.close).toBe(1.3021);
+  });
+
+  it("does not paint a new-timeframe server candle into the old series", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls, "FX:GBPUSD:15m");
+    // The 1h candle's timestamp equals the old last bar's time, so the
+    // timestamp guard (ts < last) would NOT reject it — only the gate does.
+    applyServerCandle(
+      { open: 1.30268, high: 1.3027, low: 1.30187, close: 1.30196, volume: 2455, timestamp: BAR_OPEN_UTC },
+      ctx,
+    );
+    expect(updates).toHaveLength(0);
+    expect(ctx.lastCandle.current?.close).toBe(1.3021);
+  });
+
+  it("merges resume once the displayed load matches the requested one", () => {
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls, "FX:GBPUSD:1h");
+    applyTick({ bid: 1.30187, ask: 1.30189, timestamp: (BAR_OPEN_UTC + 300) * 1000 }, ctx);
+    expect(updates).toHaveLength(1);
+    expect(ctx.lastCandle.current?.close).toBeCloseTo(1.30188, 10);
+  });
+
+  it("a cached (stale) last bar is corrected by the next tick", () => {
+    // F5: the history cache may serve a last bar up to a TTL old. The
+    // live tick path must correct it within a tick — the cached bar is
+    // the current bucket, so the tick continues it with the fresh price.
+    const { series, updates } = fakeSeries();
+    const legendCalls: unknown[] = [];
+    const ctx = makeCtx(series, histBar(), legendCalls, "FX:GBPUSD:1h");
+    expect(ctx.lastCandle.current?.close).toBe(1.3021);
+    applyTick({ bid: 1.30249, ask: 1.30251, last: 1.3025, timestamp: (BAR_OPEN_UTC + 300) * 1000 }, ctx);
+    expect(updates).toHaveLength(1);
+    const bar = updates[0] as { time: number; open: number; close: number };
+    expect(bar.time).toBe(BAR_TIME);
+    expect(bar.open).toBe(1.30268);
+    expect(bar.close).toBeCloseTo(1.3025, 10);
+    expect(ctx.lastCandle.current?.close).toBeCloseTo(1.3025, 10);
   });
 });

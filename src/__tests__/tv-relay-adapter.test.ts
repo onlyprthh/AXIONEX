@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createTvRelayProvider,
+  HISTORY_CACHE_MAX_ENTRIES,
+  HISTORY_CACHE_TTL_MS,
   httpToWsUrl,
   mapRelayBar,
   relayBaseUrl,
@@ -613,6 +615,94 @@ describe("tvRelay secret (B-001)", () => {
     p.setInterest(["FX:EURUSD"], () => undefined);
     sockets[0]!.onopen?.();
     expect(sockets[0]!.sent).toEqual([JSON.stringify({ type: "subscribe", symbol: "FX:EURUSD", timeframe: "15m" })]);
+    p.dispose?.();
+  });
+});
+
+describe("tvRelay history cache (F5)", () => {
+  function historyFetch(bars: Array<Record<string, number>> = [
+    { time: 100, open: 1, high: 1, low: 1, close: 1 },
+    { time: 200, open: 2, high: 2, low: 2, close: 2 },
+    { time: 300, open: 3, high: 3, low: 3, close: 3 },
+  ]) {
+    return vi.fn(async () => jsonResponse({ symbol: "FX:EURUSD", timeframe: "15m", bars }));
+  }
+
+  it("serves a repeat request from cache without a second /history call", async () => {
+    const fetchImpl = historyFetch();
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const first = await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+    const second = await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(second).toEqual(first);
+    expect(second).not.toBe(first);
+    p.dispose?.();
+  });
+
+  it("misses on a different timeframe, range, or window", async () => {
+    const fetchImpl = historyFetch();
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+    await p.getCandles({ symbol: "FX:EURUSD", timeframe: "1h", limit: 300 });
+    await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 100 });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    // The original window is still cached — a switch-back is a hit.
+    await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    p.dispose?.();
+  });
+
+  it("expires entries after the TTL", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = historyFetch();
+      const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+      await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + HISTORY_CACHE_TTL_MS + 1000);
+      await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      p.dispose?.();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("evicts the oldest entry past the bound", async () => {
+    const fetchImpl = historyFetch();
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const symbols = ["FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX:AUDUSD", "FX:USDCAD", "FX:USDCHF", "FX:NZDUSD", "FX:EURGBP", "FX:EURJPY"];
+    expect(symbols.length).toBe(HISTORY_CACHE_MAX_ENTRIES + 1);
+    for (const symbol of symbols) await p.getCandles({ symbol, timeframe: "15m", limit: 300 });
+    expect(fetchImpl).toHaveBeenCalledTimes(symbols.length);
+    // The first entry was evicted by the ninth. Re-fetching it evicts the
+    // next-oldest (the second); the most recent entry stays cached.
+    await p.getCandles({ symbol: symbols[0]!, timeframe: "15m", limit: 300 });
+    expect(fetchImpl).toHaveBeenCalledTimes(symbols.length + 1);
+    await p.getCandles({ symbol: symbols[symbols.length - 1]!, timeframe: "15m", limit: 300 });
+    expect(fetchImpl).toHaveBeenCalledTimes(symbols.length + 1);
+    await p.getCandles({ symbol: symbols[1]!, timeframe: "15m", limit: 300 });
+    expect(fetchImpl).toHaveBeenCalledTimes(symbols.length + 2);
+    p.dispose?.();
+  });
+
+  it("does not cache empty responses", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ symbol: "FX:EURUSD", timeframe: "15m", bars: [] }));
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 })).toEqual([]);
+    expect(await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 })).toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    p.dispose?.();
+  });
+
+  it("returns a fresh array so callers cannot mutate the cached entry", async () => {
+    const fetchImpl = historyFetch();
+    const p = createTvRelayProvider({ baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+    const first = await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+    first.push({ time: 999, open: 9, high: 9, low: 9, close: 9 });
+    const second = await p.getCandles({ symbol: "FX:EURUSD", timeframe: "15m", limit: 300 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(second).toHaveLength(3);
     p.dispose?.();
   });
 });

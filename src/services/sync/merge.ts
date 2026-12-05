@@ -105,6 +105,61 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Stale-base quarantine windows — the TS mirror of the server guard
+ * (migration 20261205125218_stale_base_quarantine.sql). A base this far
+ * behind the live row is a replay of a dead past, not a concurrent
+ * edit: the server quarantines the op whole ('stale-base' / 'stale-delete')
+ * and the live row is untouched. A prefs row moves fast (every settings
+ * save bumps it), so its window is tighter.
+ */
+export const STALE_WINDOW_PREFS = 25;
+export const STALE_WINDOW_ROWS = 50;
+
+/**
+ * True when an op's observed base is too far behind the live row to
+ * trust a merge: (current_revision - base_revision) > window. A
+ * base-uncertain op (baseRevision null) is NEVER stale by this rule —
+ * the A-021/A-025 merge rules govern it. Used by the pull-merge
+ * backstop (a stale local version loses wholesale to the live row,
+ * archived 'stale-base') and by the drain rebase (a stale-base receipt
+ * is rebased onto the live revision, never re-sent as-is).
+ */
+export function isStaleBase(
+  table: string,
+  baseRevision: number | null | undefined,
+  currentRevision: number,
+): boolean {
+  if (baseRevision == null || !Number.isFinite(baseRevision) || !Number.isFinite(currentRevision)) return false;
+  const window = table === "chart_preferences" ? STALE_WINDOW_PREFS : STALE_WINDOW_ROWS;
+  return currentRevision - baseRevision > window;
+}
+
+/**
+ * Rebase local content onto a newer live row after a 'stale-base'
+ * quarantine: per key/field, a value the local side changed vs the
+ * base keeps the local value (the user's intent); anything else takes
+ * the live value — so keys the user never touched can never overwrite
+ * newer server values with stale ones. Non-object content rebases
+ * wholesale to the local value. A null base is treated as empty (every
+ * local key counts as changed). This is the content half of the drain
+ * rebase; the caller sets the base to the live revision/content and
+ * mints a new operation id.
+ */
+export function rebaseContent(base: unknown, local: unknown, remote: unknown): unknown {
+  if (!isRecord(local) || !isRecord(remote)) return local;
+  const baseRec = isRecord(base) ? base : {};
+  const out: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(baseRec), ...Object.keys(local), ...Object.keys(remote)])) {
+    if (!sameJson(local[key], baseRec[key])) {
+      if (local[key] !== undefined) out[key] = local[key];
+    } else if (remote[key] !== undefined) {
+      out[key] = remote[key];
+    }
+  }
+  return out;
+}
+
+/**
  * Per-field 3-way merge of a drawing's JSONB content against the base
  * (the owner's decision — the more sufficient mechanism, modelled on
  * mergePrefsKeys). Drawing fields are top-level keys of the drawing

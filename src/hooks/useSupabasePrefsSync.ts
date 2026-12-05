@@ -11,6 +11,7 @@ import {
 import {
   dispatchSyncStatus,
   getStoredSupabaseUserId,
+  isPrefsHydrated,
   markPrefsHydrated,
   pendingOpsForScope,
   queueAtomicMutationsSync,
@@ -21,6 +22,7 @@ import {
 } from "../services/supabase.ts";
 import { getBaseline, getBaselineRevision, prefsScope, recordBaseline, recordWritten } from "../services/revisions.ts";
 import { recordPreserved } from "../services/sync/preserved.ts";
+import { isStaleBase } from "../services/sync/merge.ts";
 import { runSyncV2Cutover, reconcileLivePrefsConflict } from "../services/sync/cutover.ts";
 import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
@@ -212,10 +214,15 @@ export function useSupabasePrefsSync(enabled=true): void {
     // 10 s cap); it resets once an attempt proceeds past the
     // staleness check, i.e. a merge is about to land.
     let retryCount = 0;
-    const owner = workspaceScope();
     let inFlight = false;
     let again = false;
     const attempt = () => {
+      // S2 pull watchdog (5 Dec 2026): re-read the workspace scope
+      // inside attempt() on EVERY call — the owner captured at effect
+      // setup is stale when the page loaded signed out and the user
+      // signs in later (or the session restores). A stale null owner
+      // used to return early forever with no retry scheduled.
+      const owner = workspaceScope();
       // A-021: a staged local edit must never block the mount pull —
       // the pull is what opens the upload gate (markPrefsHydrated),
       // and a pre-pull edit used to deadlock the load (pending set →
@@ -368,6 +375,58 @@ export function useSupabasePrefsSync(enabled=true): void {
         // decides the same winner when the queued op drains); the local
         // key value is archived for review when no journal op is queued.
         if (localChanged && cloudChanged) {
+          // Stale-base backstop (server guard 5 Dec 2026): the local
+          // baseline is too far behind the live row to trust a per-key
+          // merge — the local prefs are a zombie replay. Take the live
+          // row wholesale; differing local keys are archived for review
+          // when no journal op is queued (a queued op's loser is
+          // archived by the server on drain and mirrored from the
+          // receipt — the drain rebase then re-applies the user's keys
+          // onto the live row).
+          if (isStaleBase("chart_preferences", baseRevision, remote.revision)) {
+            if (!hasPendingOp) {
+              for (const key of Object.keys(localPrefs)) {
+                if (key in remote.prefs && !jsonContentEqual(localPrefs[key], remote.prefs[key])) {
+                  recordPreserved({
+                    id: `prefs-stale-base-${key}-${Date.now()}`,
+                    table: "chart_preferences",
+                    row_key: "prefs:",
+                    field_key: key,
+                    local_content: { [key]: localPrefs[key] },
+                    remote_content: { [key]: remote.prefs[key] },
+                    base_content: { [key]: baseContent[key] },
+                    local_revision: baseRevision,
+                    remote_revision: remote.revision,
+                    reason: "stale-base",
+                    created_at: new Date().toISOString(),
+                  });
+                }
+              }
+            }
+            applyingRemoteRef.current = true;
+            try {
+              updateChartPreferences(remote.prefs as Partial<ChartPreferences>);
+              const applied = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
+              const confirmed = Object.entries(remote.prefs).every(([key, value]) => jsonContentEqual(applied[key], value));
+              if (confirmed && !hasPendingOp) {
+                recordWritten(scope, remote.revision, applied);
+                observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
+              }
+              if (confirmed) markPrefsHydrated();
+              else {
+                // S2 (5 Dec 2026): the patch apply is unconfirmed — a
+                // concurrent local edit raced the apply. Schedule a
+                // retry instead of leaving the gate closed with no
+                // later attempt (the old code set nothing and the pull
+                // only re-ran on a remote event).
+                if (retryTimer) clearTimeout(retryTimer);
+                const delay = Math.min(500 * 2 ** retryCount, 10000);
+                retryCount += 1;
+                retryTimer = setTimeout(() => attempt(), delay);
+              }
+            } finally { applyingRemoteRef.current = false; }
+            return;
+          }
           const outcome = mergePreferenceSnapshots(baseContent, localPrefs, remote.prefs);
           if (outcome.conflicts.length && !hasPendingOp) {
             for (const key of outcome.conflicts) {
@@ -422,6 +481,16 @@ export function useSupabasePrefsSync(enabled=true): void {
           // the apply; the flag stays closed until a later attempt
           // lands the merge.)
           if (confirmed) markPrefsHydrated();
+          else {
+            // S2 (5 Dec 2026): schedule that later attempt — the old
+            // code left no retry scheduled on this path, so an
+            // unconfirmed apply stalled the gate until the next
+            // remote event (if any).
+            if (retryTimer) clearTimeout(retryTimer);
+            const delay = Math.min(500 * 2 ** retryCount, 10000);
+            retryCount += 1;
+            retryTimer = setTimeout(() => attempt(), delay);
+          }
         } finally { applyingRemoteRef.current = false; }
         migrateFavorites();
         migrateLegacySettings();
@@ -436,9 +505,26 @@ export function useSupabasePrefsSync(enabled=true): void {
     };
     window.addEventListener("nexus-sync-remote", onRemote);
     attempt();
+    // S2 pull watchdog (5 Dec 2026): re-run the pull on focus, online,
+    // and every 10 s until the gate opens. The stale-branch retry
+    // above covers failed lookups, but a pull that never ran (signed
+    // out at mount, or an unconfirmed apply with no remote event after
+    // it) had no trigger at all — the gate stayed closed and the 291
+    // queued writes never drained. The interval clears itself once
+    // the gate opens, so a healthy page pays nothing after mount.
+    const watchdog = () => { if (!isPrefsHydrated()) attempt(); };
+    const watchdogTimer = setInterval(() => {
+      if (isPrefsHydrated()) { clearInterval(watchdogTimer); return; }
+      attempt();
+    }, 10_000);
+    window.addEventListener("focus", watchdog);
+    window.addEventListener("online", watchdog);
     return () => {
       cancelled = true;
       window.removeEventListener("nexus-sync-remote", onRemote);
+      window.removeEventListener("focus", watchdog);
+      window.removeEventListener("online", watchdog);
+      clearInterval(watchdogTimer);
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [enabled]);

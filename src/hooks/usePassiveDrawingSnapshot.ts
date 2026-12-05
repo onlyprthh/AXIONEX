@@ -4,7 +4,7 @@ import {api} from "../services/api";
 import {supabaseDrawings,canSyncToSupabase} from "../services/supabase";
 import {workspaceDrawingKey,workspaceScope} from "../services/workspace-scope.ts";
 import {drawingsEqual,matchesWrittenContent} from "../lib/drawing-equals.ts";
-import { drawingScope, getDrawingWrittenSnapshot, type WrittenState } from "../services/revisions.ts";
+import { drawingScope, getDrawingWrittenSnapshot, symbolFromDrawingScope, drawingIdFromScope, type WrittenState } from "../services/revisions.ts";
 import { getPendingRevisionSnapshot } from "../services/sync/journal.ts";
 import { getStoredSupabaseUserId } from "../services/supabase";
 
@@ -14,6 +14,22 @@ type Snapshot={scope:string|null;symbol:string;list:DrawingLine[]};
 const snapshots=new Map<string,DrawingLine[]>();
 const key=(scope:string|null,symbol:string)=>JSON.stringify([scope,symbol]);
 export function getDrawingSnapshot(symbol:string):DrawingLine[]|undefined{return snapshots.get(key(workspaceScope(),symbol));}
+/**
+ * The current local drawing for a journal scope (`drawing:<symbol>:<id>`),
+ * or null when the scope has no local drawing (deleted locally, or a
+ * symbol whose snapshot was never published). A deep copy: the caller
+ * (the stale-base rebase in services/supabase.ts) mutates nothing, but
+ * the snapshot map must never leak a live reference. Symbols contain
+ * ":" so the scope is parsed from the right (see revisions.ts).
+ */
+export function getDrawingContentForScope(rowKey:string):Record<string,unknown>|null{
+  const symbol=symbolFromDrawingScope(rowKey);
+  const id=drawingIdFromScope(rowKey);
+  if(!symbol||!id)return null;
+  const drawing=getDrawingSnapshot(symbol)?.find((d)=>d.id===id);
+  if(!drawing)return null;
+  return JSON.parse(JSON.stringify(drawing)) as Record<string,unknown>;
+}
 export function publishDrawingSnapshot(symbol:string,list:DrawingLine[]):void{
   const scope=workspaceScope();
   const k=key(scope,symbol);

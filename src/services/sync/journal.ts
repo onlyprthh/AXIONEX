@@ -59,6 +59,12 @@ export interface SyncOp {
    * (paper transactions). Single ops use their own id as the group.
    */
   group_id?: string;
+  /**
+   * When this op is a rebase of a quarantined op (server receipt
+   * archived_reason 'stale-base'): the id of the op it replaces. The
+   * drain never enqueues two rebases of the same op.
+   */
+  rebasedFrom?: string;
 }
 
 /** Tables whose upsert merges by name/label (never id-keyed tables, where the id IS the merge identity). */
