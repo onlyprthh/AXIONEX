@@ -111,7 +111,7 @@ export function IndicatorsDialog({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search by name"
-            className="min-w-0 flex-1 border-0 bg-transparent px-0 text-sm outline-none ring-0 focus:ring-0"
+            className="indicator-search-input min-w-0 flex-1 border-0 bg-transparent px-0 text-sm outline-none ring-0 focus:ring-0"
           />
         </label>
         <div role="group" aria-label="Library filter" className="flex flex-wrap items-center gap-1.5">
