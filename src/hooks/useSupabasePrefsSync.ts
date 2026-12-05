@@ -449,21 +449,39 @@ export function useSupabasePrefsSync(enabled=true): void {
           try {
             updateChartPreferences(outcome.merged as Partial<ChartPreferences>);
             const applied = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
-            if (outcome.upload && !hasPendingOp) {
+            // Bughunt #6 (6 Dec 2026): this branch used to mark the gate
+            // hydrated unconditionally — the A-025 hazard the sibling
+            // branches guard against. Confirm the merged row actually
+            // landed in local state first (a concurrent local edit can
+            // race the apply); only then do the bookkeeping and open the
+            // gate, and on an unconfirmed apply schedule a retry like
+            // the stale-base and only-cloud branches do.
+            const confirmed = Object.entries(outcome.merged).every(([key, value]) => jsonContentEqual(applied[key], value));
+            if (confirmed && outcome.upload && !hasPendingOp) {
               if (!supabasePrefs.saveSync("", applied)) {
                 pendingPrefsRef.current = { owner, prefs: applied };
                 markWorkspaceDirty();
                 dispatchSyncStatus("offline", "Merged preferences saved locally — will retry");
               }
-            } else if (!hasPendingOp) {
+            } else if (confirmed && !hasPendingOp) {
               recordWritten(scope, remote.revision, applied);
               observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
             }
+            if (confirmed) {
+              // A-025: the merged row is confirmed in local state — the
+              // merge landed. The gate may open (the merged upload, if
+              // any, drains from the converged snapshot).
+              markPrefsHydrated();
+            } else {
+              // S2 (5 Dec 2026): the merged apply is unconfirmed — a
+              // concurrent local edit raced it. Schedule a retry instead
+              // of opening the gate on an unlanded merge.
+              if (retryTimer) clearTimeout(retryTimer);
+              const delay = Math.min(500 * 2 ** retryCount, 10000);
+              retryCount += 1;
+              retryTimer = setTimeout(() => attempt(), delay);
+            }
           } finally { applyingRemoteRef.current = false; }
-          // A-025: the merged row is applied to local state — the
-          // merge landed. The gate may open (the merged upload, if
-          // any, drains from the converged snapshot).
-          markPrefsHydrated();
           return;
         }
         // Only the cloud changed: apply the patch.

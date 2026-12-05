@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   getLastSessionRefresh,
+  isPrefsHydrated,
   markPrefsHydrated,
   pendingSupabaseWrites,
   pendingOpsForScope,
@@ -316,6 +317,58 @@ describe("prefs restore retry (L6)", () => {
   });
 });
 
+
+describe("both-changed merge gate (bughunt #6)", () => {
+  it("an unconfirmed merged apply keeps the gate closed and retries instead of hydrating", async () => {
+    installLocksMock();
+    signIn();
+    // Baseline: the local side started from stayInDrawingMode=false,
+    // cursorMode="cross".
+    recordBaseline(prefsScope(""), {
+      server_revision: 5,
+      hlc_ms: 1000,
+      hlc_counter: 0,
+      hlc_node: "test",
+      content: { stayInDrawingMode: false, cursorMode: "cross" },
+    });
+    // The cloud side cleared cursorMode (null) while the local side
+    // changed stayInDrawingMode — a both-changed merge. The merged row
+    // carries cursorMode=null, which updateChartPreferences skips
+    // (null values are never written), so the read-back can never
+    // confirm the apply.
+    const remoteRow = [{ prefs: { stayInDrawingMode: false, cursorMode: null }, revision: 6, deleted_at: null }];
+    let resolveLoad!: (value: unknown) => void;
+    const loadGate = new Promise<unknown>((resolve) => { resolveLoad = resolve; });
+    let loadCalls = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "GET" && url.includes("/chart_preferences?")) {
+        loadCalls += 1;
+        if (loadCalls === 1) return loadGate;
+        return { ok: true, json: async () => remoteRow };
+      }
+      return { ok: true, json: async () => [] };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const hook = renderHook(() => useSupabasePrefsSync());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    // Local prefs change while the first load is still in flight (same
+    // shape as the L6 test, so the edit lands in the signed-in scope
+    // and no journal op is queued before the merge runs).
+    act(() => updateChartPreferences({ stayInDrawingMode: true }));
+    expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(true);
+    resolveLoad({ ok: true, json: async () => remoteRow });
+    // The merge branch ran: the local edit survived, the null never
+    // landed, and the gate must stay closed.
+    await waitFor(() => expect(getChartPreferencesFromStorage().cursorMode).toBe("cross"), { timeout: 5000 });
+    expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(true);
+    expect(isPrefsHydrated()).toBe(false);
+    // The retry (500 ms) re-loads instead of leaving the gate closed
+    // with no later attempt.
+    await waitFor(() => expect(loadCalls).toBe(2), { timeout: 5000 });
+    expect(isPrefsHydrated()).toBe(false);
+    hook.unmount();
+  });
+});
 
 describe("revision isolation", () => {
   it("an older acknowledgement cannot erase a newer pending edit or downgrade the acknowledged revision", () => {
