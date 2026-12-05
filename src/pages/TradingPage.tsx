@@ -12,7 +12,6 @@ import { setTheme, toggleTheme, useTheme } from "../hooks/useTheme.ts";
 import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import { clampBottomHeight, clampSideWidth, nextSideWidthOnResize, normalizeWorkspaceLayout, WORKSPACE_LAYOUT_KEY, type WorkspaceMode } from "../lib/workspace-layout.ts";
-import { WorkspaceHealth } from "../components/WorkspaceHealth.tsx";
 import { createWorkspaceFile } from "../lib/workspace-transfer.ts";
 import type { WorkspaceCommand } from "./chart/WorkspaceCommands.tsx";
 import { useMarketInterest, useQuoteStats, useActiveProvider, useBackupFailoverSync } from "../market/index.ts";
@@ -310,8 +309,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const quote = t.tick?.source === (activeProvider ?? undefined) || (!hosted && !t.tick?.source) ? t.tick : undefined;
   const currentStats = !activeProvider || stats?.provider === activeProvider ? stats : undefined;
   // A stats price without a timestamp, or older than 60 s, is not a live
-  // price: the header/tab show the live tick only, and the health chip
-  // (WorkspaceHealth, same 60 s line) says why. Never fall back to an
+  // price: the header/tab show the live tick only. Never fall back to an
   // un-aged Friday close as if it were now.
   // eslint-disable-next-line react-hooks/purity -- freshness is render-time data: the stats price's age is evaluated when the title is read.
   const statsFresh = currentStats?.asOfMs != null && Date.now() - currentStats.asOfMs <= 60_000;
@@ -827,7 +825,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   ];
 
   return (
-    <div data-focus={hosted && focusMode} className={`flex h-full overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
+    <div data-focus={hosted && focusMode} className={`flex h-full overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`} style={t.chartPrefs.colorToolActive ? { "--tool-active": t.chartPrefs.colorToolActive } as CSSProperties : undefined}>
       <ActivePriceAlarm />
       {/* Layout v2 — the app rail (far left, full height): the menu, panel
           switches, trading actions and session live here. The top bar is
@@ -906,10 +904,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           feedCurrentSource={activeProvider}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
-        {/* Layout v2: the market bar keeps only the quote health (the menu
+        {/* Layout v2: the market bar keeps only the chart toolbar (the menu
             lives in the app rail, the feed lights + sync chip in the
-            status bar, the profile at the rail's foot). */}
-        <WorkspaceHealth symbol={t.selectedSymbol} provider={activeProvider} category={t.symbolInfo?.category} timestamp={quote?.timestamp} delayed={currentStats?.delayed} replay={replayOn} />
+            status bar, the profile at the rail's foot). The quote-health
+            dot that used to sit here is removed (bughunt #1, 6 Dec 2026):
+            a bare dot with no label, grey whenever no quote classified
+            it, floating at the chart's top-right. */}
         <ChangeIntervalBox symbol={t.selectedSymbol} onTimeframe={t.setTimeframe} />
       </div>
 
