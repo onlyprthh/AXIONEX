@@ -1301,7 +1301,10 @@ function MainMenu({
           </button>
         }
       >
-        <div className="flex h-9 items-center justify-between px-4 text-[14px]">
+        {/* Same row geometry as the menu items (32px tall, text at 12px,
+            10px at the right): the old 36px / 16px row sat proud of the
+            plate's other rows. */}
+        <div className="flex h-8 items-center justify-between pl-3 pr-[10px] text-[14px]">
           Dark theme
           <Switch checked={dark} onChange={onToggleTheme} />
         </div>
