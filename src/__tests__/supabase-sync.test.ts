@@ -541,6 +541,7 @@ describe("stale base merges (chart_preferences, sync v2)", () => {
       archived_reason: "stale-base",
     });
     let op: SyncOp = {
+      v: 2,
       id: "op-0",
       table: "drawings",
       row_key: "drawing:EURUSD:d1",
