@@ -58,7 +58,7 @@ export function InlineTextEditor({
   const cells = drawing.cells ?? [["", "", ""], ["", "", ""], ["", "", ""]];
   const initialValue = row >= 0 ? (cells[row]?.[col] ?? "") : (drawing.text ?? "");
   const [draft, setDraft] = useState(initialValue);
-  const inlineLine = drawing.type === "trendline" || drawing.type === "horizontal" || drawing.type === "horzray";
+  const inlineLine = drawing.type === "trendline";
   // Committed at most once: blur, Escape and double-click all funnel
   // through `finish`, and the parent unmounts the editor on close.
   const committedRef = useRef(false);

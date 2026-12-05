@@ -4710,7 +4710,6 @@ export function ChartPanel({
             onUpdateDrawing?.({ ...selectedDrawing, locked: !selectedDrawing.locked })
           }
           onToggleAlert={selectedDrawing.alertEnabled ? () => onUpdateDrawing?.({ ...selectedDrawing, alertEnabled: false }) : undefined}
-          onAddPriceAlert={selectedDrawing.type === "horizontal" && onAddAlert ? () => onAddAlert(selectedDrawing.price) : undefined}
           onRemove={() => onRemoveDrawing?.(selectedDrawing.id)}
         /></PanelBoundary>
       )}

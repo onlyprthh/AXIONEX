@@ -9,7 +9,7 @@ import { observeRevision } from "../services/revisions.ts";
 const ref = "fixture";
 const eur = "FX:EURUSD";
 const gbp = "FX:GBPUSD";
-const drawing: DrawingLine = { id: "shared-id", type: "horizontal", color: "#2962ff", price: 100 };
+const drawing: DrawingLine = { id: "shared-id", type: "trendline", color: "#2962ff", price: 100 };
 
 function signIn(owner: string) {
   const token = "header." + btoa(JSON.stringify({ sub: owner })) + ".signature";

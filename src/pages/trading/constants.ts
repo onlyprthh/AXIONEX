@@ -156,9 +156,8 @@ export function mergeChartColors(theme: ChartColors, overrides: ChartColorOverri
 
 /**
  * Armable tools. Some are placement-only aliases that commit a different stored
- * `type`: "ray"/"extended" store a "trendline" with extend flags;
- * "long-position"/"short-position" store a "position" with `side`; "measure" is
- * a transient gesture that never commits.
+ * `type`: "long-position"/"short-position" store a "position" with `side`;
+ * "measure" is a transient gesture that never commits.
  */
 /** TradingView's cursor tools (the cursor group's first section). */
 export type CursorMode = "cross" | "dot" | "arrow" | "demonstration";
@@ -167,59 +166,26 @@ export type DrawingTool =
   | "none"
   | "eraser"
   | "trendline"
-  | "horizontal"
   | "fibonacci"
-  | "rectangle"
-  | "vertical"
-  | "ray"
-  | "extended"
-  | "channel"
   | "fibextension"
+  | "rectangle"
   | "arrow"
   | "position"
   | "long-position"
   | "short-position"
-  | "infoline"
-  | "horzray"
-  | "crossline"
-  | "trendangle"
-  | "flatbottom"
-  | "disjointchannel"
-  | "regression"
-  | "pitchfork"
-  | "schiffpitchfork"
-  | "modschiffpitchfork"
-  | "insidepitchfork"
   | "frvp"
   | "avp"
   | "pricerange"
   | "daterange"
   | "datepricerange"
-  | "rotatedrect"
   | "path"
-  | "circle"
   | "curve"
-  | "doublecurve"
-  | "fibextension3"
-  | "fibchannel"
-  | "fibtimezone"
-  | "fibspeedfan"
-  | "fibtime"
-  | "fibcircles"
-  | "fibspiral"
-  | "fibarcs"
-  | "fibwedge"
-  | "pitchfan"
-  | "gannbox"
-  | "gannfixed"
-  | "gannsquare"
-  | "gannfan"
   | "measure";
 
 /** Stored drawing kinds (excludes placement-only aliases). */
 export type DrawingType = Exclude<
   DrawingTool,
-  "none" | "ray" | "extended" | "infoline" | "long-position" | "short-position" | "measure" | "eraser"
+  "none" | "long-position" | "short-position" | "measure" | "eraser"
 >;
 
 export type DrawingLineStyle = "solid" | "dashed" | "dotted";
@@ -273,15 +239,7 @@ export interface VisibilityRanges {
 export const TEXT_TOOLS: ReadonlySet<DrawingType> = new Set([
   "trendline",
   "arrow",
-  "horizontal",
-  "horzray",
-  "vertical",
-  "crossline",
   "rectangle",
-  "rotatedrect",
-  "channel",
-  "flatbottom",
-  "disjointchannel",
 ]);
 
 export interface DrawingLine {

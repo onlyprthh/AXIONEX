@@ -200,7 +200,7 @@ describe("secondary click cancels an armed drawing tool",()=>{
     b.container.dispatchEvent(event);
     return event;
   }
-  it.each(["rectangle","horizontal"] as const)("cancels %s without a placement or menu, then allows normal right-click",tool=>{
+  it.each(["rectangle"] as const)("cancels %s without a placement or menu, then allows normal right-click",tool=>{
     const b=buildManager();
     try{
       b.manager.setTool(tool);
@@ -220,14 +220,6 @@ describe("secondary click cancels an armed drawing tool",()=>{
       expect(rightClick(b,150,150).defaultPrevented).toBe(true);
       expect(b.onAdd).not.toHaveBeenCalled();
       expect(b.onToolFinished).toHaveBeenCalledTimes(1);
-    }finally{b.manager.destroy();b.container.remove();}
-  });
-  it("preserves immediate primary-click placement for a horizontal line",()=>{
-    const b=buildManager();
-    try{
-      b.manager.setTool("horizontal");
-      b.container.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true,clientX:100,clientY:100,button:0,detail:1}));
-      expect(b.onAdd).toHaveBeenCalledTimes(1);
     }finally{b.manager.destroy();b.container.remove();}
   });
   it.each([[100,100],[110,110],[150,125]])("opens the drawing menu on the first right-click on a selected drawing at (%i,%i)", (x,y)=>{

@@ -39,19 +39,10 @@ describe("drawing keyboard nudges", () => {
     press("ArrowLeft");
     expect(manager.drawings[0]).toEqual(trend);
   });
-  it("moves a horizontal ray by ten candles with Shift", () => {
-    const ray: DrawingLine = { ...trend, type: "horzray", time2: trend.time, price2: trend.price, points: [{ time: T0 + BAR, price: 10 }] };
-    const { manager, press } = setup(ray);
+  it("moves a trendline by ten candles with Shift", () => {
+    const { manager, press } = setup(trend);
     press("ArrowRight", true);
-    expect(manager.drawings[0]).toMatchObject({ time: T0 + 11 * BAR, price: 10, points: [{ time: T0 + 11 * BAR, price: 10 }] });
-  });
-  it("does not change a full-width horizontal line sideways, but moves its price vertically", () => {
-    const { manager, press, onUpdate } = setup({ id: "h", type: "horizontal", price: 10, color: "#fff", width: 1 });
-    press("ArrowLeft");
-    expect(onUpdate).not.toHaveBeenCalled();
-    press("ArrowUp");
-    expect(manager.drawings[0]?.price).toBe(11);
-    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(manager.drawings[0]).toMatchObject({ time: T0 + 11 * BAR, time2: T0 + 13 * BAR, price: 10, price2: 20 });
   });
   it("does not move locked drawings", () => {
     const { manager, press, onUpdate } = setup({ ...trend, locked: true });

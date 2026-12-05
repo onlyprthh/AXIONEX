@@ -164,7 +164,6 @@ describe("drawing settings schemas", () => {
   it("curve schema has no Text tab; rectangle has one", () => {
     expect(getToolSchema("curve").tabs).not.toContain("text");
     expect(getToolSchema("rectangle").tabs).toContain("text");
-    expect(getToolSchema("doublecurve").title({} as DrawingLine)).toBe("Double curve");
     expect(getToolSchema("curve").title({} as DrawingLine)).toBe("Curve");
   });
 
@@ -369,7 +368,6 @@ describe("drawing settings schemas", () => {
     expect(capabilitiesFor("trendline").toolbarFill).toBe(false);
     // Curves have a Background fill (TV Curve help page, Style tab).
     expect(capabilitiesFor("curve").toolbarFill).toBe(true);
-    expect(capabilitiesFor("doublecurve").toolbarFill).toBe(true);
   });
 
   it("path schema has the TV Style fields (line + end markers) and no Text tab", () => {
@@ -404,10 +402,6 @@ describe("drawing settings schemas", () => {
       arrowEnd: false,
       extendLeft: false,
       extendRight: false,
-      showBackground: false,
-      fillOpacity: 0.14,
-    });
-    expect(schemaDefaultsFor("doublecurve")).toMatchObject({
       showBackground: false,
       fillOpacity: 0.14,
     });

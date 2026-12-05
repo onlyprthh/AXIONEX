@@ -7,7 +7,7 @@ import type { SupabaseDrawingRow } from "../services/supabase.ts";
 const symbol = "FX:EURUSD";
 
 function drawing(id: string, price = 100): DrawingLine {
-  return { id, type: "horizontal", color: "#2962ff", price };
+  return { id, type: "trendline", color: "#2962ff", price };
 }
 
 function row(id: string, revision = 1, deleted = false, price?: number): SupabaseDrawingRow {

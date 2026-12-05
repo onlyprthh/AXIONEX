@@ -24,15 +24,8 @@ describe("curve control-point geometry", () => {
     expect(controlPoints("curve", { x: 0, y: 0 }, { x: 100, y: 0 })).toEqual([{ x: 50, y: 15 }]);
   });
 
-  it("places double-curve control points at 0.33 / 0.67, pushed either way", () => {
-    expect(controlPoints("doublecurve", { x: 0, y: 0 }, { x: 100, y: 0 })).toEqual([
-      { x: 33, y: 15 },
-      { x: 67, y: -15 },
-    ]);
-  });
-
   it("curvePath passes through the control point and both anchors", () => {
-    const path = curvePath("curve", { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 15 });
+    const path = curvePath({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 15 });
     const sampled = sampleCurve(path);
     expect(sampled[0]).toEqual({ x: 0, y: 0 });
     expect(sampled[sampled.length - 1]).toEqual({ x: 100, y: 0 });
@@ -65,25 +58,6 @@ describe("curve control-point separation (C1)", () => {
     ]);
     expect(migrated.controlPoints).toEqual([{ time: 1500, price: 102 }]);
     // time2/price2 mirror anchor b, not the control point.
-    expect(migrated.time2).toBe(2000);
-    expect(migrated.price2).toBe(101);
-  });
-
-  it("migrates a legacy 4-point double curve", () => {
-    const legacy = curve({
-      type: "doublecurve",
-      points: [
-        { time: 1000, price: 100 },
-        { time: 2000, price: 101 },
-        { time: 1300, price: 102 },
-        { time: 1700, price: 99 },
-      ],
-      time2: 1700,
-      price2: 99,
-    });
-    const migrated = migrateCurveDrawing(legacy);
-    expect(migrated.points).toHaveLength(2);
-    expect(migrated.controlPoints).toHaveLength(2);
     expect(migrated.time2).toBe(2000);
     expect(migrated.price2).toBe(101);
   });
@@ -132,7 +106,7 @@ const arcEntry = (over: Partial<ResolvedEntry> = {}): ResolvedEntry =>
     ...over,
   }) as unknown as ResolvedEntry;
 
-const arcPath = () => curvePath("curve", { x: 100, y: 300 }, { x: 500, y: 300 }, { x: 300, y: 200 });
+const arcPath = () => curvePath({ x: 100, y: 300 }, { x: 500, y: 300 }, { x: 300, y: 200 });
 
 describe("curve extend (Style-tab Extend)", () => {
   it("returns the base samples unchanged with no Extend", () => {
@@ -158,7 +132,7 @@ describe("curve extend (Style-tab Extend)", () => {
   });
 
   it("extends the correct ends when drawn right-to-left", () => {
-    const reversed = curvePath("curve", { x: 500, y: 300 }, { x: 100, y: 300 }, { x: 300, y: 200 });
+    const reversed = curvePath({ x: 500, y: 300 }, { x: 100, y: 300 }, { x: 300, y: 200 });
     const left = extendedCurveSamples(reversed, 800, true, false);
     expect(left[0]).toEqual({ x: 500, y: 300 });
     expect(left[left.length - 1]!.x).toBeLessThanOrEqual(0);
@@ -168,7 +142,7 @@ describe("curve extend (Style-tab Extend)", () => {
   });
 
   it("never runs away on a near-vertical curve", () => {
-    const vertical = curvePath("curve", { x: 300, y: 100 }, { x: 300, y: 500 }, { x: 240, y: 300 });
+    const vertical = curvePath({ x: 300, y: 100 }, { x: 300, y: 500 }, { x: 240, y: 300 });
     const ext = extendedCurveSamples(vertical, 800, true, true);
     expect(ext.length).toBeLessThan(1000);
   });

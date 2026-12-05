@@ -134,12 +134,6 @@ describe("curve placement and drag commit", () => {
     expect(built.onAdd).not.toHaveBeenCalled();
   });
 
-  it("commits a double curve with two control points", () => {
-    built = buildManager("doublecurve");
-    const d = drawCurve(built);
-    expect(d.type).toBe("doublecurve");
-    expect(d.controlPoints).toHaveLength(2);
-  });
 });
 
 describe("curve dragging", () => {
