@@ -213,7 +213,12 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
   };
-  const [tradeOpen, setTradeOpen] = useState(false);
+  // Paper trading (bottom panel) and the order ticket (right drawer) used
+  // to share one `tradeOpen` flag, so one click opened both panels and lit
+  // both rail icons. They are independent now: the Wallet button owns the
+  // bottom panel, the ArrowLeftRight button owns the drawer.
+  const [paperOpen, setPaperOpen] = useState(false);
+  const [orderOpen, setOrderOpen] = useState(false);
   const [draft, setDraft] = useState<{symbol:string;exits:DraftExits} | null>(null);
   const draftExits = draft?.symbol === t.selectedSymbol ? draft.exits : EMPTY_DRAFT_EXITS;
   const changeDraft = (exits:DraftExits) => setDraft({symbol:t.selectedSymbol,exits});
@@ -276,16 +281,18 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   // it opens to full height from that bar.
   const [replayPanelOpen, setReplayPanelOpen] = useState(false);
   const [paperCollapsed, setPaperCollapsed] = useState(false);
-  const bottomOpen = (tradeOpen && !replayOn && !paperCollapsed) || (replayOn && replayPanelOpen);
+  const bottomOpen = (paperOpen && !replayOn && !paperCollapsed) || (replayOn && replayPanelOpen);
   const showBottom = bottomOpen && (!hosted || !focusMode);
-  const showOrder = tradeOpen && !replayOn && (!hosted || !focusMode);
-  const collapsedBar = (!hosted || !focusMode) && ((replayOn && !replayPanelOpen) || (!replayOn && tradeOpen && paperCollapsed));
+  const showPaper = paperOpen && !replayOn && (!hosted || !focusMode);
+  const showOrder = orderOpen && !replayOn && (!hosted || !focusMode);
+  const collapsedBar = (!hosted || !focusMode) && ((replayOn && !replayPanelOpen) || (!replayOn && paperOpen && paperCollapsed));
   const warmTradePanels = () => { void Promise.all([loadPaperTrading(), loadOrderTicket()]).catch(() => undefined); };
   useEffect(() => {
     if (!hosted || !chartApi) return;
     return warmPanels([loadObjectTree,loadPaperTrading,loadOrderTicket,()=>import("./chart/SymbolSearchDialog.tsx"),()=>import("./chart/IndicatorsDialog.tsx"),()=>import("./chart/CreateAlertPanel.tsx"),()=>import("./chart/ReplayTradingPanel.tsx"),()=>import("./chart/WorkspaceCommands.tsx"),()=>import("./chart/WorkspaceImportDialog.tsx")]);
   }, [hosted, chartApi]);
-  const toggleTrade = () => { if (replayOn) return; warmTradePanels(); setFocusMode(false); setPaperCollapsed(false); setTradeOpen(v => focusMode || (v && paperCollapsed) || !v); };
+  const togglePaper = () => { if (replayOn) return; warmTradePanels(); setFocusMode(false); setPaperCollapsed(false); setPaperOpen(v => focusMode || (v && paperCollapsed) || !v); };
+  const toggleOrder = () => { if (replayOn) return; warmTradePanels(); setFocusMode(false); setOrderOpen(v => focusMode || !v); };
 
   // ── Live prices for the charted symbol; TradingView-style tab title
   // A relay↔backup flip reloads the chart's candles from the feed that
@@ -530,10 +537,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   };
 
   // ── Keyboard: TradingView's page-level shortcuts
-  const keyStateRef = useRef({ replay, t, search, indicatorsOpen, alertPanelOpen, shortcutsOpen, tradeOpen, replayPanelOpen });
+  const keyStateRef = useRef({ replay, t, search, indicatorsOpen, alertPanelOpen, shortcutsOpen, paperOpen, orderOpen, replayPanelOpen });
   const chartApiRef = useRef<IChartApi | null>(null);
   useEffect(() => {
-    keyStateRef.current = { replay, t, search, indicatorsOpen, alertPanelOpen, shortcutsOpen, tradeOpen, replayPanelOpen };
+    keyStateRef.current = { replay, t, search, indicatorsOpen, alertPanelOpen, shortcutsOpen, paperOpen, orderOpen, replayPanelOpen };
     chartApiRef.current = chartApi;
   });
   useEffect(() => {
@@ -589,7 +596,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
       // is open, or while another dialog or menu is open.
       if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9]$/.test(e.key)) {
         const s = keyStateRef.current;
-        if (s.search.open || s.indicatorsOpen || s.alertPanelOpen || s.shortcutsOpen || s.tradeOpen || s.replayPanelOpen) return;
+        if (s.search.open || s.indicatorsOpen || s.alertPanelOpen || s.shortcutsOpen || s.paperOpen || s.orderOpen || s.replayPanelOpen) return;
         if (document.querySelector('[role="dialog"], [role="menu"]')) return;
         e.preventDefault();
         window.dispatchEvent(new CustomEvent(CHANGE_INTERVAL_EVENT, { detail: { initialValue: e.key } }));
@@ -838,7 +845,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "redo", title: "Redo drawing", group: "Analysis", hint: "Ctrl Shift Z", run: t.redoDrawing },
     { id: "alert", title: "Create price alert", group: "Market", run: ()=>addAlert() },
     { id: "replay", title: replayOn ? "Exit replay" : "Start replay", group: "Analysis", run: toggleReplay },
-    { id: "paper", title: "Open paper trading", group: "Simulation", disabled: replayOn, run: () => { setFocusMode(false); setTradeOpen(true); setPaperCollapsed(false); } },
+    { id: "paper", title: "Open paper trading", group: "Simulation", disabled: replayOn, run: () => { setFocusMode(false); setPaperOpen(true); setPaperCollapsed(false); } },
     { id: "sync", title: "Cloud synchronization status", group: "Infrastructure", run: () => window.dispatchEvent(new Event("nexus-open-sync")) },
     { id: "theme", title: "Switch appearance", group: "Configuration", run: toggleTheme },
     { id: "keys", title: "Keyboard shortcuts", group: "Configuration", hint: "Ctrl /", run: () => setShortcutsOpen(true) },
@@ -864,8 +871,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         </div>
         <div role="group" aria-label="Trading actions" className="axionex-rail-group">
           <button type="button" title="Alerts" aria-label="Alerts" data-alert-toggle="" aria-pressed={alertPanelOpen} onClick={() => alertPanelOpen ? setAlertPanelOpen(false) : addAlert()}><AlarmClock size={22} strokeWidth={1.4}/></button>
-          <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleTrade}><Wallet size={21} strokeWidth={1.4}/></button>
-          <button type="button" title="Order ticket" aria-label="Order ticket" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleTrade}><ArrowLeftRight size={21} strokeWidth={1.4}/></button>
+          <button type="button" title="Paper trading" aria-label="Paper trading" disabled={replayOn} aria-pressed={showPaper} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={togglePaper}><Wallet size={21} strokeWidth={1.4}/></button>
+          <button type="button" title="Order ticket" aria-label="Order ticket" disabled={replayOn} aria-pressed={showOrder} onPointerEnter={warmTradePanels} onFocus={warmTradePanels} onClick={toggleOrder}><ArrowLeftRight size={21} strokeWidth={1.4}/></button>
         </div>
         <div role="group" aria-label="Workspace tools" className="axionex-rail-group">
           <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
@@ -922,7 +929,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           onSnapshot={snapshot}
           onDownloadChartData={downloadChartData}
           tradeOpen={showOrder}
-          onToggleTrade={toggleTrade}
+          onToggleTrade={togglePaper}
           feedCurrentSource={activeProvider}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
@@ -992,11 +999,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                     snapshotLegendRef={snapshotLegendRef}
                     onAddAlert={addAlert}
                     onMarketOrder={marketOrder}
-                    draftExits={tradeOpen && !replayOn && !focusMode ? draftExits : undefined}
+                    draftExits={orderOpen && !replayOn && !focusMode ? draftExits : undefined}
                     onDraftExitDrag={(field,value)=>changeDraft({...draftExits,[field]:String(value)})}
                     replayPicking={replayPicking} onReplayPick={startReplayAt}
                     onCrosshairBar={sidePage==="objtree"?setCrosshairBar:undefined}
-                    tradingConnected={tradeOpen||replay.mode==="running"}
+                    tradingConnected={paperOpen||orderOpen||replay.mode==="running"}
                   /></PanelBoundary>
                   {active&&<FavoriteDrawingToolbar
                     favorites={drawingFavorites.favorites}
@@ -1076,7 +1083,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
               onPlace={(input) => {
                 void t.submitOrderDirect(input).then(t.onOrderSuccess).catch(() => undefined);
               }}
-              onClose={() => setTradeOpen(false)}
+              onClose={() => setOrderOpen(false)}
             /></PanelBoundary>
           </div>
         </PanelMotion>
