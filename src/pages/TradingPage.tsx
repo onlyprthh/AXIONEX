@@ -1366,7 +1366,7 @@ function ShellStatusBar({ provider, quoteTimestamp, syncLabel, theme, onToggleTh
   const clock = useLocalClock();
   return (
     <div className="ax-statusbar flex h-[28px] shrink-0 items-center gap-4 border-t border-[var(--border-hairline)] bg-[var(--surface-sunken)] px-3 text-[12px] tabular-nums text-[var(--text-muted)]">
-      <span className="text-[var(--text-secondary)]">{clock}</span>
+      <span className="text-[14px] font-semibold tabular-nums text-[var(--text-primary)]">{clock}</span>
       <span className="hidden items-center gap-1.5 sm:flex">
         <span className="ax-live-dot inline-block h-[7px] w-[7px] rounded-full bg-[var(--feed-online)]" />
         {provider} · {quoteTimestamp ? "Live" : "Awaiting quote"}
