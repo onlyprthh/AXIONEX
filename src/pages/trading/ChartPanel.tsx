@@ -4715,6 +4715,7 @@ export function ChartPanel({
           drawingsCount={drawings.length}
           lockedDrawingsCount={drawings.filter(d=>d.locked).length}
           indicatorsCount={indicators.length}
+          canPaste={drawingManagerRef.current?.hasClipboard() ?? false}
           onClose={() => setChartMenu(null)}
           onResetView={handleResetView}
           onCopyPrice={handleCopyPrice}

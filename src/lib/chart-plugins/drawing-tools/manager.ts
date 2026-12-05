@@ -1393,6 +1393,12 @@ export class DrawingToolsManager {
     return true;
   }
 
+  /** Whether a copy is waiting to be pasted (Ctrl+C fills this). The chart
+      context menu disables Paste when this is false. */
+  hasClipboard(): boolean {
+    return this.clipboard.length > 0;
+  }
+
   private copySelected(): void {
     this.clipboard = this.drawings
       .filter((d) => this.selectedIds.includes(d.id))
