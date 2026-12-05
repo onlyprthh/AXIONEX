@@ -864,7 +864,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         </div>
         <div role="group" aria-label="Workspace tools" className="axionex-rail-group">
           <button type="button" title={focusMode ? "Exit focus" : "Chart focus"} aria-label={focusMode ? "Exit focus" : "Focus"} aria-pressed={focusMode} onClick={() => changeWorkspaceMode(focusMode ? "analysis" : "focus")}><Focus size={22} strokeWidth={1.4}/></button>
-          <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" aria-pressed={commandsOpen} onClick={() => setCommandsOpen((v) => !v)}><Command size={21} strokeWidth={1.4}/></button>
         </div>
         <div role="group" aria-label="Session" className="axionex-rail-group">
           <button type="button" title="Chart settings" aria-label="Chart settings" onClick={toggleSettings}><Settings size={21} strokeWidth={1.4}/></button>
