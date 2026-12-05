@@ -1,4 +1,4 @@
-import { getDrawingSnapshot, publishDrawingSnapshot } from "./usePassiveDrawingSnapshot.ts";
+import { getDrawingContentForScope, getDrawingSnapshot, publishDrawingSnapshot } from "./usePassiveDrawingSnapshot.ts";
 import { stageDrawingWrite, flushDrawingWrites, getStagedDrawings, waitForDrawingCommits, type ObservedDrawingBase } from "../services/drawing-sync-staging.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DrawingLine } from "../pages/trading/constants";
@@ -9,13 +9,14 @@ import {
   dispatchSyncStatus,
   isSupabaseConfigured,
   pullPreservedArchive,
+  registerDrawingsSnapshotProvider,
   supabaseDrawings,
 } from "../services/supabase";
 import { drawingScope, getBaseline, getWritten, recordBaseline, recordWritten, symbolFromDrawingScope } from "../services/revisions";
 import { archiveLoser } from "../services/persistence";
 import { pendingOpsForScope } from "../services/supabase";
 import { hlcFromRow, hlcNow } from "../services/sync/hlc.ts";
-import { mergeDrawingFields } from "../services/sync/merge.ts";
+import { mergeDrawingFields, isStaleBase } from "../services/sync/merge.ts";
 import type { PreservedEntry } from "../services/sync/preserved.ts";
 import { uid } from "../lib/uid.ts";
 import { drawingsEqual, matchesWrittenContent } from "../lib/drawing-equals.ts";
@@ -170,6 +171,23 @@ export function mergeRemoteDrawings(
       // observed the remote row's HLC via recordBaseline, so a local
       // edit made after the pull orders after it, matching the stamp
       // the upload op will carry).
+      // Stale-base backstop (server guard 5 Dec 2026): the local
+      // baseline is too far behind the live row to trust a merge —
+      // the local version is a zombie replay, not a concurrent edit.
+      // Take the live row wholesale; the local version is archived
+      // for review when no journal op is queued (a queued op's loser
+      // is archived by the server on drain and mirrored from the
+      // receipt — the drain rebase then re-applies the user's fields
+      // onto the live row).
+      if (isStaleBase("drawings", baseRevision, row.revision)) {
+        if (!pendingOp) {
+          archiveLoser("drawings", scope, localDrawing, row.drawing, baseline?.content ?? null, "stale-base");
+          conflicts += 1;
+        }
+        byId.set(row.drawing_id, row.drawing);
+        recordBaseline(scope, { server_revision: row.revision, hlc_ms: rowHlc.ms, hlc_counter: rowHlc.counter, hlc_node: rowHlc.node, content: row.drawing });
+        continue;
+      }
       const firstPending = pending[0];
       const localHlc = firstPending
         ? { ms: firstPending.hlc_ms, counter: firstPending.hlc_counter, node: firstPending.hlc_node }
@@ -258,6 +276,15 @@ export function useChartDrawings(symbol: string, timeframe: string) {
   const refreshHistoryState = useCallback(() => {
     setCanUndo(undoStackRef.current.length > 0);
     setCanRedo(redoStackRef.current.length > 0);
+  }, []);
+  // Stale-base rebase (server guard 5 Dec 2026): let the journal drain
+  // refresh a quarantined drawings op from the latest local drawing
+  // before rebasing it (see `refreshDrawingOp` in services/supabase.ts)
+  // — the mirror of the prefs snapshot provider in
+  // useSupabasePrefsSync. The provider is a stable module function over
+  // the passive snapshot map, so it stays valid even after unmount.
+  useEffect(() => {
+    registerDrawingsSnapshotProvider(getDrawingContentForScope);
   }, []);
   /** Epoch ms of the last `pushHistory` call (coalescing windows). */
   const lastPushRef = useRef<number | null>(null);

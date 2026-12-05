@@ -21,6 +21,7 @@ import {
 } from "../services/supabase.ts";
 import { getBaseline, getBaselineRevision, prefsScope, recordBaseline, recordWritten } from "../services/revisions.ts";
 import { recordPreserved } from "../services/sync/preserved.ts";
+import { isStaleBase } from "../services/sync/merge.ts";
 import { runSyncV2Cutover, reconcileLivePrefsConflict } from "../services/sync/cutover.ts";
 import { jsonContentEqual } from "../lib/drawing-equals.ts";
 import { WORKSPACE_FLUSH_EVENT, workspaceScope } from "../services/workspace-scope.ts";
@@ -368,6 +369,47 @@ export function useSupabasePrefsSync(enabled=true): void {
         // decides the same winner when the queued op drains); the local
         // key value is archived for review when no journal op is queued.
         if (localChanged && cloudChanged) {
+          // Stale-base backstop (server guard 5 Dec 2026): the local
+          // baseline is too far behind the live row to trust a per-key
+          // merge — the local prefs are a zombie replay. Take the live
+          // row wholesale; differing local keys are archived for review
+          // when no journal op is queued (a queued op's loser is
+          // archived by the server on drain and mirrored from the
+          // receipt — the drain rebase then re-applies the user's keys
+          // onto the live row).
+          if (isStaleBase("chart_preferences", baseRevision, remote.revision)) {
+            if (!hasPendingOp) {
+              for (const key of Object.keys(localPrefs)) {
+                if (key in remote.prefs && !jsonContentEqual(localPrefs[key], remote.prefs[key])) {
+                  recordPreserved({
+                    id: `prefs-stale-base-${key}-${Date.now()}`,
+                    table: "chart_preferences",
+                    row_key: "prefs:",
+                    field_key: key,
+                    local_content: { [key]: localPrefs[key] },
+                    remote_content: { [key]: remote.prefs[key] },
+                    base_content: { [key]: baseContent[key] },
+                    local_revision: baseRevision,
+                    remote_revision: remote.revision,
+                    reason: "stale-base",
+                    created_at: new Date().toISOString(),
+                  });
+                }
+              }
+            }
+            applyingRemoteRef.current = true;
+            try {
+              updateChartPreferences(remote.prefs as Partial<ChartPreferences>);
+              const applied = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
+              const confirmed = Object.entries(remote.prefs).every(([key, value]) => jsonContentEqual(applied[key], value));
+              if (confirmed && !hasPendingOp) {
+                recordWritten(scope, remote.revision, applied);
+                observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
+              }
+              if (confirmed) markPrefsHydrated();
+            } finally { applyingRemoteRef.current = false; }
+            return;
+          }
           const outcome = mergePreferenceSnapshots(baseContent, localPrefs, remote.prefs);
           if (outcome.conflicts.length && !hasPendingOp) {
             for (const key of outcome.conflicts) {

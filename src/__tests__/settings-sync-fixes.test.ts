@@ -8,7 +8,7 @@ import {
   retrySupabaseWrites,
   supabaseDrawings,
 } from "../services/supabase.ts";
-import { drawingScope, getBaselineRevision, getWritten, recordWritten } from "../services/revisions.ts";
+import { drawingScope, getBaselineRevision, getWritten, recordBaseline, recordWritten } from "../services/revisions.ts";
 import { resetDiagnosticHistory, getDiagnosticResetAt } from "../services/persistence.ts";
 import { listPreserved, listPreservedPending, recordPreserved, dismissPreserved, markPreservedRestored } from "../services/sync/preserved.ts";
 import { getSyncDiagnostics } from "../services/syncDiagnostics.ts";
@@ -724,5 +724,138 @@ describe("legacy favorites and fresh workspace hydration", () => {
     expect(hasStoredPreferenceDifference(fresh,{cursorMode:"dot"})).toBe(false);
     updateChartPreferences({cursorMode:"arrow"});
     expect(hasStoredPreferenceDifference(getChartPreferencesFromStorage(),{cursorMode:"dot"})).toBe(true);
+  });
+});
+
+// Stale-base rebase (server guard 5 Dec 2026): a queued op whose base is
+// far behind the live row comes back archived-loser / 'stale-base'. The
+// drain must NOT drop it and must NOT re-send it as-is — it rebases the
+// op onto the live revision (fresh base + content refreshed from the
+// latest local state, per key/field against the live row) under a NEW
+// operation id, and drains the rebased op. A quarantined delete
+// ('stale-delete') is NEVER auto-rebased: it waits for the owner in the
+// preserved list.
+describe("stale-base rebase on quarantine receipt", () => {
+  it("a stale-base receipt rebases the op onto the live revision with a new op id and drains it", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    const liveDrawing = { ...d1, color: "#00ff00" };
+    const userDrawing = { ...d1, price: 120 };
+    // Another tab moved the row to rev 1000 (colour changed); this
+    // browser's baseline is rev 7 (the drawing as it was then).
+    server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: liveDrawing }, 1000, { ms: 100000, counter: 0, node: "seed" });
+    recordBaseline(SCOPE, { server_revision: 7, hlc_ms: 1000, hlc_counter: 0, hlc_node: "seed", content: d1 });
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    // The user edits the price; the op queues with base 7 and stalls on the 503.
+    expect(await supabaseDrawings.upsert("FX:EURUSD", "1h", userDrawing)).toBe(false);
+    expect(pendingSupabaseWrites()).toBe(1);
+    const originalId = pendingOpsForScope(SCOPE)[0]!.id;
+    // Heal, but answer the stale op itself with the server guard's
+    // quarantine receipt (as if live were guarding); later RPC calls
+    // go to the fake server normally.
+    server.heal();
+    vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/rpc/axionex_commit_mutations_v2") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { p_operations: Array<{ base_revision: number }> };
+        if (body.p_operations[0]?.base_revision === 7) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ([{
+              table: "drawings",
+              revision: 1000,
+              hlc_ms: 100000,
+              hlc_counter: 0,
+              result: "archived-loser",
+              content: liveDrawing,
+              archived: true,
+              archived_content: userDrawing,
+              archived_reason: "stale-base",
+              archived_id: "conflict-1",
+            }]),
+          };
+        }
+      }
+      return server.handle(u, init);
+    });
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    // Two RPC calls: the stale op (old id, base 7), then the rebased
+    // op (a NEW id, base 1000) — never a re-send of the old id.
+    expect(server.rpcBodies).toHaveLength(2);
+    expect(server.rpcBodies[0]!.p_operation_id).toBe(originalId);
+    expect(server.rpcBodies[0]!.p_operations[0]!.base_revision).toBe(7);
+    expect(server.rpcBodies[1]!.p_operation_id).not.toBe(originalId);
+    expect(server.rpcBodies[1]!.p_operations[0]!.base_revision).toBe(1000);
+    // The rebased content keeps the user's price change and takes the
+    // live colour (the user never touched it).
+    const rebased = { ...d1, price: 120, color: "#00ff00" };
+    expect(server.rpcBodies[1]!.p_operations[0]!.row.drawing).toEqual(rebased);
+    expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(rebased);
+    expect(server.getRow("drawings", SCOPE)?.revision).toBe(1001);
+    expect(getBaselineRevision(SCOPE)).toBe(1001);
+    expect(getWritten(SCOPE)).toMatchObject({ revision: 1001, hash: JSON.stringify(rebased) });
+    // The quarantined attempt is preserved for review.
+    expect(listPreservedPending().some((e) => e.reason === "stale-base")).toBe(true);
+  });
+
+  it("a stale-delete receipt never auto-rebases: the op is acked, the live row stays, the delete waits for the owner", async () => {
+    installLocksMock();
+    signIn();
+    const server = new FakeSyncServer();
+    const liveDrawing = { ...d1, color: "#00ff00" };
+    server.seed("drawings", { user_id: "user-123", symbol: "FX:EURUSD", timeframe: "1h", drawing_id: "d1", drawing: liveDrawing }, 1000, { ms: 100000, counter: 0, node: "seed" });
+    recordBaseline(SCOPE, { server_revision: 7, hlc_ms: 1000, hlc_counter: 0, hlc_node: "seed", content: d1 });
+    server.fail(503);
+    vi.stubGlobal("fetch", server.handle);
+    // The user deletes the drawing; the tombstone queues with base 7 and stalls.
+    expect(supabaseDrawings.upsertManySync("FX:EURUSD", "1h", [{ drawing: d1, deleted: true }])).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(pendingOpsForScope(SCOPE)[0]!.kind).toBe("tombstone");
+    server.heal();
+    let tombstoneRpcs = 0;
+    vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/rpc/axionex_commit_mutations_v2") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { p_operations: Array<{ kind: string }> };
+        if (body.p_operations[0]?.kind === "tombstone") {
+          tombstoneRpcs += 1;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ([{
+              table: "drawings",
+              revision: 1000,
+              hlc_ms: 100000,
+              hlc_counter: 0,
+              result: "archived-loser",
+              content: liveDrawing,
+              archived: true,
+              archived_content: d1,
+              archived_reason: "stale-delete",
+              archived_id: "conflict-2",
+            }]),
+          };
+        }
+      }
+      return server.handle(u, init);
+    });
+    expect(await retrySupabaseWrites()).toBe(true);
+    expect(pendingSupabaseWrites()).toBe(0);
+    // Exactly one RPC call: the tombstone was sent once (counted in the
+    // wrapper — the canned receipt bypasses the fake server, so its
+    // rpcBodies stays empty) and never re-sent.
+    expect(tombstoneRpcs).toBe(1);
+    expect(server.rpcBodies).toHaveLength(0);
+    // The live row is untouched by the quarantined delete.
+    expect(server.getRow("drawings", SCOPE)?.row.drawing).toEqual(liveDrawing);
+    expect(server.getRow("drawings", SCOPE)?.revision).toBe(1000);
+    expect(server.getRow("drawings", SCOPE)?.row.deleted_at).toBeFalsy();
+    expect(getBaselineRevision(SCOPE)).toBe(1000);
+    // The quarantined delete waits for the owner in the preserved list.
+    expect(listPreservedPending().some((e) => e.reason === "stale-delete")).toBe(true);
   });
 });

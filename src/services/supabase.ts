@@ -71,6 +71,7 @@ import {
   type RpcV2OpResult,
 } from "./sync/rpc-v2.ts";
 import { hlcNow } from "./sync/hlc.ts";
+import { rebaseContent, sameJson } from "./sync/merge.ts";
 import { recordPreserved, syncPreservedFromServer, type PreservedEntry } from "./sync/preserved.ts";
 
 /** Sync states. "conflict" and "stuck" were retired with sync v2 (see docs/sync-architecture.md). */
@@ -760,6 +761,92 @@ function refreshPrefsOp(op: SyncOp): SyncOp {
   return { ...op, row: { ...op.row, prefs }, new_content: prefs };
 }
 
+/** A drawings snapshot provider, mirroring the prefs one above:
+ * the current local drawing for a scope (`drawing:<symbol>:<id>`),
+ * or null when the scope has no local drawing. Registered by
+ * useChartDrawings (the snapshot map is module-level, so the provider
+ * stays valid even after the hook unmounts). Used ONLY by the
+ * stale-base rebase below — the normal drain sends a drawings op's
+ * content as queued; refreshing it on every send would re-order
+ * per-scope edits. Null = no provider registered (the rebase falls
+ * back to the op's own content). */
+let drawingsSnapshotProvider: ((rowKey: string) => Record<string, unknown> | null) | null = null;
+export function registerDrawingsSnapshotProvider(fn: ((rowKey: string) => Record<string, unknown> | null) | null): void {
+  drawingsSnapshotProvider = fn;
+}
+
+/** Refresh a queued drawings op from the latest local drawing before
+ * a rebase (same shape as refreshPrefsOp). The op stays the same
+ * drawing — only the values refresh. No provider, or no local drawing
+ * for the scope (it was deleted locally after the op was queued):
+ * the op goes out as queued. */
+function refreshDrawingOp(op: SyncOp): SyncOp {
+  if (op.table !== "drawings" || op.kind !== "upsert" || !drawingsSnapshotProvider) return op;
+  const latest = drawingsSnapshotProvider(op.row_key);
+  if (!latest) return op;
+  const drawing = JSON.parse(JSON.stringify(latest)) as Record<string, unknown>;
+  return { ...op, row: { ...op.row, drawing }, new_content: drawing };
+}
+
+/**
+ * Rebase a quarantined op onto the live row after a 'stale-base'
+ * receipt (server migration 20261205125218). The receipt IS the pull:
+ * it carries the live revision + content, so no separate fetch is
+ * needed. The new op takes the live revision/content as its base and
+ * the user's intent rebased per key/field against the live row
+ * (rebaseContent: keys the user changed vs the old base keep the
+ * local value; everything else takes live), with the content
+ * refreshed from the latest local store first (refreshPrefsOp /
+ * refreshDrawingOp). It mints a NEW operation id — the old id's
+ * receipt is stored server-side, so reusing it would return the same
+ * archived-loser receipt. It keeps the old op's seq so per-scope
+ * drain order is preserved. Returns null when there is nothing to
+ * rebase: a tombstone (a quarantined delete waits for the owner —
+ * NEVER auto-rebased), a paper op (financial: a stale paper write
+ * never auto-retries), or a rebase whose content already equals the
+ * live row (the intent is already live — nothing to write).
+ */
+function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
+  if (op.kind !== "upsert" || PAPER_TABLES.has(op.table)) return null;
+  const liveContent = receipt.content ?? null;
+  const refreshed = op.table === "chart_preferences"
+    ? refreshPrefsOp(op)
+    : op.table === "drawings"
+      ? refreshDrawingOp(op)
+      : op;
+  const rebasedContent = rebaseContent(op.base_content, refreshed.new_content, liveContent);
+  if (sameJson(rebasedContent, liveContent)) return null;
+  const stamp = hlcNow();
+  const row = op.table === "chart_preferences"
+    ? { ...op.row, prefs: rebasedContent }
+    : op.table === "drawings"
+      ? { ...op.row, drawing: rebasedContent }
+      : {
+          ...op.row,
+          ...(typeof rebasedContent === "object" && rebasedContent !== null && !Array.isArray(rebasedContent)
+            ? (rebasedContent as Record<string, unknown>)
+            : {}),
+        };
+  return {
+    ...op,
+    id: globalThis.crypto?.randomUUID?.() ?? `op-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
+    base_revision: receipt.revision,
+    base_content: liveContent,
+    base_uncertain: false,
+    new_content: rebasedContent,
+    row,
+    hlc_ms: stamp.ms,
+    hlc_counter: stamp.counter,
+    hlc_node: stamp.node,
+    enqueued_at: Date.now(),
+    attempts: 0,
+    last_error: undefined,
+    next_retry_at_ms: undefined,
+    attention: undefined,
+    rebasedFrom: op.id,
+  };
+}
+
 async function drainJournal(userId: string): Promise<boolean> {
   while (syncUserId() === userId) {
     const ops = listJournalOps(userId);
@@ -890,6 +977,7 @@ async function drainJournal(userId: string): Promise<boolean> {
     // Persist every ack BEFORE retiring the only durable copy of the op.
     // A quota failure must leave the op replayable (same op_id → the
     // server returns the stored `duplicate` receipt).
+    const rebased: SyncOp[] = [];
     for (let i = 0; i < group.length; i++) {
       const op = group[i]!;
       const receipt = receipts[i]!;
@@ -897,6 +985,26 @@ async function drainJournal(userId: string): Promise<boolean> {
         notifyDrainResult(false, "database acknowledged the write, but its local acknowledgement could not be stored");
         dispatchSyncStatus("offline", "Database accepted a write; local confirmation could not be stored. Retry synchronization.");
         return false;
+      }
+      // Stale-base quarantine: the server kept the live row and
+      // archived the op whole. Rebase it onto the live revision (see
+      // buildRebasedOp) and retry it under a new operation id — the
+      // old id's receipt is stored, so reusing it would return the
+      // same archived-loser receipt. The rebased op stays queued and
+      // drains on the next loop pass. A quarantined delete or paper
+      // op builds no rebase (buildRebasedOp returns null) and is
+      // acked normally: the preserved entry waits for the owner.
+      if (receipt.result === "archived-loser" && receipt.archived_reason === "stale-base") {
+        const next = buildRebasedOp(op, receipt);
+        if (next) {
+          const already = listJournalOps(userId)?.some((o) => o.rebasedFrom === op.id);
+          if (!already && !persistJournalOp(userId, next)) {
+            notifyDrainResult(false, "database acknowledged the write, but the rebased retry could not be stored");
+            dispatchSyncStatus("offline", "Database accepted a write; the retry could not be stored. Retry synchronization.");
+            return false;
+          }
+          if (!already) rebased.push(next);
+        }
       }
     }
     for (const op of group) {
@@ -906,6 +1014,7 @@ async function drainJournal(userId: string): Promise<boolean> {
       }
     }
     for (const op of group) broadcastSyncEvent("ack", { table: op.table, scope: op.row_key });
+    for (const op of rebased) broadcastSyncEvent("rebase", { table: op.table, scope: op.row_key, from: op.rebasedFrom });
     void groupStart;
   }
   return false;
