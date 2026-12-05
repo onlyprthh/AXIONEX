@@ -54,6 +54,8 @@ export function Chart() {
       replayMarkPrice={t.replay.snapshot?.price}
       historicalExtra={t.historicalExtra}
       setHistoricalExtra={t.setHistoricalExtra}
+      historyError={t.historyError}
+      historyQueryLoading={t.historyLoading}
       activePlugins={t.activePlugins}
       onTogglePlugin={t.togglePlugin}
       accountEquity={t.account?.equity ?? t.account?.balance ?? 0}

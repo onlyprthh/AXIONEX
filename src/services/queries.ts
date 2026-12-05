@@ -218,7 +218,7 @@ export function retainServedHistory(
  * Give the first window a chance to arrive on a slow connection before
  * deepening. Re-entering a cached view uses its deep window immediately.
  */
-export function useChartHistoryState(symbol: string, timeframe: string, firstLimit: number, deepLimit: number, enabled = true): { data: MarketDataCandlesPayload | undefined; loading: boolean } {
+export function useChartHistoryState(symbol: string, timeframe: string, firstLimit: number, deepLimit: number, enabled = true): { data: MarketDataCandlesPayload | undefined; loading: boolean; error: Error | null } {
   const client = useQueryClient();
   const [deepenedFor, setDeepenedFor] = useState<string | null>(null);
   const key = JSON.stringify([symbol, timeframe]);
@@ -266,7 +266,11 @@ export function useChartHistoryState(symbol: string, timeframe: string, firstLim
   // A-037: a shorter refetch must not drop bars the chart already serves.
   const retained = retainServedHistory(servedHistoryByClient.get(client) ?? null, key, selected);
   if (retained.served) servedHistoryByClient.set(client, retained.served);
-  return { data: retained.payload, loading };
+  // Bughunt #4 (6 Dec 2026): the chart's loading chip cleared only when
+  // non-empty data landed, so a fast failure or empty history left it
+  // stuck up to the 35 s fallback. Expose the query error so the panel
+  // can clear the chip as soon as the current window settles.
+  return { data: retained.payload, loading, error: first.error ?? deep.error ?? null };
 }
 
 export function useChartHistory(symbol: string, timeframe: string, firstLimit: number, deepLimit: number): MarketDataCandlesPayload | undefined {

@@ -482,7 +482,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     () => (typeof window !== "undefined" && window.innerWidth < 768 ? 500 : 400),
     [],
   );
-  const { data: history, loading: historyLoading } = useChartHistoryState(selectedSymbol, timeframe, firstPaintCandleLimit, deepLimitFor(timeframe));
+  const { data: history, loading: historyLoading, error: historyError } = useChartHistoryState(selectedSymbol, timeframe, firstPaintCandleLimit, deepLimitFor(timeframe));
   useEffect(() => {
     const md = getAdapter().marketData as Partial<LiveMarketData>;
     md.setPrimaryHistoryView?.(selectedSymbol, timeframe);
@@ -733,6 +733,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     replaySourceCandles,
     historyShortfall,
     historyLoading,
+    historyError,
     historyCooldownMs,
     replayCandles,
     replayTradeEvents,

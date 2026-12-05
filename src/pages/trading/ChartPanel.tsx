@@ -349,6 +349,10 @@ export interface ChartPanelProps {
   workspaceServices?: boolean;
   /** UTC viewport saved from this pane before activation. */
   initialPaneRange?: {from:number;to:number};
+  /** The current history window's query error, if the host exposes it (bughunt #4). */
+  historyError?: Error | null;
+  /** Whether the current history window's query is still fetching, if the host exposes it (bughunt #4). */
+  historyQueryLoading?: boolean;
   candles: Candle[];
   selectedSymbol: string;
   timeframe: Timeframe;
@@ -1977,6 +1981,8 @@ export function ChartPanel({
   paneActive = true,
   workspaceServices = true,
   initialPaneRange,
+  historyError,
+  historyQueryLoading,
   candles,
   selectedSymbol,
   timeframe,
@@ -4079,9 +4085,14 @@ export function ChartPanel({
   // Declared before the data effect so the indicator state is set before
   // already-cached bars land in the same commit.
   const shownTimeframeRef = useRef(timeframe);
+  // Bughunt #4: the query for the new timeframe must actually be seen
+  // fetching before the backstop below may clear the chip, so a switch
+  // never clears it in the commit before its fetch starts.
+  const sawHistoryFetchingRef = useRef(false);
   useEffect(() => {
     if (shownTimeframeRef.current === timeframe) return;
     shownTimeframeRef.current = timeframe;
+    sawHistoryFetchingRef.current = false;
     setHistoryLoading(true);
     // If the fetch fails the indicator must not stick: the relay gives
     // up after HISTORY_TIMEOUT_MS (30 s), so clear just past it.
@@ -4089,6 +4100,20 @@ export function ChartPanel({
     historyLoadingTimerRef.current = window.setTimeout(() => setHistoryLoading(false), 35_000);
     return () => window.clearTimeout(historyLoadingTimerRef.current);
   }, [timeframe]);
+
+  // Bughunt #4 (6 Dec 2026): the data effect below early-returns when
+  // chartData is empty, so a fast failure or an empty history left the
+  // "Loading …" chip up until the 35 s fallback. Clear it as soon as
+  // the current timeframe's query has settled with an error or no new
+  // data. The data effect still clears it first whenever bars land.
+  useEffect(() => {
+    if (historyQueryLoading) { sawHistoryFetchingRef.current = true; return; }
+    if (!historyLoading || !sawHistoryFetchingRef.current) return;
+    if (historyError || chartData.length === 0) {
+      window.clearTimeout(historyLoadingTimerRef.current);
+      setHistoryLoading(false);
+    }
+  }, [historyLoading, historyQueryLoading, historyError, chartData.length]);
 
   // Update candle data from server (historical fetch / periodic sync)
   useEffect(() => {
