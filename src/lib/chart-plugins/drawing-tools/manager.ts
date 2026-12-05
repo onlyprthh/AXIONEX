@@ -1190,10 +1190,18 @@ export class DrawingToolsManager {
     // Cancel selection before hit testing, even when the pointer is
     // directly on a selected drawing, anchor, or another drawing.
     // A touchpad secondary tap is the same contextmenu event as right-click.
+    // An armed tool / in-progress placement / marquee is a cancel gesture:
+    // swallow the click (TradingView: right-click disarms the tool).
+    // Clearing a mere selection is not one — fall through so the menu
+    // still opens on this click instead of eating it (a selected
+    // drawing used to need two right-clicks: the first only deselected).
+    const armed = this.tool !== "none" || !!this.placing || !!this.multi || !!this.brush || !!this.measure.startPoint() || !!this.marquee || !!this.marqueeDrag;
     if (this.cancelContextGesture()) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
+      if (armed) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
     }
     const hit = hitTest(this.resolveAll(), pos);
     if (!hit) return;
@@ -1393,10 +1401,15 @@ export class DrawingToolsManager {
     return true;
   }
 
-  /** Whether a copy is waiting to be pasted (Ctrl+C fills this). The chart
+  /** Paste the drawing clipboard (Ctrl+V fills this). The chart
       context menu disables Paste when this is false. */
   hasClipboard(): boolean {
     return this.clipboard.length > 0;
+  }
+
+  /** Paste the clipboard now — the same action as the Ctrl+V shortcut. */
+  paste(): void {
+    this.pasteClipboard();
   }
 
   private copySelected(): void {
