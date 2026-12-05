@@ -18,6 +18,8 @@ export interface ChartContextMenuProps {
   indicatorsCount: number;
   /** Whether the drawing clipboard holds a copy (Paste is disabled without one). */
   canPaste?: boolean;
+  /** Paste the drawing clipboard (same action as Ctrl+V). */
+  onPaste?: () => void;
   onClose: () => void;
   /** Reset the chart view (also Alt + R). */
   onResetView?: () => void;
@@ -239,8 +241,13 @@ export function ChartContextMenu(props: ChartContextMenuProps) {
           hint="Ctrl + V"
           disabled={!canPaste}
           onClick={() => {
-            // The drawing layer owns the clipboard; hand it the same shortcut.
-            window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", ctrlKey: true }));
+            // Prefer the direct paste: a synthetic Ctrl+V dispatched while
+            // this menu is still mounted is swallowed by the drawing
+            // layer's guard (it ignores shortcuts while any menu is open).
+            // The synthetic event stays only as a fallback for standalone
+            // renders that do not pass onPaste.
+            if (props.onPaste) props.onPaste();
+            else window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", code: "KeyV", ctrlKey: true }));
             onClose();
           }}
         />
