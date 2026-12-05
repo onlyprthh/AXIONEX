@@ -1546,6 +1546,18 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, onOpenNewsConf
               </span>
             </div>
             <div className={rowClass}>
+              <span className={labelClass}>Selected tool</span>
+              <span className="flex items-center gap-3">
+                <Swatch
+                  label="Selected tool color"
+                  color={prefs.colorToolActive}
+                  fallback={theme.toolActive}
+                  variant="fill"
+                  onPick={(color) => set({ colorToolActive: color })}
+                />
+              </span>
+            </div>
+            <div className={rowClass}>
               <span className={labelClass}>Watermark</span>
               <span className="flex items-center gap-3">
                 <CheckMenu label="Watermark" value={prefs.watermarkMode} options={WATERMARK_MENU_OPTIONS} onChange={(value) => set({ watermarkMode: value, showWatermark: value !== "Hidden" })} />
@@ -1713,7 +1725,7 @@ type SavedTemplates = Record<string, Partial<ChartPreferences>>;
 // still-hidden alert, event and trading preferences (execution sounds,
 // alert lines, ideas, …) must not be reset by a visual template — but the
 // Trading/Alerts/Events prefs below ARE visible now, so they belong here.
-const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","topMargin","bottomMargin","rightMargin","sessionBreaks","sessionBreaksWeekly","sessionBreaksFuture","sessionBreaksOpacity","sessionBreaksColor","sessionBreaksLineWidth","sessionBreaksLineStyle","sessionBreaksWeeklyColor","sessionBreaksWeeklyLineWidth","sessionBreaksWeeklyLineStyle","terminalOneClick","overlayPositionsOnChart","showPositionsAndOrders","showAlertToasts","playAlertSound","showEconomicEvents","onlyFutureEvents","showLatestNews","eventsBreaks","eventsBreaksColor","eventsBreaksLineWidth","eventsBreaksLineStyle"] as const satisfies readonly (keyof ChartPreferences)[];
+const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","colorToolActive","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","topMargin","bottomMargin","rightMargin","sessionBreaks","sessionBreaksWeekly","sessionBreaksFuture","sessionBreaksOpacity","sessionBreaksColor","sessionBreaksLineWidth","sessionBreaksLineStyle","sessionBreaksWeeklyColor","sessionBreaksWeeklyLineWidth","sessionBreaksWeeklyLineStyle","terminalOneClick","overlayPositionsOnChart","showPositionsAndOrders","showAlertToasts","playAlertSound","showEconomicEvents","onlyFutureEvents","showLatestNews","eventsBreaks","eventsBreaksColor","eventsBreaksLineWidth","eventsBreaksLineStyle"] as const satisfies readonly (keyof ChartPreferences)[];
 function visibleTemplate(patch: Patch): Patch {
   return Object.fromEntries(SETTINGS_TEMPLATE_KEYS.flatMap(key => typeof patch[key] === typeof DEFAULT_CHART_PREFS[key] ? [[key, patch[key]]] : [])) as Patch;
 }

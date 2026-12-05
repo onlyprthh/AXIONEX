@@ -825,7 +825,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   ];
 
   return (
-    <div data-focus={hosted && focusMode} className={`flex h-full overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`}>
+    <div data-focus={hosted && focusMode} className={`flex h-full overflow-hidden bg-background text-foreground${hosted ? " nexus-shell" : ""}`} style={t.chartPrefs.colorToolActive ? { "--tool-active": t.chartPrefs.colorToolActive } as CSSProperties : undefined}>
       <ActivePriceAlarm />
       {/* Layout v2 — the app rail (far left, full height): the menu, panel
           switches, trading actions and session live here. The top bar is

@@ -88,6 +88,7 @@ export interface ChartPreferences {
   colorGrid: string;
   colorScaleText: string;
   colorCrosshair: string;
+  colorToolActive: string;
   colorBidLine: string;
   colorAskLine: string;
   colorPositionLong: string;
@@ -412,6 +413,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   colorGrid: "",
   colorScaleText: "",
   colorCrosshair: "",
+  colorToolActive: "",
   colorBidLine: "",
   colorAskLine: "",
   colorPositionLong: "",
@@ -698,6 +700,7 @@ const STRING_PREF_KEYS = [
   "colorGrid",
   "colorScaleText",
   "colorCrosshair",
+  "colorToolActive",
   "colorBidLine",
   "colorAskLine",
   "colorPositionLong",
@@ -942,6 +945,7 @@ export const TEMPLATE_PREF_KEYS = [
   "colorGrid",
   "colorScaleText",
   "colorCrosshair",
+  "colorToolActive",
   "colorBidLine",
   "colorAskLine",
   "colorPositionLong",

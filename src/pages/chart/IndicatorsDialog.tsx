@@ -103,7 +103,7 @@ export function IndicatorsDialog({
   return (
     <Modal open={open} title="Indicator library" onClose={onClose} width={640} height="min(490px, calc(100vh - 110px))">
       <div className="shrink-0 space-y-3 px-5 pb-3">
-        <label className="flex h-10 items-center gap-2 rounded-lg border border-border px-3 focus-within:border-primary">
+        <label className="flex h-10 items-center gap-2 rounded-lg border border-border px-3">
           <Search aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
           <input
             autoFocus
