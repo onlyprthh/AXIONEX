@@ -126,7 +126,7 @@ body{background:var(--host-surface)}
 .nexus-starred-drawings{background:var(--nexus-surface,hsl(var(--popover)));border-color:var(--nexus-edge,hsl(var(--border)));box-shadow:var(--shadow-popover);isolation:isolate}
 .nexus-starred-tool{color:hsl(var(--foreground));background:transparent;transition:background-color .12s ease,color .12s ease}
 .nexus-starred-tool:hover:not([aria-pressed="true"]){background:hsl(var(--secondary));color:hsl(var(--foreground))}
-.nexus-starred-tool[aria-pressed="true"]{background:transparent;color:var(--accent-primary);box-shadow:none;border-color:transparent;transition:none}
+.nexus-starred-tool[aria-pressed="true"]{background:transparent;color:var(--tool-active);box-shadow:none;border-color:transparent;transition:none}
 .nexus-starred-tool[aria-pressed="true"] svg{color:inherit}
 .nexus-starred-tool svg{display:block;flex:none}
 .nexus-starred-grip{border-right:1px solid var(--nexus-edge,hsl(var(--border)));border-radius:0;padding-right:3px;opacity:.8}
@@ -218,7 +218,7 @@ body{background:var(--host-surface)}
 .nexus-starred-drawings{touch-action:none;user-select:none;cursor:grab}
 .nexus-starred-tool{cursor:pointer}
 .nexus-starred-moving,.nexus-starred-moving *{cursor:grabbing!important}
-.nexus-starred-tool[data-reordering="true"],.nexus-starred-tool[data-reordering="true"]:hover{opacity:1;cursor:grabbing;background:transparent;color:var(--accent-primary);outline:none;box-shadow:none}
+.nexus-starred-tool[data-reordering="true"],.nexus-starred-tool[data-reordering="true"]:hover{opacity:1;cursor:grabbing;background:transparent;color:var(--tool-active);outline:none;box-shadow:none}
 .nexus-starred-tool[data-reorder-target="true"]{outline:none;background:transparent}
 
 .nexus-shell .nexus-command{min-height:44px;gap:9px;padding:0 9px;border-radius:9px;background:var(--bg-panel);box-shadow:inset 0 1px var(--highlight-rim)}
@@ -444,6 +444,7 @@ body{background:var(--host-surface)}
 .nexus-shell .nexus-unified-toolbar .axionex-toolbar-label > span { padding-inline: 6px; }
 .nexus-shell .nexus-chart-toolbar [role="toolbar"] > span[aria-hidden] { margin-inline: 3px; height: 17px; }
 .nexus-shell .nexus-drawing-dock [aria-pressed="true"] > span,
+.ax-floating-tools [aria-pressed="true"] > span,
 .nexus-shell .nexus-workspace-rail button[aria-pressed="true"] {
   /* Layout (redesign/layout-brain): the armed tool reads in the accent
      tint, not grey-on-grey — you can tell at a glance which tool is live,
@@ -452,7 +453,10 @@ body{background:var(--host-surface)}
      Tailwind utilities on the cell, so the tint must live here. */
   background: var(--tint-accent);
   box-shadow: inset 2px 0 var(--settings-accent), inset 0 1px var(--highlight-rim);
-  color: var(--accent-primary);
+  /* The icon itself must read BLUE (var(--tool-active), TradingView's
+     #2962ff): the neutral token pass left this as --accent-primary
+     (#E5E5E5), so a selected tool was off-white on a faint wash — invisible. */
+  color: var(--tool-active);
 }
 .nexus-shell .nexus-drawing-dock button[aria-pressed]:not(.menu-favorite-btn) svg { width: 25px; height: 25px; }
 .opencharts button.menu-favorite-btn {width:28px;height:28px;min-width:28px;padding:0;flex-shrink:0}
