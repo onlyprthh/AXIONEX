@@ -332,10 +332,12 @@ describe("both-changed merge gate (bughunt #6)", () => {
       content: { stayInDrawingMode: false, cursorMode: "cross" },
     });
     // The cloud side cleared cursorMode (null) while the local side
-    // changed stayInDrawingMode — a both-changed merge. The merged row
-    // carries cursorMode=null, which updateChartPreferences skips
-    // (null values are never written), so the read-back can never
-    // confirm the apply.
+    // changed stayInDrawingMode and set cursorMode to "dot" — a
+    // both-changed merge. The merged row carries cursorMode=null, which
+    // updateChartPreferences skips (null values are never written), so
+    // the local "dot" survives and the read-back can never confirm the
+    // apply: the null means the default ("cross") but local still says
+    // "dot", a genuine disagreement the retry must re-merge.
     const remoteRow = [{ prefs: { stayInDrawingMode: false, cursorMode: null }, revision: 6, deleted_at: null }];
     let resolveLoad!: (value: unknown) => void;
     const loadGate = new Promise<unknown>((resolve) => { resolveLoad = resolve; });
@@ -354,12 +356,13 @@ describe("both-changed merge gate (bughunt #6)", () => {
     // Local prefs change while the first load is still in flight (same
     // shape as the L6 test, so the edit lands in the signed-in scope
     // and no journal op is queued before the merge runs).
-    act(() => updateChartPreferences({ stayInDrawingMode: true }));
+    act(() => updateChartPreferences({ stayInDrawingMode: true, cursorMode: "dot" }));
     expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(true);
+    expect(getChartPreferencesFromStorage().cursorMode).toBe("dot");
     resolveLoad({ ok: true, json: async () => remoteRow });
     // The merge branch ran: the local edit survived, the null never
     // landed, and the gate must stay closed.
-    await waitFor(() => expect(getChartPreferencesFromStorage().cursorMode).toBe("cross"), { timeout: 5000 });
+    await waitFor(() => expect(getChartPreferencesFromStorage().cursorMode).toBe("dot"), { timeout: 5000 });
     expect(getChartPreferencesFromStorage().stayInDrawingMode).toBe(true);
     expect(isPrefsHydrated()).toBe(false);
     // The retry (500 ms) re-loads instead of leaving the gate closed

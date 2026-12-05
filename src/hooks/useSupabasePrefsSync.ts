@@ -75,6 +75,41 @@ function prefsEqual(a: Record<string, unknown>, b: Record<string, unknown>): boo
   return true;
 }
 
+/**
+ * Confirm a prefs apply landed in local state (bughunt #6, corrected
+ * 6 Dec 2026): the read path NORMALIZES some keys on read — volumeVisibility
+ * "" reads back as the all-checked default object, invalid values fall
+ * back to their defaults — so a written row never reads back
+ * byte-identical, and a naive comparison spuriously fails (the mount-pull
+ * merge always carries volumeVisibility "", so the gate never opened and
+ * the debounced upload never fired — cloud-sync-all-settings). Compare
+ * the read-back against the row AS THE READ PATH WOULD PRESENT IT:
+ * serialize the row into store form and run it through
+ * getChartPreferencesFromStorage. A null value is never written
+ * (updateChartPreferences skips nulls), so it is left out of the store
+ * form: the read path then supplies the default it means, and the key
+ * confirms only if local state already equals that meaning.
+ */
+function applyConfirmed(applied: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  // A null value is never written (updateChartPreferences skips nulls), so
+  // it is left out of the store form: the read path then supplies the
+  // default it means (cursorMode "cross", detailSections null), and the
+  // key confirms only if local state already equals that meaning — a
+  // local "dot" against a remote null stays unconfirmed, as it should.
+  const storedForm: Record<string, string> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (value == null) continue;
+    storedForm[key] = typeof value === "string" ? value : JSON.stringify(value);
+  }
+  let expected: Record<string, unknown>;
+  try {
+    expected = getChartPreferencesFromStorage(storedForm) as unknown as Record<string, unknown>;
+  } catch {
+    return false;
+  }
+  return Object.keys(row).every((key) => jsonContentEqual(applied[key], expected[key]));
+}
+
 /** Merge independent preference changes against the last acknowledged snapshot.
  * Arrays and each drawing tool's complete configuration remain atomic. */
 export function mergePreferenceSnapshots(base: Record<string,unknown>,local:Record<string,unknown>,remote:Record<string,unknown>) {
@@ -407,7 +442,7 @@ export function useSupabasePrefsSync(enabled=true): void {
             try {
               updateChartPreferences(remote.prefs as Partial<ChartPreferences>);
               const applied = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
-              const confirmed = Object.entries(remote.prefs).every(([key, value]) => jsonContentEqual(applied[key], value));
+              const confirmed = applyConfirmed(applied, remote.prefs as Record<string, unknown>);
               if (confirmed && !hasPendingOp) {
                 recordWritten(scope, remote.revision, applied);
                 observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
@@ -456,7 +491,7 @@ export function useSupabasePrefsSync(enabled=true): void {
             // race the apply); only then do the bookkeeping and open the
             // gate, and on an unconfirmed apply schedule a retry like
             // the stale-base and only-cloud branches do.
-            const confirmed = Object.entries(outcome.merged).every(([key, value]) => jsonContentEqual(applied[key], value));
+            const confirmed = applyConfirmed(applied, outcome.merged);
             if (confirmed && outcome.upload && !hasPendingOp) {
               if (!supabasePrefs.saveSync("", applied)) {
                 pendingPrefsRef.current = { owner, prefs: applied };
@@ -489,7 +524,7 @@ export function useSupabasePrefsSync(enabled=true): void {
         try {
           updateChartPreferences(patch);
           const applied = getChartPreferencesFromStorage() as unknown as Record<string, unknown>;
-          const confirmed = Object.entries(patch).every(([key, value]) => jsonContentEqual(applied[key], value));
+          const confirmed = applyConfirmed(applied, patch as Record<string, unknown>);
           if (confirmed && !hasPendingOp) {
             recordWritten(scope, remote.revision, applied);
             observedPrefs.current = { owner, revision: remote.revision, prefs: snapshotPrefs(applied) };
