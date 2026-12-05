@@ -4,7 +4,7 @@ import { ActivePriceAlarm } from "../components/ActivePriceAlarm.tsx";
 import { EMPTY_DRAFT_EXITS, type DraftExits } from "./trading/draft-exits.ts";
 import type { IChartApi, Time } from "lightweight-charts";
 import { CHART_PANE_KEY, paneLayout, normalizePaneSymbols, replacePaneSymbol, paneSpan, normalizePaneSync, effectivePaneValues, type PaneLayoutId, type PaneSyncOptions } from "../lib/chart-panes.ts";
-import { AlarmClock, ArrowLeftRight, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Moon, Rewind, Settings, Sun, Wallet, Wrench, X } from "lucide-react";
+import { AlarmClock, ArrowLeftRight, Bookmark, ChevronDown, ChevronUp, Command, Focus, Layers, Maximize2, Menu, Rewind, Settings, Wallet, Wrench, X } from "lucide-react";
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { CHART_PREFS_UPDATED_EVENT } from "../lib/syncedPrefs.ts";
@@ -22,7 +22,7 @@ import type { PlaceOrderInput } from "../services/schemas.ts";
 import { toast } from "../services/toast.ts";
 import { notAvailable } from "./chart/notAvailable.ts";
 import { useTerminal } from "../terminal/use-terminal.ts";
-import { ReplayToolbarRow, useLocalClock, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
+import { ReplayToolbarRow, type ChartNavigationAction } from "./chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "./chart/LeftToolbar.tsx";
 import { NotAvailableDialog } from "./chart/NotAvailableDialog.tsx";
 import { type SidePage, WatchlistPage } from "./chart/RightSidebar.tsx";
@@ -30,17 +30,18 @@ import { chartClockFor, utcOffsetLabel } from "../lib/chart-time.ts";
 import type { LegendLine } from "../lib/chart-snapshot.ts";
 import { intervalShort, useFavorites, usePinnedIntervals, useWatchlist } from "./chart/shared.ts";
 import { ChangeIntervalBox } from "./chart/ChangeIntervalBox.tsx";
-import { TopToolbar } from "./chart/TopToolbar.tsx";
+import { TopToolbar, GO_TO_DATE_EVENT } from "./chart/TopToolbar.tsx";
+import { TopStatusCluster } from "./chart/TopStatusCluster.tsx";
+import { BottomRightCluster } from "./chart/BottomRightCluster.tsx";
 import { OwnerProfile } from "../owner/OwnerProfile.tsx";
 import { useSyncStatus } from "../hooks/useSyncStatus.ts";
 import { usePriceAlerts } from "../hooks/usePriceAlerts.ts";
-import { FeedStatusStrip } from "../components/FeedStatusStrip.tsx";
 import { MenuDivider, MenuItem, Modal, Popover, Switch } from "./chart/ui.tsx";
 import { CHANGE_INTERVAL_EVENT, type CrosshairBar, RESET_VIEW_EVENT, SELECT_DRAWING_EVENT } from "./trading/ChartPanel.tsx";
 import { ParallelChartPane } from "./trading/ParallelChartPane.tsx";
 import { useSupabasePrefsSync } from "../hooks/useSupabasePrefsSync.ts";
 import { HistoryShortfallBanner } from "./trading/HistoryShortfallBanner.tsx";
-import { isTimeframe, type Timeframe, type CursorMode } from "./trading/constants.ts";
+import { isTimeframe, TIMEFRAMES, type Timeframe, type CursorMode } from "./trading/constants.ts";
 
 // Heavy dialogs and trading panels load only when explicitly opened.
 const WorkspaceCommands = lazy(() => import("./chart/WorkspaceCommands.tsx").then(m => ({ default: m.WorkspaceCommands })));
@@ -806,7 +807,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "focus", title: "Chart focus", group: "Layout", keywords: "fullscreen clean", run: () => changeWorkspaceMode("focus") },
     { id: "overview", title: "Four-market overview", group: "Layout", keywords: "forex EURUSD GBPUSD USDJPY XAUUSD", disabled: replayOn, run: () => changeWorkspaceMode("overview") },
     { id: "symbol", title: "Change instrument", group: "Market", run: () => setSearch({ open: true, query: "", mode: "change" }) },
-    { id: "watchlist", title: "Open watchlist", group: "Market", run: () => { setFocusMode(false); setSidePage("watchlist"); } },
+    { id: "watchlist", title: "Toggle watchlist", group: "Market", keywords: "watchlist markets", run: () => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); } },
     { id: "add", title: "Add watchlist symbols", group: "Market", run: () => setSearch({ open: true, query: "", mode: "add" }) },
     { id: "objects", title: "Object inspector", group: "Analysis", run: () => { setFocusMode(false); setSidePage("objtree"); } },
     { id: "indicators", title: "Indicators", group: "Analysis", run: () => setIndicatorsOpen(true) },
@@ -818,7 +819,11 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "replay", title: replayOn ? "Exit replay" : "Start replay", group: "Analysis", run: toggleReplay },
     { id: "paper", title: "Open paper trading", group: "Simulation", disabled: replayOn, run: () => { setFocusMode(false); setPaperOpen(true); setPaperCollapsed(false); } },
     { id: "sync", title: "Cloud synchronization status", group: "Infrastructure", run: () => window.dispatchEvent(new Event("nexus-open-sync")) },
-    { id: "theme", title: "Switch appearance", group: "Configuration", run: toggleTheme },
+    { id: "theme", title: theme === "dark" ? "Switch to light mode" : "Switch to dark mode", group: "Configuration", keywords: "dark mode light mode theme appearance", run: toggleTheme },
+    { id: "theme-color", title: "Theme color…", group: "Configuration", keywords: "theme color preset chart color appearance", run: openSettings },
+    { id: "goto", title: "Go to date", group: "Analysis", keywords: "go to date jump history", run: () => window.dispatchEvent(new Event(GO_TO_DATE_EVENT)) },
+    { id: "crosshair", title: "Toggle crosshair cursor", group: "Analysis", keywords: "crosshair cursor dot arrow", run: () => selectCursor(t.chartPrefs.cursorMode === "cross" ? "arrow" : "cross") },
+    ...TIMEFRAMES.map((tf) => ({ id: `tf-${tf}`, title: `Switch to ${tf}`, group: "Timeframe", keywords: `${tf} timeframe interval`, run: () => t.setTimeframe(tf) })),
     { id: "keys", title: "Keyboard shortcuts", group: "Configuration", hint: "Ctrl /", run: () => setShortcutsOpen(true) },
     { id: "export-workspace", title: "Export workspace", group: "Layout", keywords: "download appearance layout", run: exportWorkspace },
     { id: "import-workspace", title: "Import workspace", group: "Layout", keywords: "restore appearance layout", run: () => setWorkspaceImportOpen(true) },
@@ -900,6 +905,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           canUndo={t.canUndoDrawing}
           canRedo={t.canRedoDrawing}
           onOpenSettings={toggleSettings}
+          onOpenSuperSearch={() => setCommandsOpen(true)}
           onFullscreen={fullscreen}
           overviewOn={overviewOn}
           paneLayout={activeLayout.id}
@@ -924,6 +930,22 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             a bare dot with no label, grey whenever no quote classified
             it, floating at the chart's top-right. */}
         <ChangeIntervalBox symbol={t.selectedSymbol} onTimeframe={t.setTimeframe} />
+        {/* The bottom status bar is removed (owner order, 6 Dec 2026):
+            everything it carried lives in this top-row cluster now, so
+            the chart gains the bar's 28px. */}
+        <TopStatusCluster
+          hosted={hosted}
+          provider={activeProvider}
+          quoteTimestamp={quote?.timestamp}
+          symbol={t.selectedSymbol}
+          category={t.symbolInfo?.category}
+          syncState={cloudSync.state}
+          syncLabel={cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}
+          syncDetail={cloudSync.detail}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
+        />
       </div>
 
       {/* The feed-status lights live in the status bar now (layout v2) —
@@ -937,6 +959,10 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
             {/* Layout v2 — the drawing tools float over the chart in a
                 collapsible card instead of a fixed dock column, so the
                 chart spans the full body width. */}
+            {/* The bottom-right corner pill (UTC clock + live latency) —
+                the only thing that stays at the bottom after the
+                full-width status bar was removed (owner order, 6 Dec 2026). */}
+            <BottomRightCluster provider={activeProvider} />
             <div className={`ax-floating-tools absolute left-2 top-[88px] z-20 hidden md:block${toolsOpen ? " bottom-2 pointer-events-none" : ""}`}>
               {toolsOpen ? (
                 <div className="flex max-h-[min(600px,100%)] w-[52px] pointer-events-auto flex-col overflow-hidden rounded-[var(--settings-radius)] border border-[var(--border-hairline)] bg-[var(--surface-panel)] shadow-[var(--shadow-popover)]">
@@ -1142,17 +1168,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         </div>
       </div>
 
-      <ShellStatusBar
-        provider={activeProvider}
-        quoteTimestamp={quote?.timestamp}
-        syncLabel={cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        statusCluster={hosted ? (<>
-          <div className="nexus-command-feeds"><FeedStatusStrip compact currentSource={activeProvider} onSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })} /></div>
-          <button type="button" className="nexus-sync-chip" title={cloudSync.detail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}><i data-state={cloudSync.state} />{cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}</button>
-        </>) : undefined}
-      />
       </div>
       <PanelBoundary fallback={null}>
       {alertPanelOpen && <CreateAlertPanel key={`${t.selectedSymbol}:${alertDraft.request}`} open={alertPanelOpen} onClose={() => setAlertPanelOpen(false)} symbol={t.selectedSymbol} price={(alertDraft.symbol===t.selectedSymbol?alertDraft.price:undefined) ?? titlePrice} digits={t.pipDigits} />}
@@ -1181,7 +1196,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
         onClose={() => setIndicatorsOpen(false)}
       />}
       </PanelBoundary>
-      {commandsOpen && <PanelBoundary fallback={null}><WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} /></PanelBoundary>}
+      {commandsOpen && <PanelBoundary fallback={null}><WorkspaceCommands open={commandsOpen} onClose={() => setCommandsOpen(false)} commands={workspaceCommands} currentSource={activeProvider} onPickSymbol={(id) => assignSymbol(id)} /></PanelBoundary>}
       {workspaceImportOpen && <PanelBoundary fallback={null}><WorkspaceImportDialog onClose={() => setWorkspaceImportOpen(false)} onApply={file => {
         const layout = normalizeWorkspaceLayout(file.layout, window.innerWidth, window.innerHeight);
         updateChartPreferences(file.appearance);
@@ -1359,40 +1374,4 @@ function isDarkColor(color: string): boolean {
 function isTextInput(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
-}
-
-/** Shell status bar (new layout): the live clock moves out of the chart
- * footer to the bottom of the shell, with the feed source and sync state
- * beside it — one 28px hairline-divided strip on the sunken surface, same
- * pastel tokens and tabular numerals as the rest of the shell. */
-function ShellStatusBar({ provider, quoteTimestamp, syncLabel, theme, onToggleTheme, statusCluster }: {
-  provider: string | null;
-  quoteTimestamp?: number;
-  syncLabel: string;
-  theme: string;
-  onToggleTheme: () => void;
-  // Layout v2: the feed lights + sync chip move out of the top bar into
-  // the status bar's right end. When present, the chip carries the sync
-  // state, so the plain sync label is omitted.
-  statusCluster?: ReactNode;
-}) {
-  const clock = useLocalClock();
-  return (
-    <div className="ax-statusbar flex h-[28px] shrink-0 items-center gap-4 border-t border-[var(--border-hairline)] bg-[var(--surface-sunken)] px-3 text-[12px] tabular-nums text-[var(--text-muted)]">
-      <span className="text-[14px] font-semibold tabular-nums text-[var(--text-primary)]">{clock}</span>
-      <span className="hidden items-center gap-1.5 sm:flex">
-        <span className="ax-live-dot inline-block h-[7px] w-[7px] rounded-full bg-[var(--feed-online)]" />
-        {provider} · {quoteTimestamp ? "Live" : "Awaiting quote"}
-      </span>
-      {statusCluster ? (
-        <span className="ml-auto flex items-center gap-2">{statusCluster}</span>
-      ) : (
-        <span className="ml-auto text-[var(--text-secondary)]">{syncLabel}</span>
-      )}
-      <button type="button" onClick={onToggleTheme} title="Switch appearance" className="flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-        {theme === "dark" ? <Moon size={13} aria-hidden /> : <Sun size={13} aria-hidden />}
-        {theme === "dark" ? "Dark" : "Light"}
-      </button>
-    </div>
-  );
 }

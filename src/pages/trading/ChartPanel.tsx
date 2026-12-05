@@ -95,6 +95,7 @@ import { axisTimeOptions, formatAxisTime, setAxisTimeOptions } from "../../lib/c
 import { barEndSec, futureBarTimes, isIntraday, liveBucket, sessionOpenOffset, sessionOpenOffsets, timeframeSeconds } from "../../market/timeframes.ts";
 import { chartClockFor, createChartClock, registerChartClock, setChartTimeShift, setChartTimezone, toWallClockSec, type ChartClock } from "../../lib/chart-time.ts";
 import { CountdownLabel, countdownText } from "../../lib/chart-plugins/countdown-label.ts";
+import { setBarCountdown } from "../../lib/bar-countdown.ts";
 import { axisVolume, compactVolume } from "../../lib/volume-format.ts";
 // Lazy: the inline text editor only mounts while a drawing label is being
 // edited, so it stays out of the first-load bundle (chunk-size budget).
@@ -2877,6 +2878,7 @@ export function ChartPanel({
     if (!label) return;
     if (!showBarCountdown || !timeframeSeconds(timeframe)) {
       label.setState(null);
+      if (paneActive) setBarCountdown(null);
       return;
     }
     let scheduleMinute = -1;
@@ -2903,15 +2905,20 @@ export function ChartPanel({
         : null;
       if (left === null) {
         if (label.state !== null) label.setState(null);
+        if (paneActive) setBarCountdown(null);
         return;
       }
       const text = countdownText(left);
       if (label.state?.text !== text) label.setState({ text });
+      // The top row's countdown readout publishes the pill's own value
+      // (same computation, same server clock) so the two can never
+      // disagree — only the active pane publishes.
+      if (paneActive) setBarCountdown({ seconds: left, timeframe });
     };
     update();
     const id = setInterval(update, 1000);
-    return () => clearInterval(id);
-  }, [timeframe, showBarCountdown, chartEpoch, selectedSymbol, activeProvider, countdownSessions, countdownCategory]);
+    return () => { clearInterval(id); if (paneActive) setBarCountdown(null); };
+  }, [timeframe, showBarCountdown, chartEpoch, selectedSymbol, activeProvider, countdownSessions, countdownCategory, paneActive]);
 
   // After the Change interval dialog confirms, hand keyboard focus back to
   // the chart so typing another interval (or any shortcut) works at once.
