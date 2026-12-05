@@ -22,6 +22,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -45,6 +46,7 @@ import {
 import { cn } from "../../lib/utils.ts";
 import { baseHex, hexAlpha, withOpacity } from "../chart/colors.ts";
 import { CHART_COLORS } from "./constants.ts";
+import { THEME_COLOR_PRESETS, resolveThemeColorPreset } from "../../lib/theme-tokens.ts";
 import {
   isPersistenceActive,
   loadDialogPresets,
@@ -77,6 +79,8 @@ export interface ChartSettingsDialogProps {
   onTogglePlugin?: (id: string) => void;
   onOpenNewsConfig: () => void;
   hasAccount: boolean;
+  /** Record one Settings change (one dialog Ok) as an undo step. */
+  onRecordPrefsChange?: (before: Partial<ChartPreferences>, after: Partial<ChartPreferences>) => void;
   /** Section to open on (the time-scale gear opens at "scales"). */
   initialSection?: ChartSettingsSection;
 }
@@ -1501,6 +1505,34 @@ function SettingsSection({ section, prefs, set, setLocal, isDark, onOpenNewsConf
               </span>
             </div>
             <div className={rowClass}>
+              <span className={labelClass}>Theme color</span>
+              <span className="flex items-center gap-3">
+                {/* Pre-made theme colours: one tap sets the theme colour for
+                    the whole workstation (layered near-blacks, not one flat
+                    colour). The pick is part of this dialog's draft, so Ok
+                    applies it and Ctrl+Z reverts it. */}
+                <button
+                  type="button"
+                  aria-label="Theme color: Default"
+                  title="Default"
+                  onClick={() => set({ themeColor: "" })}
+                  className="ax-chip shrink-0 cursor-pointer"
+                  style={{ background: "var(--surface-panel)", ...(prefs.themeColor === "" ? { outline: "2px solid var(--accent-primary)", outlineOffset: 1 } : undefined) }}
+                />
+                {THEME_COLOR_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-label={`Theme color: ${preset.label}`}
+                    title={preset.label}
+                    onClick={() => set({ themeColor: preset.id })}
+                    className="ax-chip shrink-0 cursor-pointer"
+                    style={{ background: preset.base, ...(prefs.themeColor === preset.id ? { outline: "2px solid var(--accent-primary)", outlineOffset: 1 } : undefined) }}
+                  />
+                ))}
+              </span>
+            </div>
+            <div className={rowClass}>
               <Check label="Vertical grid lines" checked={prefs.showVerticalGrid} onChange={(checked) => set({ showVerticalGrid: checked })} />
               <span className="flex items-center gap-3">
                 <Swatch
@@ -1725,7 +1757,7 @@ type SavedTemplates = Record<string, Partial<ChartPreferences>>;
 // still-hidden alert, event and trading preferences (execution sounds,
 // alert lines, ideas, …) must not be reset by a visual template — but the
 // Trading/Alerts/Events prefs below ARE visible now, so they belong here.
-const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","colorToolActive","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","topMargin","bottomMargin","rightMargin","sessionBreaks","sessionBreaksWeekly","sessionBreaksFuture","sessionBreaksOpacity","sessionBreaksColor","sessionBreaksLineWidth","sessionBreaksLineStyle","sessionBreaksWeeklyColor","sessionBreaksWeeklyLineWidth","sessionBreaksWeeklyLineStyle","terminalOneClick","overlayPositionsOnChart","showPositionsAndOrders","showAlertToasts","playAlertSound","showEconomicEvents","onlyFutureEvents","showLatestNews","eventsBreaks","eventsBreaksColor","eventsBreaksLineWidth","eventsBreaksLineStyle"] as const satisfies readonly (keyof ChartPreferences)[];
+const SETTINGS_TEMPLATE_KEYS = ["colorByPreviousClose","showCandleBody","showCandleBorders","showWicks","candleUpColor","candleDownColor","candleBorderUpColor","candleBorderDownColor","candleWickUpColor","candleWickDownColor","linePriceSource","lineStyle","lineColor","lineWidth","pricePrecision","chartTimezone","showSymbolLogo","showSymbolTitle","titleMode","showMarketStatus","showOhlcLegend","showBarChange","showLegendVolume","showLastDayChange","showQuoteButtons","tradingBuySellButtons","showIndicatorTitles","showIndicatorInputs","showIndicatorValues","showIndicatorBackground","indicatorBackgroundOpacity","scalesPlacement","alignPriceLabels","showCountdown","symbolPriceLabelMode","colorSymbolLabel","symbolLabelLineWidth","symbolLabelLineStyle","prevDayCloseMode","colorPrevDayClose","prevDayCloseLineWidth","prevDayCloseLineStyle","indicatorsPriceLabelMode","highLowMode","colorHighLowUp","colorHighLowDown","highLowLineWidth","highLowLineStyle","showBidAsk","colorBidLine","colorAskLine","bidAskLineWidth","bidAskLineStyle","showDayOfWeek","dateFormat","timeHoursFormat","backgroundStyle","colorBackground","showVerticalGrid","showHorizontalGrid","colorGrid","gridLineStyle","colorCrosshair","colorToolActive","themeColor","crosshairLineWidth","crosshairLineStyle","watermarkMode","showWatermark","colorWatermark","watermarkFontSize","colorScaleText","scaleFontSize","colorScaleLines","topMargin","bottomMargin","rightMargin","sessionBreaks","sessionBreaksWeekly","sessionBreaksFuture","sessionBreaksOpacity","sessionBreaksColor","sessionBreaksLineWidth","sessionBreaksLineStyle","sessionBreaksWeeklyColor","sessionBreaksWeeklyLineWidth","sessionBreaksWeeklyLineStyle","terminalOneClick","overlayPositionsOnChart","showPositionsAndOrders","showAlertToasts","playAlertSound","showEconomicEvents","onlyFutureEvents","showLatestNews","eventsBreaks","eventsBreaksColor","eventsBreaksLineWidth","eventsBreaksLineStyle"] as const satisfies readonly (keyof ChartPreferences)[];
 function visibleTemplate(patch: Patch): Patch {
   return Object.fromEntries(SETTINGS_TEMPLATE_KEYS.flatMap(key => typeof patch[key] === typeof DEFAULT_CHART_PREFS[key] ? [[key, patch[key]]] : [])) as Patch;
 }
@@ -1893,12 +1925,16 @@ export function ChartSettingsDialog(props: ChartSettingsDialogProps) {
   return props.open ? <SettingsEditor {...props} /> : null;
 }
 
-function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConfig }: ChartSettingsDialogProps) {
+function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConfig, onRecordPrefsChange }: ChartSettingsDialogProps) {
   const drag = useDragOffset();
   const [section, setSection] = useState<Section>(SECTIONS.some(s => s.id === initialSection) ? initialSection! : "symbol");
   const [draft, setDraft] = useState<Patch>({});
   const [error, setError] = useState("");
   const [previewOwner] = useState(() => Symbol("chart-settings-preview"));
+  // The values the changed keys held when the dialog opened — the undo
+  // `before` for this session. Captured at mount (the dialog remounts on
+  // every open), before any preview from this session exists.
+  const openPrefsRef = useRef(prefs);
   useEffect(() => () => clearChartPreferencesPreview(previewOwner), [previewOwner]);
   const popupsRef = useRef(new Map<string, () => void>());
   const popupApi = useMemo<PopupApi>(
@@ -1992,17 +2028,35 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
       return;
     }
     // Persist the validated draft once, then release the preview.
-    if (Object.keys(draft).length) updateChartPreferences(draft);
+    if (Object.keys(draft).length) {
+      updateChartPreferences(draft);
+      // One undo step for the whole dialog session: the values the changed
+      // keys held when the dialog opened, and the values Ok just wrote.
+      // Undo writes the old values back (including "" = theme default).
+      if (onRecordPrefsChange) {
+        const before: Patch = {};
+        // Indexed assignment into a Partial keyed by a union key needs the
+        // cast (see recordPrefsChange) — the value came from that same key.
+        for (const key of Object.keys(draft) as (keyof ChartPreferences)[]) before[key] = openPrefsRef.current[key] as never;
+        onRecordPrefsChange(before, draft);
+      }
+    }
     clearChartPreferencesPreview(previewOwner);
     onClose();
   }
+
+  // The dialog is a portal (its own .opencharts element on document.body),
+  // so the workstation root's preset variables never reach it — apply the
+  // preset here too, from the live prefs (which include the preview while
+  // a preset swatch is being tried), so the dialog follows the theme.
+  const themePreset = resolveThemeColorPreset(prefs.themeColor);
 
   // Portal the dialog to document.body (same `.opencharts` pattern as the
   // picker popups): `fixed inset-0` must be viewport-relative, not relative
   // to a transformed ancestor inside the chart panel — otherwise the dialog
   // can land off-centre instead of in the middle of the screen.
   return createPortal(
-    <div className="opencharts nexus-settings-portal nexus-modeless-settings" data-theme={isDark ? "dark" : "light"}>
+    <div className="opencharts nexus-settings-portal nexus-modeless-settings" data-theme={isDark ? "dark" : "light"} style={themePreset ? (themePreset.vars as CSSProperties) : undefined}>
       <PopupContext.Provider value={popupApi}>
         <div className="nexus-modeless-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4">
         <div

@@ -321,6 +321,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     redo: redoDrawing,
     canUndo: canUndoDrawing,
     canRedo: canRedoDrawing,
+    recordPrefsChange,
   } = useChartDrawings(selectedSymbol, timeframe);
 
   // ── Trading preferences
@@ -765,6 +766,7 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
     redoDrawing,
     canUndoDrawing,
     canRedoDrawing,
+    recordPrefsChange,
 
     activeAccountId,
     account,

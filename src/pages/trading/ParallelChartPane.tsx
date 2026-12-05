@@ -48,6 +48,7 @@ export function ParallelChartPane(p:Props){
    onUpdateDrawing={active&&sameSymbol?t.updateDrawing:undefined} onRemoveDrawing={active&&sameSymbol?t.removeDrawing:undefined} onUpdateDrawings={active&&sameSymbol?t.updateDrawings:undefined} onRemoveDrawings={active&&sameSymbol?t.removeDrawings:undefined}
    onDrawingComplete={active?()=>t.setDrawingTool("none"):undefined}
    onDrawingToolSelect={active?t.setDrawingTool:undefined} onUndoDrawing={active?t.undoDrawing:undefined} onRedoDrawing={active?t.redoDrawing:undefined}
+   onRecordPrefsChange={active?t.recordPrefsChange:undefined}
    magnetMode={t.chartPrefs.magnetMode} stayInDrawingMode={t.chartPrefs.stayInDrawingMode}
    positions={t.chartPositions} orders={t.chartOrders} tick={t.isReplaying?undefined:tick} liveCandle={t.isReplaying?undefined:live}
    pipDigits={getPipDigits(info,symbol)} symbolInfo={info} onModifyPosition={active?t.modifyPositionLevels:undefined}

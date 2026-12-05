@@ -93,6 +93,192 @@ const cache = new Map<string, string>();
 const listeners = new Set<() => void>();
 let observerStarted = false;
 
+/**
+ * Theme-colour presets — Settings → Canvas → Theme color.
+ *
+ * A preset is a *layered* near-black scale, not one flat colour (one flat
+ * #0F0F0F makes the workstation look flat). The shades are sampled from
+ * openmarket.xyz's dark theme (6 Dec 2026): top bar #080808, chart /
+ * toolbar / price scale #0F0F0F, search pill #171717, symbol chip and
+ * flyout panels #181818, selected-tool square #232323, countdown pill
+ * #272727 — elevation from the shade steps plus hairline dividers, not
+ * borders. The selected-tool square shade is used as the *active surface*
+ * step here, NOT as a tile behind the selected tool (the owner ordered
+ * icon-only blue for the selected tool, 6 Dec 2026).
+ *
+ * One accent only: a preset never touches --tool-active (our blue) and
+ * never changes the candle scheme (green/red) or the grid — those are
+ * deliberately NOT copied from openmarket (pale-grey / terracotta candles
+ * read slower, and their OHLC gain prints in the down colour).
+ *
+ * Every preset also pins the dark text / grid / crosshair tokens, so it
+ * stays readable even if the light theme is active. The Tailwind tone
+ * tokens (--tone-*) are overridden alongside the --surface-* tokens,
+ * because the workstation uses both systems; without the tone overrides
+ * the Tailwind panels would keep the theme's own surfaces.
+ *
+ * Hex lives ONLY here (the centralized token source) — no component may
+ * hardcode a preset colour. The Default preset ("", theme default) is not
+ * listed: it is the absence of an override.
+ */
+export interface ThemeColorPreset {
+  id: string;
+  label: string;
+  /** The swatch colour shown in Settings (the preset's base shade). */
+  base: string;
+  /** CSS custom-property overrides applied to the workstation root. */
+  vars: Record<string, string>;
+}
+
+/** Dark text / grid / crosshair tokens, shared by every preset. The
+ * foreground aliases are pinned too: the Tailwind utilities read them
+ * (--foreground, --card-foreground, …), and on the light theme they would
+ * otherwise be dark text on a near-black preset. */
+const THEME_PRESET_DARK_READABILITY: Record<string, string> = {
+  "--text-primary": "#F5F5F5",
+  "--text-secondary": "#D4D4D4",
+  "--text-muted": "#B3B3B3",
+  "--text-active": "#E5E5E5",
+  "--text-strong": "#FFFFFF",
+  "--chart-grid-line": "rgba(255, 255, 255, 0.09)",
+  "--chart-crosshair": "#A3A3A3",
+  "--chart-watermark": "rgba(255, 255, 255, 0.04)",
+  "--accent-primary": "#E5E5E5",
+  "--border-control": "#929292",
+  "--foreground": "0 0% 96.08%",
+  "--card-foreground": "0 0% 96.08%",
+  "--popover-foreground": "0 0% 96.08%",
+  "--secondary-foreground": "0 0% 96.08%",
+  "--muted-foreground": "0 0% 70.20%",
+  "--primary": "0 0% 89.80%",
+  "--primary-foreground": "0 0% 9.02%",
+  "--accent": "0 0% 89.80%",
+  "--accent-foreground": "0 0% 9.02%",
+  "--ring": "0 0% 89.80%",
+  "--tv-active": "0 0% 89.80%",
+  "--tv-active-foreground": "0 0% 9.02%",
+};
+
+function themePresetVars(
+  surfaces: Record<string, string>,
+  tones: Record<string, string>,
+): Record<string, string> {
+  // The Tailwind utilities read the alias tokens (--card, --background, …),
+  // which the stylesheet defines as var(--tone-*) on the .opencharts root.
+  // An alias resolves against that element's own --tone-* values, so a
+  // --tone-* override on a descendant never reaches it — the preset must
+  // set the aliases directly too, with the same values as their --tone-*
+  // counterparts.
+  const aliases: Record<string, string> = {
+    "--background": tones["--tone-background"]!,
+    "--card": tones["--tone-card"]!,
+    "--popover": tones["--tone-popover"]!,
+    "--secondary": tones["--tone-secondary"]!,
+    "--muted": tones["--tone-muted"]!,
+    "--input": tones["--tone-input"]!,
+    "--border": tones["--tone-border"]!,
+    "--panel-header": tones["--tone-panel-header"]!,
+    "--pill": tones["--tone-pill"]!,
+  };
+  return { ...THEME_PRESET_DARK_READABILITY, ...surfaces, ...tones, ...aliases };
+}
+
+export const THEME_COLOR_PRESETS: ThemeColorPreset[] = [
+  {
+    id: "near-black",
+    label: "Near black",
+    base: "#0F0F0F",
+    vars: themePresetVars(
+      {
+        "--surface-sunken": "#080808",
+        "--surface-canvas": "#0F0F0F",
+        "--surface-panel": "#181818",
+        "--surface-dialog": "#1C1C1C",
+        "--surface-elevated": "#272727",
+        "--surface-hover": "#202020",
+        "--surface-active": "#232323",
+        "--surface-topbar": "#080808",
+        "--border-hairline": "#2E2E2E",
+      },
+      {
+        "--tone-background": "0 0% 3.14%",
+        "--tone-card": "0 0% 9.41%",
+        "--tone-popover": "0 0% 9.41%",
+        "--tone-muted": "0 0% 15.29%",
+        "--tone-secondary": "0 0% 12.55%",
+        "--tone-input": "0 0% 9.41%",
+        "--tone-border": "0 0% 18.04%",
+        "--tone-panel-header": "0 0% 9.41%",
+        "--tone-pill": "0 0% 15.29%",
+      },
+    ),
+  },
+  {
+    id: "midnight",
+    label: "Midnight",
+    base: "#0B1220",
+    vars: themePresetVars(
+      {
+        "--surface-sunken": "#070B14",
+        "--surface-canvas": "#0B1220",
+        "--surface-panel": "#111A2E",
+        "--surface-dialog": "#152036",
+        "--surface-elevated": "#1C2A45",
+        "--surface-hover": "#182642",
+        "--surface-active": "#1E2C48",
+        "--surface-topbar": "#070B14",
+        "--border-hairline": "#26344F",
+      },
+      {
+        "--tone-background": "222 48% 5.29%",
+        "--tone-card": "222 46% 12.35%",
+        "--tone-popover": "222 46% 12.35%",
+        "--tone-muted": "220 42% 19.02%",
+        "--tone-secondary": "220 47% 17.65%",
+        "--tone-input": "222 46% 12.35%",
+        "--tone-border": "220 35% 22.94%",
+        "--tone-panel-header": "222 46% 12.35%",
+        "--tone-pill": "220 42% 19.02%",
+      },
+    ),
+  },
+  {
+    id: "espresso",
+    label: "Espresso",
+    base: "#171310",
+    vars: themePresetVars(
+      {
+        "--surface-sunken": "#0D0A08",
+        "--surface-canvas": "#171310",
+        "--surface-panel": "#1F1A16",
+        "--surface-dialog": "#241E19",
+        "--surface-elevated": "#2E2721",
+        "--surface-hover": "#282219",
+        "--surface-active": "#2B251E",
+        "--surface-topbar": "#0D0A08",
+        "--border-hairline": "#3A322A",
+      },
+      {
+        "--tone-background": "24 24% 4.12%",
+        "--tone-card": "27 17% 10.39%",
+        "--tone-popover": "27 17% 10.39%",
+        "--tone-muted": "28 16% 15.49%",
+        "--tone-secondary": "36 23% 12.75%",
+        "--tone-input": "27 17% 10.39%",
+        "--tone-border": "30 16% 19.61%",
+        "--tone-panel-header": "27 17% 10.39%",
+        "--tone-pill": "28 16% 15.49%",
+      },
+    ),
+  },
+];
+
+/** The preset for a stored themeColor value, or null for "" (theme default). */
+export function resolveThemeColorPreset(id: string): ThemeColorPreset | null {
+  if (!id) return null;
+  return THEME_COLOR_PRESETS.find((p) => p.id === id) ?? null;
+}
+
 export function invalidateThemeTokenCache(): void {
   cache.clear();
   for (const l of listeners) l();

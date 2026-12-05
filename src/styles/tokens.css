@@ -42,6 +42,7 @@
   --highlight-rim: rgba(255, 255, 255, 0.06);
   --surface-canvas: #171717;
   --surface-panel: #1E1E1E;
+  --surface-topbar: var(--surface-panel);
   --surface-elevated: #282828;
   --surface-hover: #303030;
   --surface-active: #383838;
@@ -212,6 +213,7 @@
   --highlight-rim: rgba(255, 255, 255, 0.04);
   --surface-canvas: #F5F5F5;
   --surface-panel: #FFFFFF;
+  --surface-topbar: var(--surface-panel);
   --surface-elevated: #FAFAFA;
   --surface-hover: #EEEEEE;
   --surface-active: #E5E5E5;
@@ -321,7 +323,7 @@
 .ax-legend,
 [data-numeric] { font-variant-numeric: tabular-nums; }
 .ax-topbar {
-  background: var(--surface-panel);
+  background: var(--surface-topbar);
   border-bottom: 1px solid var(--border-hairline);
   letter-spacing: -0.01em;
 }

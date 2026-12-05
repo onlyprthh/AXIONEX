@@ -61,7 +61,7 @@ import { recordAlertFired } from "../../services/persistence.ts";
 import { queryKeys } from "../../services/queries.ts";
 import type { Candle, Order, Position, Symbol } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
-import { getThemeToken, withAlpha } from "../../lib/theme-tokens.ts";
+import { getThemeToken, resolveThemeColorPreset, withAlpha } from "../../lib/theme-tokens.ts";
 import {
   CHART_COLORS,
   type CursorMode,
@@ -378,6 +378,8 @@ export interface ChartPanelProps {
   onDrawingToolSelect?: (t: DrawingTool) => void;
   onUndoDrawing?: () => void;
   onRedoDrawing?: () => void;
+  /** Record one Settings change as an undo step (one dialog Ok). */
+  onRecordPrefsChange?: (before: Partial<ChartPreferences>, after: Partial<ChartPreferences>) => void;
   /** Snap drawing anchors to candle O/H/L/C — off / weak (near) / strong (always). */
   magnetMode?: MagnetMode;
   /** Keep the drawing tool armed after each placement. */
@@ -2003,6 +2005,7 @@ export function ChartPanel({
   onDrawingToolSelect,
   onUndoDrawing,
   onRedoDrawing,
+  onRecordPrefsChange,
   magnetMode = "none",
   stayInDrawingMode = false,
   positions,
@@ -2167,11 +2170,18 @@ export function ChartPanel({
 
   // Theme palette with the user's Chart Settings color overrides applied.
   // Everything downstream (chart options, bid/ask lines, position overlays,
-  // volume bars) reads from this merged object.
-  const colors = useMemo(
-    () => mergeChartColors(resolveThemeColors(isDark), chartPrefs),
-    [isDark, chartPrefs],
-  );
+  // volume bars) reads from this merged object. A theme-colour preset
+  // supplies the chart background (its --surface-canvas) unless the user
+  // set an explicit Background color, which always wins.
+  const colors = useMemo(() => {
+    const merged = mergeChartColors(resolveThemeColors(isDark), chartPrefs);
+    const preset = resolveThemeColorPreset(chartPrefs.themeColor);
+    if (preset && !chartPrefs.colorBackground) {
+      const canvas = preset.vars["--surface-canvas"];
+      if (canvas) merged.background = canvas;
+    }
+    return merged;
+  }, [isDark, chartPrefs]);
   // The theme the chart is (re)created with.
   const themeRef = useRef({ colors, isDark });
 
@@ -4764,6 +4774,7 @@ export function ChartPanel({
         isDark={isDark}
         activePlugins={activePlugins}
         onTogglePlugin={onTogglePlugin}
+        onRecordPrefsChange={onRecordPrefsChange}
         onOpenNewsConfig={() => setShowNewsConfigDialog(true)}
         hasAccount={!!accountId}
         initialSection={settingsInitialSection}

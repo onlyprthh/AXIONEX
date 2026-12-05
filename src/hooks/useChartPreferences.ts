@@ -89,6 +89,8 @@ export interface ChartPreferences {
   colorScaleText: string;
   colorCrosshair: string;
   colorToolActive: string;
+  /** Theme-colour preset id (Settings → Canvas → Theme color); "" = theme default. */
+  themeColor: string;
   colorBidLine: string;
   colorAskLine: string;
   colorPositionLong: string;
@@ -414,6 +416,7 @@ export const DEFAULT_CHART_PREFS: ChartPreferences = {
   colorScaleText: "",
   colorCrosshair: "",
   colorToolActive: "",
+  themeColor: "",
   colorBidLine: "",
   colorAskLine: "",
   colorPositionLong: "",
@@ -701,6 +704,7 @@ const STRING_PREF_KEYS = [
   "colorScaleText",
   "colorCrosshair",
   "colorToolActive",
+  "themeColor",
   "colorBidLine",
   "colorAskLine",
   "colorPositionLong",
@@ -946,6 +950,7 @@ export const TEMPLATE_PREF_KEYS = [
   "colorScaleText",
   "colorCrosshair",
   "colorToolActive",
+  "themeColor",
   "colorBidLine",
   "colorAskLine",
   "colorPositionLong",
