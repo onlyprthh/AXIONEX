@@ -225,7 +225,7 @@ describe("chart settings and indicator library", () => {
     expect(getChartPreferencesFromStorage().showBidAsk).toBe(false);
   });
 
-  it("uses a modeless dialog with shared surface and keyboard-recognizable controls", () => {
+  it("uses a dialog with shared surface and keyboard-recognizable controls", () => {
     const noop = () => {};
     render(<ChartSettingsDialog open prefs={DEFAULT_CHART_PREFS} isDark activePlugins={[]} hasAccount={false} onClose={noop} onOpenNewsConfig={noop} />);
     const dialog = screen.getByRole("dialog", { name: "Settings" });

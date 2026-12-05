@@ -1937,11 +1937,13 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
     };
   }, [cancel]);
 
-  // A-046: clicking on the chart closes the dialog, the same as Cancel
+  // A-046: clicking outside the dialog closes it, the same as Cancel
   // (the draft preview is discarded). Clicks inside the dialog, or
   // inside a portaled popup ([data-tv-popup]), do not close it; while a
   // popup is open the click belongs to the popup, mirroring Escape.
-  // The click itself is not stopped, so the chart still responds to it.
+  // The backdrop intercepts the click (like every other modal), so the
+  // chart behind does not also act on it — and no trigger behind the
+  // dialog (the settings gear, the rail) stays clickable while open.
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -1995,7 +1997,7 @@ function SettingsEditor({ prefs, isDark, onClose, initialSection, onOpenNewsConf
   return createPortal(
     <div className="opencharts nexus-settings-portal nexus-modeless-settings" data-theme={isDark ? "dark" : "light"}>
       <PopupContext.Provider value={popupApi}>
-        <div className="nexus-modeless-backdrop pointer-events-none fixed inset-0 z-[90] flex items-center justify-center p-4">
+        <div className="nexus-modeless-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4">
         <div
           role="dialog"
           aria-modal="false"

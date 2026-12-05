@@ -205,9 +205,13 @@ body{background:var(--host-surface)}
   .opencharts .nexus-settings-row{grid-template-columns:minmax(0,1fr);gap:4px}
 }
 
-/* Chart configuration is modeless: only the panel catches pointer input.
-   The chart stays undimmed and receives its native crosshair events. */
-.opencharts.nexus-modeless-settings,.opencharts.nexus-modeless-settings .nexus-modeless-backdrop{pointer-events:none!important;background:transparent!important}
+/* The settings dialog is a modal like every other dialog: its backdrop
+   covers the viewport (top bar and rail included) and catches pointer
+   input, so no trigger behind it stays clickable while it is open. No
+   dim — the backdrop stays transparent, exactly like the other modal
+   overlays. Only the dialog card itself takes input. */
+.opencharts.nexus-modeless-settings{pointer-events:none!important;background:transparent!important}
+.opencharts.nexus-modeless-settings .nexus-modeless-backdrop{pointer-events:auto;background:transparent!important}
 .opencharts.nexus-modeless-settings .nexus-chart-settings{pointer-events:auto!important}
 
 /* Floating favorites: drag grip or empty surface; double-press a tool to reorder. */
