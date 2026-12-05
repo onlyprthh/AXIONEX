@@ -295,7 +295,7 @@ function SearchBody({
               }}
               placeholder="Symbol, name, or keyword"
               spellCheck={false}
-              className="h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-[18px] uppercase outline-none ring-0 placeholder:normal-case placeholder:text-muted-foreground focus:border-0 focus:ring-0"
+              className="symbol-search-input h-full min-w-0 flex-1 border-0 bg-transparent px-0 text-[18px] uppercase outline-none ring-0 placeholder:normal-case placeholder:text-muted-foreground focus:border-0 focus:ring-0"
             />
             {query && (
               <button

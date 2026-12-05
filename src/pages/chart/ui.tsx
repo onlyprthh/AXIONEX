@@ -158,29 +158,45 @@ export function Popover({
     return () => window.removeEventListener("resize", place);
   }, [open, side, align, ref]);
 
+  // The menu is portalled to document.body (same pattern as Modal): it
+  // must not stay a DOM descendant of its trigger. Toolbar/rail rules
+  // such as `.nexus-shell .nexus-workspace-rail button { width: 36px }`
+  // match every descendant button, so a menu rendered inside the rail had
+  // its items squashed to 36px wide and their text spilling off-screen
+  // (MainMenu: "Chart settings" painted at left -22, "Keyboard
+  // shortcuts" at -90). The portal also keeps `fixed` viewport-relative
+  // under a transformed ancestor. The wrapper carries the `.opencharts`
+  // scope and the current theme, exactly like Modal's portal.
+  // Mousedown inside the menu is stopped so useDismiss's document
+  // listener (whose ref is the trigger wrapper) does not close the menu
+  // when an item is clicked; clicks outside still close it.
   return (
     <div ref={ref} className="relative flex shrink-0">
       {trigger}
-      {open && (
-        <div
-          ref={menuRef}
-          role="menu"
-          style={
-            pos
-              ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight }
-              : { left: -9999, top: 0 }
-          }
-          className={cn(
-            // TradingView's menu: no border, 6px radius, 0 2px 4px shadow, 6px 0 padding.
-            // The shell is the Settings plate token — only the colour and
-            // transparency, never the layout or content.
-            "tv-plate tv-scroll fixed z-[60] min-w-[180px] rounded-[6px] py-[6px] text-[14px] text-foreground shadow-[var(--shadow-popover)]",
-            !pos && "invisible",
-            className,
-          )}
-        >
-          {children}
-        </div>
+      {open && createPortal(
+        <div className="opencharts" data-theme={document.documentElement.classList.contains("light") ? "light" : "dark"}>
+          <div
+            ref={menuRef}
+            role="menu"
+            onMouseDown={(e) => e.stopPropagation()}
+            style={
+              pos
+                ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight }
+                : { left: -9999, top: 0 }
+            }
+            className={cn(
+              // TradingView's menu: no border, 6px radius, 0 2px 4px shadow, 6px 0 padding.
+              // The shell is the Settings plate token — only the colour and
+              // transparency, never the layout or content.
+              "tv-plate tv-scroll fixed z-[60] min-w-[180px] rounded-[6px] py-[6px] text-[14px] text-foreground shadow-[var(--shadow-popover)]",
+              !pos && "invisible",
+              className,
+            )}
+          >
+            {children}
+          </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
