@@ -1,29 +1,21 @@
 /* eslint-disable react-refresh/only-export-components -- useLocalClock is shared with the shell status bar in TradingPage */
 import {
-  ArrowLeft,
-  ArrowRight,
   CalendarArrowUp,
-  CalendarClock,
   ChevronDown,
   Dices,
   Flag,
   Pause,
   Play,
   Rewind,
-  RotateCcw,
   StepForward,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/utils.ts";
 import { REPLAY_SPEEDS, type ReplayController } from "../../replay/useReplay.ts";
 import type { Timeframe } from "../trading/constants.ts";
 import { utcOffsetLabel } from "../../lib/chart-time.ts";
-import { DATE_RANGES, intervalShort, type DateRange } from "./shared.ts";
-import { notAvailable } from "./notAvailable.ts";
+import { intervalShort } from "./shared.ts";
 import { MenuItem, MenuTitle, Popover } from "./ui.tsx";
-
 
 /** The chart's clock in the viewer's timezone, as TradingView shows it: "06:32:10 (UTC+8)". */
 export function useLocalClock(): string {
@@ -41,159 +33,15 @@ function speedLabel(s: number): string {
   return s >= 1 ? `${s} upd per 1 sec` : `1 upd per ${Math.round(1 / s)} sec`;
 }
 
-const NAVIGATION = [
-  { action: "panLeft", label: "Pan chart left", Icon: ArrowLeft },
-  { action: "panRight", label: "Pan chart right", Icon: ArrowRight },
-  { action: "zoomOut", label: "Zoom chart out", Icon: ZoomOut },
-  { action: "zoomIn", label: "Zoom chart in", Icon: ZoomIn },
-  { action: "reset", label: "Reset chart view", Icon: RotateCcw },
-] as const;
-
-export type ChartNavigationAction = (typeof NAVIGATION)[number]["action"];
-
-/** Canvas → Buttons: "Always visible" | "Visible on mouse over" | "Hidden". */
-function visibilityClass(mode: string): string {
-  if (mode === "Hidden") return "hidden";
-  if (mode === "Visible on mouse over") return "opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100";
-  return "";
-}
-
-export function ChartControlsBar({
-  onGoTo,
-  canNavigate,
-  onNavigate,
-  navigationButtons,
-  paneButtons,
-  onRange,
-  timeframe,
-}: {
-  onGoTo: (timeSec: number) => void;
-  canNavigate: boolean;
-  onNavigate: (action: ChartNavigationAction) => void;
-  /** Canvas → Buttons → Navigation. */
-  navigationButtons: string;
-  /** Canvas → Buttons → Pane. */
-  paneButtons: string;
-  /** Date-range presets (1D…All). Absent when unset, and then the
-      footer renders exactly as before. */
-  onRange?: (range: DateRange) => void;
-  /** Current interval: a range reads as pressed only while the
-      interval it switched to is still current — picking an interval
-      pill elsewhere clears it by itself, no effect needed. */
-  timeframe?: Timeframe;
-}) {
-  const [goToOpen, setGoToOpen] = useState(false);
-  const [goTo, setGoTo] = useState("");
-  const [activeRange, setActiveRange] = useState<DateRange | null>(null);
-
-  return (
-    <div className="group relative flex min-h-[36px] shrink-0 flex-wrap items-center gap-x-2 border-t border-background bg-card px-2 text-[14px]">
-      <div className={cn("flex items-center gap-2", visibilityClass(navigationButtons))}>
-        <Popover
-          open={goToOpen}
-          onClose={() => setGoToOpen(false)}
-          side="top"
-          trigger={
-            <button
-              type="button"
-              title="Go to date"
-              aria-label="Go to date"
-              aria-expanded={goToOpen}
-              onClick={() => setGoToOpen((v) => !v)}
-              className="flex h-[30px] items-center gap-1.5 rounded px-2 hover:bg-secondary"
-            >
-              <CalendarClock aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.5} />
-              <span className="hidden sm:inline">Go to date</span>
-            </button>
-          }
-        >
-          <form
-            className="flex items-end gap-2 px-3 py-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const ms = Date.parse(`${goTo}T00:00:00`);
-              if (Number.isFinite(ms)) onGoTo(ms / 1000);
-              setGoToOpen(false);
-            }}
-          >
-            <label className="flex flex-col gap-1 text-[13px] text-muted-foreground">
-              Go to date
-              <input type="date" value={goTo} onChange={(e) => setGoTo(e.target.value)} className="h-8 text-[14px]" autoFocus />
-            </label>
-            <button type="submit" className="h-8 rounded bg-tv-active px-3 text-tv-active-foreground">
-              Go to
-            </button>
-          </form>
-        </Popover>
-        <div role="group" aria-label="Chart navigation" className="flex shrink-0 items-center gap-0.5">
-          {NAVIGATION.map(({ action, label, Icon }) => (
-            <button
-              key={action}
-              type="button"
-              aria-label={label}
-              title={label}
-              disabled={!canNavigate}
-              onClick={() => onNavigate(action)}
-              className="grid h-7 w-7 place-items-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-40"
-            >
-              <Icon aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Layout (redesign/layout-brain): the date ranges finally surface.
-          TradingView puts them in the chart footer next to "Go to date"
-          — a point in time and a window in time belong together — and
-          the range machinery (DATE_RANGES + onRange) was already built
-          and plumbed, just never shown anywhere. */}
-      {onRange && (
-        <div role="group" aria-label="Date ranges" className="flex shrink-0 items-center gap-0.5">
-          <span aria-hidden="true" className="mx-1 h-[22px] w-px shrink-0 bg-border" />
-          {DATE_RANGES.map((r) => {
-            // Derived, not stored: pressed while this range's interval is
-            // the current one. An interval pill elsewhere clears it.
-            const pressed = activeRange?.label === r.label && activeRange.timeframe === timeframe;
-            return (
-              <button
-                key={r.label}
-                type="button"
-                title={r.title}
-                aria-pressed={pressed}
-                onClick={() => {
-                  setActiveRange(r);
-                  onRange(r);
-                }}
-                className={cn(
-                  "h-[30px] rounded px-2 text-[13px] tabular-nums",
-                  pressed
-                    ? "bg-[var(--accent-primary)] font-medium text-[var(--text-on-accent)]"
-                    : "text-[var(--text-secondary)] hover:bg-secondary hover:text-foreground",
-                )}
-              >
-                {r.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      <div className={cn("ml-auto flex items-center pr-1 text-[13px] tabular-nums", visibilityClass(paneButtons))}>
-        <button type="button" title="Regular trading hours" onClick={() => notAvailable("Trading session settings")} className="h-[30px] rounded px-2 hover:bg-secondary">
-          RTH
-        </button>
-        <span className="mx-1 h-[22px] w-px bg-border" />
-        <button type="button" title="Adjust data for dividends" onClick={() => notAvailable("Dividend adjustment")} className="h-[30px] rounded px-2 hover:bg-secondary">
-          ADJ
-        </button>
-      </div>
-    </div>
-  );
-}
+// The bottom bar is removed (owner order, 5 Dec 2026): "Go to date" moved
+// to the top toolbar; the navigation arrows, zoom, reset, range selector,
+// RTH and ADJ are gone with it. Only the replay row and the shell clock
+// remain in this file.
+export type ChartNavigationAction = "panLeft" | "panRight" | "zoomOut" | "zoomIn" | "reset";
 
 /**
- * The replay controls row TradingView adds between the time axis and the
- * chart footer while Bar replay is on, centred:
+ * The replay controls row TradingView adds below the time axis while Bar
+ * replay is on, centred:
  * Select bar ▾ │ ▷ ▷| 1x 15m │ ▷|| (jump to real-time).
  */
 export function ReplayToolbarRow(props: Parameters<typeof ReplayToolbar>[0]) {

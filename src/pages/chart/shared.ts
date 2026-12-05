@@ -84,25 +84,6 @@ export function intervalLong(tf: Timeframe): string {
   return `${p.n} ${word}${p.n === 1 ? "" : "s"}`;
 }
 
-/**
- * TradingView's date ranges and the interval each one switches to (measured on
- * tradingview.com: 1D→1m, 5D→5m, 1M→30m, 3M→1h, 6M→2h, YTD/1Y→D, 5Y→W,
- * All→M).
- */
-export const DATE_RANGES: { label: string; title: string; timeframe: Timeframe; seconds: number | "ytd" | "all" }[] = [
-  { label: "1D", title: "1 day in 1 minute intervals", timeframe: "1m", seconds: 86_400 },
-  { label: "5D", title: "5 days in 5 minutes intervals", timeframe: "5m", seconds: 5 * 86_400 },
-  { label: "1M", title: "1 month in 30 minutes intervals", timeframe: "30m", seconds: 30 * 86_400 },
-  { label: "3M", title: "3 months in 1 hour intervals", timeframe: "1h", seconds: 91 * 86_400 },
-  { label: "6M", title: "6 months in 2 hours intervals", timeframe: "2h", seconds: 182 * 86_400 },
-  { label: "YTD", title: "Year to day in 1 day intervals", timeframe: "1d", seconds: "ytd" },
-  { label: "1Y", title: "1 year in 1 day intervals", timeframe: "1d", seconds: 365 * 86_400 },
-  { label: "5Y", title: "5 years in 1 week intervals", timeframe: "1w", seconds: 5 * 365 * 86_400 },
-  { label: "All", title: "All data in 1 month intervals", timeframe: "1M", seconds: "all" },
-];
-
-export type DateRange = (typeof DATE_RANGES)[number];
-
 const WATCHLIST_KEY = "tv_watchlist_v1";
 
 /** Dispatched by useWatchlist's save() so other hooks/tabs re-read the catalog. */

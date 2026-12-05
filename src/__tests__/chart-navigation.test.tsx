@@ -1,10 +1,9 @@
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ChartControlsBar } from "../pages/chart/ChartControlsBar.tsx";
 import { FavoriteDrawingToolbar, LeftToolbar } from "../pages/chart/LeftToolbar.tsx";
 import { dismissNotAvailable } from "../pages/chart/notAvailable.ts";
-import { DATE_RANGES, useFavorites, usePinnedIntervals, useCustomIntervals } from "../pages/chart/shared.ts";
+import { useFavorites, usePinnedIntervals, useCustomIntervals } from "../pages/chart/shared.ts";
 import { getChartPreferencesFromStorage, updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { TopToolbar } from "../pages/chart/TopToolbar.tsx";
 
@@ -206,7 +205,7 @@ describe("chart navigation", () => {
     }
   });
 
-  it("remembers pinned intervals and wires the chart footer controls", () => {
+  it("remembers pinned intervals", () => {
     const storageKey = "opencharts_pinned_intervals";
     try {
       const initial = renderHook(usePinnedIntervals);
@@ -214,82 +213,60 @@ describe("chart navigation", () => {
       initial.unmount();
       const restored = renderHook(usePinnedIntervals);
       expect(restored.result.current.intervals).toContain("30m");
-      const onNavigate = vi.fn();
-      render(<ChartControlsBar onGoTo={vi.fn()} canNavigate onNavigate={onNavigate} navigationButtons="Always visible" paneButtons="Always visible" />);
-      expect(screen.queryByRole("group", { name: "Starred intervals" })).toBeNull();
-      for (const [label, action] of [
-        ["Pan chart left", "panLeft"],
-        ["Pan chart right", "panRight"],
-        ["Zoom chart out", "zoomOut"],
-        ["Zoom chart in", "zoomIn"],
-        ["Reset chart view", "reset"],
-      ]) {
-        fireEvent.click(screen.getByRole("button", { name: label }));
-        expect(onNavigate).toHaveBeenLastCalledWith(action);
-      }
     } finally {
       localStorage.removeItem(storageKey);
     }
   });
 
-  it("shows date ranges in the footer and wires them (layout-brain)", () => {
-    // Reversal (4 Dec 2026, layout-brain): the old test asserted the
-    // ranges were ABSENT from the footer — but the range machinery
-    // (DATE_RANGES + onRange) was already built and plumbed and shown
-    // nowhere. TradingView puts the ranges in the chart footer next to
-    // "Go to date", so that is where they surface now.
-    const onRange = vi.fn();
-    const onGoTo = vi.fn();
-    const rendered = render(
-      <ChartControlsBar
-        onGoTo={onGoTo}
-        canNavigate={false}
-        onNavigate={vi.fn()}
-        navigationButtons="Always visible"
-        paneButtons="Always visible"
-        onRange={onRange}
-        timeframe="15m"
-      />,
-    );
-    for (const range of DATE_RANGES) {
-      expect(screen.getByRole("button", { name: range.label })).toBeVisible();
+  it("Go to date lives in the top toolbar next to Undo/Redo (bottom bar removed)", async () => {
+    // Owner order (5 Dec 2026): the bottom bar is gone — no navigation
+    // arrows, zoom, reset, range selector, RTH or ADJ — and "Go to date"
+    // moved to the top row, right after Undo/Redo.
+    const onGoToDate = vi.fn();
+    const noop = () => {};
+    const props: ComponentProps<typeof TopToolbar> = {
+      symbol: "FX:EURUSD",
+      timeframe: "15m",
+      onTimeframe: noop,
+      pinnedIntervals: ["15m"],
+      onTogglePinnedInterval: noop,
+      onOpenSymbolSearch: noop,
+      onOpenIndicators: noop,
+      activeIndicators: [],
+      onSetIndicators: noop,
+      activePlugins: [],
+      onTogglePlugin: noop,
+      onSetPlugins: noop,
+      onAddAlert: noop,
+      replayOn: false,
+      onToggleReplay: noop,
+      onUndo: noop,
+      onRedo: noop,
+      onGoToDate,
+      onOpenSettings: noop,
+      onFullscreen: noop,
+      onSnapshot: noop,
+      onDownloadChartData: noop,
+      tradeOpen: false,
+      onToggleTrade: noop,
+    };
+    await act(async () => {
+      render(<TopToolbar {...props} />);
+    });
+    const toolbar = within(screen.getByRole("toolbar", { name: "Chart toolbar" }));
+    // Right after Redo in the same group: Undo, Redo, Go to date.
+    const buttons = toolbar.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(buttons.indexOf("Go to date")).toBeGreaterThan(buttons.indexOf("Redo (Ctrl + Shift + Z / Ctrl + Y)"));
+    // The removed footer controls are gone entirely.
+    for (const gone of ["Pan chart left", "Pan chart right", "Zoom chart out", "Zoom chart in", "Reset chart view", "Regular trading hours", "Adjust data for dividends"]) {
+      expect(toolbar.queryByRole("button", { name: gone })).toBeNull();
     }
-    expect(screen.queryByRole("link", { name: /TradingView Lightweight Charts/ })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "5D" }));
-    expect(onRange).toHaveBeenCalledWith(DATE_RANGES[1]);
-    // The range stays pressed once the interval it switched to lands…
-    rendered.rerender(
-      <ChartControlsBar
-        onGoTo={onGoTo}
-        canNavigate={false}
-        onNavigate={vi.fn()}
-        navigationButtons="Always visible"
-        paneButtons="Always visible"
-        onRange={onRange}
-        timeframe="5m"
-      />,
-    );
-    expect(screen.getByRole("button", { name: "5D" })).toHaveAttribute("aria-pressed", "true");
-    // …and clears when an interval pill elsewhere takes over.
-    rendered.rerender(
-      <ChartControlsBar
-        onGoTo={onGoTo}
-        canNavigate={false}
-        onNavigate={vi.fn()}
-        navigationButtons="Always visible"
-        paneButtons="Always visible"
-        onRange={onRange}
-        timeframe="15m"
-      />,
-    );
-    expect(screen.getByRole("button", { name: "5D" })).toHaveAttribute("aria-pressed", "false");
-
-    fireEvent.click(screen.getByRole("button", { name: "Go to date" }));
+    expect(screen.queryByRole("group", { name: "Date ranges" })).toBeNull();
+    fireEvent.click(toolbar.getByRole("button", { name: "Go to date" }));
     const menu = within(screen.getByRole("menu"));
     fireEvent.change(menu.getByLabelText("Go to date"), { target: { value: "2026-10-22" } });
     fireEvent.click(menu.getByRole("button", { name: "Go to" }));
-    expect(onGoTo).toHaveBeenCalledWith(new Date(2026, 9, 22).getTime() / 1000);
+    expect(onGoToDate).toHaveBeenCalledWith(new Date(2026, 9, 22).getTime() / 1000);
   });
 
   it("shows the live price in the header next to the symbol (layout-brain)", async () => {
