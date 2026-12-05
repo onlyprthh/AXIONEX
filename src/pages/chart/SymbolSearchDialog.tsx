@@ -10,7 +10,7 @@ import {
 import { BACKUP_MANIFESTS, feedShort } from "../../market/feeds/manifest.ts";
 import { loadRecentSymbols, saveRecentSymbol, type RecentSymbol } from "../../market/feeds/recentSymbols.ts";
 import { pickIdForGroup, providerIdOfSymbolId } from "../../market/feeds/instrumentSearch.ts";
-import { buildEmptyStatePool, emptyStateSample, shuffleSample } from "./searchEmptyState.ts";
+import { buildEmptyStatePool, emptyStateSample, orderEmptyStatePool } from "./searchEmptyState.ts";
 import { useDismiss } from "./shared.ts";
 import { SymbolFlags } from "./ui.tsx";
 
@@ -162,17 +162,19 @@ function SearchBody({
   // Recent shows only on an empty search, All tab — like TradeX.
   const showRecent = !query.trim() && !cat?.type && recent.length > 0;
   const isEmptyQuery = !query.trim();
-  // The empty-state sample (see the header comment): the pool is built
-  // once per open and shuffled once, so every open shows a fresh random
-  // set; the tab filter applies to the shuffled pool, so switching tabs
-  // keeps the sample random. It only renders where the browse list is
-  // empty — Backup mode already fills the area with its catalogues.
+  // The empty-state sample (see the header comment in searchEmptyState):
+  // the pool is built once per open and dealt once in category priority
+  // (forex first, stocks last), so every open shows a fresh set that
+  // still leads with the trader's markets; the tab filter applies to
+  // the dealt pool, so switching tabs keeps the sample fresh. It only
+  // renders where the browse list is empty — Backup mode already fills
+  // the area with its catalogues.
   const poolRows = useMemo(() => buildEmptyStatePool(), []);
-  const shuffledPool = useMemo(() => shuffleSample(poolRows, poolRows.length), [poolRows]);
+  const orderedPool = useMemo(() => orderEmptyStatePool(poolRows), [poolRows]);
   const recentKeys = useMemo(() => new Set(recent.map((r) => r.key)), [recent]);
   const sampleRows = useMemo(
-    () => (isEmptyQuery ? emptyStateSample(shuffledPool, cat?.type, recentKeys) : []),
-    [isEmptyQuery, shuffledPool, cat?.type, recentKeys],
+    () => (isEmptyQuery ? emptyStateSample(orderedPool, cat?.type, recentKeys) : []),
+    [isEmptyQuery, orderedPool, cat?.type, recentKeys],
   );
   const showSample =
     isEmptyQuery && !loading && groups.length === 0 && feedMode === "relay" && sampleRows.length > 0;

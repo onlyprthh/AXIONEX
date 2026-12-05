@@ -1,8 +1,17 @@
 /**
  * Symbol Search empty state (1 Dec 2026, Prtha's order): opening the
  * search with no query must not sit blank ("0 symbols" / "Start typing
- * to search"). It shows the user's Recent symbols, then a random sample
- * of other available symbols, reshuffled every time the dialog opens.
+ * to search"). It shows the user's Recent symbols, then a sample of
+ * other available symbols, re-dealt every time the dialog opens.
+ *
+ * The sample is relevance-ordered, like live TradingView (checked
+ * 5 Dec 2026: an empty search there leads with forex/recents and mixes
+ * in the other categories — it never leads with a stocks list). A plain
+ * global shuffle could deal a stocks-first top row (BA, AMD, AMZN, NFLX
+ * on 5 Dec), so the pool is shuffled WITHIN each category and dealt
+ * round-robin in category priority: the trader's markets first
+ * (forex, metals/commodities, crypto), then indices, then stocks last.
+ * Stocks stay searchable and still appear — they just never lead.
  *
  * The sample's pool is REAL data only, never invented symbols:
  * - the seeded TradingView catalog (`LIVE_WATCHLIST_SECTIONS`, 34 ids the
@@ -106,18 +115,67 @@ export function buildEmptyStatePool(): InstrumentGroup[] {
 }
 
 /**
- * The empty-state sample for the active tab: the pool, shuffled once per
- * dialog open, filtered to the tab's category ("" = all), recents removed,
- * capped at EMPTY_STATE_SAMPLE_SIZE. An empty return means the tab has no
- * available symbols — the dialog says so honestly instead of showing
- * wrong ones.
+ * Category priority for the empty-state sample (see the header comment):
+ * the trader's markets first, stocks last. Anything not listed (e.g. a
+ * category from the user's own lists) deals after the listed ones.
+ */
+export const EMPTY_STATE_CATEGORY_ORDER = ["FOREX", "COMMODITY", "CRYPTO", "INDEX", "STOCK"] as const;
+
+/**
+ * Order the pool for the empty state: shuffle WITHIN each category (so
+ * every open still deals a fresh set), then deal round-robin in category
+ * priority — one forex row, one commodity, one crypto, one index, one
+ * stock, then the next round. The first rows are always the trader's
+ * markets, and every category still shows. `random` is injectable so
+ * tests can pin the shuffle.
+ */
+export function orderEmptyStatePool(
+  pool: readonly InstrumentGroup[],
+  random: () => number = Math.random,
+): InstrumentGroup[] {
+  const byCategory = new Map<string, InstrumentGroup[]>();
+  for (const g of pool) {
+    const rows = byCategory.get(g.category);
+    if (rows) rows.push(g);
+    else byCategory.set(g.category, [g]);
+  }
+  const queues = EMPTY_STATE_CATEGORY_ORDER.map((c) =>
+    shuffleSample(byCategory.get(c) ?? [], Number.POSITIVE_INFINITY, random),
+  );
+  const rest = shuffleSample(
+    pool.filter((g) => !EMPTY_STATE_CATEGORY_ORDER.includes(g.category as (typeof EMPTY_STATE_CATEGORY_ORDER)[number])),
+    Number.POSITIVE_INFINITY,
+    random,
+  );
+  if (rest.length > 0) queues.push(rest);
+  const ordered: InstrumentGroup[] = [];
+  for (let i = 0; i < pool.length; i++) {
+    let took = false;
+    for (const q of queues) {
+      const row = q[i];
+      if (row) {
+        ordered.push(row);
+        took = true;
+      }
+    }
+    if (!took) break;
+  }
+  return ordered;
+}
+
+/**
+ * The empty-state sample for the active tab: the pool, ordered once per
+ * dialog open (see orderEmptyStatePool), filtered to the tab's category
+ * ("" = all), recents removed, capped at EMPTY_STATE_SAMPLE_SIZE. An empty
+ * return means the tab has no available symbols — the dialog says so
+ * honestly instead of showing wrong ones.
  */
 export function emptyStateSample(
-  shuffledPool: readonly InstrumentGroup[],
+  orderedPool: readonly InstrumentGroup[],
   categoryType: string | undefined,
   recentKeys: ReadonlySet<string>,
   count: number = EMPTY_STATE_SAMPLE_SIZE,
 ): InstrumentGroup[] {
-  const inCategory = filterByCategory([...shuffledPool], categoryType ?? "");
+  const inCategory = filterByCategory([...orderedPool], categoryType ?? "");
   return inCategory.filter((g) => !recentKeys.has(g.key)).slice(0, count);
 }

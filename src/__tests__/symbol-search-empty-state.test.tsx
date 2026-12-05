@@ -6,6 +6,7 @@ import {
   EMPTY_STATE_SAMPLE_SIZE,
   buildEmptyStatePool,
   emptyStateSample,
+  orderEmptyStatePool,
   poolCategoryForId,
   shuffleSample,
 } from "../pages/chart/searchEmptyState.ts";
@@ -56,7 +57,7 @@ describe("symbol search empty state", () => {
     else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   });
 
-  it("shows a random sample instead of the blank state on an empty search", () => {
+  it("shows an ordered sample instead of the blank state on an empty search", () => {
     const onPick = vi.fn();
     const view = render(<SymbolSearchDialog open onPick={onPick} onClose={vi.fn()} />);
     try {
@@ -70,6 +71,21 @@ describe("symbol search empty state", () => {
       for (const row of rows) {
         expect(row.getAttribute("data-symbol-key")).toMatch(/^[A-Z0-9!]+$/);
       }
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("leads the empty-state sample with forex, never with a stock", () => {
+    const view = render(<SymbolSearchDialog open onPick={vi.fn()} onClose={vi.fn()} />);
+    try {
+      const rows = [...document.querySelectorAll("[data-row]")].map((r) => r.getAttribute("data-symbol-key"));
+      const forex = new Set(["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP", "EURJPY", "GBPJPY"]);
+      const stocks = new Set(["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "META", "NFLX", "GOOGL"]);
+      // First row is a forex pair, and no stock appears in the first four
+      // rows (one dealt round: forex, commodity, crypto, index, stock).
+      expect(forex.has(rows[0]!)).toBe(true);
+      expect(rows.slice(0, 4).some((k) => stocks.has(k!))).toBe(false);
     } finally {
       view.unmount();
     }
@@ -176,6 +192,40 @@ describe("empty-state pool", () => {
     expect(poolCategoryForId("SP:SPX")).toBe("INDEX");
     expect(poolCategoryForId("FX:EURUSD", "FOREX")).toBe("FOREX");
     expect(poolCategoryForId("FX:XAUUSD", "METALS")).toBe("COMMODITY");
+  });
+
+  it("orderEmptyStatePool deals round-robin by category, forex first, stocks last", () => {
+    const row = (key: string, category: string) => ({
+      id: `X:${key}`,
+      key,
+      name: key,
+      category,
+      sources: [{ source: "tvrelay", short: "TVR", id: `X:${key}`, ticker: key, label: "X" }],
+    });
+    const pool = [
+      row("AAPL", "STOCK"),
+      row("EURUSD", "FOREX"),
+      row("BTCUSDT", "CRYPTO"),
+      row("GBPUSD", "FOREX"),
+      row("MSFT", "STOCK"),
+      row("XAUUSD", "COMMODITY"),
+      row("SPX", "INDEX"),
+    ];
+    const ordered = orderEmptyStatePool(pool, () => 0.5);
+    expect(ordered).toHaveLength(pool.length);
+    expect(new Set(ordered.map((g) => g.key)).size).toBe(pool.length);
+    // First dealt round, in priority order: forex, commodity, crypto, index, stock.
+    expect(ordered.slice(0, 5).map((g) => g.category)).toEqual(["FOREX", "COMMODITY", "CRYPTO", "INDEX", "STOCK"]);
+    expect(ordered[0]?.category).toBe("FOREX");
+    // The second forex row comes before the second stock row.
+    const forexIdx = ordered.map((g, i) => (g.category === "FOREX" ? i : -1)).filter((i) => i >= 0);
+    const stockIdx = ordered.map((g, i) => (g.category === "STOCK" ? i : -1)).filter((i) => i >= 0);
+    expect(forexIdx[1]!).toBeLessThan(stockIdx[1]!);
+    // A different random still deals every row exactly once, forex first.
+    const reshuffled = orderEmptyStatePool(pool, () => 0.1);
+    expect(reshuffled).toHaveLength(pool.length);
+    expect(new Set(reshuffled.map((g) => g.key)).size).toBe(pool.length);
+    expect(reshuffled[0]?.category).toBe("FOREX");
   });
 
   it("emptyStateSample filters by tab, drops recents, and caps the size", () => {
