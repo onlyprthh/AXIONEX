@@ -264,12 +264,6 @@ body{background:var(--host-surface)}
 .nexus-command-launch{display:flex;align-items:center;gap:6px;flex-shrink:0;height:28px;padding:0 7px;border:1px solid var(--nexus-edge);border-radius:5px;color:hsl(var(--muted-foreground));font-size:11px;transition:background .14s,color .14s}
 .nexus-command-launch:hover{color:hsl(var(--foreground));background:hsl(var(--secondary))}
 .nexus-command-launch kbd,.nexus-command-palette kbd{font:inherit;font-size:10px;color:var(--settings-muted,hsl(var(--muted-foreground)));border:1px solid var(--settings-edge,var(--nexus-edge));border-radius:4px;padding:2px 4px;white-space:nowrap}
-.nexus-quote-health{display:flex;align-items:center;flex-shrink:0;padding:3px}
-.nexus-quote-health i{height:6px;width:6px;border-radius:50%;background:var(--feed-idle)}
-.nexus-quote-health[data-health="recent"] i{background:var(--market-bull)}
-.nexus-quote-health[data-health="cached"] i{background:var(--feed-cached)}
-.nexus-quote-health:is([data-health="delayed"],[data-health="aging"],[data-health="reconnecting"]) i{background:var(--market-warn)}
-.nexus-quote-health[data-health="offline"] i{background:var(--market-bear)}
 .nexus-command-palette{padding:12px 14px 10px;display:flex;flex-direction:column;min-height:0;gap:10px}
 .nexus-palette-search{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--settings-edge);border-radius:7px;background:var(--settings-field);color:var(--settings-muted)}
 .nexus-palette-search input{border:0;background:transparent!important;outline:none;width:100%;font-size:14px}
@@ -284,7 +278,7 @@ body{background:var(--host-surface)}
 .nexus-palette-footer{font-size:11px;color:var(--settings-muted);border-top:1px solid var(--settings-edge);padding:10px 2px 0}
 .nexus-shell [role="separator"]:focus-visible{outline:1px solid hsl(var(--ring));outline-offset:0;background:hsl(var(--muted-foreground)/.35)}
 @media(max-width:1500px){.nexus-command-launch kbd{display:none}}
-@media(max-width:1250px){.nexus-quote-health{display:none}.nexus-command-launch span{display:none}}
+@media(max-width:1250px){.nexus-command-launch span{display:none}}
 @media(max-width:767px){.nexus-command-launch{padding:0 5px}}
 @media(prefers-reduced-motion:reduce){.nexus-command-launch{transition:none}}
 
@@ -446,16 +440,14 @@ body{background:var(--host-surface)}
 .nexus-shell .nexus-drawing-dock [aria-pressed="true"] > span,
 .ax-floating-tools [aria-pressed="true"] > span,
 .nexus-shell .nexus-workspace-rail button[aria-pressed="true"] {
-  /* Layout (redesign/layout-brain): the armed tool reads in the accent
-     tint, not grey-on-grey — you can tell at a glance which tool is live,
-     the way the active timeframe pill does. This unlayered rule is the
+  /* The armed tool reads ONLY as a coloured icon — no tile background,
+     no left rule (owner order, 6 Dec 2026). This unlayered rule is the
      single source of truth for the dock's active state: it outranks the
      Tailwind utilities on the cell, so the tint must live here. */
-  background: var(--tint-accent);
-  box-shadow: inset 2px 0 var(--settings-accent), inset 0 1px var(--highlight-rim);
-  /* The icon itself must read BLUE (var(--tool-active), TradingView's
-     #2962ff): the neutral token pass left this as --accent-primary
-     (#E5E5E5), so a selected tool was off-white on a faint wash — invisible. */
+  background: transparent;
+  box-shadow: none;
+  /* The icon itself reads in the selected-tool colour (var(--tool-active),
+     TradingView's blue by default; changeable in Settings). */
   color: var(--tool-active);
 }
 .nexus-shell .nexus-drawing-dock button[aria-pressed]:not(.menu-favorite-btn) svg { width: 25px; height: 25px; }
@@ -463,9 +455,6 @@ body{background:var(--host-surface)}
 .opencharts button.menu-favorite-btn svg.menu-favorite-icon {width:14px;height:14px;stroke-width:1.6;flex:none}
 .nexus-shell .nexus-watch-section { background: hsl(var(--background) / .36); }
 .axionex-inspector-bar { display: none; }
-@media (min-width: 768px) {
-  .nexus-shell .nexus-quote-health { display: flex; }
-}
 @media (min-width: 1191px) and (max-width: 1540px) {
   .nexus-shell [aria-label="Starred intervals"] button:nth-child(n+6):not([aria-pressed="true"]) { display: none; }
 }

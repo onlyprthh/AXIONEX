@@ -816,8 +816,8 @@ export function createDerivProvider(options: DerivOptions = {}): MarketProvider 
       const backfillEnd = Date.now() - 60_000;
       const walk = await fetchWindow(symbol, sec, want, backfillEnd, startMs, req.signal, deadline);
       // These are frozen pre-closure bars, not live data: record the same
-      // notice the subscribe path records so WorkspaceHealth /
-      // useMarketClosure can say so instead of leaving the chart to look live.
+      // notice the subscribe path records so the legend pill (via
+      // useMarketClosure) can say so instead of leaving the chart to look live.
       // Only on a confirmed closure — an unrelated first-attempt failure
       // must not claim the market is closed.
       if (confirmedClosed) diagnostics.marketClosed("deriv", req.symbol, "Market closed — last traded bars");

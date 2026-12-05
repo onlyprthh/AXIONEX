@@ -510,12 +510,20 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
  * both are cleared together by resetRetryState().
  */
 let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+/** Epoch ms the wake timer is armed for (null when no wake timer is armed). */
+let wakeAtMs: number | null = null;
 
 function clearWakeTimer(): void {
   if (wakeTimer) {
     clearTimeout(wakeTimer);
     wakeTimer = null;
   }
+  wakeAtMs = null;
+}
+
+/** When the armed wake timer will fire (null when none is armed). Test hook + diagnostics. */
+export function getWakeTimerDueMs(): number | null {
+  return wakeAtMs;
 }
 
 export function getRetryState(): RetryState {
@@ -528,7 +536,13 @@ function clearRetryTimer(): void {
     retryTimer = null;
   }
   nextRetryAtMs = 0;
-  clearWakeTimer();
+  // Bughunt #3 (6 Dec 2026): this used to clear the wake timer too, so
+  // arming a wake timer and then reporting the drain result in the same
+  // synchronous block (drainJournal's all-blocked branch) killed the
+  // wake timer before it could ever fire. The two timers are
+  // independent — the backoff timer re-kicks a failed drain, the wake
+  // timer re-kicks at a blocked op's retry time — so clearing one must
+  // not clear the other. resetRetryState() clears both (see below).
 }
 
 /** Reset the backoff (manual retry, new write, or the browser coming online). */
@@ -536,6 +550,7 @@ export function resetRetryState(): void {
   retryAttempts = 0;
   lastRetryError = null;
   clearRetryTimer();
+  clearWakeTimer();
 }
 
 function scheduleBackoffRetry(): void {
@@ -702,6 +717,9 @@ function recordAckedOp(userId: string, op: SyncOp, result: RpcV2OpResult): boole
   updateLedger(userId, op.table, ackPatch);
   return true;
 }
+
+/** Identical deterministic attention failures before an op is parked (bughunt #2, 6 Dec 2026). */
+export const ATTENTION_PARK_AFTER = 5;
 
 /** HTTP statuses the drain can see that mean "cannot be applied as written" (attention, never dead-lettered). */
 const ATTENTION_STATUSES = new Set([400, 401, 403, 404, 409, 413, 422, 42501]);
@@ -901,7 +919,10 @@ function refreshDrawingOp(op: SyncOp): SyncOp {
  * never auto-retries), or a rebase whose content already equals the
  * live row (the intent is already live — nothing to write).
  */
-function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
+/** Max stale-base rebases built for one intent before it is parked (bughunt #5, 6 Dec 2026). */
+export const REBASE_MAX_GENERATIONS = 3;
+
+export function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
   if (op.kind !== "upsert" || PAPER_TABLES.has(op.table)) return null;
   const liveContent = receipt.content ?? null;
   const refreshed = op.table === "chart_preferences"
@@ -911,6 +932,7 @@ function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
       : op;
   const rebasedContent = rebaseContent(op.base_content, refreshed.new_content, liveContent);
   if (sameJson(rebasedContent, liveContent)) return null;
+  const generation = (op.rebaseGeneration ?? 0) + 1;
   const stamp = hlcNow();
   const row = op.table === "chart_preferences"
     ? { ...op.row, prefs: rebasedContent }
@@ -939,6 +961,19 @@ function buildRebasedOp(op: SyncOp, receipt: RpcV2OpResult): SyncOp | null {
     next_retry_at_ms: undefined,
     attention: undefined,
     rebasedFrom: op.id,
+    rebaseGeneration: generation,
+    // Bughunt #5 (6 Dec 2026): without a cap, another tab moving the
+    // live row on every drain would rebase this intent forever. Past
+    // the cap, persist the rebased intent PARKED instead (bughunt #2):
+    // it stays queued and visible, never re-sends, and the owner can
+    // discard it from the sync panel. Local data is untouched.
+    ...(generation > REBASE_MAX_GENERATIONS
+      ? {
+          parked: true,
+          attention: `stale-base rebase capped after ${REBASE_MAX_GENERATIONS} generations — the row keeps changing; review in the sync panel`,
+          last_error: "stale-base rebase cap",
+        }
+      : {}),
   };
 }
 
@@ -986,6 +1021,10 @@ async function drainJournal(userId: string): Promise<boolean> {
     let groupStart = 0;
     for (let i = 0; i < ops.length; i++) {
       const candidate = ops[i]!;
+      // Bughunt #2 (6 Dec 2026): a parked op never re-sends — it failed
+      // deterministically N times as written. Skipped for ordering like
+      // any attention op, so it can never head-block the queue.
+      if (candidate.attention && candidate.parked) continue;
       if (candidate.attention && candidate.next_retry_at_ms && candidate.next_retry_at_ms > Date.now()) continue;
       // S2: a group the gate deferred earlier in this drain is skipped
       // for the rest of the call (a fresh drain re-checks the gate).
@@ -1108,12 +1147,28 @@ async function drainJournal(userId: string): Promise<boolean> {
         // keep retrying on a slower timer, do NOT head-block the queue.
         const sessionMarker = status === 401 || status === 403 ? `HTTP ${status} — session` : null;
         for (const op of group) {
+          // Bughunt #2 (6 Dec 2026): a deterministic (non-session)
+          // attention failure that repeats identically is a trap — the
+          // op as written will never apply, so retrying it forever on
+          // the 300 s backoff only burns the queue. After N identical
+          // failures, park it: it stays queued and visible (one-tap
+          // Discard in the sync panel), never re-sends, never
+          // head-blocks, and a newer edit to the same row still drains.
+          // Session 401/403s are never parked — they clear on the next
+          // drain with a live session (S3), so they are not op defects.
+          const sameStatus = op.attentionStatus === status;
+          const attentionCount = (sameStatus ? op.attentionCount ?? 0 : 0) + 1;
+          const park = !sessionMarker && attentionCount >= ATTENTION_PARK_AFTER;
           persistJournalOp(userId, {
             ...op,
             attempts: op.attempts + 1,
             attention: sessionMarker ?? `HTTP ${status} — cannot be applied as written`,
             last_error: sessionMarker ?? `HTTP ${status}`,
-            next_retry_at_ms: Date.now() + backoffDelayMs(op.attempts),
+            attentionStatus: status,
+            attentionCount,
+            ...(park
+              ? { parked: true, next_retry_at_ms: undefined }
+              : { next_retry_at_ms: Date.now() + backoffDelayMs(op.attempts) }),
           });
         }
         dispatchSyncStatus("attention", sessionMarker
@@ -1204,8 +1259,10 @@ function armWakeTimer(userId: string, atMs: number): void {
   clearWakeTimer();
   const delay = atMs - Date.now();
   if (delay <= 0) return;
+  wakeAtMs = atMs;
   wakeTimer = setTimeout(() => {
     wakeTimer = null;
+    wakeAtMs = null;
     if (syncUserId() === userId) void scheduleWrite(userId);
   }, delay);
 }
@@ -1595,6 +1652,7 @@ export function startSyncRetryLoop(): () => void {
   return () => {
     stopped = true;
     clearRetryTimer();
+    clearWakeTimer();
     channel?.close();
     if (typeof window !== "undefined") {
       window.removeEventListener("online", onOnline);

@@ -1763,7 +1763,7 @@ export function SymbolDetails({
             placeholder="Type something"
             rows={3}
             maxLength={1000}
-            className="mt-1 w-full resize-y rounded border border-border bg-background p-2 text-[13px] outline-none focus:border-primary"
+            className="mt-1 w-full resize-y rounded border border-border bg-background p-2 text-[13px] outline-none"
           />
           <div className="mt-2 flex justify-end gap-2">
             <button

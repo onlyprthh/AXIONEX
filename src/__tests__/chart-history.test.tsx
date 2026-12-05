@@ -4,7 +4,7 @@ import type { PropsWithChildren } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../services/api.ts";
 import type { MarketDataCandlesPayload } from "../services/api.ts";
-import { queryKeys, useChartHistory } from "../services/queries.ts";
+import { queryKeys, useChartHistory, useChartHistoryState } from "../services/queries.ts";
 
 const payload = (close: number): MarketDataCandlesPayload => ({
   candles: [{ time: 60, timestamp: 60_000, open: close, high: close, low: close, close }],
@@ -98,6 +98,20 @@ it("does not retain candles belonging to a different history provider", async ()
   await act(() => vi.advanceTimersByTimeAsync(10));
   expect(result.current?.metadata.historyProvider).toBe("biquote");
   expect(result.current?.candles).toEqual(second.candles);
+  unmount();
+  client.clear();
+});
+
+it("exposes a failed first window as an error so the loading chip can clear (bughunt #4)", async () => {
+  vi.useFakeTimers();
+  const { load, wrapper, client } = setup();
+  load.mockRejectedValue(new Error("relay down"));
+  const { result, unmount } = renderHook(() => useChartHistoryState("FX:EURUSD", "15m", 400, 8000), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(result.current.loading).toBe(false);
+  expect(result.current.data).toBeUndefined();
+  expect(result.current.error).toBeInstanceOf(Error);
+  expect(result.current.error?.message).toBe("relay down");
   unmount();
   client.clear();
 });

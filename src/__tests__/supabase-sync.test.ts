@@ -1,17 +1,25 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ATTENTION_PARK_AFTER,
+  buildRebasedOp,
   canSyncToSupabase,
   getSupabaseUserId,
+  getWakeTimerDueMs,
   isSupabaseConfigured,
   markPrefsHydrated,
   outboxKeyFor,
   pendingSupabaseWrites,
+  REBASE_MAX_GENERATIONS,
   resetPrefsHydratedForTests,
+  resetRetryState,
   retrySupabaseWrites,
   supabaseDrawings,
   supabasePrefs,
   supabaseRows,
 } from "../services/supabase.ts";
+import { listJournalOps, persistJournalOp } from "../services/sync/journal.ts";
+import type { SyncOp } from "../services/sync/journal.ts";
+import type { RpcV2OpResult } from "../services/sync/rpc-v2.ts";
 import { getTableAck, getSyncDiagnostics } from "../services/syncDiagnostics.ts";
 import { getBaselineRevision, prefsScope } from "../services/revisions.ts";
 import { listPreserved } from "../services/sync/preserved.ts";
@@ -478,6 +486,113 @@ describe("stale base merges (chart_preferences, sync v2)", () => {
     expect(pendingSupabaseWrites()).toBe(1);
     expect(getSyncDiagnostics().attentionTotal).toBe(1);
     expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    resetRetryState();
+  });
+
+  it("a deterministic 409 parks after N identical failures and stops retrying (bughunt #2)", async () => {
+    signIn();
+    const server = new FakeSyncServer();
+    server.fail(409);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabasePrefs.save("", { theme: "dark" })).toBe(false);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    // Drive identical 409s: the drain backs off, so force each retry
+    // time into the past to re-send deterministically.
+    const forceRetry = () => {
+      const op = listJournalOps("user-123")?.[0];
+      if (op) persistJournalOp("user-123", { ...op, next_retry_at_ms: 0 });
+    };
+    for (let i = 0; i < ATTENTION_PARK_AFTER; i++) {
+      forceRetry();
+      await retrySupabaseWrites();
+    }
+    const parked = listJournalOps("user-123")?.[0];
+    expect(parked?.parked).toBe(true);
+    expect(parked?.attentionCount).toBe(ATTENTION_PARK_AFTER);
+    // Still queued (never dead-lettered, never dropped) but silent:
+    // further drains send nothing for it.
+    expect(pendingSupabaseWrites()).toBe(1);
+    expect(Object.keys(localStorage).some((k) => k.includes("dead-letter"))).toBe(false);
+    const callsAfterPark = server.calls.length;
+    await retrySupabaseWrites();
+    await retrySupabaseWrites();
+    expect(server.calls.length).toBe(callsAfterPark);
+    // A newer edit to the same row still drains normally (the parked op
+    // never head-blocks the queue).
+    server.heal();
+    expect(supabasePrefs.saveSync("", { theme: "dark", timeframe: "1h" })).toBe(true);
+    await vi.waitFor(() => expect(pendingSupabaseWrites()).toBe(1));
+    expect(listJournalOps("user-123")?.[0]?.parked).toBe(true);
+    resetRetryState();
+  });
+
+  it("a stale-base rebase parks after the generation cap (bughunt #5)", () => {
+    // The live row keeps the other tab's value ({a: 3}) while the local
+    // intent stays {a: 2}: every drain archives the op as stale-base and
+    // the client rebases it onto the live row. Past the cap the rebased
+    // intent is parked instead of rebased again.
+    const receipt = (revision: number): RpcV2OpResult => ({
+      table: "drawings",
+      revision,
+      hlc_ms: 2000,
+      hlc_counter: 0,
+      result: "archived-loser",
+      content: { a: 3 },
+      archived_reason: "stale-base",
+    });
+    let op: SyncOp = {
+      v: 2,
+      id: "op-0",
+      table: "drawings",
+      row_key: "drawing:EURUSD:d1",
+      kind: "upsert",
+      base_revision: 9,
+      base_content: { a: 1 },
+      new_content: { a: 2 },
+      row: { id: "d1", drawing: { a: 2 } },
+      hlc_ms: 1000,
+      hlc_counter: 0,
+      hlc_node: "test",
+      enqueued_at: Date.now(),
+      seq: 1,
+      tab: "test",
+      attempts: 0,
+    };
+    for (let gen = 1; gen <= REBASE_MAX_GENERATIONS; gen++) {
+      const next = buildRebasedOp(op, receipt(9 + gen));
+      expect(next).not.toBeNull();
+      expect(next!.rebaseGeneration).toBe(gen);
+      expect(next!.parked).toBeFalsy();
+      expect(next!.new_content).toEqual({ a: 2 });
+      op = next!;
+    }
+    const parked = buildRebasedOp(op, receipt(9 + REBASE_MAX_GENERATIONS + 1));
+    expect(parked).not.toBeNull();
+    expect(parked!.parked).toBe(true);
+    expect(parked!.rebaseGeneration).toBe(REBASE_MAX_GENERATIONS + 1);
+    expect(parked!.attention).toMatch(/rebase capped/);
+    expect(parked!.new_content).toEqual({ a: 2 });
+  });
+
+  it("the S3 wake-at timer survives the drain result that armed it (bughunt #3)", async () => {
+    signIn();
+    const server = new FakeSyncServer();
+    server.fail(409);
+    vi.stubGlobal("fetch", server.handle);
+    expect(await supabasePrefs.save("", { theme: "dark" })).toBe(false);
+    expect(getSyncDiagnostics().attentionTotal).toBe(1);
+    // The op is attention-blocked until its retry time, so the next
+    // drain arms the wake timer for that time — and then reports the
+    // drain result in the same synchronous block. The wake timer must
+    // survive that report (it used to be cleared by it, so it never
+    // fired and the drain never re-kicked on its own).
+    await retrySupabaseWrites();
+    const due = getWakeTimerDueMs();
+    expect(due).not.toBeNull();
+    expect(due!).toBeGreaterThan(Date.now());
+    // Reset clears both timers.
+    resetRetryState();
+    expect(getWakeTimerDueMs()).toBeNull();
   });
 });
 

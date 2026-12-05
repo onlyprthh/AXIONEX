@@ -14,13 +14,13 @@ describe("hosted workstation layout integration", () => {
     // The app rail is the shell's first child (far left); the inspector
     // drawer lives inside the body, after it.
     expect(page.indexOf("nexus-workspace-rail ax-app-rail")).toBeLessThan(page.indexOf("nexus-inspector-panel"));
-    // The market bar keeps only the quote health: the menu lives in the
-    // app rail, the feed lights + sync chip in the status bar, the
-    // profile at the rail's foot.
+    // The market bar keeps only the chart toolbar: the menu lives in
+    // the app rail, the feed lights + sync chip in the status bar, the
+    // profile at the rail's foot. The quote-health dot that used to sit
+    // here is removed (bughunt #1, 6 Dec 2026).
     const toolbar = page.slice(page.indexOf("nexus-chart-toolbar nexus-unified-toolbar"), page.indexOf("<ChangeIntervalBox"));
-    for (const control of ["<TopToolbar", "<WorkspaceHealth"]) {
-      expect(toolbar).toContain(control);
-    }
+    expect(toolbar).toContain("<TopToolbar");
+    expect(toolbar).not.toContain("<WorkspaceHealth");
     for (const moved of ["<FeedStatusStrip", "nexus-sync-chip", "<OwnerProfile", "nexus-command-end"]) {
       expect(toolbar).not.toContain(moved);
     }

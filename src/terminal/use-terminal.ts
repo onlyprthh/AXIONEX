@@ -66,6 +66,8 @@ export interface TerminalContextValue {
    */
   historyShortfall: HistoryShortfall | null;
   historyLoading: boolean;
+  /** The current history window's query error, or null while it loads / when it succeeds (bughunt #4). */
+  historyError: Error | null;
   historyCooldownMs: number | null;
   /** Bars up to the replay cursor while a replay runs, else null. */
   replayCandles: Candle[] | null;

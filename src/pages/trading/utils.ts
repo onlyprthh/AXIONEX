@@ -250,6 +250,26 @@ export function formatTimeAxisTick(timeSec: number, type: number, intraday: bool
 }
 
 /**
+ * Half the crosshair time-axis pill's pixel width, plus a small margin
+ * ("3 Dec 2026 3:45 PM" is ~140 px wide, so ~70 px each side). The pill
+ * is drawn centred on the crosshair time, on top of the tick labels.
+ */
+export const CROSSHAIR_LABEL_HALF_PX = 80;
+
+/**
+ * Bughunt #7 (6 Dec 2026): the crosshair time-axis pill covers the tick
+ * label nearest the crosshair. A tick whose centre falls within half the
+ * pill's width of the crosshair time has its label hidden (the tick mark
+ * itself stays); the label returns when the mouse leaves (crosshairTime
+ * null). `secPerPx` comes from the visible range over the time-scale
+ * width. Returns false when there is no crosshair or no usable scale.
+ */
+export function isTickHiddenByCrosshair(tickTimeSec: number, crosshairTimeSec: number | null, secPerPx: number): boolean {
+  if (crosshairTimeSec == null || !(secPerPx > 0)) return false;
+  return Math.abs(tickTimeSec - crosshairTimeSec) < CROSSHAIR_LABEL_HALF_PX * secPerPx;
+}
+
+/**
  * TradingView carries the time-scale view across timeframe changes: the bar
  * spacing and scroll position stay exactly as they were. The visible range
  * only moves when the new history is shorter than the old view — then it
