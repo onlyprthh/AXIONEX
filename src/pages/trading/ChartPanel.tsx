@@ -4128,6 +4128,10 @@ export function ChartPanel({
     if (!historyLoading || !sawHistoryFetchingRef.current) return;
     if (historyError || chartData.length === 0) {
       window.clearTimeout(historyLoadingTimerRef.current);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing
+      // the chip IS this effect's job: the chip is render state driven by
+      // the query's settlement, which only an effect can observe. The
+      // sibling data effect clears the same chip the same way when bars land.
       setHistoryLoading(false);
     }
   }, [historyLoading, historyQueryLoading, historyError, chartData.length]);
