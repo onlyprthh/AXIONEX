@@ -370,8 +370,8 @@ export function WatchlistPage({
       {/* A failed stats poll is surfaced, never silently served as empty
           rows: when nothing at all came back, the reason shows here. */}
       {statsError && Object.keys(stats).length === 0 && !statsLastKnown && (
-        <div role="status" title={statsError} className="flex shrink-0 items-center gap-1.5 truncate border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
-          Quote stats unavailable — {statsError}
+        <div role="status" title={statsError} className="flex shrink-0 items-start gap-1.5 border-b border-border px-3 py-1 text-[11px] leading-[15px] text-muted-foreground">
+          <span className="min-w-0 line-clamp-2">Quote stats unavailable — {statsError}</span>
         </div>
       )}
 
