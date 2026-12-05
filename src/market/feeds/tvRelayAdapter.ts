@@ -49,6 +49,22 @@ const DEFAULT_STREAM_TIMEFRAME = "15m";
 /** The relay caps one history load at 5,000 bars (its own server-side cap). */
 const HISTORY_MAX_BARS = 5000;
 
+/**
+ * Bounded in-memory history cache (F5). The relay fetches from
+ * TradingView on every /history request (~1 s warm, far more on a cold
+ * session), so toggling 15m -> 1h -> 15m paid the full fetch twice.
+ * A switch-back inside the TTL is served instantly, with no /history
+ * call. A cached last bar may be up to a TTL stale — the chart's live
+ * path corrects it within a tick: when the cached bars land, the data
+ * effect replays the buffered live candle over the last bar, and ticks
+ * keep updating it after that. Only successful non-empty responses are
+ * cached, never errors or empty windows, so a transient relay failure
+ * can't poison it. The cache lives on the provider instance, which the
+ * app creates once (Workstation holds it in useState).
+ */
+export const HISTORY_CACHE_TTL_MS = 90_000;
+export const HISTORY_CACHE_MAX_ENTRIES = 8;
+
 export function relayBaseUrl(raw?: string): string {
   const value = (raw ?? import.meta.env.VITE_TV_RELAY_URL ?? TV_RELAY_DEFAULT_URL).trim();
   let url: URL;
@@ -212,6 +228,11 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
   let lastPongAt = 0;
   /** Timeframe per symbol, from the most recent getCandles call. */
   const timeframes = new Map<string, string>();
+  /** F5 history cache (see HISTORY_CACHE_TTL_MS): symbol + timeframe +
+   * window -> the windowed candles, insertion-ordered for eviction. */
+  const historyCache = new Map<string, { atMs: number; candles: Candle[] }>();
+  const historyCacheKey = (req: CandleRequest, range: number): string =>
+    [req.symbol, req.timeframe, range, req.fromMs ?? "", req.toMs ?? ""].join("|");
   /**
    * Latest known bid/ask per symbol (A-007 fallback). Fed by bar books
    * and by the batched /quotes results in flushStatsBatch; a tick merges
@@ -584,10 +605,22 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
         sendUnsubscribe(req.symbol, req.timeframe);
         sendSubscribe(req.symbol, req.timeframe);
       }
+      const range = Math.min(barsWanted(req), HISTORY_MAX_BARS);
+      // F5: a switch-back inside the TTL needs no /history call — the
+      // live stream above already re-subscribed, so the live bar keeps
+      // updating while the cached bars paint. A fresh array each time:
+      // callers must not be able to mutate the cached entry.
+      const cacheKey = historyCacheKey(req, range);
+      const cached = historyCache.get(cacheKey);
+      if (cached && Date.now() - cached.atMs <= HISTORY_CACHE_TTL_MS) {
+        historyCache.delete(cacheKey);
+        historyCache.set(cacheKey, cached);
+        return [...cached.candles];
+      }
       const params: Record<string, string | number | undefined> = {
         symbol: req.symbol,
         timeframe: req.timeframe,
-        range: Math.min(barsWanted(req), HISTORY_MAX_BARS),
+        range,
       };
       if (req.fromMs != null) params.from = Math.floor(req.fromMs / 1000);
       if (req.toMs != null) params.to = Math.floor(req.toMs / 1000) - 1;
@@ -599,7 +632,17 @@ export function createTvRelayProvider(options: TvRelayOptions = {}): MarketProvi
         if (err instanceof ProviderError && err.status === 404 && req.toMs != null) return [];
         throw err;
       }
-      return windowCandles(cleanCandles((body.bars ?? []).map(mapRelayBar)), req);
+      const candles = windowCandles(cleanCandles((body.bars ?? []).map(mapRelayBar)), req);
+      if (candles.length > 0) {
+        // Store a copy: the returned array belongs to the caller.
+        historyCache.set(cacheKey, { atMs: Date.now(), candles: [...candles] });
+        while (historyCache.size > HISTORY_CACHE_MAX_ENTRIES) {
+          const oldest = historyCache.keys().next().value;
+          if (oldest === undefined) break;
+          historyCache.delete(oldest);
+        }
+      }
+      return candles;
     },
 
     async getStats(id): Promise<QuoteStats | null> {
