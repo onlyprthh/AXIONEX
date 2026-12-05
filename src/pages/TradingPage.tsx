@@ -169,7 +169,13 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
   const [alertPanelOpen, setAlertPanelOpen] = useState(false);
   const [alertDraft, setAlertDraft] = useState<{price?:number; symbol?:string; request:number}>({request:0});
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [settingsRequest, setSettingsRequest] = useState(0);
+  // Chart settings is a real open state, not a counter: the gear toggles
+  // it (a second click while open closes instead of re-opening on the
+  // Symbol tab), and every close path — X, Cancel, Apply, Esc, outside
+  // click — clears it, so the next gear click always opens fresh.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const toggleSettings = () => setSettingsOpen((v) => !v);
+  const openSettings = () => setSettingsOpen(true);
   const [sidePage, setSidePageState] = useState<SidePage | null>(readSidePage);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   // Layout v2: the drawing tools live in a floating card over the chart
@@ -839,7 +845,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
     { id: "add", title: "Add watchlist symbols", group: "Market", run: () => setSearch({ open: true, query: "", mode: "add" }) },
     { id: "objects", title: "Object inspector", group: "Analysis", run: () => { setFocusMode(false); setSidePage("objtree"); } },
     { id: "indicators", title: "Indicators", group: "Analysis", run: () => setIndicatorsOpen(true) },
-    { id: "settings", title: "Chart settings", group: "Configuration", run: () => setSettingsRequest(n => n + 1) },
+    { id: "settings", title: "Chart settings", group: "Configuration", run: openSettings },
     { id: "reset", title: "Reset chart view", group: "Analysis", hint: "Alt R", run: () => navigateChart("reset") },
     { id: "undo", title: "Undo drawing", group: "Analysis", hint: "Ctrl Z", run: t.undoDrawing },
     { id: "redo", title: "Redo drawing", group: "Analysis", hint: "Ctrl Shift Z", run: t.redoDrawing },
@@ -863,7 +869,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           keeps the hosted nav's class + aria-label so its locators survive. */}
       <nav className="nexus-utility-rail nexus-workspace-rail ax-app-rail" data-ax-rail="app" aria-label="Workspace panels">
         <div role="group" aria-label="Menu" className="axionex-rail-group">
-          <MainMenu compact hosted={hosted} dark={theme === "dark"} onToggleTheme={toggleTheme} onShortcuts={() => setShortcutsOpen(true)} onSettings={() => setSettingsRequest((n) => n + 1)} />
+          <MainMenu compact hosted={hosted} dark={theme === "dark"} onToggleTheme={toggleTheme} onShortcuts={() => setShortcutsOpen(true)} onSettings={openSettings} />
         </div>
         <div role="group" aria-label="Inspectors" className="axionex-rail-group">
           <button type="button" title="Markets / Watchlist" aria-label="Markets" aria-pressed={!focusMode && sidePage === "watchlist"} onClick={() => { setFocusMode(false); setSidePage(!focusMode && sidePage === "watchlist" ? null : "watchlist"); }}><Bookmark size={22} strokeWidth={1.4}/></button>
@@ -879,8 +885,8 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           <button type="button" title="Workspace commands (Ctrl + K)" aria-label="Open workspace commands" onClick={() => setCommandsOpen(true)}><Command size={21} strokeWidth={1.4}/></button>
         </div>
         <div role="group" aria-label="Session" className="axionex-rail-group">
-          <button type="button" title="Chart settings" aria-label="Chart settings" onClick={() => setSettingsRequest((n) => n + 1)}><Settings size={21} strokeWidth={1.4}/></button>
-          {hosted && <OwnerProfile compact onSettings={() => setSettingsRequest(n => n + 1)} />}
+          <button type="button" title="Chart settings" aria-label="Chart settings" onClick={toggleSettings}><Settings size={21} strokeWidth={1.4}/></button>
+          {hosted && <OwnerProfile compact onSettings={openSettings} />}
         </div>
       </nav>
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -915,7 +921,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           onRedo={t.redoDrawing}
           canUndo={t.canUndoDrawing}
           canRedo={t.canRedoDrawing}
-          onOpenSettings={() => setSettingsRequest((n) => n + 1)}
+          onOpenSettings={toggleSettings}
           onFullscreen={fullscreen}
           overviewOn={overviewOn}
           paneLayout={activeLayout.id}
@@ -995,7 +1001,7 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
                 <div className="relative min-h-0 flex-1 overflow-hidden">
                   <PanelBoundary fallback={<div className="bg-card flex-1" />}><ParallelChartPane
                     index={index} active={active} symbol={symbol} timeframe={tf} dark={theme==="dark"} multi={overviewOn}
-                    terminal={t} registerApi={registerPaneApi} settingsRequest={settingsRequest}
+                    terminal={t} registerApi={registerPaneApi} settingsOpen={settingsOpen} onSettingsOpenChange={setSettingsOpen}
                     snapshotLegendRef={snapshotLegendRef}
                     onAddAlert={addAlert}
                     onMarketOrder={marketOrder}
