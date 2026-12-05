@@ -1,4 +1,3 @@
-import { flipPattern, mirrorPattern } from "../../lib/chart-plugins/drawing-tools/barspattern.ts";
 import {
   Bell,
   ChevronsDown,
@@ -52,7 +51,6 @@ import {
   OpacitySlider,
   RangeRow,
   SettingsRow,
-  TextFormatBar,
   TextToggleRow,
   ToggleRow,
   WidthButtons,
@@ -934,48 +932,6 @@ function CoordinateInputs({ drawing, patch, barIndexOf, barTimeAt }: DrawingEdit
   </div>;
 }
 
-// TradingView-style text editor: large multi-line input plus rich styling.
-function TextSettings({
-  drawing,
-  patch,
-}: {
-  drawing: DrawingLine;
-  patch: (p: Partial<DrawingLine>) => void;
-}) {
-  return (
-    <div className="space-y-2.5">
-      <TextFormatBar drawing={drawing} patch={patch} />
-      <textarea
-        value={drawing.text ?? ""}
-        onChange={(e) => patch({ text: e.target.value })}
-        placeholder="Text"
-        rows={5}
-        style={{
-          fontWeight: drawing.bold ? 700 : 400,
-          fontStyle: drawing.italic ? "italic" : "normal",
-        }}
-        className="min-h-[120px] w-full resize-y rounded-md border border-border bg-secondary px-2.5 py-2 text-sm leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary/40"
-      />
-      <TextToggleRow
-        label="Background"
-        enabled={Boolean(drawing.textBg)}
-        color={drawing.textBgColor ?? ""}
-        fallback="#1e222d"
-        onToggle={(textBg) => patch({ textBg })}
-        onColor={(textBgColor) => patch({ textBgColor, textBg: true })}
-      />
-      <TextToggleRow
-        label="Border"
-        enabled={Boolean(drawing.textBorder)}
-        color={drawing.textBorderColor ?? ""}
-        fallback={drawing.color}
-        onToggle={(textBorder) => patch({ textBorder })}
-        onColor={(textBorderColor) => patch({ textBorderColor, textBorder: true })}
-      />
-    </div>
-  );
-}
-
 // Line/shape style controls (everything except text drawings).
 // Per-tool composition: trendline adds its INFO statistics section,
 // curve adds its control-point reset; shared rows stay shared.
@@ -1157,35 +1113,6 @@ function LineStyleSection({
             Reverse
           </label>
         </SettingsRow>
-      )}
-      {drawing.type === "barspattern" && (
-        <>
-          <SettingsRow label="Mode">
-            <select
-              className="rounded border border-border bg-background px-2 py-1 text-xs"
-              value={drawing.barsMode ?? "bars"}
-              onChange={(e) => patch({ barsMode: e.target.value as NonNullable<DrawingLine["barsMode"]> })}
-            >
-              <option value="bars">HL Bars</option>
-              <option value="openclose">OC Bars</option>
-              <option value="line">Line - close</option>
-              <option value="lineopen">Line - open</option>
-              <option value="linehigh">Line - high</option>
-              <option value="linelow">Line - low</option>
-              <option value="linehl2">Line - HL/2</option>
-            </select>
-          </SettingsRow>
-          <SettingsRow label="">
-            <label className="flex items-center gap-1.5 text-xs cursor-default">
-              <input type="checkbox" checked={drawing.mirrored ?? false} onChange={(e) => patch(mirrorBars(drawing, e.target.checked))} />
-              Mirrored
-            </label>
-            <label className="ml-3 flex items-center gap-1.5 text-xs cursor-default">
-              <input type="checkbox" checked={drawing.flipped ?? false} onChange={(e) => patch(flipBars(drawing, e.target.checked))} />
-              Flipped
-            </label>
-          </SettingsRow>
-        </>
       )}
       {drawing.type === "fibspiral" && (
         <SettingsRow label="">
@@ -1590,7 +1517,6 @@ export function DrawingSettingsDialog({
   onTabChange,
 }: DrawingSettingsProps) {
   const drag = useDragOffset();
-  const isText = drawing.type === "text";
   const isTrendline = drawing.type === "trendline";
   const isRay = drawing.type === "horzray";
   const isCombinedRange = drawing.type === "datepricerange";
@@ -1741,12 +1667,7 @@ export function DrawingSettingsDialog({
               />}
             </div>
           )}
-          {tab === "text" &&
-            (isText ? (
-              <TextSettings drawing={draft} patch={patch} />
-            ) : (
-              <TextTab drawing={draft} patch={patch} />
-            ))}
+          {tab === "text" && <TextTab drawing={draft} patch={patch} />}
           {tab === "coordinates" && <CoordinateInputs drawing={draft} patch={patch} barIndexOf={barIndexOf} barTimeAt={barTimeAt} />}
           {tab === "visibility" && (
             <VisibilityTab drawing={draft} currentTf={currentTf} patch={patch} />
@@ -2126,11 +2047,11 @@ export function MultiDrawingSettingsDialog({
                     <input
                       type="color"
                       aria-label="Text color"
-                      value={baseHex(textSource!.type === "text" ? textSource!.color : (textSource!.textColor ?? textSource!.color))}
+                      value={baseHex(textSource!.textColor ?? textSource!.color)}
                       onChange={(e) => patch((d) => {
                         if (!isTextCapable(d)) return null;
                         const a = hexAlpha(d.textColor ?? d.color);
-                        return d.type === "text" ? { color: withOpacity(e.target.value, a) } : { textColor: withOpacity(e.target.value, a) };
+                        return { textColor: withOpacity(e.target.value, a) };
                       })}
                       className="h-6 w-10 cursor-default bg-transparent border-0 p-0"
                     />
@@ -2324,15 +2245,3 @@ export function DrawingContextMenu({
 
 // Bars pattern Mirror / Flip (TradingView's _mirror / _flip): change the copy
 // and swap the two points' prices.
-function swapPrices(d: DrawingLine): Partial<DrawingLine> {
-  const [p, q] = d.points ?? [];
-  if (!p || !q) return {};
-  const points = [{ ...p, price: q.price }, { ...q, price: p.price }];
-  return { points, price: points[0]!.price, price2: points[1]!.price };
-}
-function mirrorBars(d: DrawingLine, mirrored: boolean): Partial<DrawingLine> {
-  return { mirrored, pattern: d.pattern && mirrorPattern(d.pattern), ...swapPrices(d) };
-}
-function flipBars(d: DrawingLine, flipped: boolean): Partial<DrawingLine> {
-  return { flipped, pattern: d.pattern && flipPattern(d.pattern), ...swapPrices(d) };
-}

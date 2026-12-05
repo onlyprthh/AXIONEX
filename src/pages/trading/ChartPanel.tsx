@@ -107,7 +107,6 @@ import { useMarketClosure } from "../../hooks/useMarketClosure.ts";
 import { diagnostics as marketDiagnostics } from "../../market/diagnostics.ts";
 import { activeCandleRemainingSeconds, isFreshServerStamp, quoteAgeMs, resolveMarketClosure, scheduledClosure, serverNowMs } from "../../lib/workspace-health.ts";
 import type { LegendLine } from "../../lib/chart-snapshot.ts";
-import { initialImageSize, setOnImageLoaded } from "../../lib/chart-plugins/drawing-tools/annotationtools.ts";
 import { BoldPriceTicks } from "../../lib/chart-plugins/bold-price-ticks.ts";
 import { syncSeries, type SeriesSink } from "../../lib/series-sync.ts";
 import { shouldRefitOnWidthChange, shouldRefitPaneHistory } from "../../lib/chart-panes.ts";
@@ -2424,60 +2423,6 @@ export function ChartPanel({
     drawingManagerRef.current?.setDrawings(visibleDrawings);
   }, [visibleDrawings]);
 
-  // TradingView's Image tool: placing it asks for a picture; cancelling
-  // (or an unreadable file) removes the drawing again.
-  const imageInputRef = useRef<HTMLInputElement>(null);
-  const imageTargetRef = useRef<string | null>(null);
-  const pickImage = useCallback((id: string) => {
-    imageTargetRef.current = id;
-    const input = imageInputRef.current;
-    if (!input) return;
-    input.value = "";
-    input.click();
-  }, []);
-  const onImageChosenRef = useRef<(file: File | undefined) => void>(() => undefined);
-  const onImageChosen = (file: File | undefined) => {
-    const id = imageTargetRef.current;
-    imageTargetRef.current = null;
-    const d = drawingsRef.current.find((x) => x.id === id);
-    if (!d) return;
-    if (!file) {
-      onRemoveDrawing?.(d.id);
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      const img = new Image();
-      img.onload = () => {
-        const chart = chartRef.current;
-        const pane = chart ? { w: chart.timeScale().width(), h: chart.paneSize().height } : { w: 800, h: 600 };
-        const size = initialImageSize({ w: img.naturalWidth, h: img.naturalHeight }, pane);
-        onUpdateDrawing?.({ ...d, imageUrl: url, cssWidth: size.w, cssHeight: size.h, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight });
-      };
-      img.onerror = () => onRemoveDrawing?.(d.id);
-      img.src = url;
-    };
-    reader.readAsDataURL(file);
-  };
-  useEffect(() => {
-    onImageChosenRef.current = onImageChosen;
-  });
-  useEffect(() => {
-    return setOnImageLoaded(() => drawingManagerRef.current?.setDrawings(drawingsRef.current));
-  }, []);
-  const pickImageRef = useRef(pickImage);
-  useEffect(() => {
-    pickImageRef.current = pickImage;
-  });
-  // The file dialog's Cancel (React has no onCancel for inputs).
-  useEffect(() => {
-    const input = imageInputRef.current;
-    if (!input) return;
-    const onCancel = () => onImageChosenRef.current(undefined);
-    input.addEventListener("cancel", onCancel);
-    return () => input.removeEventListener("cancel", onCancel);
-  }, []);
   useEffect(() => {
     magnetRef.current = magnetMode;
     drawingManagerRef.current?.setMagnetMode(magnetMode);
@@ -3380,7 +3325,6 @@ export function ChartPanel({
           setShowDrawingSettings(true);
         },
         onEditText: (id, cell) => setTextEdit({ id, cell }),
-        onPickImage: (id) => pickImageRef.current(id),
         onContextMenu: (id, clientX, clientY) => {
           setSelectedDrawingIds([id]);
           setContextMenu({ id, x: clientX, y: clientY });
@@ -4834,14 +4778,6 @@ export function ChartPanel({
           <circle cx="7.5" cy="6.5" r="2.2" stroke="currentColor" strokeWidth="1.2" />
         </svg>
       </button>
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
-        className="hidden"
-        onChange={(e) => onImageChosen(e.target.files?.[0])}
-      />
-
       {textEdit && drawings.find((d) => d.id === textEdit.id) && (
         <PanelBoundary fallback={null}><InlineTextEditor
           key={`${textEdit.id}:${textEdit.cell?.join(",") ?? ""}`}
@@ -4858,13 +4794,7 @@ export function ChartPanel({
             setSelectedDrawingIds([textEdit.id]);
             setShowDrawingSettings(true);
           }}
-          onClose={(final) => {
-            // The editor commits before closing, so `final` carries the
-            // just-typed text — the `drawings` prop here is still the
-            // stale pre-commit render.
-            const d = final ?? drawings.find((x) => x.id === textEdit.id);
-            // A Comment left empty goes (TradingView's shouldBeRemovedOnDeselect).
-            if (d?.type === "comment" && !(d.text ?? "").trim()) onRemoveDrawing?.(d.id);
+          onClose={() => {
             setTextEdit(null);
           }}
         /></PanelBoundary>

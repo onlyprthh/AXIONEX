@@ -26,11 +26,8 @@ describe("drawing label placement", () => {
     expect(flipped!.angle).toBeLessThanOrEqual(Math.PI / 2);
   });
 
-  it("centres rectangle, ellipse and triangle labels", () => {
+  it("centres rectangle labels", () => {
     expect(labelPlacement(entry({ type: "rectangle" }), 800)).toMatchObject({ x: 200, y: 150, angle: 0, h: "center", v: "middle" });
-    expect(labelPlacement(entry({ type: "ellipse" }), 800)).toMatchObject({ x: 200, y: 150, h: "center" });
-    // Triangle centroid: apex ((x1+x2)/2, y1), base y2.
-    expect(labelPlacement(entry({ type: "triangle" }), 800)).toMatchObject({ x: 200, y: (100 + 2 * 200) / 3 });
   });
 
   it("puts a horizontal line label at the pane's right edge", () => {

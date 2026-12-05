@@ -1,6 +1,6 @@
 import { GripVertical, WandSparkles } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { cn } from "../../lib/utils.ts";
 import { safeStorage } from "../../lib/safe-storage.ts";
 import { updateChartPreferences, useChartPreferences } from "../../hooks/useChartPreferences.ts";
@@ -23,12 +23,10 @@ function shortcutFor(shortcut: string): string {
 import {
   ArrowCursorIcon,
   ArrowIcon,
-  BrushIcon,
   CrossIcon,
   CrosslineIcon,
   DemonstrationIcon,
   DotIcon,
-  EllipseIcon,
   EraserIcon,
   EyeIcon,
   FibChannelIcon,
@@ -45,31 +43,12 @@ import {
   GannSquareFixedIcon,
   GannSquareIcon,
   GannFanIcon,
-  HeadAndShouldersIcon,
   KeepDrawingIcon,
   LockIcon,
   LongPositionIcon,
   MagnetIcon,
-  PatternIcon,
   PitchfanIcon,
   RectangleIcon,
-  CypherPatternIcon,
-  ABCDPatternIcon,
-  TrianglePatternIcon,
-  ThreeDrivesIcon,
-  ElliottImpulseIcon,
-  ElliottCorrectionIcon,
-  ElliottTriangleIcon,
-  ElliottDoubleComboIcon,
-  ElliottTripleComboIcon,
-  CyclicLinesIcon,
-  TimeCyclesIcon,
-  SineLineIcon,
-  PositionForecastIcon,
-  BarsPatternIcon,
-  GhostFeedIcon,
-  SectorIcon,
-  AnchoredVWAPIcon,
   FixedRangeVolumeProfileIcon,
   AnchoredVolumeProfileIcon,
   PriceRangeIcon,
@@ -77,8 +56,6 @@ import {
   DateAndPriceRangeIcon,
   RulerIcon,
   ShortPositionIcon,
-  SmileIcon,
-  TextIcon,
   TrashIcon,
   TrendLineIcon,
   // Distinct glyphs for the trend-line menu tools that shared one generic
@@ -98,34 +75,15 @@ import {
   VerticalLineIcon,
   RayIcon,
   ExtendedLineIcon,
-  TriangleIcon,
   ZoomInIcon,
-  HighlighterIcon,
-  ArrowMarkerIcon,
-  ArrowMarkUpIcon,
-  ArrowMarkDownIcon,
   RotatedRectangleIcon,
   PathIcon,
   CircleIcon,
-  PolylineIcon,
-  ArcIcon,
   CurveIcon,
   DoubleCurveIcon,
-  NoteIcon,
-  PriceNoteIcon,
-  PinIcon,
-  TableIcon,
-  CalloutIcon,
-  CommentIcon,
-  PriceLabelIcon,
-  SignpostIcon,
-  FlagMarkIcon,
-  ImageIcon,
 } from "./icons.tsx";
 import { FavoriteButton, MenuDivider, MenuItem, MenuTitle, Popover, Switch } from "./ui.tsx";
 import { notAvailable } from "./notAvailable.ts";
-
-const IconsPicker = lazy(() => import("./IconsPicker.tsx").then((m) => ({ default: m.IconsPicker })));
 
 type Icon = ComponentType<{ className?: string; strokeWidth?: number }>;
 
@@ -227,42 +185,6 @@ const GROUPS: ToolGroup[] = [
     ],
   },
   {
-    id: "patterns",
-    label: "Patterns",
-    // TradingView opens this group on its XABCD pattern.
-    sections: [
-      {
-        title: "Chart patterns",
-        tools: [
-          { tool: "xabcd", icon: PatternIcon, label: "XABCD pattern" },
-          { tool: "cypher", icon: CypherPatternIcon, label: "Cypher pattern" },
-          { tool: "headshoulders", icon: HeadAndShouldersIcon, label: "Head and shoulders" },
-          { tool: "abcd", icon: ABCDPatternIcon, label: "ABCD pattern" },
-          { tool: "trianglepattern", icon: TrianglePatternIcon, label: "Triangle pattern" },
-          { tool: "threedrives", icon: ThreeDrivesIcon, label: "Three drives pattern" },
-        ],
-      },
-      {
-        title: "Elliott waves",
-        tools: [
-          { tool: "elliottimpulse", icon: ElliottImpulseIcon, label: "Elliott impulse wave (1·2·3·4·5)" },
-          { tool: "elliottcorrection", icon: ElliottCorrectionIcon, label: "Elliott correction wave (A·B·C)" },
-          { tool: "elliotttriangle", icon: ElliottTriangleIcon, label: "Elliott triangle wave (A·B·C·D·E)" },
-          { tool: "elliottdouble", icon: ElliottDoubleComboIcon, label: "Elliott double combo wave (W·X·Y)" },
-          { tool: "elliotttriple", icon: ElliottTripleComboIcon, label: "Elliott triple combo wave (W·X·Y·X·Z)" },
-        ],
-      },
-      {
-        title: "Cycles",
-        tools: [
-          { tool: "cycliclines", icon: CyclicLinesIcon, label: "Cyclic lines" },
-          { tool: "timecycles", icon: TimeCyclesIcon, label: "Time cycles" },
-          { tool: "sineline", icon: SineLineIcon, label: "Sine line" },
-        ],
-      },
-    ],
-  },
-  {
     id: "forecast",
     label: "Forecasting and measurement tools",
     sections: [
@@ -271,16 +193,11 @@ const GROUPS: ToolGroup[] = [
         tools: [
           { tool: "long-position", icon: LongPositionIcon, label: "Long position" },
           { tool: "short-position", icon: ShortPositionIcon, label: "Short position" },
-          { tool: "forecast", icon: PositionForecastIcon, label: "Position forecast" },
-          { tool: "barspattern", icon: BarsPatternIcon, label: "Bars pattern" },
-          { tool: "ghostfeed", icon: GhostFeedIcon, label: "Ghost feed" },
-          { tool: "sector", icon: SectorIcon, label: "Sector" },
         ],
       },
       {
         title: "Volume-based",
         tools: [
-          { tool: "anchoredvwap", icon: AnchoredVWAPIcon, label: "Anchored VWAP" },
           { tool: "frvp", icon: FixedRangeVolumeProfileIcon, label: "Fixed range volume profile" },
           { tool: "avp", icon: AnchoredVolumeProfileIcon, label: "Anchored volume profile" },
         ],
@@ -299,21 +216,10 @@ const GROUPS: ToolGroup[] = [
     id: "shapes",
     label: "Geometric shapes",
     sections: [
-      // TradingView opens this group on its Brush.
-      {
-        title: "Brushes",
-        tools: [
-          { tool: "brush", icon: BrushIcon, label: "Brush" },
-          { tool: "highlighter", icon: HighlighterIcon, label: "Highlighter" },
-        ],
-      },
       {
         title: "Arrows",
         tools: [
-          { tool: "arrowmarker", icon: ArrowMarkerIcon, label: "Arrow marker" },
           { tool: "arrow", icon: ArrowIcon, label: "Arrow" },
-          { tool: "arrowup", icon: ArrowMarkUpIcon, label: "Arrow mark up" },
-          { tool: "arrowdown", icon: ArrowMarkDownIcon, label: "Arrow mark down" },
         ],
       },
       {
@@ -323,36 +229,10 @@ const GROUPS: ToolGroup[] = [
           { tool: "rotatedrect", icon: RotatedRectangleIcon, label: "Rotated rectangle" },
           { tool: "path", icon: PathIcon, label: "Path" },
           { tool: "circle", icon: CircleIcon, label: "Circle" },
-          { tool: "ellipse", icon: EllipseIcon, label: "Ellipse" },
-          { tool: "polyline", icon: PolylineIcon, label: "Polyline" },
-          { tool: "triangle", icon: TriangleIcon, label: "Triangle" },
-          { tool: "arc", icon: ArcIcon, label: "Arc" },
           { tool: "curve", icon: CurveIcon, label: "Curve" },
           { tool: "doublecurve", icon: DoubleCurveIcon, label: "Double curve" },
         ],
       },
-    ],
-  },
-  {
-    id: "text",
-    label: "Annotation tools",
-    sections: [
-      {
-        title: "Text and notes",
-        tools: [
-          { tool: "text", icon: TextIcon, label: "Text" },
-          { tool: "textnote", icon: NoteIcon, label: "Note" },
-          { tool: "pricenote", icon: PriceNoteIcon, label: "Price note" },
-          { tool: "pin", icon: PinIcon, label: "Pin" },
-          { tool: "table", icon: TableIcon, label: "Table" },
-          { tool: "callout", icon: CalloutIcon, label: "Callout" },
-          { tool: "comment", icon: CommentIcon, label: "Comment" },
-          { tool: "pricelabel", icon: PriceLabelIcon, label: "Price label" },
-          { tool: "signpost", icon: SignpostIcon, label: "Signpost" },
-          { tool: "flagmark", icon: FlagMarkIcon, label: "Flag mark" },
-        ],
-      },
-      { title: "Content", tools: [{ tool: "image", icon: ImageIcon, label: "Image" }] },
     ],
   },
 ];
@@ -392,18 +272,11 @@ const CURSOR_TOOLS: { mode: CursorMode; icon: ToolMeta["icon"]; label: string }[
   { mode: "demonstration", icon: DemonstrationIcon, label: "Demonstration" },
 ];
 
-const PICKER_TOOLS: ToolMeta[] = [
-  { tool: "emoji", label: "Emoji", icon: SmileIcon },
-  // The "Icon" tool places the currently selected FontAwesome icon marker
-  // on the chart (icontools.ts) — named for what it inserts, not the
-  // vague "Icon".
-  { tool: "icon", label: "Icon marker", icon: SmileIcon },
-];
 const MEASURE_TOOL: ToolMeta = { tool: "measure", label: "Measure", icon: RulerIcon };
 const FAVORITE_TOOLS = new Map<string, ToolMeta & { mode?: CursorMode }>([
   ...GROUPS.flatMap(allTools).map((tool) => [tool.tool, tool] as const),
   ...CURSOR_TOOLS.map((cursor) => [`cursor:${cursor.mode}`, { ...cursor, tool: "none" as const }] as const),
-  ...[...PICKER_TOOLS, MEASURE_TOOL].map((tool) => [tool.tool, tool] as const),
+  ...[MEASURE_TOOL].map((tool) => [tool.tool, tool] as const),
 ]);
 
 function FavoriteToolRow({ id, label, icon: IconComponent, hint, selected, onPick, favorites, onToggleFavorite }: {
@@ -741,45 +614,7 @@ export function LeftToolbar(p: LeftToolbarProps) {
             ))}
           </ToolCell>
         );
-        if (g.id !== "text") return [cell];
-        // TradingView shows the Icons/Emoji group as the emoji icon button.
-        const Shown: Icon = () => <SmileIcon className="h-[28px] w-[28px]" />;
-        return [
-          cell,
-          <ToolCell
-            key="icons"
-            title="Icons"
-            icon={Shown}
-            active={open === "icons"}
-            onClick={() => setOpen(open === "icons" ? null : "icons")}
-            onChevron={() => setOpen(open === "icons" ? null : "icons")}
-            chevronLabel="Icons"
-            menuOpen={open === "icons"}
-          >
-            {PICKER_TOOLS.map((tool) => (
-              <FavoriteToolRow
-                key={tool.tool}
-                id={tool.tool}
-                label={tool.label}
-                icon={tool.icon}
-                selected={p.drawingTool === tool.tool}
-                onPick={() => pick("icons", tool.tool)}
-                {...favoriteProps}
-              />
-            ))}
-            <MenuDivider />
-            {open === "icons" && (
-              <Suspense fallback={null}>
-                <IconsPicker
-                  onPick={(kind) => {
-                    p.onDrawingTool(kind);
-                    setOpen(null);
-                  }}
-                />
-              </Suspense>
-            )}
-          </ToolCell>,
-        ];
+        return [cell];
       })}
 
       <Divider />

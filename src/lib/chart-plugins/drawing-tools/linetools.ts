@@ -20,10 +20,7 @@ export type LineToolType =
   | "pitchfork"
   | "schiffpitchfork"
   | "modschiffpitchfork"
-  | "insidepitchfork"
-  | "cycliclines"
-  | "timecycles"
-  | "sineline";
+  | "insidepitchfork";
 
 interface LineToolSpec {
   points: number;
@@ -45,10 +42,6 @@ export const LINE_TOOLS: Record<LineToolType, LineToolSpec> = {
   schiffpitchfork: { points: 3, color: "#f23645", name: "Schiff pitchfork" },
   modschiffpitchfork: { points: 3, color: "#f23645", name: "Modified Schiff pitchfork" },
   insidepitchfork: { points: 3, color: "#f23645", name: "Inside pitchfork" },
-  // Cycles (line-tool-cyclic-lines, -time-cycles, -sine-line).
-  cycliclines: { points: 2, color: "#80ccdb", name: "Cyclic lines" },
-  timecycles: { points: 2, color: "#159980", name: "Time cycles" },
-  sineline: { points: 2, color: "#159980", name: "Sine line" },
 };
 
 const FONT = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
@@ -133,66 +126,6 @@ export function pitchforkSegments(type: LineToolType, pts: P[], paneW: number, p
     if (fu) seg(up, fu);
     const fd = far(down);
     if (fd) seg(down, fd);
-  }
-  return segs;
-}
-
-/** X positions of the cyclic lines' verticals across the pane (M3 —
- * mirrors renderLineTool's loop, so the hit test sees every vertical the
- * renderer draws, not just the a→b diagonal). */
-export function cyclicLineXs(a: P, b: P, paneW: number): number[] {
-  const step = b.x - a.x;
-  const xs: number[] = [];
-  if (Math.abs(step) < 1) return xs;
-  for (let x = a.x; step > 0 ? x <= paneW : x >= 0; x += step) xs.push(x);
-  return xs;
-}
-
-/**
- * Sampled chords of the time cycles' half-circle arcs across the pane
- * (M3 — mirrors renderLineTool: arc centre (x+1+w/2, a.y), radius w/2,
- * upper half; the filled half-disc's diameter is a visible edge too).
- */
-export function timeCycleSegments(a: P, b: P, paneW: number): LineSeg[] {
-  const w = Math.abs(a.x - b.x);
-  const segs: LineSeg[] = [];
-  if (w < 1) return segs;
-  const left = Math.min(a.x, b.x);
-  let start = left;
-  while (start > -w) start -= w;
-  for (let x = start; x < paneW; x += w) {
-    const cx = x + 1 + w / 2;
-    const cy = a.y;
-    const r = w / 2;
-    const steps = 12;
-    let prev: P = { x: cx - r, y: cy };
-    for (let i = 1; i <= steps; i++) {
-      const th = Math.PI + (i / steps) * Math.PI;
-      const pt: P = { x: cx + r * Math.cos(th), y: cy + r * Math.sin(th) };
-      segs.push({ x1: prev.x, y1: prev.y, x2: pt.x, y2: pt.y });
-      prev = pt;
-    }
-    segs.push({ x1: x + 1, y1: cy, x2: x + 1 + w, y2: cy });
-  }
-  return segs;
-}
-
-/** Sampled chords of the sine line's wave across the pane (M3 — mirrors
- * renderLineTool's sampling, step max(1, w/30)). */
-export function sineLineSegments(a: P, b: P, paneW: number): LineSeg[] {
-  const w = Math.abs(a.x - b.x);
-  const h = b.y - a.y;
-  const segs: LineSeg[] = [];
-  if (w < 1) return segs;
-  const period = 2 * w;
-  const x0 = a.x > 0 ? a.x - Math.ceil(a.x / period) * period : a.x + Math.floor(-a.x / period) * period;
-  const stepX = Math.max(1, w / 30);
-  const yAt = (k: number) => a.y + (Math.sin((k * Math.PI) / w - Math.PI / 2) * h) / 2 + h / 2;
-  let prev: P = { x: x0, y: yAt(0) };
-  for (let k = stepX; k <= paneW - x0 + stepX; k += stepX) {
-    const pt: P = { x: x0 + k, y: yAt(k) };
-    segs.push({ x1: prev.x, y1: prev.y, x2: pt.x, y2: pt.y });
-    prev = pt;
   }
   return segs;
 }
@@ -291,62 +224,6 @@ export function renderLineTool(scope: BitmapCoordinatesRenderingScope, e: Resolv
     case "regression":
       renderRegression(ctx, e, info, line, fillPoly);
       break;
-    case "cycliclines": {
-      const [a, b] = pts;
-      if (!a || !b) break;
-      // A vertical line every (point 2 − point 1), from point 1 to the screen edge.
-      const step = b.x - a.x;
-      line(a, b, "#808080", 1, [4, 4]);
-      if (Math.abs(step) < 1) break;
-      for (let x = a.x; step > 0 ? x <= W : x >= 0; x += step) line({ x, y: 0 }, { x, y: H }, d.color, width);
-      break;
-    }
-    case "timecycles": {
-      const [a, b] = pts;
-      if (!a || !b) break;
-      // Half circles as wide as the two points are apart, repeated both ways along point 1's price.
-      const w = Math.abs(a.x - b.x);
-      if (w < 1) break;
-      const left = Math.min(a.x, b.x);
-      let start = left;
-      while (start > -w) start -= w;
-      for (let x = start; x < W; x += w) {
-        ctx.save();
-        ctx.translate(x + 1, a.y);
-        ctx.scale(w, w);
-        ctx.beginPath();
-        ctx.arc(0.5, 0, 0.5, Math.PI, 0, false);
-        ctx.restore();
-        ctx.fillStyle = d.fillColor ? rgba(d.fillColor, d.fillOpacity ?? 0.5) : "rgba(106, 168, 79, 0.5)";
-        ctx.fill();
-        ctx.strokeStyle = d.color;
-        ctx.lineWidth = width;
-        ctx.stroke();
-      }
-      break;
-    }
-    case "sineline": {
-      const [a, b] = pts;
-      if (!a || !b) break;
-      // Half period = the points' x gap, amplitude = their y gap; it runs across the pane.
-      const w = Math.abs(a.x - b.x);
-      const h = b.y - a.y;
-      if (w < 1) break;
-      const period = 2 * w;
-      const x0 = a.x > 0 ? a.x - Math.ceil(a.x / period) * period : a.x + Math.floor(-a.x / period) * period;
-      ctx.beginPath();
-      ctx.setLineDash(dash);
-      ctx.moveTo(x0, a.y);
-      const stepX = Math.max(1, w / 30);
-      for (let k = 1; k <= W - x0 + stepX; k += stepX) {
-        ctx.lineTo(x0 + k, a.y + (Math.sin((k * Math.PI) / w - Math.PI / 2) * h) / 2 + h / 2);
-      }
-      ctx.strokeStyle = d.color;
-      ctx.lineWidth = width;
-      ctx.stroke();
-      ctx.setLineDash([]);
-      break;
-    }
     default:
       renderPitchfork(type, pts, d.color, width, line, fillPoly, d.fillOpacity ?? 0.2);
   }

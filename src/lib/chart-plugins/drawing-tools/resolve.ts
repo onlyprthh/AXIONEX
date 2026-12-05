@@ -5,11 +5,8 @@ import { chartClockFor } from "../../chart-time.ts";
 import { controlPoints as defaultControlPoints, curvePath, extendedCurveSamples } from "./shapetools.ts";
 import { fibLevelColor } from "./fibtools.ts";
 import {
-  cyclicLineXs,
   pitchforkSegments,
   regressionFit,
-  sineLineSegments,
-  timeCycleSegments,
   type LineSeg,
 } from "./linetools.ts";
 
@@ -195,13 +192,6 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
     entry.extendedCurve = extendedCurveSamples(path, ctx.chart.timeScale().width(), !!d.extendLeft, !!d.extendRight);
   }
   if (entry.pts) {
-    // Sector: the third point is shown on the circle through the second.
-    const [s0, s1, s2] = entry.pts;
-    if (d.type === "sector" && s0 && s1 && s2) {
-      const r = Math.hypot(s1.x - s0.x, s1.y - s0.y);
-      const l = Math.hypot(s2.x - s0.x, s2.y - s0.y) || 1;
-      entry.pts[2] = { x: s0.x + ((s2.x - s0.x) / l) * r, y: s0.y + ((s2.y - s0.y) / l) * r };
-    }
     // Trend angle keeps its screen angle and length (TradingView stores both):
     // the second point is derived from the first.
     const a = entry.pts[0];
@@ -232,7 +222,6 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
   // these types (and to a chart that reports a pane size): any other
   // point-list tool keeps the old anchor-polyline hit test.
   if (EXTENDED_SEG_TYPES.has(d.type) && entry.pts && entry.pts.length >= 2) {
-    const [a, b] = entry.pts;
     if (d.type === "regression") {
       entry.extendedSegs = regressionSegments(d, ctx);
     } else {
@@ -245,15 +234,6 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
           d.type === "insidepitchfork"
         ) {
           const segs = pitchforkSegments(d.type, entry.pts, pane.w, pane.h);
-          if (segs.length) entry.extendedSegs = segs;
-        } else if (d.type === "cycliclines") {
-          const xs = cyclicLineXs(a!, b!, pane.w);
-          if (xs.length) entry.extendedSegs = xs.map((x) => ({ x1: x, y1: 0, x2: x, y2: pane.h }));
-        } else if (d.type === "timecycles") {
-          const segs = timeCycleSegments(a!, b!, pane.w);
-          if (segs.length) entry.extendedSegs = segs;
-        } else if (d.type === "sineline") {
-          const segs = sineLineSegments(a!, b!, pane.w);
           if (segs.length) entry.extendedSegs = segs;
         }
       }
@@ -379,9 +359,6 @@ const EXTENDED_SEG_TYPES = new Set([
   "modschiffpitchfork",
   "insidepitchfork",
   "regression",
-  "cycliclines",
-  "timecycles",
-  "sineline",
 ]);
 
 /** Pane size in CSS px, or null when the chart does not report one

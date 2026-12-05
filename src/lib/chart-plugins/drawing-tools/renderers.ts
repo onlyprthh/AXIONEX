@@ -8,9 +8,6 @@ import { renderFibTool } from "./fibtools";
 import { renderLineTool } from "./linetools";
 import { renderMeasureTool } from "./measuretools";
 import { renderShapeTool } from "./shapetools";
-import { imageCorners, renderAnnotationTool } from "./annotationtools";
-import { renderIconTool } from "./icontools";
-import { renderPattern } from "./patterns";
 
 /**
  * The one handle system for every drawing tool. Real TradingView's
@@ -133,9 +130,6 @@ export function renderEntry(
     case "channel":
       renderChannel(scope, e);
       break;
-    case "ellipse":
-      renderEllipse(scope, e);
-      break;
     case "arrow":
       // TradingView's Arrow is a trendline sibling (its own help page,
       // read 28 Nov 2026): same line, midpoint handle, middle-point dot,
@@ -143,32 +137,8 @@ export function renderEntry(
       // arrowhead, so a legacy arrow without the field keeps its head.
       renderTrendline(scope, e, info, true);
       break;
-    case "triangle":
-      renderTriangle(scope, e);
-      break;
-    case "text":
-      renderText(scope, e);
-      break;
     case "fibextension":
       renderFibonacci(scope, e);
-      break;
-    case "brush":
-    case "highlighter":
-      renderBrush(scope, e);
-      break;
-    case "xabcd":
-    case "cypher":
-    case "abcd":
-    case "headshoulders":
-    case "trianglepattern":
-    case "threedrives":
-    case "elliottimpulse":
-    case "elliottcorrection":
-    case "elliotttriangle":
-    case "elliottdouble":
-    case "elliotttriple":
-      renderPattern(scope, e, e.state === "preview");
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     case "horzray":
     case "crossline":
@@ -180,9 +150,6 @@ export function renderEntry(
     case "schiffpitchfork":
     case "modschiffpitchfork":
     case "insidepitchfork":
-    case "cycliclines":
-    case "timecycles":
-    case "sineline":
       renderLineTool(scope, e, info);
       if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
@@ -208,11 +175,6 @@ export function renderEntry(
         for (const p of handles) drawHandle(scope, toBitmap(scope, p.x, p.y));
       }
       break;
-    case "forecast":
-    case "barspattern":
-    case "ghostfeed":
-    case "sector":
-    case "anchoredvwap":
     case "frvp":
     case "avp":
     case "pricerange":
@@ -221,14 +183,9 @@ export function renderEntry(
       renderMeasureTool(scope, e, info);
       if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
-    case "arrowmarker":
-    case "arrowup":
-    case "arrowdown":
     case "rotatedrect":
     case "path":
     case "circle":
-    case "polyline":
-    case "arc":
     case "curve":
     case "doublecurve":
       renderShapeTool(scope, e);
@@ -238,30 +195,6 @@ export function renderEntry(
         for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
         for (const p of e.controlPts ?? []) drawSquareHandle(scope, toBitmap(scope, p.x, p.y));
       }
-      break;
-    case "textnote":
-    case "pricenote":
-    case "pin":
-    case "table":
-    case "callout":
-    case "comment":
-    case "pricelabel":
-    case "signpost":
-    case "flagmark":
-      renderAnnotationTool(scope, e, info);
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
-      break;
-    case "image": {
-      renderAnnotationTool(scope, e, info);
-      const c = e.pts?.[0];
-      if (e.state === "selected" && c && e.d.cssWidth && e.d.cssHeight) {
-        for (const q of imageCorners(c, e.d.cssWidth, e.d.cssHeight)) drawHandle(scope, toBitmap(scope, q.x, q.y));
-      }
-      break;
-    }
-    case "icon":
-    case "emoji":
-      for (const p of renderIconTool(scope, e, info)) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
     default:
       break;
@@ -273,33 +206,6 @@ export function renderEntry(
 
 // ── Parity tools: vertical / channel / shapes / text ─────────────────────────
 
-// Brush: the stroke as a smooth round-jointed line, with handles at both ends
-// while hovered or selected.
-function renderBrush(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  const pts = e.pts ?? [];
-  if (pts.length < 2) return;
-  const ctx = scope.context;
-  ctx.save();
-  ctx.beginPath();
-  const first = toBitmap(scope, pts[0]!.x, pts[0]!.y);
-  ctx.moveTo(first.x, first.y);
-  for (let i = 1; i < pts.length; i++) {
-    const b = toBitmap(scope, pts[i]!.x, pts[i]!.y);
-    ctx.lineTo(b.x, b.y);
-  }
-  ctx.strokeStyle = e.d.color;
-  ctx.lineWidth = (e.d.width ?? 2) * scope.horizontalPixelRatio;
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
-  ctx.stroke();
-  ctx.restore();
-  if (showHandles(e)) {
-    drawHandle(scope, first);
-    const last = pts[pts.length - 1]!;
-    drawHandle(scope, toBitmap(scope, last.x, last.y));
-  }
-}
 
 function renderVertical(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
   if (e.x1 === null) return;
@@ -354,25 +260,6 @@ function renderChannel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry)
   }
 }
 
-function renderEllipse(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
-  const a = toBitmap(scope, e.x1, e.y1);
-  const b = toBitmap(scope, e.x2, e.y2);
-  const ctx = scope.context;
-  const cx = (a.x + b.x) / 2;
-  const cy = (a.y + b.y) / 2;
-  ctx.save();
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
-  ctx.fillStyle = hexToRgba(e.d.fillColor ?? e.d.color, e.d.fillOpacity ?? RECT_FILL_ALPHA);
-  ctx.fill();
-  ctx.strokeStyle = e.d.color;
-  ctx.lineWidth = sharpDrawingWidth(e.d.width) * scope.verticalPixelRatio;
-  applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
-  ctx.stroke();
-  ctx.restore();
-  if (showHandles(e)) drawRectHandles(scope, a, b);
-}
 
 function drawArrowhead(
   scope: BitmapCoordinatesRenderingScope,
@@ -395,77 +282,6 @@ function drawArrowhead(
   ctx.restore();
 }
 
-function renderTriangle(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
-  const a = toBitmap(scope, e.x1, e.y1);
-  const b = toBitmap(scope, e.x2, e.y2);
-  const ctx = scope.context;
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo((a.x + b.x) / 2, a.y);
-  ctx.lineTo(b.x, b.y);
-  ctx.lineTo(a.x, b.y);
-  ctx.closePath();
-  ctx.fillStyle = hexToRgba(e.d.fillColor ?? e.d.color, e.d.fillOpacity ?? RECT_FILL_ALPHA);
-  ctx.fill();
-  ctx.strokeStyle = e.d.color;
-  ctx.lineWidth = (e.d.width ?? 1.5) * scope.verticalPixelRatio;
-  applyDash(scope, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
-  ctx.stroke();
-  ctx.restore();
-  if (showHandles(e)) {
-    drawHandle(scope, a);
-    drawHandle(scope, b);
-  }
-}
-
-function textFont(d: ResolvedEntry["d"], sizePx: number): string {
-  const style = d.italic ? "italic " : "";
-  const weight = d.bold ? "bold " : "";
-  return `${style}${weight}${Math.round(sizePx)}px sans-serif`;
-}
-
-function renderText(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.x1 === null || e.y1 === null) return;
-  const ctx = scope.context;
-  const hpr = scope.horizontalPixelRatio;
-  const size = (e.d.fontSize ?? 14) * scope.verticalPixelRatio;
-  const lines = (e.d.text ?? "Text").split("\n");
-  const at = toBitmap(scope, e.x1, e.y1);
-  const lineH = size * 1.3;
-  const pad = 4 * hpr;
-
-  ctx.save();
-  ctx.font = textFont(e.d, size);
-  ctx.textBaseline = "top";
-
-  const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
-  const boxW = textW + pad * 2;
-  const boxH = lines.length * lineH + pad * 2;
-  const bx = at.x - pad;
-  const by = at.y - pad;
-
-  if (e.d.textBg) {
-    ctx.fillStyle = e.d.textBgColor ?? "#1e222d";
-    ctx.fillRect(bx, by, boxW, boxH);
-  }
-  if (e.d.textBorder) {
-    ctx.strokeStyle = e.d.textBorderColor ?? e.d.color;
-    ctx.lineWidth = hpr;
-    ctx.strokeRect(bx, by, boxW, boxH);
-  }
-
-  ctx.fillStyle = e.d.color;
-  lines.forEach((l, i) => ctx.fillText(l, at.x, at.y + i * lineH));
-
-  if (showHandles(e)) {
-    ctx.strokeStyle = e.d.color;
-    ctx.lineWidth = hpr;
-    ctx.setLineDash([3 * hpr, 3 * hpr]);
-    ctx.strokeRect(bx, by, boxW, boxH);
-  }
-  ctx.restore();
-}
 
 // ── Position tool (long/short risk-reward) ───────────────────────────────────
 // TradingView's look (owner's TV video, 3 Dec 2026 — measured, not the
@@ -1039,17 +855,6 @@ export function renderRectangle(scope: BitmapCoordinatesRenderingScope, e: Resol
   }
   ctx.restore();
   if (showHandles(e)) drawRectangleHandles(scope, { x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 });
-}
-
-/**
- * The four corners of a bounding box (ellipse keeps these — its edge
- * midpoints were not verified on live TradingView, so they stay unchanged).
- */
-function drawRectHandles(scope: BitmapCoordinatesRenderingScope, a: BPt, b: BPt): void {
-  drawHandle(scope, a);
-  drawHandle(scope, b);
-  drawHandle(scope, { x: a.x, y: b.y });
-  drawHandle(scope, { x: b.x, y: a.y });
 }
 
 /**

@@ -118,11 +118,6 @@ export type HitRegion =
   | { kind: "vertex"; index: number }
   /** A curve's control point (bends the curve; not an anchor). */
   | { kind: "controlPoint"; index: number }
-  /** Icon / emoji: a corner resizes (index 0–3), just outside one rotates. */
-  | { kind: "iconCorner"; index: number }
-  | { kind: "iconRotate"; index: number }
-  /** Image: a corner (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right). */
-  | { kind: "imageCorner"; index: number };
 
 export interface Hit {
   id: string;
@@ -155,8 +150,6 @@ export interface DrawingCallbacks {
   onRequestSettings?: (id: string) => void;
   /** Open the in-place text editor on a text drawing (a table's cell row / column). */
   onEditText?: (id: string, cell?: [number, number]) => void;
-  /** An Image drawing was placed: ask for the picture. */
-  onPickImage?: (id: string) => void;
   /** Right-click on a drawing — open a context menu at the given client coords. */
   onContextMenu?: (id: string, clientX: number, clientY: number) => void;
   /** Alt+T/H/F/R shortcut pressed — arm the given tool. */

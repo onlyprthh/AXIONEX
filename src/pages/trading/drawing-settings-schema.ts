@@ -115,8 +115,6 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapabilities> = {
   crossline: cap({ hasTextTab: true }),
   rectangle: cap({ hasTextTab: true, inlineText: true, fillable: true }),
   rotatedrect: cap({ hasTextTab: true, fillable: true }),
-  ellipse: cap({ hasTextTab: true, fillable: true }),
-  triangle: cap({ hasTextTab: true, fillable: true }),
   channel: cap({ hasTextTab: true, fillable: true }),
   flatbottom: cap({ hasTextTab: true }),
   disjointchannel: cap({ hasTextTab: true }),
@@ -136,12 +134,6 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapabilities> = {
   // Path has no text label on TradingView (TEXT_TOOLS excludes it) and
   // no fill — its only Style controls are the line and the end markers.
   path: cap({}),
-  // Patterns fill (toolbar fill button) — dialog FILLABLE never had them.
-  xabcd: cap({ fillable: true }),
-  cypher: cap({ fillable: true }),
-  headshoulders: cap({ fillable: true }),
-  trianglepattern: cap({ fillable: true }),
-  text: cap({ hasTextTab: true }),
 };
 
 export function capabilitiesFor(type: string): ToolCapabilities {
@@ -205,7 +197,7 @@ function schema(tool: DrawingType, fields: SettingsField[], opts: Partial<ToolSe
     title: (d) => d.type.charAt(0).toUpperCase() + d.type.slice(1),
     tabs,
     defaultTab,
-    fields: fields.map(f => f.key === "width" ? { ...f, default: tool === "highlighter" ? 20 : f.default, clamp: numericClampFor(tool, "width")! } : f),
+    fields: fields.map(f => f.key === "width" ? { ...f, clamp: numericClampFor(tool, "width")! } : f),
     inlineText: false,
     templateScope: "tool",
     ...rest,

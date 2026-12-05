@@ -211,22 +211,6 @@ describe("fast-stroke performance", () => {
     expect(built.onAdd).toHaveBeenCalledTimes(1);
   });
 
-  it("touch brush stroke: ~1 resolve per frame, all points sampled", () => {
-    built = buildManager("brush");
-    built.manager.setDrawings(seedDrawings());
-    resolveSpy = vi.spyOn(DrawingsPrimitive.prototype, "resolveDrawing");
-    const resolves0 = resolveSpy.mock.calls.length;
-    touch("touchstart", built.container, 100, 300);
-    stroke(built, 120, [100, 300], [700, 120], "touch");
-    touch("touchend", window, 700, 120);
-    flushRaf(built);
-    const resolves = resolveSpy.mock.calls.length - resolves0;
-    expect(resolves).toBeLessThan(300);
-    const added = built.onAdd.mock.calls[0]?.[0] as DrawingLine | undefined;
-    expect(added?.points?.length).toBeGreaterThanOrEqual(100);
-    expect(built.onAdd).toHaveBeenCalledTimes(1);
-  });
-
   it("mouse body-drag: ~1 resolve per frame, no React update mid-drag", () => {
     built = buildManager("none");
     built.manager.setDrawings(seedDrawings());

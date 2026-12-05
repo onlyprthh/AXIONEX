@@ -172,26 +172,11 @@ export type DrawingTool =
   | "ray"
   | "extended"
   | "channel"
-  | "text"
   | "fibextension"
-  | "ellipse"
   | "arrow"
-  | "triangle"
   | "position"
   | "long-position"
   | "short-position"
-  | "brush"
-  | "xabcd"
-  | "cypher"
-  | "abcd"
-  | "headshoulders"
-  | "trianglepattern"
-  | "threedrives"
-  | "elliottimpulse"
-  | "elliottcorrection"
-  | "elliotttriangle"
-  | "elliottdouble"
-  | "elliotttriple"
   | "infoline"
   | "horzray"
   | "crossline"
@@ -203,42 +188,16 @@ export type DrawingTool =
   | "schiffpitchfork"
   | "modschiffpitchfork"
   | "insidepitchfork"
-  | "cycliclines"
-  | "timecycles"
-  | "sineline"
-  | "forecast"
-  | "barspattern"
-  | "ghostfeed"
-  | "sector"
-  | "anchoredvwap"
   | "frvp"
   | "avp"
   | "pricerange"
   | "daterange"
   | "datepricerange"
-  | "arrowmarker"
-  | "arrowup"
-  | "arrowdown"
   | "rotatedrect"
   | "path"
   | "circle"
-  | "polyline"
-  | "arc"
   | "curve"
   | "doublecurve"
-  | "textnote"
-  | "pricenote"
-  | "pin"
-  | "table"
-  | "callout"
-  | "comment"
-  | "pricelabel"
-  | "signpost"
-  | "flagmark"
-  | "image"
-  | "icon"
-  | "emoji"
-  | "highlighter"
   | "fibextension3"
   | "fibchannel"
   | "fibtimezone"
@@ -318,8 +277,6 @@ export const TEXT_TOOLS: ReadonlySet<DrawingType> = new Set([
   "crossline",
   "rectangle",
   "rotatedrect",
-  "ellipse",
-  "triangle",
   "channel",
   "flatbottom",
   "disjointchannel",
@@ -634,14 +591,14 @@ export const DEFAULT_DRAWING_STROKE = 2;
 export const DEFAULT_DRAWING_COLOR = "#000000";
 export const MAX_DRAWING_STROKE = DEFAULT_DRAWING_STROKE;
 export const DRAWING_SELECTION_ACCENT = "#527d89";
-export function drawingWidthsFor(type: string): readonly number[] {
-  return type === "highlighter" ? [2, 5, 10, 20, 30] : DRAWING_WIDTHS;
+export function drawingWidthsFor(_type: string): readonly number[] {
+  return DRAWING_WIDTHS;
 }
-export function maximumDrawingWidth(type: string): number {
-  return type === "highlighter" ? 30 : MAX_DRAWING_STROKE;
+export function maximumDrawingWidth(_type: string): number {
+  return MAX_DRAWING_STROKE;
 }
 export function sharpDrawingWidth(width: number | undefined, type = ""): number {
-  return Math.max(0.5, Math.min(maximumDrawingWidth(type), typeof width === "number" && Number.isFinite(width) ? width : type === "highlighter" ? 20 : DEFAULT_DRAWING_STROKE));
+  return Math.max(0.5, Math.min(maximumDrawingWidth(type), typeof width === "number" && Number.isFinite(width) ? width : DEFAULT_DRAWING_STROKE));
 }
 const AUX_STROKES = ["middleLineWidth","rangeBorderWidth","fibLevelsWidth","profilePocWidth","profileVahWidth","profileValWidth","profileDevelopingPocWidth","profileDevelopingVaWidth"] as const;
 /** Pure width normalization: never changes anchors, ratios, fills or colours. */

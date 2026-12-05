@@ -95,10 +95,6 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
         v: vv,
       };
     }
-    case "ellipse": {
-      if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
-      return { x: (e.x1 + e.x2) / 2, y: (e.y1 + e.y2) / 2, angle: 0, h: h("center"), v: v("middle") };
-    }
     case "rotatedrect": {
       // The shape's points are its axis ends (a, b) plus the width point;
       // the axis midpoint is the rectangle's centre.
@@ -113,10 +109,6 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
         h: h("center"),
         v: v("middle"),
       };
-    }
-    case "triangle": {
-      if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
-      return { x: (e.x1 + e.x2) / 2, y: (e.y1 + 2 * e.y2) / 3, angle: 0, h: h("center"), v: v("middle") };
     }
     case "channel": {
       if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
