@@ -109,15 +109,7 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapabilities> = {
   // TradingView's Arrow is a trendline sibling: Text tab + inline text
   // (its own help page, read 28 Nov 2026) and alerts (same page).
   arrow: cap({ hasTextTab: true, inlineText: true, alertable: true }),
-  horizontal: cap({ hasTextTab: true, alertable: true }),
-  horzray: cap({ hasTextTab: true }),
-  vertical: cap({ hasTextTab: true }),
-  crossline: cap({ hasTextTab: true }),
   rectangle: cap({ hasTextTab: true, inlineText: true, fillable: true }),
-  rotatedrect: cap({ hasTextTab: true, fillable: true }),
-  channel: cap({ hasTextTab: true, fillable: true }),
-  flatbottom: cap({ hasTextTab: true }),
-  disjointchannel: cap({ hasTextTab: true }),
   fibonacci: cap({}),
   fibextension: cap({}),
   position: cap({}),
@@ -130,7 +122,6 @@ export const TOOL_CAPABILITIES: Record<string, ToolCapabilities> = {
   frvp: cap({}),
   avp: cap({}),
   curve: cap({ toolbarFill: true }),
-  doublecurve: cap({ toolbarFill: true }),
   // Path has no text label on TradingView (TEXT_TOOLS excludes it) and
   // no fill — its only Style controls are the line and the end markers.
   path: cap({}),
@@ -149,10 +140,10 @@ export const FILLABLE_TYPES: ReadonlySet<string> = new Set(
 
 /** The one text-colour set for the floating toolbar — derived from the table. */
 export const TEXT_COLORED_TYPES: ReadonlySet<string> = new Set(
-  ["trendline", "arrow", "horizontal", "vertical", "rectangle"],
+  ["trendline", "arrow", "rectangle"],
 );
 
-export const ALERTABLE_TYPES: ReadonlySet<string> = new Set(["horizontal", "trendline", "arrow"]);
+export const ALERTABLE_TYPES: ReadonlySet<string> = new Set(["trendline", "arrow"]);
 
 const lineFields = (color: string, width: number, consumes: string, lineStyle: import("./constants").DrawingLineStyle = "solid"): SettingsField[] => [
   { key: "color", kind: "color", label: "Line", tab: "style", default: color, consumes },
@@ -434,15 +425,6 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
       defaultTab: "inputs",
     },
   ),
-  horzray: schema(
-    "horzray",
-    [
-      ...lineFields("#2962ff", DEFAULT_DRAWING_STROKE, "linetools.ts:renderLineTool"),
-      { key: "showPriceLabels", kind: "toggle", label: "Price label", tab: "style", default: true, consumes: "drawings-primitive.ts:appendAxisViews" },
-      ...textFields(LABEL, "right", "middle", "#2962ff"),
-    ],
-    { title: () => "Horizontal ray", tabs: ["style", "text", "coordinates", "visibility"], defaultTab: "style", inlineText: true },
-  ),
   trendline: schema(
     "trendline",
     [
@@ -542,24 +524,6 @@ export const TOOL_SCHEMAS: Partial<Record<DrawingType, ToolSettingsSchema>> = {
     ],
     {
       title: () => "Curve",
-      tabs: ["style", "coordinates", "visibility"],
-      defaultTab: "style",
-    },
-  ),
-  doublecurve: schema(
-    "doublecurve",
-    [
-      ...lineFields("#673ab7", 2, CURVE),
-      { key: "arrowStart", kind: "toggle", label: "Arrow start", tab: "style", default: false, consumes: CURVE },
-      { key: "arrowEnd", kind: "toggle", label: "Arrow end", tab: "style", default: false, consumes: CURVE },
-      { key: "extendLeft", kind: "toggle", label: "Extend left", tab: "style", default: false, consumes: "resolve.ts:resolveEntry" },
-      { key: "extendRight", kind: "toggle", label: "Extend right", tab: "style", default: false, consumes: "resolve.ts:resolveEntry" },
-      { key: "showBackground", kind: "toggle", label: "Background", tab: "style", default: false, consumes: CURVE },
-      { key: "fillColor", kind: "color", label: "Fill", tab: "style", default: undefined, consumes: CURVE },
-      { key: "fillOpacity", kind: "opacity", label: "Fill opacity", tab: "style", default: DEFAULT_FILL_OPACITY, clamp: [0, 1], consumes: CURVE },
-    ],
-    {
-      title: () => "Double curve",
       tabs: ["style", "coordinates", "visibility"],
       defaultTab: "style",
     },

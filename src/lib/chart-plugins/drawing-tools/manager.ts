@@ -31,11 +31,9 @@ import { rememberTrendlineTextClick, trendlineTextClicks, rememberRectangleTextC
 import { pointToolSpec } from "./point-tools";
 import { DemonstrationPrimitive } from "./demonstration";
 import { MeasurePrimitive, type MeasurePoint } from "./measure";
-import { regressionFit } from "./linetools";
 import { isVolumeProfile, profilePoints } from "./volume-profile";
 import type { TickProfileSnapshot } from "../../../market/tickVolume.ts";
 import type { LtfProfileSnapshot } from "../../../market/ltfProfile.ts";
-import { alignGannIndex, alignGannPrice } from "./gann";
 
 // The pane cursor for each cursor tool (TradingView's pane--cursor-* classes:
 // dot and eraser are .cur images, demonstration and arrow the default arrow).
@@ -81,7 +79,7 @@ const MARQUEE_DRAG_THRESHOLD_PX = 4;
  * FRVP and the three range tools — a drag is their primary gesture. A
  * press-release without movement still waits for the second click, and
  * click-click still commits via placementStart. */
-const DRAG_COMMIT_TOOLS = new Set(["frvp", "daterange", "pricerange", "datepricerange", "curve", "doublecurve"]);
+const DRAG_COMMIT_TOOLS = new Set(["frvp", "daterange", "pricerange", "datepricerange", "curve"]);
 
 // Magnet mode: snap an anchor's price to the nearest O/H/L/C of the bar under
 // the cursor when within this many pixels (TradingView's "weak magnet").
@@ -96,15 +94,11 @@ const TOUCH_HIT_SCALE = 2;
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_CANCEL_PX = 10;
 
-// TradingView keyboard shortcuts, matched on physical key code: Alt+T/H/V/F,
+// TradingView keyboard shortcuts, matched on physical key code: Alt+T/F,
 // and Alt+Shift+R for the rectangle (plain Alt+R resets the chart there).
 const TOOL_SHORTCUTS: Record<string, DrawingTool> = {
   KeyT: "trendline",
-  KeyH: "horizontal",
-  KeyV: "vertical",
   KeyF: "fibonacci",
-  KeyJ: "horzray",
-  KeyC: "crossline",
 };
 const SHIFT_TOOL_SHORTCUTS: Record<string, DrawingTool> = {
   KeyR: "rectangle",
@@ -159,15 +153,14 @@ function definedOnly<T extends object>(obj: T): Partial<T> {
 
 /**
  * Tools whose text is edited in place on the chart (TradingView):
- * rectangles ("+ Add text"), arrows and horizontal rays. Every other
- * tool's text lives in the settings Text tab only — the standing rule
- * (owner decision 28 Nov 2026): NO inline text editing for trendlines
- * (nor horizontal / vertical lines, shapes, channels, …). Their edit
- * path is hover → floating toolbar → settings (A-039), like
- * TradingView. This mirrors the schema's `inlineText` capability.
+ * rectangles ("+ Add text") and arrows. Every other tool's text lives
+ * in the settings Text tab only — the standing rule (owner decision
+ * 28 Nov 2026): NO inline text editing for trendlines. Their edit path
+ * is hover → floating toolbar → settings (A-039), like TradingView.
+ * This mirrors the schema's `inlineText` capability.
  */
 const INLINE_TEXT_EDIT_TYPES: ReadonlySet<string> = new Set([
-  "rectangle", "arrow", "horzray",
+  "rectangle", "arrow",
 ]);
 
 /**
@@ -689,24 +682,13 @@ export class DrawingToolsManager {
       width: DEFAULT_DRAWING_STROKE,
       createdTf: this.timeframe,
     };
-    if (tool === "horizontal") return { ...base, type: "horizontal", price: p1.price };
-    if (tool === "vertical") return { ...base, type: "vertical", price: p1.price, time: p1.time };
     const two = { ...base, price: p1.price, time: p1.time, price2: p2.price, time2: p2.time };
-    if (tool === "ray") return { ...two, type: "trendline", extendRight: true };
     // Fib retracement / extension: the Trend line (connector) is a thin
     // dashed diagonal on TradingView (help-page screenshot) — dashed at
     // the global default width, matching the fib schema defaults; the
     // levels have their own style.
     if (tool === "fibonacci" || tool === "fibextension") {
       return { ...two, type: tool as DrawingType, width: DEFAULT_DRAWING_STROKE, lineStyle: "dashed" };
-    }
-    // TradingView's Info line: a trend line whose stats are always on.
-    if (tool === "infoline") return { ...two, type: "trendline", showStats: true, alwaysShowStats: true };
-    if (tool === "extended")
-      return { ...two, type: "trendline", extendLeft: true, extendRight: true };
-    if (tool === "channel") {
-      // Offset line defaults parallel and mirrored below so it's visible/draggable.
-      return { ...two, type: "channel", time3: p1.time, price3: 2 * p1.price - p2.price };
     }
     // TradingView's Arrow starts in its teal (#07BCD4, sampled from TV's
     // own Arrow help screenshot, 28 Nov 2026) with the head on its right
@@ -737,7 +719,7 @@ export class DrawingToolsManager {
     };
     // C1: curves store control points separately — points holds only the
     // two anchors, so time2/price2 mirror anchor b, not a control point.
-    if ((type === "curve" || type === "doublecurve") && points.length > 2) {
+    if (type === "curve" && points.length > 2) {
       const anchors = points.slice(0, 2);
       d = {
         ...d,
@@ -1487,7 +1469,7 @@ export class DrawingToolsManager {
         this.multi = { tool: this.tool as DrawingType, pts: [pt] };
         this.placing = { p1: pt, startX: pos.x, startY: pos.y };
       } else {
-        this.multi.pts.push(this.shiftAligned(this.multi.tool, pt, this.multi.pts[0]!, e.shiftKey));
+        this.multi.pts.push(pt);
       }
       const { tool, pts } = this.multi;
       const need = pointToolSpec(tool)!.points;
@@ -1499,10 +1481,8 @@ export class DrawingToolsManager {
       this.primitive.setPreview(this.makePoints(tool, [...pts, pt]));
       return;
     }
-    // One-click tools: lines through a point, and TradingView's position tools.
+    // One-click tools: TradingView's position tools.
     if (
-      this.tool === "horizontal" ||
-      this.tool === "vertical" ||
       this.tool === "long-position" ||
       this.tool === "short-position"
     ) {
@@ -1583,7 +1563,7 @@ export class DrawingToolsManager {
   private placingMove(pos: Pt, shiftKey: boolean): void {
     if (this.multi) {
       const raw = this.pointFor(pos, shiftKey, null);
-      const pt = raw && this.shiftAligned(this.multi.tool, raw, this.multi.pts[0]!, shiftKey);
+      const pt = raw;
       if (pt) {
         // Curves preview with their middle point(s) already placed (setLastPoint).
         const placed = [...this.multi.pts, pt];
@@ -1624,7 +1604,7 @@ export class DrawingToolsManager {
           // drag-committed curve without them would only re-derive the
           // defaults at resolve time and the Coordinates tab would show
           // no control point rows.
-          const all = (tool === "curve" || tool === "doublecurve") ? [...pts, ...this.curveControls(tool, pts)] : pts;
+          const all = tool === "curve" ? [...pts, ...this.curveControls(tool, pts)] : pts;
           this.commitDrawing(this.makePoints(tool, all));
         }
       }
@@ -1639,10 +1619,7 @@ export class DrawingToolsManager {
   }
 
   private commitDrawing(raw: DrawingLine): void {
-    let d = raw;
-    if (d.type === "trendangle") d = this.withScreenAngle(d);
-    if (d.type === "regression") d = this.withRegressionAnchors(d);
-    if (d.type === "gannsquare" && d.scaleRatio === undefined) d = { ...d, scaleRatio: this.chartScaleRatio() ?? undefined };
+    const d = raw;
     this.lastCommitAt = Date.now();
     this.placing = null;
     this.primitive.setPreview(null);
@@ -1669,92 +1646,6 @@ export class DrawingToolsManager {
    */
 
   /** Anchored VWAP: the anchor sits on the VWAP's first value (the anchor bar's hlc3). */
-
-  /** Regression trend (_updateAnchorsPrice): its anchors sit on the base line's ends. */
-  private withRegressionAnchors(d: DrawingLine): DrawingLine {
-    const [p, q] = d.points ?? [];
-    if (!p || !q) return d;
-    const bars = this.series.data().map((b) => ({ time: chartClockFor(this.chart).from(b.time as number), close: asOhlc(b)?.close ?? NaN })).filter((b) => !Number.isNaN(b.close));
-    const fit = regressionFit(bars, p.time, q.time);
-    if (!fit) return d;
-    const first = p.time <= q.time;
-    const pts = [
-      { time: p.time, price: first ? fit.start : fit.end },
-      { time: q.time, price: first ? fit.end : fit.start },
-    ];
-    return { ...d, points: pts, price: pts[0]!.price, price2: pts[1]!.price };
-  }
-
-  /** Trend angle (_calculateAngle): the angle and length between its points on screen. */
-  private withScreenAngle(d: DrawingLine): DrawingLine {
-    const [p, q] = d.points ?? [];
-    if (!p || !q) return d;
-    const ctx = this.ctx();
-    const x0 = timeToX(ctx, p.time);
-    const y0 = this.series.priceToCoordinate(p.price);
-    const x1 = timeToX(ctx, q.time);
-    const y1 = this.series.priceToCoordinate(q.price);
-    if (x0 === null || y0 === null || x1 === null || y1 === null) return d;
-    const distance = Math.hypot(x1 - x0, y1 - y0);
-    if (distance <= 0) return { ...d, angle: 0, distance: 0 };
-    let angle = Math.acos((x1 - x0) / distance);
-    if (y1 - y0 > 0) angle = -angle;
-    return { ...d, angle, distance };
-  }
-
-  /** A time's bar index (logical, rounded). */
-  private barIndex(time: number): number | null {
-    const x = timeToX(this.ctx(), time);
-    const l = x === null ? null : this.chart.timeScale().coordinateToLogical(x);
-    return l === null ? null : Math.round(l);
-  }
-
-  /** Price per bar that keeps a box square on screen (TradingView's scaleRatio). */
-  private chartScaleRatio(): number | null {
-    const a = this.series.coordinateToPrice(0);
-    const b = this.series.coordinateToPrice(100);
-    if (a === null || b === null || a === b) return null;
-    return this.chart.timeScale().options().barSpacing * (Math.abs(a - b) / 100);
-  }
-
-  /**
-   * Gann square (_correctPoint): the moved point's price follows the box's
-   * price-per-bar ratio from the other point, on the side the pointer is.
-   */
-  private gannRatioPoint(pt: DataPoint, other: DataPoint, ratio: number, moving: 0 | 1): DataPoint {
-    const i = this.barIndex(pt.time);
-    const j = this.barIndex(other.time);
-    if (i === null || j === null) return pt;
-    const di = moving === 1 ? i - j : j - i;
-    const up = pt.price - other.price > 0;
-    const right = i - j > 0;
-    let sign = (up && !right) || (!up && right) ? -1 : 1;
-    if (moving === 0) sign = -sign;
-    return { time: pt.time, price: other.price + sign * di * ratio };
-  }
-
-  /** Shift on a Gann box snaps to Gann increments from the other point. */
-  private shiftAligned(tool: DrawingType, pt: DataPoint, other: DataPoint, shiftKey: boolean): DataPoint {
-    if (tool === "gannsquare") {
-      // Placing a Gann square: the second point keeps the chart's current ratio.
-      const ratio = this.chartScaleRatio();
-      return ratio === null ? pt : this.gannRatioPoint(pt, other, ratio, 1);
-    }
-    if (!shiftKey || tool !== "gannbox") return pt;
-    const ts = this.chart.timeScale();
-    const ctx = this.ctx();
-    const xa = timeToX(ctx, pt.time);
-    const xb = timeToX(ctx, other.time);
-    const la = xa === null ? null : ts.coordinateToLogical(xa);
-    const lb = xb === null ? null : ts.coordinateToLogical(xb);
-    let time = pt.time;
-    if (la !== null && lb !== null) {
-      const x = ts.logicalToCoordinate(alignGannIndex(Math.round(la), Math.round(lb)) as Logical);
-      const t = x === null ? null : xToTime(ctx, x);
-      if (t !== null) time = t;
-    }
-    return { time, price: alignGannPrice(pt.price, other.price) };
-  }
 
   /** Curves get their control points as real anchors once both ends are placed. */
   private curveControls(tool: string, pts: DataPoint[]): DataPoint[] {
@@ -1820,7 +1711,7 @@ export class DrawingToolsManager {
     if (selectedEntry?.d.type === "rectangle" && !selectedEntry.d.text && hit.region.kind === "body") {
       rememberRectangleTextClick(selectedEntry, pos);
       this.primitive.setSelected(this.selectedIds);
-    } else if (selectedEntry && !selectedEntry.d.text && (selectedEntry.d.type === "horizontal" || ((selectedEntry.d.type === "trendline" || selectedEntry.d.type === "horzray") && hit.region.kind === "body"))) {
+    } else if (selectedEntry && !selectedEntry.d.text && selectedEntry.d.type === "trendline" && hit.region.kind === "body") {
       rememberTrendlineTextClick(selectedEntry, pos, this.container.clientWidth);
       this.primitive.setSelected(this.selectedIds);
     }
@@ -1920,38 +1811,9 @@ export class DrawingToolsManager {
       // L1: a stale or foreign vertex index must not write past the end
       // of the point list (the same length guard shiftBrush applies).
       if (index < 0 || index >= pts.length) return null;
-      if (drag.origin.type === "gannbox" && pts.length === 2) {
-        // Corners 2 and 3 are (first time, second price) and (second time, first price).
-        const pt = this.shiftAligned("gannbox", raw, index % 2 === 0 ? pts[1]! : pts[0]!, shiftKey);
-        const [a, b] = pts as [DataPoint, DataPoint];
-        const next: [DataPoint, DataPoint] =
-          index === 0 ? [pt, b] : index === 1 ? [a, pt] : index === 2 ? [{ time: pt.time, price: a.price }, { time: b.time, price: pt.price }] : [{ time: a.time, price: pt.price }, { time: pt.time, price: b.price }];
-        return { ...drag.origin, points: next, time: next[0].time, price: next[0].price, time2: next[1].time, price2: next[1].price };
-      }
-      if (drag.origin.type === "gannsquare" && pts.length === 2 && index < 2) {
-        const other = pts[index === 0 ? 1 : 0]!;
-        const ratio = drag.origin.scaleRatio;
-        if (shiftKey && ratio) {
-          pts[index] = this.gannRatioPoint(raw, other, ratio, index as 0 | 1);
-          return { ...drag.origin, points: pts, time: pts[0]!.time, price: pts[0]!.price, time2: pts[1]!.time, price2: pts[1]!.price };
-        }
-        pts[index] = raw;
-        const i0 = this.barIndex(pts[0]!.time);
-        const i1 = this.barIndex(pts[1]!.time);
-        const scaleRatio = i0 !== null && i1 !== null && i0 !== i1 ? Math.abs((pts[1]!.price - pts[0]!.price) / (i1 - i0)) : drag.origin.scaleRatio;
-        return { ...drag.origin, scaleRatio, points: pts, time: pts[0]!.time, price: pts[0]!.price, time2: pts[1]!.time, price2: pts[1]!.price };
-      }
       if (drag.origin.type === "frvp" || drag.origin.type === "avp") {
         pts[index] = raw;
         return { ...drag.origin, points: pts, time: pts[0]!.time, price: pts[0]!.price, time2: pts[1]?.time, price2: pts[1]?.price };
-      }
-      if (drag.origin.type === "regression") {
-        pts[index] = raw;
-        return this.withRegressionAnchors({ ...drag.origin, points: pts, time: pts[0]!.time, time2: pts[1]!.time });
-      }
-      if (drag.origin.type === "trendangle" && index === 1) {
-        pts[1] = raw;
-        return this.withScreenAngle({ ...drag.origin, points: pts, time2: raw.time, price2: raw.price });
       }
       const pt = raw;
       pts[drag.hit.region.index] = { time: pt.time, price: pt.price };
@@ -2019,21 +1881,9 @@ export class DrawingToolsManager {
     dx: number,
     dy: number,
   ): DrawingLine | null {
-    if (origin.type === "horizontal") {
-      if (dy === 0) return null; // Infinite line has no time anchor.
-      const y = this.series.priceToCoordinate(origin.price);
-      if (y === null) return null;
-      const price = this.series.coordinateToPrice(y + dy);
-      return price === null ? null : { ...origin, price };
-    }
-    if (origin.type === "vertical") {
-      const p = this.shiftStored(origin.time, origin.price, dx, 0);
-      return p ? { ...origin, time: p.time } : null;
-    }
     if (origin.type === "position") return this.shiftPosition(origin, dx, dy);
     if (isVolumeProfile(origin)) return this.shiftProfile(origin, dx);
     if (origin.points) return this.shiftBrush(origin, entry, dx, dy);
-    if (origin.type === "channel") return this.shiftChannel(origin, dx, dy);
     const p1 = this.shiftStored(origin.time, origin.price, dx, dy);
     const p2 = this.shiftStored(origin.time2, origin.price2, dx, dy);
     if (!p1 || !p2) return null;
@@ -2112,31 +1962,6 @@ export class DrawingToolsManager {
       price: first.price,
       time2: last.time,
       price2: last.price,
-    };
-  }
-
-  // Body-drag a parallel channel: move all three anchors together.
-  // The offset anchor comes from the STORED time3/price3 (H4 + M4):
-  // the old code read entry.x1 for it, so a horizontal body drag never
-  // moved the offset line's stored x at all. A legacy channel without
-  // time3 falls back to the main line's time, as the renderer does.
-  private shiftChannel(
-    origin: DrawingLine,
-    dx: number,
-    dy: number,
-  ): DrawingLine | null {
-    const p1 = this.shiftStored(origin.time, origin.price, dx, dy);
-    const p2 = this.shiftStored(origin.time2, origin.price2, dx, dy);
-    const p3 = this.shiftStored(origin.time3 ?? origin.time, origin.price3, dx, dy);
-    if (!p1 || !p2 || !p3) return null;
-    return {
-      ...origin,
-      time: p1.time,
-      price: p1.price,
-      time2: p2.time,
-      price2: p2.price,
-      time3: p3.time,
-      price3: p3.price,
     };
   }
 
@@ -2259,10 +2084,9 @@ export class DrawingToolsManager {
     const d = e.d;
     const out: Array<{ x: number; y: number } & DataPoint> = [];
     // Point-list tools: snap from the RESOLVED points (L3), so derived
-    // anchors snap to where they are actually drawn — the trend angle's
-    // second point (re-derived from its stored angle/distance) and the
-    // The pixel is converted back to data space, so no index mapping
-    // between resolved and stored points is needed.
+    // anchors snap to where they are actually drawn. The pixel is
+    // converted back to data space, so no index mapping between resolved
+    // and stored points is needed.
     if (e.pts && e.pts.length > 0) {
       for (const p of e.pts) {
         const data = this.toPoint(p);
@@ -2276,19 +2100,15 @@ export class DrawingToolsManager {
     if (e.x2 != null && e.y2 != null && d.time2 != null && d.price2 != null) {
       out.push({ x: e.x2, y: e.y2, time: d.time2, price: d.price2 });
     }
-    if (e.x3 != null && e.y3 != null && d.time3 != null && d.price3 != null) {
-      out.push({ x: e.x3, y: e.y3, time: d.time3, price: d.price3 });
-    }
     return out;
   }
 
   /** Pixel position of the first anchor while placing a line. Gated on
-   * the DRAWN type (L2), not the tool name: ray / extended / info line
-   * all store as a trendline, and the arrow is its sibling — Shift must
-   * 45°-snap while placing any of them. */
+   * the DRAWN type (L2): the trendline and its sibling the arrow — Shift
+   * must 45°-snap while placing either of them. */
   private placementAnchorPx(): Pt | null {
     if (!this.placing) return null;
-    if (!["trendline", "ray", "extended", "infoline", "arrow"].includes(this.tool)) return null;
+    if (!["trendline", "arrow"].includes(this.tool)) return null;
     const x = timeToX(this.ctx(), this.placing.p1.time);
     const y = this.series.priceToCoordinate(this.placing.p1.price);
     return x !== null && y !== null ? { x, y } : null;

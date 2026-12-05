@@ -161,13 +161,13 @@ describe("A-032 context menu and settings dialog respect the lock", () => {
 
   it("disables Delete in the settings dialog for a locked drawing", () => {
     // Trendlines and rectangles are "compactLine": their dialog has no
-    // Delete button at all — the horizontal line is the non-compact case
+    // Delete button at all — the path is the non-compact case
     // where the button exists and must respect the lock.
     const onRemove = vi.fn();
-    const horizontal: DrawingLine = { id: "h1", type: "horizontal", time: 1000, price: 100, color: "#2962ff", locked: true } as DrawingLine;
+    const path: DrawingLine = { id: "p1", type: "path", time: 1000, price: 100, color: "#2962ff", locked: true, points: [{ time: 1000, price: 100 }, { time: 2000, price: 101 }] } as DrawingLine;
     render(
       <DrawingSettingsDialog
-        drawing={horizontal}
+        drawing={path}
         currentTf="5m"
         onUpdate={vi.fn()}
         onRemove={onRemove}

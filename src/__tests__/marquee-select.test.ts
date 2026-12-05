@@ -84,24 +84,6 @@ describe("marquee geometry", () => {
     expect(drawingIntersectsMarquee(e, R(400, 400, 500, 500), PANE)).toBe(false);
   });
 
-  it("selects a horizontal line when its price is inside the rectangle's y-range", () => {
-    const e = entry({
-      d: { id: "h", type: "horizontal" } as DrawingLine,
-      y1: 200,
-    });
-    expect(drawingIntersectsMarquee(e, R(0, 150, 800, 250), PANE)).toBe(true);
-    expect(drawingIntersectsMarquee(e, R(0, 0, 800, 100), PANE)).toBe(false);
-  });
-
-  it("selects a vertical line when its time is inside the rectangle's x-range", () => {
-    const e = entry({
-      d: { id: "v", type: "vertical" } as DrawingLine,
-      x1: 200,
-    });
-    expect(drawingIntersectsMarquee(e, R(150, 0, 250, 600), PANE)).toBe(true);
-    expect(drawingIntersectsMarquee(e, R(300, 0, 400, 600), PANE)).toBe(false);
-  });
-
   it("selects a curve along its sampled path, not its anchor line", () => {
     // Anchors (0,100)-(200,100) with control point (100,0): the curve
     // passes THROUGH the control point, apexing at (100,0) — so a
@@ -160,20 +142,6 @@ describe("marquee geometry", () => {
     });
     expect(drawingIntersectsMarquee(e, R(150, 100, 250, 200), PANE)).toBe(true);
     expect(drawingIntersectsMarquee(e, R(300, 300, 400, 400), PANE)).toBe(false);
-  });
-
-  it("selects an area tool (pitchfork) by its anchors' bounding box", () => {
-    const e = entry({
-      d: { id: "pf", type: "pitchfork" } as DrawingLine,
-      pts: [
-        { x: 100, y: 100 },
-        { x: 300, y: 300 },
-        { x: 100, y: 300 },
-      ],
-    });
-    // Inside the hull, even though no drawn segment passes there.
-    expect(drawingIntersectsMarquee(e, R(250, 120, 280, 150), PANE)).toBe(true);
-    expect(drawingIntersectsMarquee(e, R(400, 400, 500, 500), PANE)).toBe(false);
   });
 
   it("never selects an unresolved drawing", () => {

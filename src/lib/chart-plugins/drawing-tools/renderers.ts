@@ -3,9 +3,7 @@ import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { DEFAULT_DRAWING_STROKE, DRAWING_SELECTION_ACCENT, normalizeDrawingStrokeWidths, sharpDrawingWidth, type DrawingLineStyle } from "../../../pages/trading/constants";
 import { POSITION_DEFAULTS, formatQty, positionOutcome, positionSizing, positionStatEnabled, trimNumber, type PositionStatKey } from "./position-math";
 import type { DrawCtxInfo, ResolvedEntry, ResolvedFibLevel } from "./types";
-import { horizontalTextGap, renderDrawingLabel, trendlineTextGap } from "./drawingtext";
-import { renderFibTool } from "./fibtools";
-import { renderLineTool } from "./linetools";
+import { renderDrawingLabel, trendlineTextGap } from "./drawingtext";
 import { renderMeasureTool } from "./measuretools";
 import { renderShapeTool } from "./shapetools";
 
@@ -112,9 +110,6 @@ export function renderEntry(
     case "trendline":
       renderTrendline(scope, e, info);
       break;
-    case "horizontal":
-      renderHorizontal(scope, e);
-      break;
     case "rectangle":
       renderRectangle(scope, e);
       break;
@@ -123,12 +118,6 @@ export function renderEntry(
       break;
     case "position":
       renderPosition(scope, e, info);
-      break;
-    case "vertical":
-      renderVertical(scope, e);
-      break;
-    case "channel":
-      renderChannel(scope, e);
       break;
     case "arrow":
       // TradingView's Arrow is a trendline sibling (its own help page,
@@ -140,41 +129,6 @@ export function renderEntry(
     case "fibextension":
       renderFibonacci(scope, e);
       break;
-    case "horzray":
-    case "crossline":
-    case "trendangle":
-    case "flatbottom":
-    case "disjointchannel":
-    case "regression":
-    case "pitchfork":
-    case "schiffpitchfork":
-    case "modschiffpitchfork":
-    case "insidepitchfork":
-      renderLineTool(scope, e, info);
-      if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
-      break;
-    case "fibextension3":
-    case "fibchannel":
-    case "fibtimezone":
-    case "fibspeedfan":
-    case "fibtime":
-    case "fibcircles":
-    case "fibspiral":
-    case "fibarcs":
-    case "fibwedge":
-    case "pitchfan":
-    case "gannbox":
-    case "gannfixed":
-    case "gannsquare":
-    case "gannfan":
-      renderFibTool(scope, e, info);
-      if (showHandles(e)) {
-        const pts = e.pts ?? [];
-        // The Gann box also has handles on its other two corners.
-        const handles = e.d.type === "gannbox" && pts.length === 2 ? [...pts, { x: pts[0]!.x, y: pts[1]!.y }, { x: pts[1]!.x, y: pts[0]!.y }] : pts;
-        for (const p of handles) drawHandle(scope, toBitmap(scope, p.x, p.y));
-      }
-      break;
     case "frvp":
     case "avp":
     case "pricerange":
@@ -183,11 +137,8 @@ export function renderEntry(
       renderMeasureTool(scope, e, info);
       if (showHandles(e)) for (const p of e.pts ?? []) drawHandle(scope, toBitmap(scope, p.x, p.y));
       break;
-    case "rotatedrect":
     case "path":
-    case "circle":
     case "curve":
-    case "doublecurve":
       renderShapeTool(scope, e);
       if (showHandles(e)) {
         // Anchors are circles; control points are squares, so the handle
@@ -204,61 +155,7 @@ export function renderEntry(
   renderDrawingLabel(scope, e);
 }
 
-// ── Parity tools: vertical / channel / shapes / text ─────────────────────────
-
-
-function renderVertical(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.x1 === null) return;
-  const x = Math.round(e.x1 * scope.horizontalPixelRatio);
-  strokeLine(
-    scope,
-    { x, y: 0 },
-    { x, y: scope.bitmapSize.height },
-    e.d.color,
-    e.d.width ?? 1.5,
-    dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH),
-  );
-  if (showHandles(e)) {
-    drawHandle(scope, { x, y: Math.round(scope.bitmapSize.height / 2) });
-  }
-}
-
-// Parallel channel: the main anchor line plus a copy offset by (price3 − price1),
-// with a translucent fill between them. The offset line runs through the
-// offset anchor (x3, y3), parallel to the main line (M4): the old code
-// started it at (x1, y3), so dragging the offset handle sideways changed
-// the stored time3 without moving anything on screen. A legacy channel
-// without time3 falls back to the main line's x, as before.
-function renderChannel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return;
-  if (e.y3 == null) return;
-  const x3 = e.x3 ?? e.x1;
-  const dx = e.x2 - e.x1;
-  const dy = e.y2 - e.y1;
-  const a1 = toBitmap(scope, e.x1, e.y1);
-  const b1 = toBitmap(scope, e.x2, e.y2);
-  const a2 = toBitmap(scope, x3, e.y3);
-  const b2 = toBitmap(scope, x3 + dx, e.y3 + dy);
-  const ctx = scope.context;
-  ctx.save();
-  ctx.fillStyle = hexToRgba(e.d.fillColor ?? e.d.color, e.d.fillOpacity ?? 0.1);
-  ctx.beginPath();
-  ctx.moveTo(a1.x, a1.y);
-  ctx.lineTo(b1.x, b1.y);
-  ctx.lineTo(b2.x, b2.y);
-  ctx.lineTo(a2.x, a2.y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-  const dash = dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH);
-  strokeLine(scope, a1, b1, e.d.color, e.d.width ?? LINE_WIDTH, dash);
-  strokeLine(scope, a2, b2, e.d.color, e.d.width ?? LINE_WIDTH, dash);
-  if (showHandles(e)) {
-    drawHandle(scope, a1);
-    drawHandle(scope, b1);
-    drawHandle(scope, a2);
-  }
-}
+// ── Parity tools: shapes / text ─────────────────────────
 
 
 function drawArrowhead(
@@ -780,26 +677,6 @@ function isLightBackground(bg?: string): boolean {
   if (!m) return false;
   const lum = 0.299 * parseInt(m[1]!, 16) + 0.587 * parseInt(m[2]!, 16) + 0.114 * parseInt(m[3]!, 16);
   return lum > 110;
-}
-
-function renderHorizontal(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  if (e.y1 === null) return;
-  const y = Math.round(e.y1 * scope.verticalPixelRatio);
-  const w = scope.bitmapSize.width;
-  const gap = horizontalTextGap(scope.context, e, scope.mediaSize.width);
-  const dpr = scope.horizontalPixelRatio;
-  const stroke = (a: number, b: number) => {
-    if (b > a) strokeLine(scope, { x: a, y }, { x: b, y }, e.d.color, e.d.width ?? 1.5, dashFor(e.d.lineStyle, e.d.width ?? LINE_WIDTH));
-  };
-  if (gap) {
-    stroke(0, Math.max(0, Math.min(w, gap.left * dpr)));
-    stroke(Math.max(0, Math.min(w, gap.right * dpr)), w);
-  } else stroke(0, w);
-  if (showHandles(e))
-    drawHandle(scope, { x: Math.round(scope.bitmapSize.width / 2), y });
-  if (e.d.alertEnabled) {
-    drawAlertBadge(scope, scope.bitmapSize.width - 14 * scope.horizontalPixelRatio, y);
-  }
 }
 
 // Amber bell dot marking a line that fires an alert when price crosses it.

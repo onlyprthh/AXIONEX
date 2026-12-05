@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BitmapCoordinatesRenderingScope } from "fancy-canvas";
 import { editingText, inlineTextDrafts, textBoxes } from "../lib/chart-plugins/drawing-tools/annotationtools.ts";
-import { horizontalTextGap, labelPlacement, renderDrawingLabel, rememberTrendlineTextClick, trendlineTextClicks, trendlineTextGap, rememberRectangleTextClick, rectangleTextClicks } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
+import { labelPlacement, renderDrawingLabel, rememberTrendlineTextClick, trendlineTextClicks, trendlineTextGap, rememberRectangleTextClick, rectangleTextClicks } from "../lib/chart-plugins/drawing-tools/drawingtext.ts";
 import { isDrawingVisibleOn } from "../lib/chart-plugins/drawing-tools/visibility.ts";
 import type { ResolvedEntry } from "../lib/chart-plugins/drawing-tools/types.ts";
 import type { DrawingLine } from "../pages/trading/constants.ts";
@@ -28,18 +28,6 @@ describe("drawing label placement", () => {
 
   it("centres rectangle labels", () => {
     expect(labelPlacement(entry({ type: "rectangle" }), 800)).toMatchObject({ x: 200, y: 150, angle: 0, h: "center", v: "middle" });
-  });
-
-  it("puts a horizontal line label at the pane's right edge", () => {
-    expect(labelPlacement(entry({ type: "horizontal" }), 800)).toMatchObject({ x: 792, y: 100, angle: 0, h: "right" });
-  });
-
-  it("runs a vertical line label up the line near the top", () => {
-    expect(labelPlacement(entry({ type: "vertical" }), 800)).toMatchObject({ x: 100, angle: -Math.PI / 2, h: "center" });
-  });
-
-  it("rides a channel label on the middle of its upper line", () => {
-    expect(labelPlacement(entry({ type: "channel" }), 800)).toMatchObject({ x: 200, y: 150, h: "center" });
   });
 
   it("honours the drawing's own Text-tab alignment", () => {
@@ -222,15 +210,6 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
       expect(textBoxes.get("d1")!.y).toBeGreaterThan(200);
     }
   });
-  it("leaves a transparent gap around inside horizontal text only", () => {
-    const { scope } = mockScope();
-    const e = entry({type:"horzray",text:"QM",textAlignH:"left",textAlignV:"middle"});
-    const gap = horizontalTextGap(scope.context,e,800)!;
-    expect(gap.left).toBeGreaterThan(100);
-    expect(gap.right-gap.left).toBe(24);
-    expect(horizontalTextGap(scope.context,entry({...e.d,textAlignV:"top"}),800)).toBeNull();
-  });
-
   it("shows a clickable placeholder at the projected selection position", () => {
     const { fillText, scope } = mockScope();
     const e = entry({ type: "trendline", textAlignH: "center", textAlignV: "middle" });
@@ -324,29 +303,9 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
     expect(trendlineTextGap(scope.context, extended, 800)).not.toBeNull();
   });
 
-  it("renders horizontal line and ray placeholders at the selected position with a matching gap", () => {
-    const { scope, fillText } = mockScope();
-    for (const type of ["horizontal", "horzray"] as const) {
-      const e = entry({ type, textAlignV: "middle" });
-      for (const x of [200, 600]) {
-        rememberTrendlineTextClick(e, { x, y: 100 }, 800);
-        renderDrawingLabel(scope, e);
-        const box = textBoxes.get("d1")!;
-        expect(box.x + box.w / 2).toBeCloseTo(x);
-        expect(scope.context.fillStyle).toBe("#000000");
-        expect(fillText).toHaveBeenCalledWith("+ Add text", expect.any(Number), expect.any(Number));
-        const gap = horizontalTextGap(scope.context, e, 800)!;
-        expect((gap.left + gap.right) / 2).toBeCloseTo(x);
-      }
-      renderDrawingLabel(scope, { ...e, state: "normal" });
-      expect(textBoxes.has("d1")).toBe(false);
-      expect(horizontalTextGap(scope.context, { ...e, state: "normal" }, 800)).toBeNull();
-    }
-  });
-
   it("inherits each drawing's selected text colour including opacity, rather than the chart background", () => {
     const { scope } = mockScope();
-    for (const type of ["trendline", "horizontal", "horzray", "rectangle", "arrow"] as const) {
+    for (const type of ["trendline", "rectangle", "arrow"] as const) {
       const e = entry({ type, color: "#2962ff", textColor: "#b628a080" });
       renderDrawingLabel(scope, e);
       expect(scope.context.fillStyle).toBe("#b628a080");
@@ -380,15 +339,3 @@ describe("inline text placeholder — rectangle, arrow and trendline", () => {
   });
 });
 
-
-describe("horizontal text alignment", () => {
-  it("uses the visible ray start, midpoint and price-scale edge", () => {
-    for (const v of ["top","middle","bottom"] as const) {
-      expect(labelPlacement(entry({type:"horzray",textAlignH:"left",textAlignV:v}),800)).toMatchObject({x:108,y:100,h:"left",v});
-      expect(labelPlacement(entry({type:"horzray",textAlignH:"center",textAlignV:v}),800)).toMatchObject({x:450,y:100,h:"center",v});
-      expect(labelPlacement(entry({type:"horzray",textAlignH:"right",textAlignV:v}),800)).toMatchObject({x:792,y:100,h:"right",v});
-    }
-    expect(labelPlacement(entry({type:"horizontal",textAlignH:"left"}),800)?.x).toBe(8);
-    expect(labelPlacement(entry({type:"horzray",textAlignH:"center"},900),800)).toBeNull();
-  });
-});

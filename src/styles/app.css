@@ -674,9 +674,6 @@ body{background:var(--host-surface)}
 .opencharts .trendline-settings>div:last-child button{font-size:14px;padding:9px 14px;border-radius:8px}
 @media(max-width:480px){.opencharts .trendline-settings{padding:12px}.opencharts .trendline-settings [role=tablist]{gap:5px}.opencharts .trendline-settings [role=tab]{font-size:12px;margin-right:3px}.opencharts .trendline-settings .fib-form-row{grid-template-columns:85px minmax(0,1fr)}.opencharts .trendline-settings .fib-visibility-row{grid-template-columns:66px minmax(0,1fr) minmax(42px,1fr) minmax(0,1fr);gap:5px}.opencharts .trendline-settings .fib-coordinate-row{grid-template-columns:88px minmax(0,1fr) minmax(0,1fr)}}
 
-.opencharts .horizontal-ray-settings .horizontal-ray-style-form{gap:22px;padding:16px 0 44px;min-height:148px}
-.opencharts .horizontal-ray-settings .horizontal-ray-style-form .fib-form-row{grid-template-columns:48px minmax(0,1fr)}
-.opencharts .horizontal-ray-settings .fib-coordinates{min-height:170px}
 .opencharts .trendline-settings .trendline-text-form button[aria-pressed=true]{background:var(--settings-active);color:var(--settings-ink);border-color:var(--settings-edge)}
 
 /* Shared compact long/short position inspector, with scrollable tall input tab. */

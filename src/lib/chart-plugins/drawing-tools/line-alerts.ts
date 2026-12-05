@@ -10,7 +10,6 @@ const REFIRE_COOLDOWN_SEC = 30;
 /** Price of an alert-enabled line at `timeSec`, or null if it can't cross now. */
 export function linePriceAt(d: DrawingLine, timeSec: number): number | null {
   if (!d.alertEnabled) return null;
-  if (d.type === "horizontal") return d.price;
   if (d.type === "trendline") {
     if (d.time == null || d.time2 == null || d.price2 == null) return null;
     const dt = d.time2 - d.time;

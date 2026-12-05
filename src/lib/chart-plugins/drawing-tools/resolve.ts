@@ -4,11 +4,6 @@ import type { EntryState, ResolvedEntry, ResolvedFibLevel } from "./types";
 import { chartClockFor } from "../../chart-time.ts";
 import { controlPoints as defaultControlPoints, curvePath, extendedCurveSamples } from "./shapetools.ts";
 import { fibLevelColor } from "./fibtools.ts";
-import {
-  pitchforkSegments,
-  regressionFit,
-  type LineSeg,
-} from "./linetools.ts";
 
 // TradingView's visible fib retracement levels and their colours (FIB_LEVELS_TV).
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236] as const;
@@ -159,7 +154,7 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
     // Curves: control points live in `controlPoints` (separate from the
     // anchors in `points`). Legacy curves stored them in points[2..] —
     // resolve those as control points too, so old drawings still render.
-    if ((d.type === "curve" || d.type === "doublecurve") && entry.pts.length > 2 && !d.controlPoints) {
+    if (d.type === "curve" && entry.pts.length > 2 && !d.controlPoints) {
       entry.controlPts = entry.pts.slice(2);
       entry.pts = entry.pts.slice(0, 2);
     }
@@ -176,28 +171,20 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
       }
       entry.controlPts.push({ x, y });
     }
-  } else if (!entry.controlPts && (d.type === "curve" || d.type === "doublecurve") && state !== "preview" && entry.pts && entry.pts.length >= 2) {
+  } else if (!entry.controlPts && d.type === "curve" && state !== "preview" && entry.pts && entry.pts.length >= 2) {
     // C3: a curve with no stored control points (e.g. after "Reset control
     // point") re-derives TV's default curvature from its anchors at
     // resolve time. Placement previews keep the straight line.
     const [a, b] = entry.pts;
     entry.controlPts = defaultControlPoints(d.type, a!, b!);
   }
-  if ((d.type === "curve" || d.type === "doublecurve") && (d.extendLeft || d.extendRight) && entry.pts && entry.pts.length >= 2 && entry.controlPts && entry.controlPts.length > 0) {
+  if (d.type === "curve" && (d.extendLeft || d.extendRight) && entry.pts && entry.pts.length >= 2 && entry.controlPts && entry.controlPts.length > 0) {
     // Extend continues the curve's own quadratic parametrisation past the
     // anchors to the pane edges (see extendedCurveSamples); the renderer
     // strokes this list and the hit test consumes it.
     const [a, b] = entry.pts;
-    const path = curvePath(d.type, a!, b!, entry.controlPts[0]!, entry.controlPts[1]);
+    const path = curvePath(a!, b!, entry.controlPts[0]!);
     entry.extendedCurve = extendedCurveSamples(path, ctx.chart.timeScale().width(), !!d.extendLeft, !!d.extendRight);
-  }
-  if (entry.pts) {
-    // Trend angle keeps its screen angle and length (TradingView stores both):
-    // the second point is derived from the first.
-    const a = entry.pts[0];
-    if (d.type === "trendangle" && a && d.angle !== undefined && d.distance !== undefined) {
-      entry.pts[1] = { x: a.x + Math.cos(d.angle) * d.distance, y: a.y - Math.sin(d.angle) * d.distance };
-    }
   }
   // Trendline + Arrow share the drawn segment and the stats readout:
   // TradingView's Arrow is a trendline sibling (its own help page, read
@@ -207,37 +194,6 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
     // Off by default, like TradingView's trend line (showPriceRange,
     // showBarsRange, showAngle … all false); the settings dialog turns it on.
     if (d.showStats && (d.alwaysShowStats || state === "selected" || state === "preview")) entry.stats = trendlineStats(d, ctx);
-  }
-  // Trend angle: the drawn segment is the derived a→b (pts[1] was
-  // re-derived from the stored angle/distance above) — hit-test it like
-  // the trendline's seg, not the raw stored anchors.
-  if (d.type === "trendangle" && entry.pts && entry.pts.length >= 2) {
-    const [a, b] = entry.pts;
-    entry.seg = { x1: a!.x, y1: a!.y, x2: b!.x, y2: b!.y };
-  }
-  // Extended line tools (M3): resolve the geometry actually drawn — the
-  // pitchfork's rays run to the pane edge, the regression channel's lines
-  // are the fitted ones, the cycles repeat across the pane — so the hit
-  // test can test against it instead of the anchor polyline. Gated to
-  // these types (and to a chart that reports a pane size): any other
-  // point-list tool keeps the old anchor-polyline hit test.
-  if (EXTENDED_SEG_TYPES.has(d.type) && entry.pts && entry.pts.length >= 2) {
-    if (d.type === "regression") {
-      entry.extendedSegs = regressionSegments(d, ctx);
-    } else {
-      const pane = paneSize(ctx);
-      if (pane) {
-        if (
-          d.type === "pitchfork" ||
-          d.type === "schiffpitchfork" ||
-          d.type === "modschiffpitchfork" ||
-          d.type === "insidepitchfork"
-        ) {
-          const segs = pitchforkSegments(d.type, entry.pts, pane.w, pane.h);
-          if (segs.length) entry.extendedSegs = segs;
-        }
-      }
-    }
   }
   if (d.type === "rectangle" && (d.extendLeft || d.extendRight) && entry.x1 !== null && entry.x2 !== null) {
     // A rectangle's Extend stretches the BOX to the pane edges (not a
@@ -277,10 +233,6 @@ export function resolveEntry(d: DrawingLine, ctx: ResolveCtx, state: EntryState)
   if (d.type === "position") {
     entry.yStop = d.stopPrice != null ? ctx.series.priceToCoordinate(d.stopPrice) : null;
     entry.yTarget = d.targetPrice != null ? ctx.series.priceToCoordinate(d.targetPrice) : null;
-  }
-  if (d.type === "channel") {
-    entry.x3 = d.time3 != null ? timeToX(ctx, d.time3) : null;
-    entry.y3 = d.price3 != null ? ctx.series.priceToCoordinate(d.price3) : null;
   }
   return entry;
 }
@@ -351,58 +303,6 @@ export function trendlineStats(d: DrawingLine, ctx: ResolveCtx): string[] {
 }
 
 type Segment = NonNullable<ResolvedEntry["seg"]>;
-
-/** Line tools whose hit geometry extends past their anchors (M3). */
-const EXTENDED_SEG_TYPES = new Set([
-  "pitchfork",
-  "schiffpitchfork",
-  "modschiffpitchfork",
-  "insidepitchfork",
-  "regression",
-]);
-
-/** Pane size in CSS px, or null when the chart does not report one
- * (minimal test doubles): extended-segment resolution is skipped then
- * and the anchor-polyline hit test stands. */
-function paneSize(ctx: ResolveCtx): { w: number; h: number } | null {
-  const ts = ctx.chart.timeScale();
-  const w = typeof ts.width === "function" ? ts.width() : undefined;
-  const pane = typeof ctx.chart.paneSize === "function" ? ctx.chart.paneSize() : undefined;
-  const h = pane?.height;
-  return typeof w === "number" &&
-    Number.isFinite(w) &&
-    typeof h === "number" &&
-    Number.isFinite(h)
-    ? { w, h }
-    : null;
-}
-
-// The regression channel's three fitted lines, resolved to pane pixels
-// (M3): the renderer draws the base line and its ±2σ parallels between
-// the fitted range's ends, not the raw a→b segment the hit test used.
-// Bars come from the resolve context (chart-time times, converted back
-// to unix seconds like the anchors); the fit math is regressionFit's.
-function regressionSegments(d: DrawingLine, ctx: ResolveCtx): LineSeg[] | undefined {
-  const [t1, t2] = [d.points?.[0]?.time, d.points?.[1]?.time];
-  if (t1 == null || t2 == null) return undefined;
-  const bars = (ctx.data as unknown as readonly { time: Time; close?: number }[])
-    .map((b) => ({ time: chartClockFor(ctx.chart).from(b.time as number), close: b.close }))
-    .filter((b): b is { time: number; close: number } => typeof b.close === "number" && Number.isFinite(b.close));
-  const fit = regressionFit(bars, t1, t2);
-  if (!fit) return undefined;
-  const x1 = timeToX(ctx, fit.from);
-  const x2 = timeToX(ctx, fit.to);
-  if (x1 === null || x2 === null) return undefined;
-  const at = (a: number, b: number): LineSeg | null => {
-    const y1 = ctx.series.priceToCoordinate(a);
-    const y2 = ctx.series.priceToCoordinate(b);
-    return y1 === null || y2 === null ? null : { x1, y1, x2, y2 };
-  };
-  const segs = [at(fit.start, fit.end), at(fit.start + fit.dev, fit.end + fit.dev), at(fit.start - fit.dev, fit.end - fit.dev)].filter(
-    (s): s is LineSeg => s !== null,
-  );
-  return segs.length ? segs : undefined;
-}
 
 // The drawn/hit segment for a trendline: the anchors (ordered left→right),
 // optionally stretched to the pane edges when extendLeft/extendRight are set.

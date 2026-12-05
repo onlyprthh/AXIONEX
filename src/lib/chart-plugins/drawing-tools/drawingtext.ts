@@ -27,11 +27,9 @@ function readableAngle(dx: number, dy: number): number {
 /**
  * Where a text tool's label sits, in pane CSS px. Defaults follow live
  * TradingView (27 Nov 2026): a trendline's label sits at its right end,
- * right-aligned; a rectangle's is centred in the box; a horizontal line's
- * at the pane's right edge; a vertical line's runs up the line near the
- * top; a cross line's sits right of the cross; a channel's rides the
- * middle of its upper line. The drawing's own Text-tab alignment
- * (textAlignH/V) overrides the default where the tool honours it.
+ * right-aligned; a rectangle's is centred in the box. The drawing's own
+ * Text-tab alignment (textAlignH/V) overrides the default where the tool
+ * honours it.
  */
 export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement | null {
   const d = e.d;
@@ -61,23 +59,6 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
       const my = sy1 + (sy2 - sy1) * Math.min(1, Math.max(0, t));
       return { x: mx, y: my, angle: readableAngle(sx2 - sx1, sy2 - sy1), h: h("center"), v: v("top") };
     }
-    case "horizontal":
-    case "horzray": {
-      if (e.y1 === null) return null;
-      const start = d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 : 0;
-      if (start == null || start >= paneW) return null;
-      const left = Math.max(0, start);
-      const hh = h("right");
-      return { x: hh === "left" ? left + 8 : hh === "right" ? paneW - 8 : (left + paneW) / 2, y: e.y1, angle: 0, h: hh, v: v("middle") };
-    }
-    case "vertical": {
-      if (e.x1 === null) return null;
-      return { x: e.x1, y: 12, angle: -Math.PI / 2, h: h("center"), v: v("middle") };
-    }
-    case "crossline": {
-      if (e.x1 === null || e.y1 === null) return null;
-      return { x: e.x1 + 8, y: e.y1, angle: 0, h: h("left"), v: v("middle") };
-    }
     case "rectangle": {
       if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
       // Top and bottom sit outside the box; Inside retains the centre row.
@@ -95,45 +76,6 @@ export function labelPlacement(e: ResolvedEntry, paneW: number): LabelPlacement 
         v: vv,
       };
     }
-    case "rotatedrect": {
-      // The shape's points are its axis ends (a, b) plus the width point;
-      // the axis midpoint is the rectangle's centre.
-      const pts = e.pts ?? [];
-      const a = pts[0];
-      const b = pts[1];
-      if (!a || !b) return null;
-      return {
-        x: (a.x + b.x) / 2,
-        y: (a.y + b.y) / 2,
-        angle: readableAngle(b.x - a.x, b.y - a.y),
-        h: h("center"),
-        v: v("middle"),
-      };
-    }
-    case "channel": {
-      if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null) return null;
-      return {
-        x: (e.x1 + e.x2) / 2,
-        y: (e.y1 + e.y2) / 2,
-        angle: readableAngle(e.x2 - e.x1, e.y2 - e.y1),
-        h: h("center"),
-        v: v("middle"),
-      };
-    }
-    case "flatbottom":
-    case "disjointchannel": {
-      const pts = e.pts ?? [];
-      const a = pts[0];
-      const b = pts[1];
-      if (!a || !b) return null;
-      return {
-        x: (a.x + b.x) / 2,
-        y: (a.y + b.y) / 2,
-        angle: readableAngle(b.x - a.x, b.y - a.y),
-        h: h("center"),
-        v: v("middle"),
-      };
-    }
     default:
       return null;
   }
@@ -147,37 +89,10 @@ function labelWidth(ctx: CanvasRenderingContext2D, d: DrawingLine): number {
   ctx.restore();
   return w;
 }
-function fitHorizontalLabel(at: LabelPlacement, width: number, left: number, right: number): LabelPlacement {
-  const lo = left + 4 + (at.h === "right" ? width : at.h === "center" ? width / 2 : 0);
-  const hi = right - 4 - (at.h === "left" ? width : at.h === "center" ? width / 2 : 0);
-  return { ...at, x: lo <= hi ? Math.max(lo, Math.min(hi, at.x)) : (lo + hi) / 2 };
-}
 /** Use the same draft for text geometry and the gap in its underlying line. */
 function withInlineDraft(e: ResolvedEntry): ResolvedEntry {
   if (!editingText.has(e.d.id) || !inlineTextDrafts.has(e.d.id)) return e;
   return { ...e, d: { ...e.d, text: inlineTextDrafts.get(e.d.id)! } };
-}
-
-function horizontalTextLayout(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number) {
-  e = withInlineDraft(e);
-  const placed = labelPlacement(e, paneW);
-  const placeholder = !e.d.text && (e.state === "selected" || editingText.has(e.d.id));
-  if (!placed || (!e.d.text && !placeholder)) return null;
-  const left = Math.max(0, e.d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0);
-  const width = labelWidth(ctx, placeholder ? { ...e.d, text: "+ Add text" } : e.d);
-  const click = placeholder ? trendlineTextClicks.get(e.d.id) : undefined;
-  const anchor: LabelPlacement = click === undefined ? placed : { ...placed, x: left + click * (paneW - left), h: "center" };
-  return { at: fitHorizontalLabel(anchor, width, left, paneW), width };
-}
-
-/** Split the actual line around an inside label, not an opaque background
- * rectangle: candles remain visible beneath transparent text. */
-export function horizontalTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry, paneW: number): { left: number; right: number } | null {
-  const layout = horizontalTextLayout(ctx, e, paneW);
-  if (!layout || layout.at.v !== "middle") return null;
-  const { at, width } = layout;
-  const x = at.h === "right" ? at.x - width : at.h === "center" ? at.x - width / 2 : at.x;
-  return { left: x - 3, right: x + width + 3 };
 }
 
 /** Transient click position for an empty selected line; never persisted. */
@@ -234,11 +149,6 @@ function trendlineLabelSegment(e: ResolvedEntry, paneW: number) {
 }
 
 export function rememberTrendlineTextClick(e: ResolvedEntry, point: { x: number; y: number }, paneW: number): void {
-  if (e.d.type === "horizontal" || e.d.type === "horzray") {
-    const left = Math.max(0, e.d.type === "horzray" ? e.pts?.[0]?.x ?? e.x1 ?? 0 : 0);
-    if (paneW > left) trendlineTextClicks.set(e.d.id, Math.max(0, Math.min(1, (point.x - left) / (paneW - left))));
-    return;
-  }
   const seg = trendlineLabelSegment(e, paneW);
   if (!seg || seg.length <= 0) return;
   const distance = (point.x - seg.x) * seg.ux + (point.y - seg.y) * seg.uy;
@@ -288,7 +198,6 @@ export function trendlineTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry
   return end > start ? { start, end } : null;
 }
 
-
 /**
  * Draw a text tool's label on the chart (called after the tool itself, so
  * the label sits on top). Nothing is drawn while the label is being edited
@@ -300,7 +209,7 @@ export function trendlineTextGap(ctx: CanvasRenderingContext2D, e: ResolvedEntry
  * mid-line anchor. Selected trendlines use the same inline text affordance.
  */
 export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: ResolvedEntry): void {
-  const inlineLine = e.d.type === "trendline" || e.d.type === "horizontal" || e.d.type === "horzray";
+  const inlineLine = e.d.type === "trendline";
   const editing = editingText.has(e.d.id);
   if (!TEXT_TOOLS.has(e.d.type)) return;
   if (editing && !inlineLine) return;
@@ -320,10 +229,6 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   let at = placed;
   if (d.type === "trendline") {
     const layout = trendlineTextLayout(ctx, e, paneW);
-    if (!layout) return;
-    at = layout.at;
-  } else if (d.type === "horizontal" || d.type === "horzray") {
-    const layout = horizontalTextLayout(ctx, e, paneW);
     if (!layout) return;
     at = layout.at;
   } else if (text) {
@@ -348,8 +253,8 @@ export function renderDrawingLabel(scope: BitmapCoordinatesRenderingScope, e: Re
   ctx.translate(at.x, at.y);
   if (at.angle) ctx.rotate(at.angle);
   // Offset line labels from the stroke, without moving shape-centred labels.
-  const horizontal = d.type === "horizontal" || d.type === "horzray" || d.type === "trendline";
-  const lineLabel = ["trendline", "arrow", "vertical", "crossline", "channel", "flatbottom", "disjointchannel"].includes(d.type);
+  const horizontal = d.type === "trendline";
+  const lineLabel = ["trendline", "arrow"].includes(d.type);
   const gap = 4 + (d.width ?? 1) / 2;
   const yOff = horizontal ? (at.v === "top" ? -gap : at.v === "bottom" ? gap : 0) : lineLabel ? (at.v === "top" ? 5 : -5) : 0;
   if (yOff) ctx.translate(0, yOff);

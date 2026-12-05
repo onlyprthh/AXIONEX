@@ -105,11 +105,11 @@ describe("settings / persistence fixes: schemas, defaults, templates", () => {
     // Generic text tools get the shared text fields (not just the line) —
     // in the SCHEMA (the dialog's Text tab). The saved-default keys
     // exclude the label itself (A-039): content, not style.
-    expect(styleFieldKeysFor("horizontal")).toEqual(
+    expect(styleFieldKeysFor("trendline")).toEqual(
       expect.arrayContaining(["textColor", "textAlignH", "textAlignV", "fontSize", "bold", "italic", "textBg", "textBorder"]),
     );
-    expect(styleFieldKeysFor("horizontal")).not.toContain("text");
-    expect(getToolSchema("horizontal").fields.map((f) => f.key)).toContain("text");
+    expect(styleFieldKeysFor("trendline")).not.toContain("text");
+    expect(getToolSchema("trendline").fields.map((f) => f.key)).toContain("text");
   });
 
   it("M11: every schema clamp equals its effective tool-aware clamp; font sizes top at 40", () => {

@@ -22,8 +22,8 @@ describe("drawing anchor index integrity", () => {
     expect(restored.pts).toHaveLength(3);
     expect(hitTest([restored], {x:2,y:70})?.region).toEqual({kind:"vertex",index:2});
   });
-  it("does not shift the control point indices of a double curve", () => {
-    const drawing = { id:"curve",type:"doublecurve",price:10,points:[{time:T0,price:10},{time:T0+120,price:30}],controlPoints:[{time:T0+60,price:0},{time:T0+90,price:20}] } as DrawingLine;
+  it("does not shift the control point index of a curve", () => {
+    const drawing = { id:"curve",type:"curve",price:10,points:[{time:T0,price:10},{time:T0+120,price:30}],controlPoints:[{time:T0+60,price:0}] } as DrawingLine;
     const entry = resolveEntry(drawing,ctx,"selected");
     expect(entry.unresolved).toBe(true);
     expect(hitTest([entry],{x:1.5,y:80})).toBeNull();

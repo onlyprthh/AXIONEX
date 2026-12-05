@@ -13,26 +13,21 @@
  *
  * Rules, in order:
  * 1. Segments — the drawn line(s): `seg` (trendline / arrow, including
- *    extensions to the pane edges), `extendedSegs` (pitchfork rays,
- *    regression lines, …), consecutive `pts` pairs for polyline tools
- *    (brush, path, patterns), the sampled Bézier for curves, the
- *    channel's offset line, and the fib connector + level lines. A
- *    segment that crosses the rectangle (or has an endpoint inside it)
- *    selects the drawing.
- * 2. Boxes — area tools: rectangle / ellipse / triangle / gann box,
- *    position (entry↔stop↔target span), volume profile, image, icon /
- *    emoji frame, text label (estimated box, same formula as the point
- *    hit test), plus the registered `textBoxes` / `rangeLabelBoxes`.
- *    A box overlapping the rectangle selects the drawing.
- * 3. Infinite lines — horizontal (any y in the rectangle's y-range),
- *    vertical (any x in its x-range), crossline (either), horzray
- *    (y in range and the rectangle reaches the ray's start).
- * 4. Hull — the anchors' bounding box, for area / curve tools whose
+ *    extensions to the pane edges), consecutive `pts` pairs for polyline
+ *    tools (path), the sampled Bézier for curves, and the fib connector
+ *    + level lines. A segment that crosses the rectangle (or has an
+ *    endpoint inside it) selects the drawing.
+ * 2. Boxes — area tools: rectangle, position (entry↔stop↔target span),
+ *    volume profile, text label (estimated box, same formula as the
+ *    point hit test), plus the registered `textBoxes` /
+ *    `rangeLabelBoxes`. A box overlapping the rectangle selects the
+ *    drawing.
+ * 3. Hull — the anchors' bounding box, for area / curve tools whose
  *    rendered shape is an area or a curve that segments cannot cover
- *    exactly (fans, arcs, circles, gann, spiral, sector, forecast, and
- *    the tools the point hit test already grabs by their hull). This is
- *    the same approximation the click hit test uses for those tools.
- *    It deliberately does NOT apply to line tools: a diagonal
+ *    exactly (the range tools and the tools the point hit test already
+ *    grabs by their hull). This is the same approximation the click hit
+ *    test uses for those tools. It deliberately does NOT apply to line
+ *    tools: a diagonal
  *    trendline's bounding box is mostly empty space, and a marquee in
  *    its empty corner must not select it.
  *
@@ -142,43 +137,20 @@ function bboxOf(points: Pt[]): Box | null {
  */
 const POLYLINE_TYPES = new Set([
   "path",
-  "rotatedrect",
 ]);
 
 /**
  * Tools the point hit test already grabs by their anchors' bounding box
  * (hitHull) or whose rendered shape is an area / curve that segment
- * tests cannot cover exactly: fans, arcs, circles, gann, spiral.
+ * tests cannot cover exactly: the range tools.
  * Line tools are deliberately absent — their bounding box is mostly
  * empty space.
  */
 const HULL_TYPES = new Set([
   ...POLYLINE_TYPES,
-  "trendangle",
-  "flatbottom",
-  "disjointchannel",
-  "regression",
-  "pitchfork",
-  "schiffpitchfork",
-  "modschiffpitchfork",
-  "insidepitchfork",
   "pricerange",
   "daterange",
   "datepricerange",
-  "fibextension3",
-  "fibchannel",
-  "fibtimezone",
-  "fibtime",
-  "fibwedge",
-  "gannfan",
-  "fibarcs",
-  "fibcircles",
-  "pitchfan",
-  "fibspeedfan",
-  "fibspiral",
-  "gannfixed",
-  "gannsquare",
-  "circle",
 ]);
 
 /** All resolved anchor / vertex points of an entry (for the hull test). */
@@ -214,27 +186,16 @@ export function drawingIntersectsMarquee(
   if (POLYLINE_TYPES.has(t)) {
     for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1]!, pts[i]!]);
   }
-  if (t === "curve" || t === "doublecurve") {
+  if (t === "curve") {
     // The body is the same sampled list the renderer strokes (see
     // hit-test): the extended samples when Extend is on, else the true
     // Bézier through the anchors and control points.
     const [a, b] = pts;
     const ctrl = e.controlPts ?? [];
     const c = ctrl[0];
-    const d = ctrl[1];
     const line =
-      e.extendedCurve ?? (a && b && c ? sampleCurve(curvePath(t, a, b, c, d)) : a && b ? [a, b] : []);
+      e.extendedCurve ?? (a && b && c ? sampleCurve(curvePath(a, b, c)) : a && b ? [a, b] : []);
     for (let i = 1; i < line.length; i++) segs.push([line[i - 1]!, line[i]!]);
-  }
-  if (
-    t === "channel" &&
-    e.x1 !== null && e.y1 !== null && e.x2 !== null && e.y2 !== null && e.x3 != null && e.y3 != null
-  ) {
-    // The offset line runs parallel to the main line from the third anchor.
-    segs.push([
-      { x: e.x3, y: e.y3 },
-      { x: e.x3 + (e.x2 - e.x1), y: e.y3 + (e.y2 - e.y1) },
-    ]);
   }
   if ((t === "fibonacci" || t === "fibextension") && e.fibLevels) {
     const xL = e.d.extendLeft ? 0 : Math.min(e.x1 ?? 0, e.x2 ?? 0);
@@ -278,7 +239,7 @@ export function drawingIntersectsMarquee(
     });
   }
   if (
-    (t === "rectangle" || t === "gannbox") &&
+    t === "rectangle" &&
     e.x1 !== null && e.y1 !== null && e.x2 !== null && e.y2 !== null
   ) {
     boxes.push({
@@ -295,25 +256,6 @@ export function drawingIntersectsMarquee(
   }
   for (const b of boxes) {
     if (boxIntersectsRect(b, rect)) return true;
-  }
-
-  // ── 3. Infinite lines ────────────────────────────────────────────
-  if (t === "horizontal" && e.y1 !== null) {
-    if (e.y1 >= rect.top && e.y1 <= rect.bottom) return true;
-  }
-  if (t === "vertical" && e.x1 !== null) {
-    if (e.x1 >= rect.left && e.x1 <= rect.right) return true;
-  }
-  if (t === "crossline" && pts[0]) {
-    if (
-      (pts[0].y >= rect.top && pts[0].y <= rect.bottom) ||
-      (pts[0].x >= rect.left && pts[0].x <= rect.right)
-    ) {
-      return true;
-    }
-  }
-  if (t === "horzray" && pts[0]) {
-    if (pts[0].y >= rect.top && pts[0].y <= rect.bottom && rect.right >= pts[0].x) return true;
   }
 
   // ── 4. Hull (anchor bounding box) for area / curve tools ────────

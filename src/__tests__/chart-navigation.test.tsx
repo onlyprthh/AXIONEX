@@ -187,18 +187,17 @@ describe("chart navigation", () => {
       const view = render(<DrawingTools />);
       expect(screen.queryByRole("toolbar", { name: "Starred drawing tools" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Trend line tools" }));
-      fireEvent.click(within(screen.getByRole("menu")).getByRole("button", { name: "Star Extended line" }));
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("button", { name: "Star Trendline" }));
       expect(pick).not.toHaveBeenCalled();
       const favorites = within(screen.getByRole("toolbar", { name: "Starred drawing tools" }));
-      expect(favorites.queryByRole("button", { name: "Trend line" })).toBeNull();
-      fireEvent.click(favorites.getByRole("button", { name: "Extended line" }));
-      expect(pick).toHaveBeenCalledWith("extended");
+      fireEvent.click(favorites.getByRole("button", { name: "Trendline" }));
+      expect(pick).toHaveBeenCalledWith("trendline");
       view.unmount();
 
       render(<DrawingTools />);
-      expect(within(screen.getByRole("toolbar", { name: "Starred drawing tools" })).getByRole("button", { name: "Extended line" })).toBeVisible();
+      expect(within(screen.getByRole("toolbar", { name: "Starred drawing tools" })).getByRole("button", { name: "Trendline" })).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Trend line tools" }));
-      fireEvent.click(within(screen.getByRole("menu")).getByRole("button", { name: "Unstar Extended line" }));
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("button", { name: "Unstar Trendline" }));
       expect(screen.queryByRole("toolbar", { name: "Starred drawing tools" })).toBeNull();
     } finally {
       localStorage.removeItem(storageKey);

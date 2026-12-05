@@ -187,28 +187,15 @@ function hexWithAlpha(hex: string, alpha: number): string {
   return `rgba(${parseInt(m[1]!, 16)}, ${parseInt(m[2]!, 16)}, ${parseInt(m[3]!, 16)}, ${alpha})`;
 }
 
-// Horizontal lines always label their price on the axis; other drawings show
-// their anchor prices only while selected (TradingView behavior).
+// Drawings show their anchor prices on the axis only while selected
+// (TradingView behavior), except trendline / arrow / position, whose
+// Style-tab "Price labels" toggle labels them whether selected or not.
 function appendAxisViews(
   views: PriceAxisLabelView[],
   d: DrawingLine,
   selectedIds: ReadonlySet<string>,
   source: DrawingsPrimitive,
 ): void {
-  // The ray's checkbox controls its price pill, including while selected.
-  if (d.type === "horzray") {
-    const price = d.points?.[0]?.price ?? d.price;
-    if (d.showPriceLabels !== false && Number.isFinite(price)) views.push(new PriceAxisLabelView(source, price, d.color));
-    return;
-  }
-  if (d.type === "crossline" && d.points?.[0]) {
-    views.push(new PriceAxisLabelView(source, d.points[0].price, d.color));
-    return;
-  }
-  if (d.type === "horizontal") {
-    views.push(new PriceAxisLabelView(source, d.price, d.color));
-    return;
-  }
   // Trendline / Arrow "Price labels" (Style tab, verified live 28 Nov
   // 2026 for the trendline; the arrow's own help page lists the same
   // toggle): the anchor prices stay labelled on the price axis whether
@@ -243,10 +230,9 @@ const AXIS_SELECTION_COLOR = DRAWING_SELECTION_ACCENT;
 
 /** The prices a selected drawing marks on the price scale. */
 function spanPrices(d: DrawingLine): number[] {
-  if (d.type === "vertical") return [];
   // Curves: anchors only — a control point's price is not an anchor price
   // (C1: a selected curve used to show three pills, one for the control).
-  if (d.type === "curve" || d.type === "doublecurve") {
+  if (d.type === "curve") {
     const anchors = (d.points ?? []).slice(0, 2);
     return [...new Set(anchors.map((p) => p.price))];
   }
@@ -259,8 +245,7 @@ function spanPrices(d: DrawingLine): number[] {
 
 /** The times a selected drawing marks on the time scale. */
 function spanTimes(d: DrawingLine): number[] {
-  if (d.type === "horizontal" || d.type === "horzray") return [];
-  if (d.type === "curve" || d.type === "doublecurve") {
+  if (d.type === "curve") {
     return [...new Set((d.points ?? []).slice(0, 2).map((p) => p.time))];
   }
   if (d.points) return [...new Set(d.points.map((p) => p.time))];
@@ -809,11 +794,7 @@ export class DrawingsPrimitive extends PluginBase {
     }
     this._axisViews = views;
     const selectedTimes = one ? spanTimes(one).map((t) => new TimeAxisLabelView(this, t, AXIS_SELECTION_COLOR)) : [];
-    // A crossline labels its time whether selected or not (showTime).
-    const crossTimes = this._drawings
-      .filter((d) => d.type === "crossline" && !d.hidden && d.points?.[0] && d.id !== one?.id)
-      .map((d) => new TimeAxisLabelView(this, d.points![0]!.time, d.color));
-    this._timeAxisViews = [...selectedTimes, ...crossTimes];
+    this._timeAxisViews = selectedTimes;
   }
 }
 

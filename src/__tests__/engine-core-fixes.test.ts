@@ -146,21 +146,6 @@ describe("H1 — double-click races", () => {
     expect(built.onRequestSettings).toHaveBeenCalledWith(d.id);
   });
 
-  it("a double-click during a 3-point placement does NOT commit it", () => {
-    built = buildManager("pitchfork");
-    click(built, 100, 100);
-    click(built, 200, 100);
-    expect(built.onAdd).not.toHaveBeenCalled();
-    mouse("dblclick", built.container, 200, 100);
-    expect(built.onAdd).not.toHaveBeenCalled();
-    // The third click still commits, with all three points.
-    click(built, 300, 150);
-    expect(built.onAdd).toHaveBeenCalledTimes(1);
-    const d = built.onAdd.mock.calls[0]![0];
-    expect(d.type).toBe("pitchfork");
-    expect(d.points).toHaveLength(3);
-    expect(d.points![2]).toEqual(px(300, 150));
-  });
 });
 
 describe("H2 — touch eraser / measure", () => {
@@ -516,19 +501,6 @@ describe("L2 — 45° snap follows the drawn type", () => {
     built = null;
   });
 
-  it("Shift-snaps while placing a ray (a trendline by stored type)", () => {
-    built = buildManager("ray");
-    click(built, 100, 100);
-    click(built, 200, 160, true);
-    expect(built.onAdd).toHaveBeenCalledTimes(1);
-    const d = built.onAdd.mock.calls[0]![0];
-    expect(d.type).toBe("trendline");
-    expect(d.extendRight).toBe(true);
-    const snapped = snapAngle({ x: 100, y: 100 }, { x: 200, y: 160 });
-    expect(d.time2).toBeCloseTo(T0 + snapped.x * 60, 0);
-    expect(d.price2).toBeCloseTo(65000 - snapped.y * 10, 6);
-  });
-
   it("Shift-snaps while dragging an arrow anchor", () => {
     built = buildManager();
     const arrow: DrawingLine = {
@@ -550,36 +522,6 @@ describe("L2 — 45° snap follows the drawn type", () => {
     expect(u.price2).toBe(px(200, 100).price);
     const snapped = snapAngle({ x: 100, y: 100 }, { x: 250, y: 130 });
     expect(u.time2).toBeCloseTo(T0 + snapped.x * 60, 0);
-  });
-});
-
-describe("L3 — object snapping from derived anchors", () => {
-  it("snaps to a trend angle's derived second point, not its stored raw anchor", () => {
-    const built = buildManager("trendline");
-    // Stored raw second point is (300,200); the angle (0°) and distance
-    // (100px) derive the drawn second point at (200,100).
-    const trendangle: DrawingLine = {
-      id: "ta-1",
-      type: "trendangle",
-      ...px(100, 100),
-      time2: px(300, 200).time,
-      price2: px(300, 200).price,
-      points: [px(100, 100), px(300, 200)],
-      angle: 0,
-      distance: 100,
-      color: "#2962ff",
-    } as DrawingLine;
-    built.manager.setDrawings([trendangle]);
-    // Click next to the DERIVED anchor (200,100): the new trendline's
-    // first point must snap to it.
-    click(built, 202, 102);
-    click(built, 300, 100);
-    expect(built.onAdd).toHaveBeenCalledTimes(1);
-    const d = built.onAdd.mock.calls[0]![0];
-    expect(d.time).toBe(px(200, 100).time);
-    expect(d.price).toBe(px(200, 100).price);
-    built.manager.destroy();
-    built.container.remove();
   });
 });
 

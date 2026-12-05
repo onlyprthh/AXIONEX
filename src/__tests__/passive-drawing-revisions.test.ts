@@ -4,7 +4,7 @@ import {drawingScope} from "../services/revisions.ts";
 import type {DrawingLine} from "../pages/trading/constants.ts";
 
 const symbol="FX:EURUSD";
-const drawing=(price:number):DrawingLine=>({id:"d1",type:"horizontal",price} as DrawingLine);
+const drawing=(price:number):DrawingLine=>({id:"d1",type:"trendline",price} as DrawingLine);
 const old=drawing(1),next=drawing(2);
 const scope=drawingScope(symbol,"d1");
 const written={[scope]:{revision:4,hash:JSON.stringify(old)}};

@@ -5,27 +5,21 @@ import type { ResolvedEntry } from "./types";
 
 /**
  * TradingView's geometric shapes beyond rectangle, ported from
- * -rotated-rectangle, -path, -circle, -bezier-quadro and -bezier-cubic.
+ * -path, -bezier-quadro and -bezier-cubic.
  * Anchors live in the point list.
  */
 
 export type ShapeToolType =
-  | "rotatedrect"
   | "path"
-  | "circle"
-  | "curve"
-  | "doublecurve";
+  | "curve";
 
 // Factory defaults: colorTvBlue600, colorMintyGreen500, colorRipeRed600,
 // colorIguanaGreen500, colorTvBlue500, colorTanOrange500, colorSkyBlue500,
 // colorBerryPink500, colorDeepBlue500.
 export const SHAPE_TOOLS: Record<ShapeToolType, { points: number; color: string; name: string }> = {
-  rotatedrect: { points: 3, color: "#4caf50", name: "Rotated rectangle" },
   path: { points: 0, color: "#2962ff", name: "Path" },
-  circle: { points: 2, color: "#ff9800", name: "Circle" },
   // Two clicks; the control points are added on commit (see controlPoints).
   curve: { points: 2, color: "#2962ff", name: "Curve" },
-  doublecurve: { points: 2, color: "#673ab7", name: "Double curve" },
 };
 
 type P = { x: number; y: number };
@@ -33,7 +27,6 @@ const add = (a: P, b: P): P => ({ x: a.x + b.x, y: a.y + b.y });
 const sub = (a: P, b: P): P => ({ x: a.x - b.x, y: a.y - b.y });
 const scale = (a: P, k: number): P => ({ x: a.x * k, y: a.y * k });
 const len = (a: P) => Math.hypot(a.x, a.y);
-const norm = (a: P): P => scale(a, 1 / (len(a) || 1));
 
 function rgba(hex: string, alpha: number): string {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:[0-9a-f]{2})?$/i.exec(hex);
@@ -79,29 +72,6 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
   const [a, b, c] = pts;
 
   switch (type) {
-    case "rotatedrect": {
-      if (!b) break;
-      if (!c) {
-        ctx.beginPath();
-        ctx.moveTo(a!.x, a!.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.strokeStyle = d.color;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        break;
-      }
-      // Half width = the third point's distance from the a–b axis.
-      const axis = sub(b, a!);
-      const off = scale(norm({ x: axis.y, y: -axis.x }), distToLine(c, a!, b));
-      const poly = [add(a!, off), add(b, off), sub(b, off), sub(a!, off)];
-      ctx.beginPath();
-      poly.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      ctx.closePath();
-      ctx.fillStyle = fill(0.5);
-      ctx.fill();
-      stroke();
-      break;
-    }
     case "path": {
       ctx.beginPath();
       pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
@@ -120,24 +90,13 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
       }
       break;
     }
-    case "circle": {
-      if (!b) break;
-      const r = len(sub(b, a!));
-      ctx.beginPath();
-      ctx.arc(a!.x, a!.y, r, 0, 2 * Math.PI);
-      ctx.fillStyle = fill(0.2);
-      ctx.fill();
-      stroke();
-      break;
-    }
-    case "curve":
-    case "doublecurve": {
+    case "curve": {
       if (!b) break;
       // Control points live in e.controlPts (resolved from
       // d.controlPoints); pts[2..] is only the legacy fallback.
       const ctrl = e.controlPts ?? (c ? [c, ...(pts[3] ? [pts[3]] : [])] : []);
-      const [c1, c2] = ctrl;
-      const path = c1 ? curvePath(type, a!, b, c1, c2) : null;
+      const [c1] = ctrl;
+      const path = c1 ? curvePath(a!, b, c1) : null;
       // The drawn path: the extended samples when Extend is on (a canvas
       // quadratic cannot draw t < 0 / t > 1), else the true Bézier. The
       // samples double as the arrow tangents and the hit-test path, so the
@@ -179,15 +138,6 @@ export function renderShapeTool(scope: BitmapCoordinatesRenderingScope, e: Resol
   ctx.restore();
 }
 
-function cross(a: P, b: P): number {
-  return a.x * b.y - a.y * b.x;
-}
-
-function distToLine(p: P, a: P, b: P): number {
-  const v = sub(b, a);
-  return Math.abs(cross(v, sub(p, a))) / (len(v) || 1);
-}
-
 // TradingView's Point.transposed(): (−y, x).
 const transposed = (v: P): P => ({ x: -v.y, y: v.x });
 
@@ -199,7 +149,6 @@ const transposed = (v: P): P => ({ x: -v.y, y: v.x });
 export function controlPoints(type: string, a: P, b: P): P[] {
   const side = scale(transposed(scale(sub(b, a), 0.5)), 0.3);
   if (type === "curve") return [add(scale(add(a, b), 0.5), side)];
-  if (type === "doublecurve") return [add(scale(add(a, b), 0.33), side), sub(scale(add(a, b), 0.67), side)];
   return [];
 }
 
@@ -214,16 +163,7 @@ type Seg = { kind: "quad"; c: P; to: P } | { kind: "cubic"; c1: P; c2: P; to: P 
  * The curve as segments through its middle point(s), each with tangent
  * handles a quarter of the chord either side (quadro/cubicBezierControlPoints).
  */
-export function curvePath(type: string, a: P, b: P, c: P, d?: P): { from: P; segs: Seg[] } {
-  if (type === "doublecurve" && d) {
-    const r = sub(d, a);
-    const o = sub(b, c);
-    const s1 = sub(c, scale(r, 0.25));
-    const o1 = add(c, scale(r, 0.25));
-    const l1 = sub(d, scale(o, 0.25));
-    const a1 = add(d, scale(o, 0.25));
-    return { from: a, segs: [{ kind: "quad", c: s1, to: c }, { kind: "cubic", c1: o1, c2: l1, to: d }, { kind: "quad", c: a1, to: b }] };
-  }
+export function curvePath(a: P, b: P, c: P): { from: P; segs: Seg[] } {
   const i = sub(b, a);
   return { from: a, segs: [{ kind: "quad", c: sub(c, scale(i, 0.25)), to: c }, { kind: "quad", c: add(c, scale(i, 0.25)), to: b }] };
 }

@@ -1,7 +1,5 @@
 import { dist, distToSegment, type Pt, pointInBox } from "./geometry";
 import { textBoxes } from "./annotationtools";
-import { hitFibArcs, hitFibCircles, hitRayFan, hitSpeedFan, hitSpiral, pitchfanTargets } from "./fibtools";
-import { gannBox, hitGannSquare } from "./gann";
 import { curvePath, sampleCurve } from "./shapetools";
 import { rangeLabelBoxes } from "./measuretools";
 import { RECT_HANDLE_MIN_EDGE } from "./renderers";
@@ -66,9 +64,7 @@ function hitSegs(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
  * the same way: the drawing whose corner or handle you are touching is
  * the one you get. Within one drawing handles already win over its own
  * body (each hitEntry checks handles first), so pass 1 only changes
- * the cross-drawing order. A horizontal/vertical line or a text tool
- * returns a "point" hit for its body grab, not a handle, so those are
- * excluded from pass 1 and compete as bodies in pass 2.
+ * the cross-drawing order.
  */
 export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1, hover = false): Hit | null {
   const t = hover ? HOVER : scale > 1 ? TOUCH : MOUSE;
@@ -77,7 +73,7 @@ export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1, hover = fals
     if (e.unresolved) continue;
     const half = (e.d.width ?? 2) / 2;
     const hit = hitEntry(e, p, { handle: t.anchorRadius + t.anchor, line: t.line + half, curve: t.curve });
-    if (hit && hit.region.kind !== "body" && !isBodyPoint(e, hit)) return hit;
+    if (hit && hit.region.kind !== "body") return hit;
   }
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]!;
@@ -89,19 +85,10 @@ export function hitTest(entries: ResolvedEntry[], p: Pt, scale = 1, hover = fals
   return null;
 }
 
-/** A "point" hit that is the drawing's body grab, not a handle: a
- * horizontal or vertical line is grabbed anywhere along it. Every other
- * type's "point" hit sits on an anchor and is a handle. */
-function isBodyPoint(e: ResolvedEntry, hit: Hit): boolean {
-  return hit.region.kind === "point" && (e.d.type === "horizontal" || e.d.type === "vertical");
-}
-
 function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   switch (e.d.type) {
     case "trendline":
       return hitTrendline(e, p, tol);
-    case "horizontal":
-      return hitHorizontal(e, p, tol);
     case "rectangle":
       return hitRectangle(e, p, tol);
     case "fibonacci":
@@ -112,16 +99,9 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       return hitTrendline(e, p, tol);
     case "fibextension":
       return hitFibonacci(e, p, tol);
-    case "vertical":
-      return hitVertical(e, p, tol);
-    case "channel":
-      return hitChannel(e, p, tol);
-    case "rotatedrect":
     case "path":
-    case "circle":
       return hitVertices(e, p, tol) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
-    case "curve":
-    case "doublecurve": {
+    case "curve": {
       // Control points and vertices compete by distance (M5): the
       // nearest handle within tolerance wins, ties going to the control
       // point (the old precedence) — dragging one bends the curve, not
@@ -144,37 +124,16 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       const [a, b] = e.pts ?? [];
       if (!a || !b) return null;
       const c = ctrl[0];
-      const d = ctrl[1];
       // The body is the same sampled list the renderer strokes — the
       // extended samples when Extend is on — so a click on the visible
       // curve (including its extension) selects it and a click off it
       // does not.
-      const line = e.extendedCurve ?? (c ? sampleCurve(curvePath(e.d.type, a, b, c, d)) : [a, b]);
+      const line = e.extendedCurve ?? (c ? sampleCurve(curvePath(a, b, c)) : [a, b]);
       for (let i = 1; i < line.length; i++) {
         if (distToSegment(p, line[i - 1]!, line[i]!) <= tol.line) return { id: e.d.id, region: { kind: "body" } };
       }
       return null;
     }
-    case "horzray": {
-      const a = e.pts?.[0];
-      if (!a) return null;
-      if (dist(p, a) <= tol.handle) return { id: e.d.id, region: { kind: "vertex", index: 0 } };
-      return hitTextBox(e, p) ?? (Math.abs(p.y - a.y) <= tol.line && p.x >= a.x - tol.line ? bodyHit(e) : null);
-    }
-    case "crossline": {
-      const a = e.pts?.[0];
-      if (!a) return null;
-      if (dist(p, a) <= tol.handle) return { id: e.d.id, region: { kind: "vertex", index: 0 } };
-      return Math.abs(p.y - a.y) <= tol.line || Math.abs(p.x - a.x) <= tol.line ? bodyHit(e) : null;
-    }
-    case "trendangle":
-    case "flatbottom":
-    case "disjointchannel":
-    case "regression":
-    case "pitchfork":
-    case "schiffpitchfork":
-    case "modschiffpitchfork":
-    case "insidepitchfork":
     case "pricerange":
     case "daterange":
     case "datepricerange": {
@@ -182,53 +141,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
       if ((rangeLabelBoxes.get(e.d.id) ?? []).some((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h))
         return bodyHit(e);
       return hitVertices(e, p, tol) ?? hitTextBox(e, p) ?? hitSegs(e, p, tol) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
-    }
-    case "gannbox": {
-      // Its two points plus the other two corners; inside the box (filled) is the body.
-      const [a, b] = e.pts ?? [];
-      if (!a || !b) return hitVertices(e, p, tol);
-      const corners = [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }];
-      const corner = nearest<Hit>(
-        corners.map((c, i) => ({ dist: dist(p, c), value: { id: e.d.id, region: { kind: "vertex", index: i } } as Hit })),
-        tol.handle,
-      );
-      if (corner) return corner;
-      const l = Math.min(a.x, b.x) - tol.line;
-      const r = Math.max(a.x, b.x) + tol.line;
-      const t = Math.min(a.y, b.y) - tol.line;
-      const btm = Math.max(a.y, b.y) + tol.line;
-      return p.x >= l && p.x <= r && p.y >= t && p.y <= btm ? { id: e.d.id, region: { kind: "body" } } : null;
-    }
-    case "gannfixed":
-    case "gannsquare": {
-      const [a, b] = e.pts ?? [];
-      const v = hitVertices(e, p, tol);
-      if (v || !a || !b) return v;
-      const box = gannBox(e.d.type, a, b, e.d.reverse === true);
-      return box && hitGannSquare(p, box.start, box.end, box.start, tol.line, tol.curve) ? { id: e.d.id, region: { kind: "body" } } : null;
-    }
-    case "pitchfan": {
-      const [a, b, c] = e.pts ?? [];
-      const v = hitVertices(e, p, tol);
-      if (v || !a || !b) return v;
-      if (!c) return hitRayFan(a, [b], p, tol.line, false) ? { id: e.d.id, region: { kind: "body" } } : null;
-      const on = distToSegment(p, b, c) <= tol.line || hitRayFan(a, pitchfanTargets(b, c), p, tol.line, true);
-      return on ? { id: e.d.id, region: { kind: "body" } } : null;
-    }
-    case "fibspeedfan": {
-      const [a, b] = e.pts ?? [];
-      const v = hitVertices(e, p, tol);
-      if (v || !a || !b) return v;
-      return hitSpeedFan(a, b, p, tol.line) ? { id: e.d.id, region: { kind: "body" } } : null;
-    }
-    case "fibcircles":
-    case "fibarcs": {
-      const [a, b] = e.pts ?? [];
-      const v = hitVertices(e, p, tol);
-      if (v || !a || !b) return v;
-      if (distToSegment(p, a, b) <= tol.line) return { id: e.d.id, region: { kind: "body" } };
-      const on = e.d.type === "fibarcs" ? hitFibArcs(a, b, p, tol.curve) !== null : hitFibCircles(a, b, p, tol.curve);
-      return on ? { id: e.d.id, region: { kind: "body" } } : null;
     }
     case "frvp":
     case "avp": {
@@ -286,23 +198,6 @@ function hitEntry(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
         : Math.abs(p.x - label.x) <= 90 && Math.abs(p.y - label.y) <= 16;
       return inside ? { id: e.d.id, region: { kind: "body" } } : null;
     }
-    case "fibspiral": {
-      const [a, b] = e.pts ?? [];
-      const v = hitVertices(e, p, tol);
-      if (v || !a || !b) return v;
-      const far = { x: b.x + (b.x - a.x) * 1e4, y: b.y + (b.y - a.y) * 1e4 };
-      if (distToSegment(p, a, far) <= tol.line || hitSpiral(a, b, e.d.counterclockwise === true, p, tol.curve)) {
-        return { id: e.d.id, region: { kind: "body" } };
-      }
-      return null;
-    }
-    case "fibextension3":
-    case "fibchannel":
-    case "fibtimezone":
-    case "fibtime":
-    case "fibwedge":
-    case "gannfan":
-      return hitVertices(e, p, tol) ?? hitBrush(e, p, tol) ?? hitHull(e, p);
     default:
       return null;
   }
@@ -343,42 +238,6 @@ function hitBrush(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   }
   return null;
 }
-
-function hitVertical(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  if (e.x1 === null || Math.abs(p.x - e.x1) > tol.line) return null;
-  return { id: e.d.id, region: { kind: "point", timeKey: "time", priceKey: null } };
-}
-
-function hitChannel(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  // The offset handle sits on the offset line's own anchor (x3, y3) — the
-  // renderer draws it there (M4) — and competes with the main anchors by
-  // distance (M5), not by check order. A legacy channel without time3
-  // falls back to the main line's x, as the renderer does.
-  const x3 = e.x3 ?? e.x1;
-  const handle = nearest<Hit>(
-    [
-      ...(e.x1 !== null && e.y1 !== null
-        ? [{ dist: dist(p, { x: e.x1, y: e.y1 }), value: pointHit(e, "time", "price") }]
-        : []),
-      ...(e.x2 !== null && e.y2 !== null
-        ? [{ dist: dist(p, { x: e.x2, y: e.y2 }), value: pointHit(e, "time2", "price2") }]
-        : []),
-      ...(x3 !== null && e.y3 != null
-        ? [{ dist: dist(p, { x: x3, y: e.y3 }), value: pointHit(e, "time3", "price3") }]
-        : []),
-    ],
-    tol.handle,
-  );
-  if (handle) return handle;
-  if (e.x1 === null || e.y1 === null || e.x2 === null || e.y2 === null || e.y3 == null || x3 === null) return null;
-  const dx = e.x2 - e.x1;
-  const dy = e.y2 - e.y1;
-  const onMain = distToSegment(p, { x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }) <= tol.line;
-  const onOff = distToSegment(p, { x: x3, y: e.y3 }, { x: x3 + dx, y: e.y3 + dy }) <= tol.line;
-  return onMain || onOff ? bodyHit(e) : null;
-}
-
-
 
 function pointHit(e: ResolvedEntry, timeKey: TimeKey | null, priceKey: PriceKey | null): Hit {
   return { id: e.d.id, region: { kind: "point", timeKey, priceKey } };
@@ -466,12 +325,6 @@ function hitTrendline(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
   if (!seg) return null;
   const near = distToSegment(p, { x: seg.x1, y: seg.y1 }, { x: seg.x2, y: seg.y2 }) <= tol.line;
   return near ? bodyHit(e) : null;
-}
-
-// A horizontal line only has a price — dragging it anywhere moves the price.
-function hitHorizontal(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {
-  if (e.y1 === null || (Math.abs(p.y - e.y1) > tol.line && !hitTextBox(e, p))) return null;
-  return { id: e.d.id, region: { kind: "point", timeKey: null, priceKey: "price" } };
 }
 
 function hitRectangle(e: ResolvedEntry, p: Pt, tol: Tol): Hit | null {

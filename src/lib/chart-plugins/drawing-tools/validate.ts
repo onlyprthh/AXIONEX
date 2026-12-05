@@ -29,7 +29,7 @@ const VISIBILITY_BOUNDS: Record<string, [number, number]> = {
  * time2/price2 mirroring anchor b. Idempotent; non-curves pass through.
  */
 export function migrateCurveDrawing(d: DrawingLine): DrawingLine {
-  if (d.type !== "curve" && d.type !== "doublecurve") return d;
+  if (d.type !== "curve") return d;
   const points = d.points ?? [];
   if (d.controlPoints && d.controlPoints.length > 0) {
     if (points.length <= 2) return d;

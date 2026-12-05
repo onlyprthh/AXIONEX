@@ -363,11 +363,6 @@ describe("trendline / rectangle / curve settings (drawings-recon 02)", () => {
     expect(onUpdate.mock.calls[0]![0].controlPoints).toBeUndefined();
   });
 
-  it("double-curve dialog is titled Double curve", () => {
-    renderDialog({ ...trendline, type: "doublecurve" });
-    expect(screen.getByRole("dialog", { name: "Double curve settings" })).toBeInTheDocument();
-  });
-
   it("path dialog has no Text tab, is titled Path, and the right end is Arrow by default", async () => {
     const user = userEvent.setup();
     const { onUpdate } = renderDialog({
@@ -1462,52 +1457,6 @@ describe("durable last-used drawing defaults", () => {
     renderDialog(trendline);
     await user.click(screen.getByRole("button",{name:"Cancel"}));
     expect(getStyleDefaults().trendline).toEqual(previous);
-  });
-});
-
-describe("Horizontal ray inspector", () => {
-  const ray: DrawingLine = {...trendline,type:"horzray",points:[{price:100,time:1000}],time2:undefined,price2:undefined};
-  it("persists the actual price-label checkbox and precision style",async()=>{
-    const user=userEvent.setup();
-    const {onUpdate}=renderDialog(ray);
-    expect(screen.getByRole("dialog",{name:"Horizontal ray settings"})).toBeInTheDocument();
-    const toggle=screen.getByRole("checkbox",{name:"Price label"});
-    expect(toggle).toBeChecked();
-    await user.click(toggle);
-    await user.click(screen.getByRole("button",{name:"Line appearance"}));
-    await user.click(screen.getByRole("button",{name:"0.5px"}));
-    expect(screen.getByRole("button",{name:"0.5px"})).toHaveAttribute("aria-pressed","true");
-    // Owner order (2 Dec 2026): the width range 0.75–2 covers 1 and 1.5,
-    // so the 1.5px button exists — unpressed, since 0.5px was just picked.
-    expect(screen.getByRole("button",{name:"1.5px"})).toHaveAttribute("aria-pressed","false");
-    await user.click(screen.getByRole("button",{name:"Ok"}));
-    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({showPriceLabels:false,width:0.5}));
-    expect(getStyleDefaults().horzray).toMatchObject({showPriceLabels:false,width:0.5});
-  });
-  it("edits one anchor and updates the canonical point plus legacy mirrors",async()=>{
-    const user=userEvent.setup();
-    const {onUpdate}=renderDialog(ray,vi.fn(),undefined,{barIndexOf:t=>t===1000?10:20,barTimeAt:i=>i===20?2000:1000});
-    await user.click(screen.getByRole("tab",{name:"Coordinates"}));
-    expect(screen.queryByLabelText("Price 2")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Price 1"),{target:{value:"105"}});
-    await user.click(screen.getByLabelText("Bar 1"));
-    fireEvent.change(screen.getByLabelText("Bar 1"),{target:{value:"20"}});
-    await user.click(screen.getByRole("button",{name:"Ok"}));
-    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({price:105,time:2000,points:[{price:105,time:2000}]}));
-  });
-  it("wires text formatting and timeframe family visibility",async()=>{
-    const user=userEvent.setup();
-    const {onUpdate}=renderDialog(ray);
-    await user.click(screen.getByRole("tab",{name:"Text"}));
-    await user.type(screen.getByPlaceholderText("Add text"),"Entry");
-    await user.selectOptions(screen.getByLabelText("Vertical alignment"),"top");
-    await user.selectOptions(screen.getByLabelText("Horizontal alignment"),"right");
-    await user.click(screen.getByTitle("Bold"));
-    await user.click(screen.getByRole("tab",{name:"Visibility"}));
-    await user.click(screen.getByRole("checkbox",{name:"Hours"}));
-    expect(screen.getByLabelText("Hours from")).toBeDisabled();
-    await user.click(screen.getByRole("button",{name:"Ok"}));
-    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({text:"Entry",bold:true,textAlignV:"top",textAlignH:"right",visibilityRanges:{hoursOn:false}}));
   });
 });
 
