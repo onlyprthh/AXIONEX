@@ -1,5 +1,4 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Moon, Sun } from "lucide-react";
 import { FeedStatusStrip } from "../../components/FeedStatusStrip.tsx";
 import { countdownText } from "../../lib/chart-plugins/countdown-label.ts";
 import { getBarCountdown, subscribeBarCountdown } from "../../lib/bar-countdown.ts";
@@ -24,7 +23,9 @@ import { useNextSessionNote } from "../../hooks/useNextSessionNote.ts";
  *   is closed.
  * - Sync: the cloud chip (hosted, clickable → Sync Diagnostics) or the
  *   sync label (dev, same click).
- * - Theme: the quick Dark/Light toggle.
+ * No theme toggle lives here (owner order, 6 Dec 2026 — removed entirely
+ * from the top row; the app stays dark, theme is still switchable from
+ * Settings and Super Search).
  */
 export function TopStatusCluster({
   hosted,
@@ -35,8 +36,6 @@ export function TopStatusCluster({
   syncState,
   syncLabel,
   syncDetail,
-  theme,
-  onToggleTheme,
   onFeedSourceClick,
 }: {
   hosted: boolean;
@@ -47,8 +46,6 @@ export function TopStatusCluster({
   syncState: string;
   syncLabel: string;
   syncDetail: string;
-  theme: string;
-  onToggleTheme: () => void;
   onFeedSourceClick: (source: string) => void;
 }) {
   // The ticking "now" for the session note — state, not Date.now() in
@@ -87,10 +84,6 @@ export function TopStatusCluster({
       ) : (
         <button type="button" className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" title={syncDetail} onClick={() => window.dispatchEvent(new Event("nexus-open-sync"))}>{syncLabel}</button>
       )}
-      <button type="button" onClick={onToggleTheme} title="Switch appearance" className="flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
-        {theme === "dark" ? <Moon size={13} aria-hidden /> : <Sun size={13} aria-hidden />}
-        {theme === "dark" ? "Dark" : "Light"}
-      </button>
     </div>
   );
 }

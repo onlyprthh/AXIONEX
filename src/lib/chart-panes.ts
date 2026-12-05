@@ -30,10 +30,14 @@ export function panPanePrice(range:{min:number;max:number},deltaY:number,pricePe
  return {min:range.min+shift,max:range.max+shift};
 }
 
+/** Pane sync is ON by default (owner order, 6 Dec 2026): the "Sync in
+    layout" Symbol/Interval toggles were removed from the "..." menu, so
+    there is no UI to turn sync on — it must already be on. An explicit
+    false still opts a pane out. */
 export type PaneSyncOptions={symbol:boolean;interval:boolean};
 export function normalizePaneSync(value:unknown):PaneSyncOptions {
  const v=value&&typeof value==="object"?value as Partial<PaneSyncOptions>:{};
- return {symbol:v.symbol===true,interval:v.interval===true};
+ return {symbol:v.symbol!==false,interval:v.interval!==false};
 }
 export function effectivePaneValues<T>(slots:readonly T[],active:number,value:T,linked:boolean,count:number):T[]{
  return slots.map((previous,index)=>index===active||linked&&index<count?value:previous);

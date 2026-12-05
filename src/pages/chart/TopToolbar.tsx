@@ -640,28 +640,21 @@ export function TopToolbar(p: TopToolbarProps) {
           </HeaderButton>
         }
       >
-        {/* TradingView's snapshot menu. Link / new tab / post need its image
+        {/* TradingView's snapshot menu. Link / new tab need its image
             hosting, which this app does not offer. The View section is NOT
             hosted-only: TradingPage always wires onPaneLayout, so dev has no
             other pane-layout switcher since the "Chart layouts" button was
             removed — the View (and Sync) rows render wherever a layout
-            handler exists. Drawings/Fullscreen stay hosted-only because dev
-            already has those as top-bar buttons. */}
-        {p.hosted && <>
-          <MenuTitle>Drawings</MenuTitle>
-          <MenuItem icon={<Undo2 size={16} />} disabled={p.canUndo === false} onClick={() => { close(); p.onUndo(); }}>Undo</MenuItem>
-          <MenuItem icon={<Redo2 size={16} />} disabled={p.canRedo === false} onClick={() => { close(); p.onRedo(); }}>Redo</MenuItem>
-          <MenuDivider />
-        </>}
+            handler exists. Fullscreen stays hosted-only because dev already
+            has it as a top-bar button. Undo/Redo are not in this menu
+            (owner order, 6 Dec 2026): they live in the top row next to
+            Alert/Replay and on Ctrl+Z / Ctrl+Shift+Z. */}
         {(p.hosted || p.onPaneLayout) && <>
           <MenuTitle>View</MenuTitle>
           {p.onPaneLayout ? PANE_LAYOUTS.map(layout=><MenuItem key={layout.id} icon={<Square size={16}/>} hint={p.paneLayout===layout.id?"Selected":undefined} onClick={()=>{close();p.onPaneLayout?.(layout.id);}}>{layout.label}</MenuItem>) : <MenuItem icon={<Square size={16} />} onClick={() => { close(); toggleOverview(); }}>{overviewLabel}</MenuItem>}
           {p.paneSync && p.onPaneSync && <>
             <MenuDivider />
             <MenuTitle>Sync in layout</MenuTitle>
-            {(["symbol","interval"] as const).map(key=><label key={key} className="flex cursor-pointer items-center justify-between px-3 py-2 text-xs">
-              <span>{key==="symbol"?"Symbol":"Interval"}</span><input type="checkbox" aria-label={key==="symbol"?"Sync symbol":"Sync interval"} checked={p.paneSync![key]} onChange={e=>p.onPaneSync?.(key,e.target.checked)} />
-            </label>)}
             <div className="px-3 pb-2 text-[11px] text-muted-foreground">Drawings sync automatically on identical symbols. Scrolling and zoom remain independent.</div>
           </>}
         </>}
@@ -681,9 +674,6 @@ export function TopToolbar(p: TopToolbarProps) {
         </MenuItem>
         <MenuItem icon={<ExternalLink className="h-[18px] w-[18px]" strokeWidth={1.25} />} onClick={() => { setMenu(null); notAvailable("Open in new tab"); }}>
           Open in new tab
-        </MenuItem>
-        <MenuItem icon={<span className="text-[16px] leading-none">𝕏</span>} onClick={() => { setMenu(null); notAvailable("Post image"); }}>
-          Post image
         </MenuItem>
       </Popover>
       </div>

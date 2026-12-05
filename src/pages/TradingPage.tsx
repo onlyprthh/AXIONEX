@@ -941,8 +941,6 @@ export function TradingPage({ hosted = false }: { hosted?: boolean } = {}) {
           syncState={cloudSync.state}
           syncLabel={cloudSync.state === "supabase" ? "Cloud acked" : cloudSync.state === "saving" ? "Saving…" : cloudSync.state === "local" ? "Local" : cloudSync.state === "offline" ? "Local / retry" : cloudSync.state === "retrying" ? "Retrying…" : cloudSync.state === "attention" ? "Needs attention" : "Sync issue"}
           syncDetail={cloudSync.detail}
-          theme={theme}
-          onToggleTheme={toggleTheme}
           onFeedSourceClick={(source) => setSearch({ open: true, query: "", mode: "change", source })}
         />
       </div>

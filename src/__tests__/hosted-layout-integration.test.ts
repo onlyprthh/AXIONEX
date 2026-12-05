@@ -32,12 +32,15 @@ describe("hosted workstation layout integration", () => {
     expect(page).not.toContain("ax-statusbar");
     const topRow = page.slice(page.indexOf("<ChangeIntervalBox"));
     expect(topRow).toContain("<TopStatusCluster");
-    // The cluster carries the feed lights + sync chip + theme — no clock,
-    // no latency (those are the corner pill's).
+    // The cluster carries the feed lights + sync chip — no clock, no
+    // latency (those are the corner pill's), and no theme toggle (owner
+    // order, 6 Dec 2026: the Dark toggle was removed from the top row;
+    // theme is switchable from Settings and Super Search).
     const cluster = readFileSync(resolve(process.cwd(), "src/pages/chart/TopStatusCluster.tsx"), "utf8");
     expect(cluster).toContain("<FeedStatusStrip compact");
     expect(cluster).toContain("nexus-sync-chip");
-    expect(cluster).toContain('"Dark"');
+    expect(cluster).not.toContain('"Dark"');
+    expect(cluster).not.toContain("Switch appearance");
     expect(cluster).not.toContain("useLocalClock()");
     expect(cluster).not.toContain("useFeedLatency");
     // The corner pill floats inside the chart surface, bottom-right.

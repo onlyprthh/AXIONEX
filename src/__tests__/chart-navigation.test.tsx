@@ -129,11 +129,12 @@ describe("chart navigation", () => {
     const redoBtn = toolbar.getByRole("button", { name: "Redo (Ctrl + Shift + Z / Ctrl + Y)" });
     expect(undoBtn).toBeDisabled();
     expect(redoBtn).toBeDisabled();
-    // The "..." menu keeps its items too, in sync (same disabled state).
+    // The "..." menu no longer carries Undo/Redo (owner order, 6 Dec
+    // 2026): they live only in the top row and on Ctrl+Z / Ctrl+Shift+Z.
     fireEvent.click(toolbar.getByRole("button", { name: "Chart actions" }));
     const menu = within(screen.getByRole("menu"));
-    expect(menu.getByRole("button", { name: "Undo" })).toBeDisabled();
-    expect(menu.getByRole("button", { name: "Redo" })).toBeDisabled();
+    expect(menu.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(menu.queryByRole("button", { name: "Redo" })).toBeNull();
     fireEvent.click(undoBtn);
     expect(onUndo).not.toHaveBeenCalled();
     await act(async () => {

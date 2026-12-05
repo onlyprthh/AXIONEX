@@ -18,8 +18,11 @@ it("vertical pan translates the entire price range without changing its span",()
  expect(panPanePrice({min:100,max:120},-10,.5)).toEqual({min:95,max:115});
 });
 
-it("links only visible slots when explicitly enabled",()=>{
- expect(normalizePaneSync(undefined)).toEqual({symbol:false,interval:false});
+it("pane sync is on by default unless explicitly disabled",()=>{
+ expect(normalizePaneSync(undefined)).toEqual({symbol:true,interval:true});
+ expect(normalizePaneSync({})).toEqual({symbol:true,interval:true});
+ expect(normalizePaneSync({symbol:false})).toEqual({symbol:false,interval:true});
+ expect(normalizePaneSync({symbol:false,interval:false})).toEqual({symbol:false,interval:false});
  expect(effectivePaneValues(["A","B","C","D"],1,"X",false,2)).toEqual(["A","X","C","D"]);
  expect(effectivePaneValues(["A","B","C","D"],1,"X",true,2)).toEqual(["X","X","C","D"]);
 });
